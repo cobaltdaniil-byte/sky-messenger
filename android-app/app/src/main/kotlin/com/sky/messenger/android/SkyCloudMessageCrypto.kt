@@ -32,12 +32,12 @@ import javax.crypto.spec.SecretKeySpec
 internal object SkyCloudMessageCrypto {
     const val VERSION = 1
     const val ALGORITHM = "RSA-OAEP-256+A256GCM"
-    const val MAX_MESSAGE_LENGTH = 12_000
+    const val MAX_MESSAGE_LENGTH = 450_000
     private const val AES_KEY_BYTES = 32
     private const val GCM_NONCE_BYTES = 12
     private const val GCM_TAG_BITS = 128
     private const val RSA_MODULUS_BITS = 3072
-    private const val MAX_CIPHERTEXT_BASE64_LENGTH = 100_000
+    private const val MAX_CIPHERTEXT_BASE64_LENGTH = 600_000
     private val secureRandom = SecureRandom()
 
     private val uuidPattern = Regex(

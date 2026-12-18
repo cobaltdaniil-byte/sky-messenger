@@ -1104,7 +1104,10 @@ class MainActivity : Activity() {
         if (loading) return
         val text = rawText
         if (text.isBlank()) return
-        if (text.length > SkyCloudMessageCrypto.MAX_MESSAGE_LENGTH) {
+        val isVoiceMessage = text.startsWith(VOICE_MESSAGE_PREFIX) ||
+            text.startsWith(LEGACY_VOICE_MESSAGE_PREFIX)
+        if ((!isVoiceMessage && text.length > 12_000) ||
+            (isVoiceMessage && text.length > SkyCloudMessageCrypto.MAX_MESSAGE_LENGTH)) {
             conversationLoadError = "Сообщение слишком длинное. Максимум — 12 000 символов."
             render()
             return
@@ -1454,8 +1457,13 @@ class MainActivity : Activity() {
     }
 
     private fun parseVoiceMessage(value: String?): VoiceMessagePayload? {
-        if (value == null || !value.startsWith(VOICE_MESSAGE_PREFIX)) return null
-        val rest = value.removePrefix(VOICE_MESSAGE_PREFIX)
+        if (value == null) return null
+        val prefix = when {
+            value.startsWith(VOICE_MESSAGE_PREFIX) -> VOICE_MESSAGE_PREFIX
+            value.startsWith(LEGACY_VOICE_MESSAGE_PREFIX) -> LEGACY_VOICE_MESSAGE_PREFIX
+            else -> return null
+        }
+        val rest = value.removePrefix(prefix)
         val separator = rest.indexOf('|')
         if (separator <= 0) return null
         val duration = rest.substring(0, separator).toLongOrNull() ?: return null
@@ -2144,8 +2152,34 @@ class MainActivity : Activity() {
         dialog.setOnDismissListener {
             bitmap?.recycle()
             videoFile?.delete()
+            if (story.authorPublicId != account?.id) refreshStoriesAfterViewing()
         }
         dialog.show()
+        if (story.authorPublicId != account?.id) {
+            // Viewing one item must not clear the author's ring while another
+            // story from the same author remains unseen.
+            stories = stories.map { item ->
+                if (item.id == story.id) item.copy(viewed = true) else item
+            }
+            if (tab == Tab.CHATS && selectedConversation == null && settingsPage == null) render()
+        }
+    }
+
+    private fun refreshStoriesAfterViewing() {
+        if (storiesLoading || SkySessionStore(this).read() == null) return
+        worker.execute {
+            try {
+                val fresh = SkyNativeStoriesRepository(this).listStories()
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    stories = fresh
+                    if (tab == Tab.CHATS && selectedConversation == null &&
+                        selectedContactProfile == null && settingsPage == null) render()
+                }
+            } catch (_: Exception) {
+                // The optimistic local viewed flag remains until the next regular refresh.
+            }
+        }
     }
 
     private fun reactToStory(story: SkyNativeStory, reaction: String) {
@@ -5157,10 +5191,11 @@ class MainActivity : Activity() {
         private const val PROFILE_AVATAR_REQUEST = 710
         private const val HISTORY_PAGE_SIZE = 50
         private const val VOICE_RECORD_PERMISSION_REQUEST = 5204
-        private const val MAX_VOICE_RECORD_BYTES = 7_000
-        private const val MAX_VOICE_RECORD_DURATION_MS = 6_000
-        private const val MAX_VOICE_ENCODED_CHARS = 9_600
-        private const val VOICE_MESSAGE_PREFIX = "SKYVOICE1|"
+        private const val MAX_VOICE_RECORD_BYTES = 320 * 1024
+        private const val MAX_VOICE_RECORD_DURATION_MS = 180_000
+        private const val MAX_VOICE_ENCODED_CHARS = 437_000
+        private const val VOICE_MESSAGE_PREFIX = "SKYVOICE2|"
+        private const val LEGACY_VOICE_MESSAGE_PREFIX = "SKYVOICE1|"
         private const val STORY_MEDIA_REQUEST = 711
         private const val PHONEBOOK_CONTACT_PICK_REQUEST = 712
         private val UUID_PATTERN = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$")
