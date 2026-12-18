@@ -15,11 +15,15 @@ import android.graphics.Color
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
+import android.media.MediaPlayer
+import android.media.MediaRecorder
+import android.media.AudioAttributes
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Build
 import android.os.Handler
+import android.os.SystemClock
 import android.os.Looper
 import android.view.Gravity
 import android.view.View
@@ -41,6 +45,8 @@ import android.text.TextWatcher
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
+import android.util.Base64
+import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
 import android.widget.Spinner
 import android.widget.ArrayAdapter
@@ -88,6 +94,9 @@ class MainActivity : Activity() {
     private var historyHasLoadedOlder = false
     private var messageDraft = ""
     private var conversationLoadError: String? = null
+    private var activeComposerInput: EditText? = null
+    private var composerImeVisible = false
+    private var composerFocusRestorePending = false
     private var contacts: List<SkyNativeContact> = emptyList()
     private var ownProfile: SkyNativeOwnProfile? = null
     private var ownProfileAvatar: Bitmap? = null
@@ -194,6 +203,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         theme = prefs.getString("theme", "sky") ?: "sky"
         pendingPushConversationId = intent?.getStringExtra(EXTRA_PUSH_CONVERSATION_ID)
         onBackInvokedDispatcher.registerOnBackInvokedCallback(
@@ -379,6 +389,11 @@ class MainActivity : Activity() {
     }
 
     private fun render() {
+        if (selectedConversation != null &&
+            activeComposerInput?.hasFocus() == true &&
+            composerImeVisible) {
+            composerFocusRestorePending = true
+        }
         c = palette()
         window.statusBarColor = c.status
         window.navigationBarColor = c.card
@@ -392,7 +407,14 @@ class MainActivity : Activity() {
                 val systemBars = insets.getInsets(
                     WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars()
                 )
-                view.setPadding(0, systemBars.top + dp(15), 0, systemBars.bottom)
+                val imeInsets = insets.getInsets(WindowInsets.Type.ime())
+                composerImeVisible = insets.isVisible(WindowInsets.Type.ime())
+                view.setPadding(
+                    0,
+                    systemBars.top,
+                    0,
+                    maxOf(systemBars.bottom, if (composerImeVisible) imeInsets.bottom else 0),
+                )
                 insets
             }
         }
@@ -401,6 +423,7 @@ class MainActivity : Activity() {
         val activeConversation = selectedConversation?.takeIf {
             selectedContactProfile == null && settingsPage == null && selectedBotChat == null
         }
+        if (activeConversation == null) activeComposerInput = null
         if (account != null && activeConversation != null) {
             // Telegram-style conversation layout: history scrolls independently,
             // while the composer stays fixed at the bottom.
@@ -450,6 +473,18 @@ class MainActivity : Activity() {
             if (account != null && selectedConversation == null) root.addView(bottomBar())
         }
         setContentView(root)
+        if (composerFocusRestorePending && selectedConversation != null && !loading) {
+            activeComposerInput?.post {
+                val input = activeComposerInput
+                if (input != null && input.isEnabled && selectedConversation != null && !isFinishing && !isDestroyed) {
+                    input.requestFocus()
+                    input.setSelection(input.text?.length ?: 0)
+                    (getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager)
+                        ?.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
+                }
+                composerFocusRestorePending = false
+            }
+        }
     }
 
     private fun header(): View {
