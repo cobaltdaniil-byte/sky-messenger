@@ -2,7 +2,12 @@ package com.sky.messenger.android
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.Intent
+import android.net.Uri
 import android.graphics.Color
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -10,6 +15,9 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
+import android.widget.VideoView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -37,6 +45,10 @@ class MainActivity : Activity() {
     private var messageDraft = ""
     private var conversationLoadError: String? = null
     private var contacts: List<SkyNativeContact> = emptyList()
+    private var stories: List<SkyNativeStory> = emptyList()
+    private var storiesLoading = false
+    private var storiesError: String? = null
+    private var pendingStoryMediaKind: String? = null
     private var registeredDevices: List<SkyNativeRegisteredDevice> = emptyList()
     private var devicesLoading = false
     private var deviceRegistrationLoading = false
@@ -76,6 +88,17 @@ class MainActivity : Activity() {
         worker.shutdownNow()
         super.onDestroy()
     }
+
+    @Deprecated("Use Activity Result APIs on newer Android versions")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != STORY_MEDIA_REQUEST || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        val kind = pendingStoryMediaKind ?: return
+        pendingStoryMediaKind = null
+        publishStoryMedia(uri, kind)
+    }
+
 
     @Deprecated("Use system back navigation on newer Android versions")
     override fun onBackPressed() {
@@ -159,6 +182,7 @@ class MainActivity : Activity() {
     }
 
     private fun chats(parent: LinearLayout) {
+        storyStrip(parent)
         parent.addView(hero("Ваше пространство общения", "Личные сообщения, группы и важные контакты — в одном месте.", "✦"))
         parent.addView(heading("Недавние чаты"))
         if (conversations.isEmpty()) parent.addView(emptyState("Пока нет переписок",
@@ -394,6 +418,461 @@ class MainActivity : Activity() {
             if (!loading) sendCloudMessage(conversation, composer.text.toString())
         })
         parent.addView(primary("Обновить сообщения") { openConversation(conversation) })
+    }
+
+    private fun storyStrip(parent: LinearLayout) {
+        parent.addView(heading("Истории"))
+        storiesError?.let { parent.addView(info("Истории", it, "Проверка")) }
+        val strip = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            clipToPadding = false
+            setPadding(0, dp(2), 0, dp(5))
+        }
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val own = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(7), dp(2), dp(7), dp(2))
+            setOnClickListener { showStoryCreateOptions() }
+        }
+        own.addView(txt("＋", 27f, Color.WHITE, true).apply {
+            gravity = Gravity.CENTER
+            background = rounded(c.accent, 36)
+            layoutParams = LinearLayout.LayoutParams(dp(58), dp(58))
+        })
+        own.addView(txt("Моя история", 10f, c.text, true).apply { setPadding(0, dp(4), 0, 0) })
+        row.addView(own)
+        val latestByAuthor = stories.distinctBy { it.authorPublicId }
+        latestByAuthor.forEach { story ->
+            val isOwn = story.authorPublicId == account?.id
+            val bubble = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(dp(7), dp(2), dp(7), dp(2))
+                setOnClickListener { openStory(story) }
+            }
+            val avatar = txt(initials(story.authorName), 16f, Color.WHITE, true).apply {
+                gravity = Gravity.CENTER
+                background = rounded(if (story.viewed) c.muted else c.accent, 36)
+                layoutParams = LinearLayout.LayoutParams(dp(58), dp(58))
+            }
+            bubble.addView(avatar)
+            bubble.addView(txt(
+                if (isOwn) "Вы" else story.authorName.take(12),
+                10f, c.text, !story.viewed,
+            ).apply { setPadding(0, dp(4), 0, 0) })
+            row.addView(bubble)
+        }
+        strip.addView(row)
+        parent.addView(strip, LinearLayout.LayoutParams(MATCH, WRAP))
+        parent.addView(primary(if (storiesLoading) "Обновляем истории…" else "Обновить истории") { loadStories() })
+    }
+
+    private fun showStoryCreateOptions() {
+        AlertDialog.Builder(this)
+            .setTitle("Новая история")
+            .setItems(arrayOf("Текст", "Фото", "Видео")) { _, choice ->
+                when (choice) {
+                    0 -> showTextStoryComposer()
+                    1 -> launchStoryPicker("photo")
+                    2 -> launchStoryPicker("video")
+                }
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
+    }
+
+    private fun showTextStoryComposer() {
+        val editor = EditText(this).apply {
+            hint = "Что нового?"
+            minLines = 5
+            maxLines = 9
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Текстовая история")
+            .setView(editor)
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Опубликовать", null)
+            .create().also { dialog ->
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val value = editor.text.toString().trim()
+                        if (value.isBlank() || value.codePointCount(0, value.length) > 2_000) {
+                            editor.error = "Введите текст до 2 000 символов."
+                            return@setOnClickListener
+                        }
+                        dialog.dismiss()
+                        publishTextStory(value)
+                    }
+                }
+                dialog.show()
+            }
+    }
+
+    private fun launchStoryPicker(kind: String) {
+        pendingStoryMediaKind = kind
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = if (kind == "photo") "image/*" else "video/mp4"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            startActivityForResult(intent, STORY_MEDIA_REQUEST)
+        } catch (_: Exception) {
+            pendingStoryMediaKind = null
+            Toast.makeText(this, "Не удалось открыть выбор файла.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun publishTextStory(value: String) {
+        val currentAccount = account ?: return
+        if (storiesLoading) return
+        storiesLoading = true
+        storiesError = null
+        render()
+        worker.execute {
+            try {
+                val bytes = value.toByteArray(Charsets.UTF_8)
+                try {
+                    SkyNativeStoriesRepository(this).createStory(
+                        currentAccount.id, "text", "text/plain", bytes,
+                    )
+                } finally {
+                    bytes.fill(0)
+                }
+                val result = SkyNativeStoriesRepository(this).listStories()
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    stories = result
+                    storiesLoading = false
+                    storiesError = null
+                    render()
+                    Toast.makeText(this, "История опубликована на 24 часа.", Toast.LENGTH_SHORT).show()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    storiesLoading = false
+                    storiesError = storyErrorText(error)
+                    render()
+                }
+            }
+        }
+    }
+
+    private fun publishStoryMedia(uri: Uri, kind: String) {
+        val currentAccount = account ?: return
+        if (storiesLoading) return
+        storiesLoading = true
+        storiesError = null
+        render()
+        worker.execute {
+            var content: ByteArray? = null
+            var thumbnail: ByteArray? = null
+            try {
+                val prepared = if (kind == "photo") prepareStoryPhoto(uri) else prepareStoryVideo(uri)
+                content = prepared.first
+                thumbnail = prepared.second
+                SkyNativeStoriesRepository(this).createStory(
+                    currentAccount.id,
+                    kind,
+                    if (kind == "photo") "image/jpeg" else prepared.third,
+                    content,
+                    thumbnail,
+                )
+                val result = SkyNativeStoriesRepository(this).listStories()
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    stories = result
+                    storiesLoading = false
+                    storiesError = null
+                    render()
+                    Toast.makeText(this, "История опубликована на 24 часа.", Toast.LENGTH_SHORT).show()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    storiesLoading = false
+                    storiesError = storyErrorText(error)
+                    render()
+                }
+            } finally {
+                content?.fill(0)
+                thumbnail?.fill(0)
+            }
+        }
+    }
+
+    private fun prepareStoryPhoto(uri: Uri): TripleBytes {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            ?: throw IllegalArgumentException("Не удалось прочитать изображение.")
+        require(bounds.outWidth > 0 && bounds.outHeight > 0) { "Файл не является изображением." }
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 2400) sample *= 2
+        val options = BitmapFactory.Options().apply { inSampleSize = sample; inPreferredConfig = Bitmap.Config.ARGB_8888 }
+        val bitmap = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+            ?: throw IllegalArgumentException("Не удалось обработать изображение.")
+        return try {
+            TripleBytes(
+                encodeStoryJpeg(bitmap, 6 * 1024 * 1024, 1920),
+                encodeStoryJpeg(bitmap, 240 * 1024, 640),
+                "image/jpeg",
+            )
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    private fun prepareStoryVideo(uri: Uri): TripleBytes {
+        val contentType = contentResolver.getType(uri)?.lowercase()
+            ?: throw IllegalArgumentException("Не удалось определить формат видео.")
+        require(contentType == "video/mp4" || contentType == "video/webm") {
+            "Поддерживается видео MP4 или WebM."
+        }
+        val content = readStoryUri(uri, 6 * 1024 * 1024)
+        val retriever = MediaMetadataRetriever()
+        var frame: Bitmap? = null
+        try {
+            retriever.setDataSource(this, uri)
+            frame = retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                ?: throw IllegalArgumentException("Не удалось создать обложку видео.")
+            val thumb = encodeStoryJpeg(frame!!, 240 * 1024, 640)
+            return TripleBytes(content, thumb, contentType)
+        } catch (error: Exception) {
+            content.fill(0)
+            throw error
+        } finally {
+            frame?.recycle()
+            try { retriever.release() } catch (_: Exception) { }
+        }
+    }
+
+    private data class TripleBytes(val first: ByteArray, val second: ByteArray, val third: String)
+
+    private fun encodeStoryJpeg(source: Bitmap, maxBytes: Int, maxDimension: Int): ByteArray {
+        var scale = minOf(1.0, maxDimension.toDouble() / maxOf(source.width, source.height))
+        var quality = 88
+        repeat(12) {
+            val width = maxOf(1, (source.width * scale).toInt())
+            val height = maxOf(1, (source.height * scale).toInt())
+            val scaled = if (width == source.width && height == source.height) source
+                else Bitmap.createScaledBitmap(source, width, height, true)
+            val output = java.io.ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, quality, output)
+            if (scaled !== source) scaled.recycle()
+            val bytes = output.toByteArray()
+            if (bytes.size <= maxBytes) return bytes
+            bytes.fill(0)
+            if (quality > 58) quality -= 8 else scale *= 0.8
+        }
+        throw IllegalArgumentException("Файл слишком большой для истории.")
+    }
+
+    private fun readStoryUri(uri: Uri, maximum: Int): ByteArray {
+        val output = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        contentResolver.openInputStream(uri)?.use { input ->
+            var total = 0
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                total += count
+                require(total <= maximum) { "Размер файла превышает 6 МБ." }
+                output.write(buffer, 0, count)
+            }
+        } ?: throw IllegalArgumentException("Не удалось прочитать выбранный файл.")
+        buffer.fill(0)
+        return output.toByteArray()
+    }
+
+    private fun openStory(story: SkyNativeStory) {
+        if (storiesLoading) return
+        storiesLoading = true
+        worker.execute {
+            var bytes: ByteArray? = null
+            var decodedBitmap: Bitmap? = null
+            var textValue: String? = null
+            var videoFile: java.io.File? = null
+            try {
+                bytes = SkyNativeStoriesRepository(this).content(story.id)
+                when (story.kind) {
+                    "text" -> textValue = String(bytes, Charsets.UTF_8)
+                    "photo" -> decodedBitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                        ?: throw IllegalArgumentException("Не удалось открыть фотографию.")
+                    "video" -> {
+                        val extension = if (story.contentType == "video/webm") "webm" else "mp4"
+                        videoFile = java.io.File(cacheDir, "sky-story-" + story.id + "." + extension)
+                        videoFile!!.writeBytes(bytes)
+                    }
+                }
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) {
+                        decodedBitmap?.recycle()
+                        videoFile?.delete()
+                        return@runOnUiThread
+                    }
+                    storiesLoading = false
+                    showStoryViewer(story, textValue, decodedBitmap, videoFile)
+                }
+            } catch (error: Exception) {
+                decodedBitmap?.recycle()
+                videoFile?.delete()
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    storiesLoading = false
+                    Toast.makeText(this, storyErrorText(error), Toast.LENGTH_LONG).show()
+                }
+            } finally {
+                bytes?.fill(0)
+            }
+        }
+    }
+
+    private fun showStoryViewer(story: SkyNativeStory, textValue: String?, bitmap: Bitmap?, videoFile: java.io.File?) {
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(8), dp(8), dp(8), dp(4))
+        }
+        when (story.kind) {
+            "text" -> content.addView(txt(textValue.orEmpty(), 22f, c.text, true).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(22), dp(36), dp(22), dp(36))
+                minHeight = dp(240)
+            })
+            "photo" -> content.addView(ImageView(this).apply {
+                setImageBitmap(bitmap)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                adjustViewBounds = true
+                maxHeight = dp(520)
+            }, LinearLayout.LayoutParams(MATCH, WRAP))
+            "video" -> content.addView(VideoView(this).apply {
+                setVideoPath(videoFile?.absolutePath)
+                setMediaController(android.widget.MediaController(this@MainActivity))
+                start()
+            }, LinearLayout.LayoutParams(MATCH, dp(420)))
+        }
+        val actions = LinearLayout(this).apply { gravity = Gravity.CENTER; orientation = LinearLayout.HORIZONTAL }
+        if (story.authorPublicId != account?.id) {
+            listOf("❤️", "👍", "😂", "🔥").forEach { emoji ->
+                actions.addView(txt(emoji, 23f, c.text, false).apply {
+                    setPadding(dp(8), dp(12), dp(8), dp(12))
+                    setOnClickListener { reactToStory(story, emoji) }
+                })
+            }
+        } else {
+            actions.addView(txt("Просмотры: " + (story.viewerCount ?: 0), 13f, c.accent, true).apply {
+                setPadding(dp(10), dp(12), dp(10), dp(12))
+                setOnClickListener { loadStoryViewers(story) }
+            })
+            actions.addView(txt("Удалить", 13f, Color.RED, true).apply {
+                setPadding(dp(10), dp(12), dp(10), dp(12))
+                setOnClickListener { deleteStory(story) }
+            })
+        }
+        content.addView(actions)
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(story.authorName + if (story.authorVerified) " ✓" else "")
+            .setView(content)
+            .setPositiveButton("Готово", null)
+            .create()
+        dialog.setOnDismissListener {
+            bitmap?.recycle()
+            videoFile?.delete()
+        }
+        dialog.show()
+    }
+
+    private fun reactToStory(story: SkyNativeStory, reaction: String) {
+        worker.execute {
+            try {
+                SkyNativeStoriesRepository(this).react(story.id, reaction)
+                val result = SkyNativeStoriesRepository(this).listStories()
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    stories = result
+                    render()
+                    Toast.makeText(this, "Реакция отправлена.", Toast.LENGTH_SHORT).show()
+                }
+            } catch (error: Exception) {
+                runOnUiThread { Toast.makeText(this, storyErrorText(error), Toast.LENGTH_LONG).show() }
+            }
+        }
+    }
+
+    private fun loadStoryViewers(story: SkyNativeStory) {
+        worker.execute {
+            try {
+                val viewers = SkyNativeStoriesRepository(this).viewers(story.id)
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    val text = if (viewers.isEmpty()) "Пока никто не посмотрел."
+                        else viewers.joinToString("\n") { it.displayName + " · @" + it.publicId + if (it.verified) " ✓" else "" }
+                    AlertDialog.Builder(this).setTitle("Просмотры истории").setMessage(text)
+                        .setPositiveButton("Готово", null).show()
+                }
+            } catch (error: Exception) {
+                runOnUiThread { Toast.makeText(this, storyErrorText(error), Toast.LENGTH_LONG).show() }
+            }
+        }
+    }
+
+    private fun deleteStory(story: SkyNativeStory) {
+        AlertDialog.Builder(this).setTitle("Удалить историю?")
+            .setMessage("Она исчезнет из ленты всех получателей.")
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Удалить") { _, _ ->
+                worker.execute {
+                    try {
+                        SkyNativeStoriesRepository(this).delete(story.id)
+                        val result = SkyNativeStoriesRepository(this).listStories()
+                        runOnUiThread {
+                            if (isFinishing || isDestroyed) return@runOnUiThread
+                            stories = result
+                            render()
+                        }
+                    } catch (error: Exception) {
+                        runOnUiThread { Toast.makeText(this, storyErrorText(error), Toast.LENGTH_LONG).show() }
+                    }
+                }
+            }.show()
+    }
+
+    private fun loadStories() {
+        if (storiesLoading || SkySessionStore(this).read() == null) return
+        storiesLoading = true
+        storiesError = null
+        worker.execute {
+            try {
+                val result = SkyNativeStoriesRepository(this).listStories()
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    stories = result
+                    storiesLoading = false
+                    storiesError = null
+                    if (tab == Tab.CHATS && selectedConversation == null && settingsPage == null) render()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    storiesLoading = false
+                    storiesError = storyErrorText(error)
+                    if (tab == Tab.CHATS && selectedConversation == null && settingsPage == null) render()
+                }
+            }
+        }
+    }
+
+    private fun storyErrorText(error: Exception): String = when ((error as? SkyNativeMessagingException)?.code) {
+        "story_rate_limited" -> "Можно опубликовать не более пяти историй в час."
+        "invalid_story_audience" -> "Истории доступны только контактам и собеседникам личных чатов."
+        "story_encryption_unavailable", "message_encryption_unavailable" -> "Защищённая загрузка историй временно недоступна."
+        "session_missing", "not_authenticated" -> "Сессия истекла. Войди в аккаунт снова."
+        "network_unavailable" -> "Нет соединения с сервером."
+        else -> error.message ?: "Не удалось выполнить действие с историей."
     }
 
     private fun contactList(parent: LinearLayout) {
@@ -835,7 +1314,10 @@ class MainActivity : Activity() {
                     account = current
                     authChecking = false
                     render()
-                    if (account != null) loadConversations()
+                    if (account != null) {
+                        loadConversations()
+                        loadStories()
+                    }
                 }
             } catch (error: Exception) {
                 runOnUiThread {
@@ -925,6 +1407,7 @@ class MainActivity : Activity() {
                     authMessage = null
                     render()
                     loadConversations()
+                    loadStories()
                 }
             } catch (error: Exception) {
                 runOnUiThread {
@@ -963,6 +1446,7 @@ class MainActivity : Activity() {
                     authMessage = if (result.recoveryConfigured) null else "В аккаунте ещё не настроено восстановление. Не выходите, пока не сохраните резервную фразу."
                     render()
                     loadConversations()
+                    loadStories()
                 }
             } catch (error: Exception) {
                 runOnUiThread {
