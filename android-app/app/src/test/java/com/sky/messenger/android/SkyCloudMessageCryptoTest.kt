@@ -142,9 +142,22 @@ class SkyCloudMessageCryptoTest {
         }
         assertThrows(IllegalArgumentException::class.java) {
             SkyCloudMessageCrypto.encrypt(
-                publicKey, keyId, conversationId, clientMessageId, senderPublicId, "x".repeat(12_001),
+                publicKey, keyId, conversationId, clientMessageId, senderPublicId, "x".repeat(450_001),
             )
         }
+    }
+
+    @Test
+    fun supportsThreeMinuteVoicePayloadSize() {
+        val pair = serverKeyPair()
+        val publicKey = publicKeyBase64Url(pair)
+        val keyId = SkyCloudMessageCrypto.keyId(publicKey)
+        val voicePayload = "SKYVOICE2|180000|" + "A".repeat(436_908)
+        val envelope = SkyCloudMessageCrypto.encrypt(
+            publicKey, keyId, conversationId, clientMessageId, senderPublicId, voicePayload,
+        )
+        assertTrue(envelope.getString("ciphertext").length <= 600_000)
+        assertEquals(voicePayload, decryptLikeVds(pair.private, envelope))
     }
 
     @Test
