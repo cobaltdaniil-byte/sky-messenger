@@ -382,6 +382,9 @@ class SkyNativeCallManager(
 
     private fun initializeMedia(call: ActiveCall) {
         cachedIceServers = fetchIceServers()
+        val preferences = appContext.getSharedPreferences("sky_native_preferences_v1", Context.MODE_PRIVATE)
+        val defaultSpeaker = preferences.getBoolean("call_default_speaker", false)
+        val highQualityVideo = preferences.getBoolean("call_video_hd", true)
         val factory = ensureFactory()
         val audioConstraints = MediaConstraints()
         call.audioSource = factory.createAudioSource(audioConstraints)
@@ -393,20 +396,28 @@ class SkyNativeCallManager(
             call.surfaceTextureHelper = SurfaceTextureHelper.create("SKY-Camera", egl.eglBaseContext)
             call.videoSource = factory.createVideoSource(false)
             capturer.initialize(call.surfaceTextureHelper, appContext, call.videoSource?.capturerObserver)
-            capturer.startCapture(1280, 720, 30)
+            if (highQualityVideo) capturer.startCapture(1280, 720, 30)
+            else capturer.startCapture(640, 480, 24)
             call.videoTrack = factory.createVideoTrack("sky-video-" + call.startedAt, call.videoSource)
         }
         call.audioTrack?.setEnabled(true)
         call.videoTrack?.setEnabled(true)
-        applyAudioRoute(false)
+        call.speaker = defaultSpeaker
+        applyAudioRoute(defaultSpeaker)
     }
 
     private fun createCameraCapturer(): VideoCapturer? {
         val enumerator = if (Camera2Enumerator.isSupported(appContext)) Camera2Enumerator(appContext) else Camera1Enumerator(true)
         val names = enumerator.deviceNames
-        val selected = names.firstOrNull { enumerator.isFrontFacing(it) }
-            ?: names.firstOrNull { enumerator.isBackFacing(it) }
-            ?: return null
+        val preferFront = appContext.getSharedPreferences("sky_native_preferences_v1", Context.MODE_PRIVATE)
+            .getBoolean("call_front_camera", true)
+        val selected = if (preferFront) {
+            names.firstOrNull { enumerator.isFrontFacing(it) }
+                ?: names.firstOrNull { enumerator.isBackFacing(it) }
+        } else {
+            names.firstOrNull { enumerator.isBackFacing(it) }
+                ?: names.firstOrNull { enumerator.isFrontFacing(it) }
+        } ?: return null
         return enumerator.createCapturer(selected, null)
     }
 

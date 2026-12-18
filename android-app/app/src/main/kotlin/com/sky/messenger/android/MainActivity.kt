@@ -119,6 +119,9 @@ class MainActivity : Activity() {
     private var botMessageDraft = ""
     private var botChatLoading = false
     private var stories: List<SkyNativeStory> = emptyList()
+    private val storyPreviewBitmaps = mutableMapOf<String, Bitmap>()
+    private val storyPreviewTexts = mutableMapOf<String, String>()
+    private val storyPreviewRequests = mutableSetOf<String>()
     private var storiesLoading = false
     private var storiesError: String? = null
     private var pendingPushConversationId: String? = null
@@ -1305,7 +1308,8 @@ class MainActivity : Activity() {
         })
         own.addView(txt("Моя история", 10f, c.text, true).apply { setPadding(0, dp(4), 0, 0) })
         row.addView(own)
-        val latestByAuthor = stories.distinctBy { it.authorPublicId }
+        val latestByAuthor = stories.distinctBy { it.authorPublicId }.take(18)
+        requestStoryPreviews(latestByAuthor)
         latestByAuthor.forEach { story ->
             val isOwn = story.authorPublicId == account?.id
             val bubble = LinearLayout(this).apply {
@@ -1314,12 +1318,10 @@ class MainActivity : Activity() {
                 setPadding(dp(7), dp(2), dp(7), dp(2))
                 setOnClickListener { openStory(story) }
             }
-            val avatar = txt(initials(story.authorName), 16f, Color.WHITE, true).apply {
-                gravity = Gravity.CENTER
-                background = rounded(if (story.viewed) c.muted else c.accent, 36)
-                layoutParams = LinearLayout.LayoutParams(dp(58), dp(58))
-            }
-            bubble.addView(avatar)
+            bubble.addView(
+                storyPreviewView(story, 58),
+                LinearLayout.LayoutParams(dp(58), dp(58)),
+            )
             bubble.addView(txt(
                 if (isOwn) "Вы" else story.authorName.take(12),
                 10f, c.text, !story.viewed,
@@ -1328,6 +1330,134 @@ class MainActivity : Activity() {
         }
         strip.addView(row)
         parent.addView(strip, LinearLayout.LayoutParams(MATCH, WRAP))
+    }
+
+    private fun storyPreviewView(story: SkyNativeStory, sizeDp: Int): View {
+        val frame = FrameLayout(this).apply {
+            background = rounded(c.soft, 14)
+            clipToOutline = true
+        }
+        val bitmap = storyPreviewBitmaps[story.id]
+        val textPreview = storyPreviewTexts[story.id]
+        if (bitmap != null) {
+            frame.addView(ImageView(this).apply {
+                setImageBitmap(bitmap)
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                contentDescription = if (story.kind == "video") "Кадр из видео" else "Фото из истории"
+            }, FrameLayout.LayoutParams(MATCH, MATCH))
+        } else if (story.kind == "text" && !textPreview.isNullOrBlank()) {
+            frame.addView(txt(textPreview.take(48), 9f, c.text, true).apply {
+                gravity = Gravity.CENTER
+                textAlignment = View.TEXT_ALIGNMENT_CENTER
+                maxLines = 4
+                setPadding(dp(5), dp(4), dp(5), dp(4))
+            }, FrameLayout.LayoutParams(MATCH, MATCH))
+        } else {
+            frame.addView(txt(
+                if (story.kind == "video") "▶" else if (story.kind == "text") "Aa" else initials(story.authorName),
+                17f, Color.WHITE, true,
+            ).apply {
+                gravity = Gravity.CENTER
+                background = rounded(if (story.viewed) c.muted else c.accent, 14)
+            }, FrameLayout.LayoutParams(MATCH, MATCH))
+        }
+        if (story.kind == "video" && bitmap != null) {
+            frame.addView(txt("▶", 11f, Color.WHITE, true).apply {
+                gravity = Gravity.CENTER
+                background = rounded(Color.argb(150, 12, 24, 38), 20)
+                setPadding(dp(5), dp(3), dp(5), dp(3))
+            }, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER))
+        }
+        frame.layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
+        return frame
+    }
+
+    private fun requestStoryPreviews(items: List<SkyNativeStory>) {
+        items.forEach { story ->
+            if (storyPreviewBitmaps.containsKey(story.id) ||
+                storyPreviewTexts.containsKey(story.id) ||
+                !storyPreviewRequests.add(story.id)) return@forEach
+            worker.execute {
+                var bytes: ByteArray? = null
+                var preview: Bitmap? = null
+                var textPreview: String? = null
+                var temporaryVideo: java.io.File? = null
+                var retriever: MediaMetadataRetriever? = null
+                var succeeded = false
+                try {
+                    bytes = SkyNativeStoriesRepository(this).content(story.id)
+                    when (story.kind) {
+                        "photo" -> preview = decodeStoryPreview(bytes!!)
+                        "video" -> {
+                            val extension = if (story.contentType == "video/webm") "webm" else "mp4"
+                            temporaryVideo = java.io.File(cacheDir, "sky-story-preview-" + story.id + "." + extension)
+                            temporaryVideo!!.writeBytes(bytes!!)
+                            retriever = MediaMetadataRetriever()
+                            retriever!!.setDataSource(temporaryVideo!!.absolutePath)
+                            val frame = retriever!!.getFrameAtTime(
+                                0L,
+                                MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                            )
+                            if (frame != null) preview = compactStoryPreview(frame)
+                        }
+                        "text" -> textPreview = String(bytes!!, Charsets.UTF_8).trim().take(120)
+                    }
+                    succeeded = preview != null || !textPreview.isNullOrBlank()
+                } catch (_: Exception) {
+                    // Story remains openable; failed preview is retried after a later refresh.
+                } finally {
+                    bytes?.fill(0)
+                    try { retriever?.release() } catch (_: Exception) { }
+                    try { temporaryVideo?.delete() } catch (_: Exception) { }
+                }
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) {
+                        preview?.recycle()
+                        return@runOnUiThread
+                    }
+                    val stillVisible = stories.any { it.id == story.id }
+                    if (succeeded && stillVisible) {
+                        if (preview != null) storyPreviewBitmaps[story.id] = preview!!
+                        if (!textPreview.isNullOrBlank()) storyPreviewTexts[story.id] = textPreview!!
+                    } else {
+                        preview?.recycle()
+                        storyPreviewRequests.remove(story.id)
+                    }
+                    if (succeeded && stillVisible && tab == Tab.CHATS &&
+                        selectedConversation == null && selectedContactProfile == null && settingsPage == null) {
+                        render()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun decodeStoryPreview(bytes: ByteArray): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 420) sample *= 2
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
+        return compactStoryPreview(decoded)
+    }
+
+    private fun compactStoryPreview(source: Bitmap): Bitmap {
+        val limit = 320
+        val scale = minOf(1.0, limit.toDouble() / maxOf(source.width, source.height))
+        if (scale >= 1.0) return source
+        val scaled = Bitmap.createScaledBitmap(
+            source,
+            maxOf(1, (source.width * scale).toInt()),
+            maxOf(1, (source.height * scale).toInt()),
+            true,
+        )
+        if (scaled !== source) source.recycle()
+        return scaled
     }
 
     private fun showStoryCreateOptions() {
@@ -3042,8 +3172,7 @@ class MainActivity : Activity() {
         parent.addView(profileCard())
         parent.addView(heading("Аккаунт и безопасность"))
         settingRow(parent, "Аккаунт", "Профиль, имя и уникальный ID", "♙")
-        settingRow(parent, "Конфиденциальность и безопасность", "Защита аккаунта и блокировка", "◇")
-        settingRow(parent, "Устройства", "Активные устройства и сеансы", "▣")
+        settingRow(parent, "Конфиденциальность и безопасность", "Доступ к перепискам, видимость и устройства", "◇")
         parent.addView(heading("Настройки приложения"))
         settingRow(parent, "Оформление", themeLabel(), "☼")
         settingRow(parent, "Уведомления и звуки", "Сообщения, группы и звонки", "♬")
@@ -3055,6 +3184,139 @@ class MainActivity : Activity() {
         settingRow(parent, "Помощь и поддержка", "Информация о приложении", "?")
         parent.addView(info("Версия", "SKY Messenger · " + BuildConfig.VERSION_NAME, "Нативный Android"))
     }
+
+    private fun accountProfilePanel(parent: LinearLayout) {
+        val profile = ownProfile
+        val displayName = profile?.displayName ?: account?.name ?: "Аккаунт SKY"
+        val publicId = profile?.publicId ?: account?.id ?: "—"
+        val card = vCard().apply { setPadding(dp(14), dp(14), dp(14), dp(12)) }
+        val identity = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val avatar = FrameLayout(this).apply {
+            clipChildren = false
+            clipToPadding = false
+        }
+        avatar.addView(
+            conversationAvatarView(displayName, ownProfileAvatar, 72),
+            FrameLayout.LayoutParams(dp(72), dp(72)),
+        )
+        avatar.addView(txt("✎", 12f, Color.WHITE, true).apply {
+            gravity = Gravity.CENTER
+            background = rounded(c.accent, 14)
+            setPadding(dp(5), dp(3), dp(5), dp(3))
+        }, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.END))
+        avatar.setOnClickListener { if (!ownProfileLoading) launchProfileAvatarPicker() }
+        identity.addView(avatar, LinearLayout.LayoutParams(dp(72), dp(72)))
+        val details = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(14), 0, 0, 0)
+        }
+        details.addView(txt(displayName, 17f, c.text, true))
+        details.addView(txt("SKY ID · $publicId", 12f, c.accent, true).apply {
+            setPadding(0, dp(5), 0, 0)
+        })
+        details.addView(txt(
+            if (profile?.avatarUpdatedAt != null) "Фото профиля установлено" else "Добавь фото профиля",
+            11f, c.muted, false,
+        ).apply { setPadding(0, dp(5), 0, 0) })
+        identity.addView(details, LinearLayout.LayoutParams(0, WRAP, 1f))
+        card.addView(identity)
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, dp(14), 0, 0)
+        }
+        actions.addView(compactProfileAction("Изменить фото") {
+            if (!ownProfileLoading) launchProfileAvatarPicker()
+        }, LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(6) })
+        if (profile?.avatarUpdatedAt != null) {
+            actions.addView(compactProfileAction("Удалить", danger = true) { confirmDeleteProfileAvatar() },
+                LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(6) })
+        }
+        actions.addView(compactProfileAction("Обновить") { loadOwnProfile(force = true) },
+            LinearLayout.LayoutParams(0, dp(38), 1f))
+        card.addView(actions)
+        parent.addView(card)
+    }
+
+    private fun compactProfileAction(
+        label: String,
+        danger: Boolean = false,
+        click: () -> Unit,
+    ): View = txt(label, 11f, if (danger) Color.rgb(204, 74, 81) else c.accent, true).apply {
+        gravity = Gravity.CENTER
+        includeFontPadding = false
+        background = rounded(if (danger) Color.rgb(255, 239, 240) else c.soft, 11)
+        setOnClickListener { click() }
+    }
+
+    private fun deviceManagementSection(parent: LinearLayout) {
+        parent.addView(heading("Устройства"))
+        if (devicesLoading) info("Обновляем список", "Получаем зарегистрированные устройства аккаунта.", "Защищённое соединение")
+        devicesError?.let { info("Не удалось загрузить устройства", it, "Проверка") }
+        val activeDevices = registeredDevices.filter { it.revokedAt == null }
+        val revokedDevices = registeredDevices.filter { it.revokedAt != null }
+        parent.addView(heading("Активные · ${activeDevices.size}"))
+        if (activeDevices.isEmpty()) {
+            parent.addView(emptyState("Нет активных устройств", "Зарегистрируй это устройство, чтобы управлять сеансами."))
+        } else {
+            activeDevices.forEach { device ->
+                val subtitle = "Последняя активность · ${formatDeviceDate(device.lastSeenAt)} · ключ ${device.fingerprint.take(10)}…"
+                if (device.isCurrentDevice) {
+                    parent.addView(info("Это устройство", subtitle, "Текущий сеанс"))
+                } else {
+                    parent.addView(row("▣", "Другое устройство", subtitle, "Отозвать") {
+                        confirmRevokeDevice(device.id)
+                    })
+                }
+            }
+        }
+        parent.addView(heading("Неактивные · ${revokedDevices.size}"))
+        if (revokedDevices.isEmpty()) {
+            parent.addView(txt("Отключённых устройств пока нет.", 12f, c.muted, false).apply {
+                setPadding(dp(3), dp(2), dp(3), dp(8))
+            })
+        } else {
+            revokedDevices.forEach { device ->
+                parent.addView(info(
+                    "Доступ отозван",
+                    "Последняя активность · ${formatDeviceDate(device.lastSeenAt)} · ключ ${device.fingerprint.take(10)}…",
+                    "Неактивное устройство",
+                ))
+            }
+        }
+        if (activeDevices.none { it.isCurrentDevice }) {
+            parent.addView(primary(
+                if (deviceRegistrationLoading) "Регистрируем устройство…" else "Зарегистрировать это устройство",
+            ) { registerCurrentDevice() })
+        }
+        parent.addView(secondaryAction(if (devicesLoading) "Обновляем…" else "Обновить устройства") { loadDevices() })
+    }
+
+    private fun formatDeviceDate(timestamp: Long): String =
+        if (timestamp <= 0L) "неизвестно"
+        else SimpleDateFormat("dd.MM.yyyy · HH:mm", Locale.getDefault()).format(Date(timestamp))
+
+    private fun confirmRevokeDevice(deviceId: String) {
+        AlertDialog.Builder(this)
+            .setTitle("Отключить устройство?")
+            .setMessage("Это устройство потеряет доступ к аккаунту SKY. Отменить действие после отзыва нельзя.")
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Отключить") { _, _ -> revokeRegisteredDevice(deviceId) }
+            .show()
+    }
+
+    private fun secondaryAction(title: String, click: () -> Unit): View =
+        txt(title, 13f, c.accent, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(11), dp(12), dp(11))
+            background = rounded(c.soft, 13)
+            layoutParams = LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(8) }
+            setOnClickListener { click() }
+        }
 
     private fun settingsDetail(parent: LinearLayout, page: String) {
         parent.addView(heading(page))
@@ -3082,17 +3344,29 @@ class MainActivity : Activity() {
                 note(parent, "Расширенные настройки появятся вместе с нативным экраном переписки.")
             }
             "Конфиденциальность и безопасность" -> {
-                note(parent, "Сессия и ключи аккаунта защищаются Android Keystore. Не очищайте данные приложения и не удаляйте его: это может затронуть локальную идентичность и сохранённую историю.")
+                note(parent, "Ключи и локальная идентичность хранятся в Android Keystore. Не удаляй приложение и не очищай его данные.")
                 info(
-                    "Облачные сообщения",
-                    "Сообщения шифруются до отправки и хранятся на сервере в зашифрованном виде. Для синхронизации между устройствами сервер расшифровывает их и передаёт по HTTPS. Это не сквозное E2EE.",
-                    "Шифрование SKY",
+                    "Кто может читать переписку",
+                    "Личные сообщения доступны участникам личного чата, групповые — участникам группы. SKY использует облачное шифрование для синхронизации; сервер обрабатывает содержимое сообщений. Это не сквозное E2EE.",
+                    "Доступ к сообщениям",
                 )
-                info("PIN-код", "Экран блокировки будет подключён отдельным безопасным этапом.", "Защита")
-                info("Биометрия", "Требуется интеграция Android BiometricPrompt.", "Защита")
-                info("Активные устройства", "Управление зарегистрированными устройствами, сеансами и отзывом доступа.", "Аккаунт")
-                parent.addView(primary("Управление устройствами") { openSettings("Устройства") })
-                parent.addView(primary("Заблокированные контакты") { openSettings("Заблокированные контакты") })
+                info(
+                    "Кто видит, что ты в сети",
+                    "В текущем API нет настройки статуса «В сети» или «Был(а) недавно». Поэтому скрытие онлайн-статуса пока нельзя переключить в приложении.",
+                    "Видимость",
+                )
+                info(
+                    "Личные данные",
+                    "Номер телефона не показывается в публичном профиле и не передаётся собеседникам в переписке.",
+                    "Профиль",
+                )
+                info(
+                    "Пароль и фраза восстановления",
+                    "Не выводятся на экран и не сохраняются приложением в открытом виде.",
+                    "Защита аккаунта",
+                )
+                deviceManagementSection(parent)
+                parent.addView(secondaryAction("Заблокированные контакты") { openSettings("Заблокированные контакты") })
             }
             "Заблокированные контакты" -> {
                 note(parent, "Здесь можно проверить список заблокированных аккаунтов и вернуть им возможность писать тебе.")
@@ -3163,20 +3437,23 @@ class MainActivity : Activity() {
                 loadOwnProfile()
                 ownProfileError?.let { info("Профиль", it, "Проверка") }
                 if (ownProfileLoading) info("Профиль", "Загружаем данные аккаунта…", "SKY")
-                info("Имя", ownProfile?.displayName ?: account?.name ?: "Аккаунт SKY", "Профиль")
-                info("SKY ID", ownProfile?.publicId ?: account?.id ?: "—", "Публичный идентификатор")
-                info("Фотография", if (ownProfile?.avatarUpdatedAt != null) "Фото профиля установлено." else "Добавь фотографию, чтобы контактам было проще тебя узнать.", "Аватар")
-                parent.addView(primary("Изменить фотографию") { launchProfileAvatarPicker() })
-                if (ownProfile?.avatarUpdatedAt != null) {
-                    parent.addView(primary("Удалить фотографию") { confirmDeleteProfileAvatar() })
-                }
-                parent.addView(primary("Обновить профиль") { loadOwnProfile(force = true) })
+                accountProfilePanel(parent)
                 note(parent, "Номер телефона не обязателен для использования SKY и не показывается другим пользователям.")
             }
             "Звонки и видео" -> {
-                note(parent, "Камера и микрофон запрашиваются только во время вызова. Нативный WebRTC включает аппаратное подавление эха и шума, если телефон поддерживает эти функции.")
-                info("Маршрут звука", "Во время звонка можно переключаться между громкой связью и разговорным динамиком.", "Аудио")
-                info("Видеозвонки", "Включение и выключение камеры и переключение между передней и задней камерой доступны в окне вызова.", "Видео")
+                prefSwitch(parent, "Громкая связь по умолчанию", "Использовать динамик при начале нового звонка", "call_default_speaker", false)
+                prefSwitch(parent, "Передняя камера по умолчанию", "Включать фронтальную камеру в видеозвонках", "call_front_camera", true)
+                prefSwitch(parent, "Высокое качество видео", "720p при хорошем соединении; выключи для 480p", "call_video_hd", true)
+                info(
+                    "Подавление шума и эха",
+                    "WebRTC использует аппаратное подавление эха и шума, когда эти функции поддерживаются телефоном.",
+                    "Автоматически",
+                )
+                info(
+                    "Управление во время звонка",
+                    "Микрофон, камера, громкая связь и разговорный динамик переключаются прямо в окне звонка.",
+                    "Аудио и видео",
+                )
             }
             "Язык" -> info("Язык приложения", "Русский", "Текущий выбор")
             else -> {
@@ -3583,7 +3860,10 @@ class MainActivity : Activity() {
         tab = Tab.SETTINGS
         settingsPage = page
         render()
-        if (page == "Устройства") loadDevices()
+        if (page == "Конфиденциальность и безопасность") {
+            loadDevices()
+            loadContacts()
+        }
         if (page == "Аккаунт") loadOwnProfile()
         if (page == "Заблокированные контакты") loadContacts()
     }
