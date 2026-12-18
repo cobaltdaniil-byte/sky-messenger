@@ -29,6 +29,10 @@ import android.text.TextWatcher
 import android.widget.Toast
 import android.widget.Spinner
 import android.widget.ArrayAdapter
+import org.webrtc.SurfaceViewRenderer
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.Executors
 
@@ -64,6 +68,19 @@ class MainActivity : Activity() {
     private var pendingPushConversationId: String? = null
     private var pendingStoryMediaKind: String? = null
     private var registeredDevices: List<SkyNativeRegisteredDevice> = emptyList()
+    private var callManager: SkyNativeCallManager? = null
+    private var callSignalingPreparing = false
+    private var pendingOutgoingCall: Triple<String, String, String>? = null
+    private var pendingIncomingCallAccept = false
+    private var callDialog: AlertDialog? = null
+    private var callDialogIncoming = false
+    private var callStatusView: TextView? = null
+    private var callMuteButton: TextView? = null
+    private var callSpeakerButton: TextView? = null
+    private var callCameraButton: TextView? = null
+    private var localCallRenderer: SurfaceViewRenderer? = null
+    private var remoteCallRenderer: SurfaceViewRenderer? = null
+    private var currentCallUiState: SkyNativeCallUiState? = null
     private var devicesLoading = false
     private var deviceRegistrationLoading = false
     private var devicesError: String? = null
@@ -100,6 +117,9 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         if (!authChecking) pendingRegistration?.close()
         pendingRecoveryWords = ""
+        callManager?.detachVideoRenderers()
+        callManager?.dispose()
+        callManager = null
         worker.shutdownNow()
         super.onDestroy()
     }
@@ -122,6 +142,31 @@ class MainActivity : Activity() {
             pendingPushConversationId = conversationId
             openPendingPushConversation()
         }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != CALL_PERMISSION_REQUEST) return
+        val granted = grantResults.isNotEmpty() &&
+            grantResults.all { it == android.content.pm.PackageManager.PERMISSION_GRANTED }
+        if (!granted) {
+            pendingOutgoingCall = null
+            pendingIncomingCallAccept = false
+            Toast.makeText(this, "Для звонка нужны доступы к микрофону и камере.", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (pendingIncomingCallAccept) {
+            pendingIncomingCallAccept = false
+            ensureCallManager().acceptIncoming()
+            return
+        }
+        val pending = pendingOutgoingCall ?: return
+        pendingOutgoingCall = null
+        startCallWhenConnected(pending.first, pending.second, pending.third, 10)
     }
 
 
@@ -416,6 +461,16 @@ class MainActivity : Activity() {
         parent.addView(info(name, subtitle, "ОБЛАЧНЫЙ ЧАТ"))
         if (conversation.kind == "group") {
             parent.addView(primary("Управление группой") { showGroupManager(conversation) })
+        }
+        if (conversation.kind == "direct") {
+            val callActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+            callActions.addView(primary("Аудиозвонок") {
+                startCallWithPermissions(conversation.id, name, "audio")
+            }, LinearLayout.LayoutParams(0, WRAP, 1f).apply { marginEnd = dp(6) })
+            callActions.addView(primary("Видеозвонок") {
+                startCallWithPermissions(conversation.id, name, "video")
+            }, LinearLayout.LayoutParams(0, WRAP, 1f).apply { marginStart = dp(6) })
+            parent.addView(callActions)
         }
         parent.addView(info(
             "Облачное шифрование SKY",
@@ -1564,6 +1619,239 @@ class MainActivity : Activity() {
         else -> error.message ?: "Не удалось выполнить действие с ботом."
     }
 
+
+    private fun ensureCallManager(): SkyNativeCallManager {
+        callManager?.let { return it }
+        val created = SkyNativeCallManager(this, object : SkyNativeCallListener {
+            override fun onCallState(state: SkyNativeCallUiState?) {
+                handleCallState(state)
+            }
+            override fun onCallFinished(entry: SkyNativeCallLogEntry) {
+                try { SkyNativeCallHistoryStore(this@MainActivity).add(entry) } catch (_: Exception) { }
+                if (tab == Tab.CALLS && !isFinishing && !isDestroyed) render()
+            }
+            override fun onCallError(message: String) {
+                Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
+            }
+        })
+        callManager = created
+        return created
+    }
+
+    private fun prepareCallSignaling(currentAccount: SkyNativeAccount) {
+        if (callSignalingPreparing || isFinishing || isDestroyed) return
+        callSignalingPreparing = true
+        worker.execute {
+            try {
+                SkyNativeDeviceRegistrationRepository(this).ensureRegistered(currentAccount.id)
+                runOnUiThread {
+                    callSignalingPreparing = false
+                    if (isFinishing || isDestroyed || account?.id != currentAccount.id) return@runOnUiThread
+                    ensureCallManager().connect()
+                    if (tab == Tab.CALLS) render()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    callSignalingPreparing = false
+                    if (!isFinishing && !isDestroyed && tab == Tab.CALLS) {
+                        Toast.makeText(this, "Не удалось подключить звонки: " + (error.message ?: "ошибка устройства"), Toast.LENGTH_LONG).show()
+                        render()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun startCallWithPermissions(conversationId: String, peerName: String, media: String) {
+        val needed = mutableListOf(android.Manifest.permission.RECORD_AUDIO)
+        if (media == "video") needed.add(android.Manifest.permission.CAMERA)
+        val missing = needed.filter {
+            checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isNotEmpty()) {
+            pendingOutgoingCall = Triple(conversationId, peerName, media)
+            pendingIncomingCallAccept = false
+            requestPermissions(missing.toTypedArray(), CALL_PERMISSION_REQUEST)
+            return
+        }
+        startCallWhenConnected(conversationId, peerName, media, 10)
+    }
+
+    private fun startCallWhenConnected(conversationId: String, peerName: String, media: String, attempts: Int) {
+        val manager = ensureCallManager()
+        if (manager.isConnected()) {
+            manager.startOutgoing(conversationId, peerName, media)
+            return
+        }
+        manager.connect()
+        if (attempts <= 0) {
+            Toast.makeText(this, "Сервер звонков пока не подключился. Повтори попытку.", Toast.LENGTH_LONG).show()
+            return
+        }
+        android.os.Handler(mainLooper).postDelayed({
+            if (!isFinishing && !isDestroyed) startCallWhenConnected(conversationId, peerName, media, attempts - 1)
+        }, 400)
+    }
+
+    private fun requestIncomingCallPermissions(media: String) {
+        val needed = mutableListOf(android.Manifest.permission.RECORD_AUDIO)
+        if (media == "video") needed.add(android.Manifest.permission.CAMERA)
+        val missing = needed.filter {
+            checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isNotEmpty()) {
+            pendingIncomingCallAccept = true
+            pendingOutgoingCall = null
+            requestPermissions(missing.toTypedArray(), CALL_PERMISSION_REQUEST)
+        } else ensureCallManager().acceptIncoming()
+    }
+
+    private fun handleCallState(state: SkyNativeCallUiState?) {
+        currentCallUiState = state
+        if (state == null) {
+            callDialog?.dismiss()
+            callDialog = null
+            callStatusView = null
+            callMuteButton = null
+            callSpeakerButton = null
+            callCameraButton = null
+            ensureCallManager().detachVideoRenderers()
+            if (tab == Tab.CALLS && !isFinishing && !isDestroyed) render()
+            return
+        }
+        if (state.incoming) showIncomingCallDialog(state) else showActiveCallDialog(state)
+    }
+
+    private fun showIncomingCallDialog(state: SkyNativeCallUiState) {
+        if (callDialog?.isShowing == true && callDialogIncoming) {
+            callStatusView?.text = state.status
+            return
+        }
+        callDialog?.dismiss()
+        callDialogIncoming = true
+        val text = TextView(this).apply {
+            text = if (state.media == "video") "Входящий видеозвонок" else "Входящий аудиозвонок"
+            textSize = 17f
+            setTextColor(c.text)
+            setPadding(dp(20), dp(18), dp(20), dp(18))
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(state.peerName)
+            .setView(text)
+            .setNegativeButton("Отклонить", null)
+            .setPositiveButton("Ответить", null)
+            .create()
+        dialog.setCancelable(false)
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
+                dialog.dismiss()
+                ensureCallManager().rejectIncoming()
+            }
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                dialog.dismiss()
+                requestIncomingCallPermissions(state.media)
+            }
+        }
+        dialog.setOnDismissListener {
+            if (callDialog === dialog) callDialog = null
+        }
+        callDialog = dialog
+        dialog.show()
+    }
+
+    private fun showActiveCallDialog(state: SkyNativeCallUiState) {
+        if (callDialog?.isShowing == true && !callDialogIncoming) {
+            callStatusView?.text = state.status
+            callMuteButton?.text = if (state.muted) "Включить микрофон" else "Выключить микрофон"
+            callSpeakerButton?.text = if (state.speaker) "Слуховой динамик" else "Громкая связь"
+            callCameraButton?.text = if (state.cameraEnabled) "Выключить камеру" else "Включить камеру"
+            return
+        }
+        callDialog?.dismiss()
+        callDialogIncoming = false
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+        }
+        val status = txt(state.status, 14f, c.muted, false).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(8), dp(12), dp(8), dp(12))
+        }
+        callStatusView = status
+        content.addView(status)
+        if (state.media == "video") {
+            val remote = SurfaceViewRenderer(this).apply {
+                setZOrderMediaOverlay(false)
+            }
+            val local = SurfaceViewRenderer(this).apply {
+                setZOrderMediaOverlay(true)
+            }
+            content.addView(remote, LinearLayout.LayoutParams(MATCH, dp(260)))
+            content.addView(local, LinearLayout.LayoutParams(dp(112), dp(150)).apply {
+                gravity = Gravity.END
+                topMargin = dp(8)
+            })
+            remoteCallRenderer = remote
+            localCallRenderer = local
+            ensureCallManager().attachVideoRenderers(local, remote)
+        }
+        val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        val mute = txt(if (state.muted) "Включить микрофон" else "Выключить микрофон", 11f, c.accent, true).apply {
+            setPadding(dp(6), dp(10), dp(6), dp(10))
+            setOnClickListener {
+                val value = !((currentCallUiState?.muted) ?: state.muted)
+                ensureCallManager().setMuted(value)
+                text = if (value) "Включить микрофон" else "Выключить микрофон"
+            }
+        }
+        val speaker = txt(if (state.speaker) "Слуховой динамик" else "Громкая связь", 11f, c.accent, true).apply {
+            setPadding(dp(6), dp(10), dp(6), dp(10))
+            setOnClickListener {
+                val value = !((currentCallUiState?.speaker) ?: state.speaker)
+                ensureCallManager().setSpeaker(value)
+                text = if (value) "Слуховой динамик" else "Громкая связь"
+            }
+        }
+        callMuteButton = mute
+        callSpeakerButton = speaker
+        controls.addView(mute, LinearLayout.LayoutParams(0, WRAP, 1f))
+        controls.addView(speaker, LinearLayout.LayoutParams(0, WRAP, 1f))
+        if (state.media == "video") {
+            val camera = txt(if (state.cameraEnabled) "Выключить камеру" else "Включить камеру", 11f, c.accent, true).apply {
+                setPadding(dp(6), dp(10), dp(6), dp(10))
+                setOnClickListener {
+                    val value = !((currentCallUiState?.cameraEnabled) ?: state.cameraEnabled)
+                    ensureCallManager().setCameraEnabled(value)
+                    text = if (value) "Выключить камеру" else "Включить камеру"
+                }
+            }
+            callCameraButton = camera
+            controls.addView(camera, LinearLayout.LayoutParams(0, WRAP, 1f))
+            val switch = txt("↻", 19f, c.accent, true).apply {
+                setPadding(dp(8), dp(8), dp(8), dp(8))
+                setOnClickListener { ensureCallManager().switchCamera() }
+            }
+            controls.addView(switch)
+        }
+        content.addView(controls)
+        val dialog = AlertDialog.Builder(this).setTitle(state.peerName)
+            .setView(content)
+            .setNegativeButton("Завершить") { _, _ -> ensureCallManager().endCall() }
+            .create()
+        dialog.setCancelable(false)
+        dialog.setOnDismissListener {
+            if (callDialog === dialog) {
+                callDialog = null
+                ensureCallManager().detachVideoRenderers()
+            }
+        }
+        callDialog = dialog
+        dialog.show()
+    }
+
+    private fun currentCallUiState(): SkyNativeCallUiState? = currentCallUiState
+
     private fun contactList(parent: LinearLayout) {
         parent.addView(heading("Контакты и поиск"))
         parent.addView(info("Поиск по SKY ID", "Найди пользователя по его уникальному публичному ID. Номер телефона и данные для входа не раскрываются.", "Приватность"))
@@ -1747,9 +2035,40 @@ class MainActivity : Activity() {
     }
 
     private fun calls(parent: LinearLayout) {
-        parent.addView(hero("Звонки SKY", "Личные аудио- и видеозвонки, групповые разговоры и конференции.", "◉"))
-        parent.addView(emptyState("История звонков", "Реальные вызовы требуют серверного сигнального протокола. Мы не будем показывать имитацию работающих звонков."))
-        parent.addView(info("Камера и микрофон", "Разрешения Android будут запрашиваться только при подключении реальной функции звонков.", "Приватность"))
+        parent.addView(hero("Звонки SKY", "Аудио- и видеозвонки через защищённое соединение с ретрансляцией TURN.", "◉"))
+        val connected = callManager?.isConnected() == true
+        parent.addView(info("Сигнализация", if (connected) "Подключена к серверу звонков SKY." else "Подключаемся к серверу звонков…", "VDS · WebSocket"))
+        parent.addView(primary("Переподключить звонки") {
+            account?.let { prepareCallSignaling(it) }
+        })
+        val entries = SkyNativeCallHistoryStore(this).list()
+        parent.addView(heading("Недавние звонки"))
+        if (entries.isEmpty()) {
+            parent.addView(emptyState("История звонков пуста", "Здесь появятся входящие и исходящие аудио- и видеозвонки."))
+        } else {
+            entries.forEach { entry ->
+                val date = SimpleDateFormat("dd.MM · HH:mm", Locale.getDefault()).format(Date(entry.startedAt))
+                val direction = if (entry.direction == "incoming") "Входящий" else "Исходящий"
+                val media = if (entry.media == "video") "видео" else "аудио"
+                val result = when (entry.result) {
+                    "completed" -> " · " + entry.durationSeconds + " сек."
+                    "missed" -> " · пропущен"
+                    "declined" -> " · отклонён"
+                    "no-answer" -> " · нет ответа"
+                    "failed" -> " · ошибка соединения"
+                    else -> ""
+                }
+                parent.addView(row(
+                    if (entry.direction == "incoming") "↙" else "↗",
+                    entry.peerName,
+                    "$direction · $media · $date$result",
+                    "Позвонить",
+                ) {
+                    startCallWithPermissions(entry.conversationId, entry.peerName, entry.media)
+                })
+            }
+        }
+        parent.addView(info("Защита звонка", "Сигнализация использует авторизованный WebSocket. Аудио/видео идёт по WebRTC через прямой маршрут или TURN. Запись медиа на сервер не отправляется.", "WebRTC"))
     }
 
     private fun settings(parent: LinearLayout) {
@@ -2003,7 +2322,10 @@ class MainActivity : Activity() {
                     account = current
                     authChecking = false
                     render()
-                    if (current != null) prepareNotifications(current)
+                    if (current != null) {
+                        prepareNotifications(current)
+                        prepareCallSignaling(current)
+                    }
                     if (account != null) {
                         loadConversations()
                         loadStories()
@@ -2092,6 +2414,7 @@ class MainActivity : Activity() {
                     if (isFinishing || isDestroyed) return@runOnUiThread
                     account = createdAccount
                     prepareNotifications(createdAccount)
+                    prepareCallSignaling(createdAccount)
                     pendingRegistration = null
                     pendingRecoveryWords = ""
                     loginValue = ""
@@ -2133,6 +2456,7 @@ class MainActivity : Activity() {
                     if (isFinishing || isDestroyed) return@runOnUiThread
                     account = result.account
                     prepareNotifications(result.account)
+                    prepareCallSignaling(result.account)
                     authChecking = false
                     recoveryMode = false
                     registrationMode = false
@@ -2172,6 +2496,7 @@ class MainActivity : Activity() {
                     if (isFinishing || isDestroyed) return@runOnUiThread
                     account = result.account
                     prepareNotifications(result.account)
+                    prepareCallSignaling(result.account)
                     authChecking = false
                     recoveryMode = false
                     registrationMode = false
