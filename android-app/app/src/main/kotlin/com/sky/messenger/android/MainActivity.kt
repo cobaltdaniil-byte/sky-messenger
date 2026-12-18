@@ -1213,6 +1213,15 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun skySendButtonBackground(): GradientDrawable =
+        GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(Color.rgb(116, 214, 255), Color.rgb(39, 174, 244), Color.rgb(8, 111, 196)),
+        ).apply {
+            shape = GradientDrawable.OVAL
+            setStroke(dp(1), Color.argb(220, 255, 255, 255))
+        }
+
     private fun conversationComposer(conversation: SkyNativeConversation): View {
         val composerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1247,15 +1256,15 @@ class MainActivity : Activity() {
         }
         composerRow.addView(composer, LinearLayout.LayoutParams(0, WRAP, 1f))
         val sendButton = FrameLayout(this).apply {
-            background = rounded(c.accent, 24)
+            background = skySendButtonBackground()
             contentDescription = "Отправить сообщение"
             isEnabled = !loading
             layoutParams = LinearLayout.LayoutParams(dp(46), dp(46)).apply { marginStart = dp(9) }
             addView(ImageView(this@MainActivity).apply {
-                setImageResource(R.drawable.ic_action_send)
-                setColorFilter(Color.WHITE)
-                contentDescription = "Отправить"
-            }, FrameLayout.LayoutParams(dp(21), dp(21), Gravity.CENTER))
+                setImageResource(R.drawable.ic_sky_send_dove)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                contentDescription = "Голубь SKY · Отправить"
+            }, FrameLayout.LayoutParams(dp(31), dp(31), Gravity.CENTER))
             setOnClickListener {
                 if (!loading) sendCloudMessage(conversation, composer.text.toString())
             }
