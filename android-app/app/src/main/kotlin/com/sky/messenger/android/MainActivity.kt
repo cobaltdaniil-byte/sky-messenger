@@ -3878,7 +3878,18 @@ class MainActivity : Activity() {
                 prefSwitch(parent, "Звук интерфейса", "Звуки приложения", "sound", true)
                 prefSwitch(parent, "Предпросмотр уведомлений", "Показывать текст уведомления", "preview", true)
                 prefSwitch(parent, "Вибрация", "Вибрация для входящих событий", "vibration", true)
-                note(parent, "Системные разрешения Android и доставка push-уведомлений подключаются отдельно.")
+                note(parent, SkyNativeFirebaseMessaging.statusLabel(this))
+                secondaryAction(parent, "Повторно зарегистрировать push-токен") {
+                    account?.let { SkyNativeFirebaseMessaging.register(this, it.id) }
+                    Toast.makeText(this, "Проверяем регистрацию push…", Toast.LENGTH_SHORT).show()
+                    render()
+                }
+                secondaryAction(parent, "Настройки уведомлений Android") {
+                    val intent = Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                        putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName)
+                    }
+                    startActivity(intent)
+                }
             }
             "Данные и память" -> {
                 prefSwitch(parent, "Автозагрузка фотографий", "Загружать фото автоматически", "auto_photos", false)
