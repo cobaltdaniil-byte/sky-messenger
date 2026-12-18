@@ -207,3 +207,12 @@ Validation state:
 - Native feature source already includes: direct and group Cloud Chats; group creation/invites/member/admin/removal UI; stories (text/photo/video, 24-hour expiry, encrypted upload, view/reactions/viewers/delete); BotFather and personal/public bot catalog; FCM token registration and generic notification/tap routing; native WebRTC call UI and live VDS event refresh; native profile avatar controls.
 - Current Gradle release identity is `com.sky.messenger.app`, `versionName=2.0.4`, `versionCode=204`; debug builds use the isolated `.icetest4` suffix. This is the repository configuration, not proof of the version installed on the owner's phone.
 - Exact-source CI after the above changes and Samsung Galaxy S24 FE two-account smoke/upgrade tests are still required. No APK has been released or sent. No main merge, Web/PWA, server/API, VDS, database, DNS or production changes were made.
+
+
+## Native conversation history pagination — 18 December 2026
+
+- Added a native **«Загрузить более ранние сообщения»** action to the chat screen. It requests the next 50 Cloud Chat messages from the existing GET /api/v1/conversations/:id/messages endpoint using its exclusive `before` millisecond timestamp cursor.
+- The client merges pages by `clientMessageId`, preserves chronological order, and keeps the oldest remote-message cursor separate from the legacy local history cursor. The first page continues to merge any pre-existing SQLCipher MLS history in read-only mode.
+- Live message refresh and sending preserve already loaded older pages instead of replacing them with only the latest 50 messages. Empty final pages hide the pagination control; network errors preserve current content.
+- Implementation commit: `8535c6d18e7f5b33958062821de91f8f66ed900b`. Native CI run `50245471592` was queued for this exact source commit at the time of this note; do not mark compile-verified until it completes successfully.
+- This is a client-only change. No server/API, PostgreSQL, VDS, Web/PWA, account data, keys, or release APK was changed.
