@@ -51,6 +51,13 @@ import android.widget.Toast
 import android.widget.Spinner
 import android.widget.ArrayAdapter
 import android.widget.PopupMenu
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
+import com.google.zxing.qrcode.QRCodeWriter
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
+import com.google.android.gms.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.android.gms.mlkit.vision.codescanner.GmsBarcodeScanning
+import com.google.mlkit.vision.barcode.common.Barcode
 import org.json.JSONObject
 import org.json.JSONArray
 import org.webrtc.SurfaceViewRenderer
@@ -2820,6 +2827,7 @@ class MainActivity : Activity() {
         parent.addView(heading("Контакты и поиск"))
         parent.addView(info("Поиск по SKY ID", "Найди пользователя по его уникальному публичному ID. Номер телефона и данные для входа не раскрываются.", "Приватность"))
         parent.addView(primary("Найти по SKY ID") { promptContactSearch() })
+        parent.addView(secondaryAction("Сканировать QR-код") { scanSkyQr() })
         parent.addView(primary("Добавить из телефонной книги") { launchPhoneBookContactPicker() })
         parent.addView(heading("Ваши контакты"))
         val visible = contacts.filter { it.status != "blocked" }
@@ -3041,6 +3049,82 @@ class MainActivity : Activity() {
         loadProfileAvatar(profile.publicId)
     }
 
+    private fun copySkyId(publicId: String) {
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("SKY ID", publicId))
+        Toast.makeText(this, "SKY ID скопирован.", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun showProfileQr(publicId: String) {
+        try {
+            val hints = hashMapOf<EncodeHintType, Any>(
+                EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M,
+                EncodeHintType.MARGIN to 2,
+            )
+            val matrix = QRCodeWriter().encode("SKY:" + publicId, BarcodeFormat.QR_CODE, 480, 480, hints)
+            val qr = Bitmap.createBitmap(matrix.width, matrix.height, Bitmap.Config.ARGB_8888)
+            for (y in 0 until matrix.height) {
+                for (x in 0 until matrix.width) {
+                    qr.setPixel(x, y, if (matrix.get(x, y)) Color.rgb(23, 63, 88) else Color.WHITE)
+                }
+            }
+            val content = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(dp(18), dp(12), dp(18), dp(8))
+            }
+            content.addView(ImageView(this).apply {
+                setImageBitmap(qr)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                background = rounded(Color.WHITE, 18)
+                setPadding(dp(10), dp(10), dp(10), dp(10))
+            }, LinearLayout.LayoutParams(dp(244), dp(244)))
+            content.addView(txt("SKY ID · " + publicId, 14f, c.accent, true).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, dp(12), 0, dp(3))
+            })
+            content.addView(txt("Отсканируй код в разделе «Контакты» приложения SKY.", 12f, c.muted, false).apply {
+                gravity = Gravity.CENTER
+                textAlignment = View.TEXT_ALIGNMENT_CENTER
+            })
+            val dialog = AlertDialog.Builder(this)
+                .setTitle("QR-код профиля")
+                .setView(content)
+                .setPositiveButton("Скопировать SKY ID") { _, _ -> copySkyId(publicId) }
+                .setNegativeButton("Готово", null)
+                .create()
+            dialog.setOnDismissListener { qr.recycle() }
+            dialog.show()
+        } catch (_: Exception) {
+            Toast.makeText(this, "Не удалось создать QR-код профиля.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun scanSkyQr() {
+        val options = GmsBarcodeScannerOptions.Builder()
+            .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+            .enableAutoZoom()
+            .build()
+        GmsBarcodeScanning.getClient(this, options).startScan()
+            .addOnSuccessListener { barcode ->
+                val value = barcode.rawValue.orEmpty().trim()
+                val publicId = when {
+                    value.startsWith("SKY:") -> value.removePrefix("SKY:")
+                    value.startsWith("sky://user/") -> value.removePrefix("sky://user/")
+                    else -> value
+                }
+                if (!Regex("^(1|[0-9]{9})$").matches(publicId)) {
+                    Toast.makeText(this, "Этот QR-код не содержит SKY ID.", Toast.LENGTH_LONG).show()
+                } else {
+                    showContactProfile(publicId)
+                }
+            }
+            .addOnCanceledListener { }
+            .addOnFailureListener {
+                Toast.makeText(this, "Не удалось отсканировать QR-код.", Toast.LENGTH_LONG).show()
+            }
+    }
+
     private fun showContactProfileMenu(anchor: View, profile: SkyNativeContactProfile) {
         val popup = PopupMenu(this, anchor)
         popup.menu.add(0, 1, 0, "Сохранить в телефонную книгу")
@@ -3095,6 +3179,10 @@ class MainActivity : Activity() {
         profileCard.addView(txt("SKY ID · " + profile.publicId, 13f, c.accent, true).apply {
             gravity = Gravity.CENTER
             setPadding(0, dp(8), 0, 0)
+            isClickable = true
+            isFocusable = true
+            contentDescription = "Скопировать SKY ID"
+            setOnClickListener { copySkyId(profile.publicId) }
         })
         parent.addView(profileCard)
         val actions = LinearLayout(this).apply {
@@ -3107,6 +3195,8 @@ class MainActivity : Activity() {
         actions.addView(profileAction(R.drawable.ic_action_audio, "Аудио") { startProfileCall(profile, "audio") },
             LinearLayout.LayoutParams(0, dp(76), 1f).apply { marginEnd = dp(6) })
         actions.addView(profileAction(R.drawable.ic_action_video, "Видео") { startProfileCall(profile, "video") },
+            LinearLayout.LayoutParams(0, dp(76), 1f).apply { marginEnd = dp(6) })
+        actions.addView(profileAction(R.drawable.ic_action_qr, "QR-код") { showProfileQr(profile.publicId) },
             LinearLayout.LayoutParams(0, dp(76), 1f))
         parent.addView(actions)
         val relation = when {
