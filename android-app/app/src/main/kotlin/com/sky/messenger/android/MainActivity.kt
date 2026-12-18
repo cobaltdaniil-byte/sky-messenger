@@ -2877,9 +2877,15 @@ class MainActivity : Activity() {
         worker.execute {
             try {
                 SkyNativeDeviceRegistrationRepository(this).ensureRegistered(currentAccount.id)
+                val latestContacts = try {
+                    SkyNativeMessagingRepository(this).contacts()
+                } catch (_: Exception) {
+                    emptyList()
+                }
                 runOnUiThread {
                     callSignalingPreparing = false
                     if (isFinishing || isDestroyed || account?.id != currentAccount.id) return@runOnUiThread
+                    contacts = latestContacts
                     ensureCallManager().connect()
                     if (tab == Tab.CALLS) render()
                 }
@@ -3798,13 +3804,14 @@ class MainActivity : Activity() {
     }
 
     private fun shouldAcceptIncomingCall(conversationId: String): Boolean {
+        val peerId = conversations.firstOrNull { it.id == conversationId }?.otherPublicId
+        if (!peerId.isNullOrBlank() && contacts.any {
+                it.publicId == peerId && it.status == "blocked"
+            }) return false
         return when (prefs.getString("privacy_call_access", "all")) {
             "nobody" -> false
-            "contacts" -> {
-                val peerId = conversations.firstOrNull { it.id == conversationId }?.otherPublicId
-                !peerId.isNullOrBlank() && contacts.any {
-                    it.publicId == peerId && it.status == "accepted"
-                }
+            "contacts" -> !peerId.isNullOrBlank() && contacts.any {
+                it.publicId == peerId && it.status == "accepted"
             }
             else -> true
         }
