@@ -545,7 +545,10 @@ class MainActivity : Activity() {
                 (if (peerId == conversationAvatarPublicId) conversationAvatarBitmap else null)
                     ?: peerId?.let { chatListAvatarBitmaps[it] }
             } else null
-            identity.addView(conversationAvatarView(name, avatar, 42))
+            identity.addView(
+                if (conversation.kind == "direct") storyRingAvatar(name, avatar, 42, hasUnseenStory(conversation.otherPublicId))
+                else conversationAvatarView(name, avatar, 42),
+            )
             val titleColumn = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(10), dp(1), dp(3), dp(1))
@@ -744,7 +747,12 @@ class MainActivity : Activity() {
             clipToPadding = false
         }
         frame.addView(
-            conversationAvatarView(conversation.otherDisplayName ?: "SKY", avatar, sizeDp),
+            storyRingAvatar(
+                conversation.otherDisplayName ?: "SKY",
+                avatar,
+                sizeDp,
+                hasUnseenStory(publicId),
+            ),
             FrameLayout.LayoutParams(dp(sizeDp), dp(sizeDp), Gravity.TOP or Gravity.START),
         )
         val unread = unreadMessageCounts[conversation.id] ?: 0
@@ -1377,43 +1385,78 @@ class MainActivity : Activity() {
     }
 
     private fun storyPreviewView(story: SkyNativeStory, sizeDp: Int): View {
-        val frame = FrameLayout(this).apply {
-            background = rounded(c.soft, 14)
+        val unseen = !story.viewed
+        val outer = FrameLayout(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(if (unseen) Color.rgb(32, 190, 118) else c.soft)
+            }
+        }
+        val inset = if (unseen) dp(3) else 0
+        val content = FrameLayout(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(c.soft)
+            }
             clipToOutline = true
         }
+        outer.addView(
+            content,
+            FrameLayout.LayoutParams(dp(sizeDp) - inset * 2, dp(sizeDp) - inset * 2, Gravity.CENTER),
+        )
         val bitmap = storyPreviewBitmaps[story.id]
         val textPreview = storyPreviewTexts[story.id]
         if (bitmap != null) {
-            frame.addView(ImageView(this).apply {
+            content.addView(ImageView(this).apply {
                 setImageBitmap(bitmap)
                 scaleType = ImageView.ScaleType.CENTER_CROP
                 contentDescription = if (story.kind == "video") "Кадр из видео" else "Фото из истории"
             }, FrameLayout.LayoutParams(MATCH, MATCH))
         } else if (story.kind == "text" && !textPreview.isNullOrBlank()) {
-            frame.addView(txt(textPreview.take(48), 9f, c.text, true).apply {
+            content.addView(txt(textPreview.take(48), 9f, c.text, true).apply {
                 gravity = Gravity.CENTER
                 textAlignment = View.TEXT_ALIGNMENT_CENTER
                 maxLines = 4
                 setPadding(dp(5), dp(4), dp(5), dp(4))
             }, FrameLayout.LayoutParams(MATCH, MATCH))
         } else {
-            frame.addView(txt(
+            content.addView(txt(
                 if (story.kind == "video") "▶" else if (story.kind == "text") "Aa" else initials(story.authorName),
                 17f, Color.WHITE, true,
             ).apply {
                 gravity = Gravity.CENTER
-                background = rounded(if (story.viewed) c.muted else c.accent, 14)
+                background = rounded(if (story.viewed) c.muted else c.accent, 36)
             }, FrameLayout.LayoutParams(MATCH, MATCH))
         }
         if (story.kind == "video" && bitmap != null) {
-            frame.addView(txt("▶", 11f, Color.WHITE, true).apply {
+            content.addView(txt("▶", 11f, Color.WHITE, true).apply {
                 gravity = Gravity.CENTER
                 background = rounded(Color.argb(150, 12, 24, 38), 20)
                 setPadding(dp(5), dp(3), dp(5), dp(3))
             }, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER))
         }
-        frame.layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
-        return frame
+        outer.layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
+        return outer
+    }
+
+    private fun hasUnseenStory(publicId: String?): Boolean =
+        !publicId.isNullOrBlank() && stories.any { it.authorPublicId == publicId && !it.viewed }
+
+    private fun storyRingAvatar(name: String, bitmap: Bitmap?, sizeDp: Int, unseen: Boolean): View {
+        val outer = FrameLayout(this)
+        val inset = if (unseen) dp(3) else 0
+        if (unseen) {
+            outer.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.rgb(32, 190, 118))
+            }
+        }
+        outer.addView(
+            conversationAvatarView(name, bitmap, sizeDp - if (unseen) 6 else 0),
+            FrameLayout.LayoutParams(dp(sizeDp) - inset * 2, dp(sizeDp) - inset * 2, Gravity.CENTER),
+        )
+        outer.layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
+        return outer
     }
 
     private fun requestStoryPreviews(items: List<SkyNativeStory>) {
