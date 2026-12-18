@@ -165,3 +165,6 @@ The existing authenticated native WebSocket now routes message.created, conversa
 ## 18 December 2026 — Live reconnect reconciliation
 
 The native live WebSocket reconnect path now triggers REST reconciliation for conversations and stories, with contacts/bots refreshed when their tabs are active and the selected chat refreshed without discarding the draft.
+## 18 December 2026 — Native profile avatar
+
+The account screen now uses the existing authenticated self-profile/avatar endpoints to show and upload/delete the account JPEG avatar. The image is re-encoded and bounded to 256 KiB on device. Display-name editing is not exposed because the existing API has no update route; no backend changes were made.

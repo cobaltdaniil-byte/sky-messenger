@@ -191,3 +191,8 @@ Validation state:
 
 - WebSocket onOpen now notifies MainActivity for both initial connect and reconnect. The app reloads conversations and stories, refreshes contacts/bots when those tabs are active, and reloads the currently open conversation without clearing its draft.
 - This reconciles missed invalidation events after network loss. It does not duplicate WebSocket connections or send message content over the socket.
+## Native profile avatar — 18 December 2026
+
+- Added a native profile repository for the existing authenticated VDS contract: GET /api/v1/contacts/me, GET /api/v1/contacts/avatar, PUT /api/v1/contacts/avatar, DELETE /api/v1/contacts/avatar.
+- Account settings now display the real account name and SKY ID, load the current JPEG avatar, show a camera badge, allow image selection and bounded JPEG re-encoding (max 256 KiB), upload, refresh and delete.
+- No display-name edit API is present in the existing contract, so the client does not pretend the name is editable. No server/API/database changes were made.

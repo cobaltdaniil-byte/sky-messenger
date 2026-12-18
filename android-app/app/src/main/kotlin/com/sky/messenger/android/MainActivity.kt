@@ -19,6 +19,7 @@ import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
+import android.widget.FrameLayout
 import android.widget.VideoView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -53,6 +54,11 @@ class MainActivity : Activity() {
     private var messageDraft = ""
     private var conversationLoadError: String? = null
     private var contacts: List<SkyNativeContact> = emptyList()
+    private var ownProfile: SkyNativeOwnProfile? = null
+    private var ownProfileAvatar: Bitmap? = null
+    private var ownProfileLoading = false
+    private var ownProfileLoaded = false
+    private var ownProfileError: String? = null
     private var ownedBots: List<SkyNativeBot> = emptyList()
     private var publicBots: List<SkyNativePublicBot> = emptyList()
     private var botChats: List<SkyNativeBotChat> = emptyList()
@@ -117,6 +123,8 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         if (!authChecking) pendingRegistration?.close()
         pendingRecoveryWords = ""
+        ownProfileAvatar?.recycle()
+        ownProfileAvatar = null
         callManager?.detachVideoRenderers()
         callManager?.dispose()
         callManager = null
@@ -127,8 +135,13 @@ class MainActivity : Activity() {
     @Deprecated("Use Activity Result APIs on newer Android versions")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != STORY_MEDIA_REQUEST || resultCode != RESULT_OK) return
+        if (resultCode != RESULT_OK) return
         val uri = data?.data ?: return
+        if (requestCode == PROFILE_AVATAR_REQUEST) {
+            publishProfileAvatar(uri)
+            return
+        }
+        if (requestCode != STORY_MEDIA_REQUEST) return
         val kind = pendingStoryMediaKind ?: return
         pendingStoryMediaKind = null
         publishStoryMedia(uri, kind)
@@ -2288,10 +2301,18 @@ class MainActivity : Activity() {
                 parent.addView(primary(if (devicesLoading) "Обновляем…" else "Обновить список устройств") { loadDevices() })
             }
             "Аккаунт" -> {
-                note(parent, "Данные профиля будут загружаться из авторизованного аккаунта. Номер телефона не показывается другим пользователям без разрешения.")
-                info("Имя и фотография", "Редактирование требует профильного API.", "Профиль")
-                info("Уникальный ID", "Публичный идентификатор для поиска пользователей.", "Профиль")
-                info("Номер телефона", "Приватные данные аккаунта.", "Приватность")
+                loadOwnProfile()
+                ownProfileError?.let { info("Профиль", it, "Проверка") }
+                if (ownProfileLoading) info("Профиль", "Загружаем данные аккаунта…", "SKY")
+                info("Имя", ownProfile?.displayName ?: account?.name ?: "Аккаунт SKY", "Профиль")
+                info("SKY ID", ownProfile?.publicId ?: account?.id ?: "—", "Публичный идентификатор")
+                info("Фотография", if (ownProfile?.avatarUpdatedAt != null) "Фото профиля установлено." else "Добавь фотографию, чтобы контактам было проще тебя узнать.", "Аватар")
+                parent.addView(primary("Изменить фотографию") { launchProfileAvatarPicker() })
+                if (ownProfile?.avatarUpdatedAt != null) {
+                    parent.addView(primary("Удалить фотографию") { confirmDeleteProfileAvatar() })
+                }
+                parent.addView(primary("Обновить профиль") { loadOwnProfile(force = true) })
+                note(parent, "Номер телефона не обязателен для использования SKY и не показывается другим пользователям.")
             }
             "Звонки и видео" -> {
                 note(parent, "Камера и микрофон будут задействованы только во время реального вызова. Сигнальный сервер должен быть подтверждён до включения кнопок вызова.")
@@ -2640,11 +2661,26 @@ class MainActivity : Activity() {
     }
 
     private fun profileCard(): View {
+        loadOwnProfile()
         val card = hCard()
-        card.addView(txt("S", 22f, Color.WHITE, true).apply { gravity = Gravity.CENTER; background = rounded(c.accent, 30) }, LinearLayout.LayoutParams(dp(52), dp(52)))
+        val avatarFrame = FrameLayout(this)
+        val avatar = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = rounded(c.soft, 30)
+            clipToOutline = true
+            if (ownProfileAvatar != null) setImageBitmap(ownProfileAvatar)
+            else setImageDrawable(null)
+        }
+        avatarFrame.addView(avatar, FrameLayout.LayoutParams(dp(56), dp(56)))
+        avatarFrame.addView(txt("📷", 10f, Color.WHITE, true).apply {
+            gravity = Gravity.CENTER
+            background = rounded(c.accent, 16)
+            setOnClickListener { launchProfileAvatarPicker() }
+        }, FrameLayout.LayoutParams(dp(22), dp(22), Gravity.BOTTOM or Gravity.END))
+        card.addView(avatarFrame, LinearLayout.LayoutParams(dp(56), dp(56)))
         val details = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, 0, 0) }
-        details.addView(txt(account?.name ?: "Аккаунт SKY", 15f, c.text, true))
-        details.addView(txt("ID: " + (account?.id ?: "—"), 12f, c.muted, false))
+        details.addView(txt((ownProfile?.displayName ?: account?.name ?: "Аккаунт SKY") + if (ownProfile?.verified == true) " ✓" else "", 15f, c.text, true))
+        details.addView(txt("ID: " + (ownProfile?.publicId ?: account?.id ?: "—"), 12f, c.muted, false))
         card.addView(details, LinearLayout.LayoutParams(0, WRAP, 1f))
         card.addView(txt("›", 22f, c.muted, false))
         card.setOnClickListener { openSettings("Аккаунт") }
@@ -2684,8 +2720,146 @@ class MainActivity : Activity() {
         settingsPage = page
         render()
         if (page == "Устройства") loadDevices()
+        if (page == "Аккаунт") loadOwnProfile()
     }
 
+    private fun loadOwnProfile(force: Boolean = false) {
+        val currentAccount = account ?: return
+        if (ownProfileLoading || (ownProfileLoaded && !force)) return
+        ownProfileLoading = true
+        ownProfileError = null
+        worker.execute {
+            var avatarBytes: ByteArray? = null
+            var bitmap: Bitmap? = null
+            try {
+                val repository = SkyNativeProfileRepository(this)
+                val profile = repository.currentProfile()
+                if (profile.avatarUpdatedAt != null) {
+                    avatarBytes = repository.avatar(profile.publicId)
+                    if (avatarBytes != null) {
+                        bitmap = BitmapFactory.decodeByteArray(avatarBytes, 0, avatarBytes.size)
+                            ?: throw SkyNativeMessagingException("profile_avatar_decode_failed")
+                    }
+                }
+                runOnUiThread {
+                    ownProfile = profile
+                    ownProfileAvatar?.recycle()
+                    ownProfileAvatar = bitmap
+                    ownProfileLoaded = true
+                    ownProfileLoading = false
+                    ownProfileError = null
+                    if (!isFinishing && !isDestroyed && account?.id == currentAccount.id) render()
+                    else { ownProfileAvatar?.recycle(); ownProfileAvatar = null }
+                }
+            } catch (error: Exception) {
+                bitmap?.recycle()
+                runOnUiThread {
+                    ownProfileLoading = false
+                    ownProfileLoaded = true
+                    ownProfileError = error.message ?: "Не удалось загрузить профиль."
+                    if (!isFinishing && !isDestroyed) render()
+                }
+            } finally {
+                avatarBytes?.fill(0)
+            }
+        }
+    }
+
+    private fun launchProfileAvatarPicker() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try { startActivityForResult(intent, PROFILE_AVATAR_REQUEST) }
+        catch (_: Exception) { Toast.makeText(this, "Не удалось открыть выбор фотографии.", Toast.LENGTH_SHORT).show() }
+    }
+
+    private fun publishProfileAvatar(uri: Uri) {
+        if (ownProfileLoading) return
+        ownProfileLoading = true
+        ownProfileError = null
+        render()
+        worker.execute {
+            var jpeg: ByteArray? = null
+            var bitmap: Bitmap? = null
+            try {
+                jpeg = prepareProfileAvatar(uri)
+                val updatedAt = SkyNativeProfileRepository(this).uploadAvatar(jpeg)
+                bitmap = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)
+                    ?: throw SkyNativeMessagingException("profile_avatar_decode_failed")
+                val current = SkyNativeProfileRepository(this).currentProfile().copy(avatarUpdatedAt = updatedAt)
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) { bitmap?.recycle(); ownProfileLoading = false; return@runOnUiThread }
+                    ownProfileAvatar?.recycle()
+                    ownProfileAvatar = bitmap
+                    ownProfile = current
+                    ownProfileLoaded = true
+                    ownProfileLoading = false
+                    ownProfileError = null
+                    render()
+                    Toast.makeText(this, "Фотография профиля обновлена.", Toast.LENGTH_SHORT).show()
+                }
+            } catch (error: Exception) {
+                bitmap?.recycle()
+                runOnUiThread {
+                    ownProfileLoading = false
+                    ownProfileError = error.message ?: "Не удалось загрузить фотографию."
+                    if (!isFinishing && !isDestroyed) render()
+                }
+            } finally {
+                jpeg?.fill(0)
+            }
+        }
+    }
+
+    private fun prepareProfileAvatar(uri: Uri): ByteArray {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            ?: throw IllegalArgumentException("Не удалось прочитать фотографию.")
+        require(bounds.outWidth > 0 && bounds.outHeight > 0) { "Файл не является изображением." }
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 1600) sample *= 2
+        val options = BitmapFactory.Options().apply { inSampleSize = sample; inPreferredConfig = Bitmap.Config.ARGB_8888 }
+        val bitmap = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+            ?: throw IllegalArgumentException("Не удалось обработать фотографию.")
+        return try { encodeStoryJpeg(bitmap, 256 * 1024, 640) } finally { bitmap.recycle() }
+    }
+
+    private fun confirmDeleteProfileAvatar() {
+        AlertDialog.Builder(this)
+            .setTitle("Удалить фотографию?")
+            .setMessage("Вместо неё будет показываться инициалы аккаунта.")
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Удалить") { _, _ -> deleteProfileAvatar() }
+            .show()
+    }
+
+    private fun deleteProfileAvatar() {
+        if (ownProfileLoading) return
+        ownProfileLoading = true
+        worker.execute {
+            try {
+                SkyNativeProfileRepository(this).deleteAvatar()
+                val current = SkyNativeProfileRepository(this).currentProfile()
+                runOnUiThread {
+                    ownProfileAvatar?.recycle()
+                    ownProfileAvatar = null
+                    ownProfile = current
+                    ownProfileLoaded = true
+                    ownProfileLoading = false
+                    ownProfileError = null
+                    if (!isFinishing && !isDestroyed) render()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    ownProfileLoading = false
+                    ownProfileError = error.message ?: "Не удалось удалить фотографию."
+                    if (!isFinishing && !isDestroyed) render()
+                }
+            }
+        }
+    }
     private fun loadDevices() {
         val currentAccount = account ?: return
         if (devicesLoading) return
@@ -2943,6 +3117,7 @@ class MainActivity : Activity() {
         const val EXTRA_PUSH_MESSAGE_ID = "sky.push.message_id"
         private const val NOTIFICATION_PERMISSION_REQUEST = 708
         private const val CALL_PERMISSION_REQUEST = 709
+        private const val PROFILE_AVATAR_REQUEST = 710
         private val UUID_PATTERN = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$")
         private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
