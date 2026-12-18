@@ -9,6 +9,7 @@ import android.content.IntentFilter
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.net.Uri
+import android.provider.ContactsContract
 import android.graphics.Color
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -89,6 +90,8 @@ class MainActivity : Activity() {
     private var conversationAvatarBitmap: Bitmap? = null
     private var conversationAvatarPublicId: String? = null
     private var conversationAvatarLoadingFor: String? = null
+    private val chatListAvatarBitmaps = mutableMapOf<String, Bitmap>()
+    private val chatListAvatarRequests = mutableSetOf<String>()
     private val observedMessageIdsByConversation = mutableMapOf<String, MutableSet<String>>()
     private val announcedMessageIds = linkedSetOf<String>()
     private val latestMessageAtByConversation = mutableMapOf<String, Long>()
@@ -238,6 +241,9 @@ class MainActivity : Activity() {
         ownProfileAvatar = null
         conversationAvatarBitmap?.recycle()
         conversationAvatarBitmap = null
+        chatListAvatarBitmaps.values.forEach { it.recycle() }
+        chatListAvatarBitmaps.clear()
+        chatListAvatarRequests.clear()
         callManager?.detachVideoRenderers()
         callManager?.dispose()
         callManager = null
@@ -249,6 +255,10 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (resultCode != RESULT_OK) return
+        if (requestCode == PHONEBOOK_CONTACT_PICK_REQUEST) {
+            data?.data?.let { handlePhoneBookContactPick(it) }
+            return
+        }
         val uri = data?.data ?: return
         if (requestCode == PROFILE_AVATAR_REQUEST) {
             publishProfileAvatar(uri)
@@ -362,13 +372,12 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(c.bg)
             // Android 15+ enforces edge-to-edge for this target SDK.
-            // Keep SKY content clear of system bars and leave a deliberate
-            // 30dp breathing space below the status bar.
+            // Keep SKY content clear of system bars with a compact 15dp top offset.
             setOnApplyWindowInsetsListener { view, insets ->
                 val systemBars = insets.getInsets(
                     WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars()
                 )
-                view.setPadding(0, systemBars.top + dp(30), 0, systemBars.bottom)
+                view.setPadding(0, systemBars.top + dp(15), 0, systemBars.bottom)
                 insets
             }
         }
@@ -461,10 +470,11 @@ class MainActivity : Activity() {
                     } else if (conversation.kind == "group") showGroupManager(conversation)
                 }
             }
-            val avatar = if (
-                conversation.kind == "direct" &&
-                conversation.otherPublicId == conversationAvatarPublicId
-            ) conversationAvatarBitmap else null
+            val avatar = if (conversation.kind == "direct") {
+                val peerId = conversation.otherPublicId
+                (if (peerId == conversationAvatarPublicId) conversationAvatarBitmap else null)
+                    ?: peerId?.let { chatListAvatarBitmaps[it] }
+            } else null
             identity.addView(conversationAvatarView(name, avatar, 42))
             val titleColumn = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -506,8 +516,14 @@ class MainActivity : Activity() {
         title.addView(txt(pageTitle, 23f, c.text, true))
         row.addView(title, LinearLayout.LayoutParams(0, WRAP, 1f))
         if (tab == Tab.CHATS) {
-            row.addView(headerAction("⌕") { promptContactSearch() })
-            row.addView(headerAction("+") { showNewMessageDialog() })
+            when (chatsFilter) {
+                ChatsFilter.COMMON -> {
+                    row.addView(headerAction("⌕") { promptContactSearch() })
+                    row.addView(headerAction("＋") { showNewMessageDialog() })
+                }
+                ChatsFilter.BOTS -> row.addView(headerAction("＋") { showCreateBotDialog() })
+                ChatsFilter.GROUPS -> row.addView(headerAction("＋") { showCreateGroupDialog() })
+            }
         }
         return row
     }
@@ -552,8 +568,8 @@ class MainActivity : Activity() {
             val cell = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                setPadding(dp(1), dp(7), dp(1), dp(6))
-                minimumHeight = dp(54)
+                setPadding(0, dp(7), 0, dp(6))
+                minimumHeight = dp(56)
                 background = rounded(if (selected) c.soft else Color.TRANSPARENT, 24)
                 setOnClickListener {
                     tab = item.first
@@ -578,9 +594,14 @@ class MainActivity : Activity() {
                     setColorFilter(if (selected) c.accent else c.muted)
                     contentDescription = item.third
                 },
-                LinearLayout.LayoutParams(dp(22), dp(22)).apply { bottomMargin = dp(3) },
+                LinearLayout.LayoutParams(dp(22), dp(22)).apply { gravity = Gravity.CENTER; bottomMargin = dp(4) },
             )
-            cell.addView(txt(item.third, 9f, if (selected) c.accent else c.muted, selected))
+            cell.addView(txt(item.third, 10f, if (selected) c.accent else c.muted, selected).apply {
+                gravity = Gravity.CENTER
+                textAlignment = View.TEXT_ALIGNMENT_CENTER
+                includeFontPadding = false
+                maxLines = 1
+            }, LinearLayout.LayoutParams(MATCH, WRAP))
             pill.addView(cell, LinearLayout.LayoutParams(0, WRAP, 1f))
         }
         return frame
@@ -588,6 +609,7 @@ class MainActivity : Activity() {
 
     private fun chats(parent: LinearLayout) {
         storyStrip(parent)
+        if (chatsFilter == ChatsFilter.COMMON) requestChatListAvatars()
         parent.addView(chatFilterBar())
         when (chatsFilter) {
             ChatsFilter.COMMON -> {
@@ -599,15 +621,37 @@ class MainActivity : Activity() {
                     directs.forEach { item ->
                         val name = item.otherDisplayName ?: item.otherPublicId ?: "Чат SKY"
                         val id = item.otherPublicId ?: "SKY"
-                        parent.addView(row(initials(name), name, "SKY ID · " + id, "›", item.otherVerified == true) {
-                            openConversation(item)
-                        })
+                        parent.addView(chatListConversationRow(item))
                     }
                 }
             }
             ChatsFilter.BOTS -> bots(parent)
             ChatsFilter.GROUPS -> groups(parent)
         }
+    }
+
+    private fun chatListConversationRow(conversation: SkyNativeConversation): View {
+        val name = conversation.otherDisplayName ?: conversation.otherPublicId ?: "Чат SKY"
+        val publicId = conversation.otherPublicId
+        val card = hCard()
+        val avatar = publicId?.let { chatListAvatarBitmaps[it] }
+            ?: if (publicId == conversationAvatarPublicId) conversationAvatarBitmap else null
+        card.addView(conversationAvatarView(name, avatar, 48), LinearLayout.LayoutParams(dp(48), dp(48)))
+        val details = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), 0, dp(6), 0)
+        }
+        details.addView(txt(name, 14f, c.text, true).apply {
+            text = verifiedName(name, conversation.otherVerified == true)
+        })
+        details.addView(txt("SKY ID · " + (publicId ?: "—"), 11f, c.muted, false).apply {
+            setPadding(0, dp(3), 0, 0)
+        })
+        card.addView(details, LinearLayout.LayoutParams(0, WRAP, 1f))
+        card.addView(txt("›", 20f, c.muted, false))
+        card.setOnClickListener { openConversation(conversation) }
+        return card
     }
 
     private fun chatFilterBar(): View {
@@ -1604,7 +1648,6 @@ class MainActivity : Activity() {
 
     private fun groups(parent: LinearLayout) {
         parent.addView(heading("Группы"))
-        parent.addView(primary("＋ Создать группу") { showCreateGroupDialog() })
         parent.addView(primary("Вступить по ссылке") { showRedeemGroupInviteDialog() })
         val groups = conversations.filter { it.kind == "group" }
         if (groups.isEmpty()) parent.addView(emptyState("Пока нет групп", "Создай группу или вступи по приглашению."))
@@ -1901,7 +1944,6 @@ class MainActivity : Activity() {
         parent.addView(row("BF", "BotFather", "Создание и управление своими ботами", "Открыть") { showBotFather() })
         botsError?.let { parent.addView(info("Боты", it, "Проверка")) }
         parent.addView(heading("Мои боты"))
-        parent.addView(primary(if (botsLoading) "Обновляем…" else "Создать бота") { showCreateBotDialog() })
         if (ownedBots.isEmpty()) parent.addView(emptyState("Ты ещё не создал ботов", "Нажми «Создать бота». Username должен заканчиваться на bot."))
         else ownedBots.forEach { bot ->
             val visibility = if (bot.visibility == "private") "Личный" else "Общедоступный"
@@ -2430,6 +2472,7 @@ class MainActivity : Activity() {
         parent.addView(heading("Контакты и поиск"))
         parent.addView(info("Поиск по SKY ID", "Найди пользователя по его уникальному публичному ID. Номер телефона и данные для входа не раскрываются.", "Приватность"))
         parent.addView(primary("Найти по SKY ID") { promptContactSearch() })
+        parent.addView(primary("Добавить из телефонной книги") { launchPhoneBookContactPicker() })
         parent.addView(heading("Ваши контакты"))
         val visible = contacts.filter { it.status != "blocked" }
         if (visible.isEmpty()) parent.addView(emptyState("Контактов пока нет",
@@ -2446,6 +2489,82 @@ class MainActivity : Activity() {
             })
         }
         parent.addView(primary(if (loading) "Загрузка…" else "Обновить контакты") { loadContacts() })
+    }
+
+    private fun launchPhoneBookContactPicker() {
+        val picker = Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI)
+        try {
+            startActivityForResult(picker, PHONEBOOK_CONTACT_PICK_REQUEST)
+        } catch (_: Exception) {
+            Toast.makeText(this, "Не удалось открыть телефонную книгу Android.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun handlePhoneBookContactPick(uri: Uri) {
+        val selected = try {
+            contentResolver.query(
+                uri,
+                arrayOf(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (!cursor.moveToFirst()) null else {
+                    val name = cursor.getString(cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)).orEmpty().trim()
+                    val number = cursor.getString(cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.NUMBER)).orEmpty().trim()
+                    if (name.isBlank() || number.isBlank()) null else name to number
+                }
+            }
+        } catch (_: Exception) { null }
+        if (selected == null) {
+            Toast.makeText(this, "Не удалось прочитать выбранный контакт.", Toast.LENGTH_LONG).show()
+            return
+        }
+        showPhoneBookContactLinkDialog(selected.first, selected.second)
+    }
+
+    private fun showPhoneBookContactLinkDialog(name: String, phone: String) {
+        val skyId = EditText(this).apply {
+            hint = "SKY ID (9 цифр)"
+            inputType = InputType.TYPE_CLASS_NUMBER
+            isSingleLine = true
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(6), dp(20), dp(4))
+            addView(txt(name, 15f, c.text, true))
+            addView(txt(phone, 12f, c.muted, false).apply { setPadding(0, dp(4), 0, dp(10)) })
+            addView(txt("Номер остаётся в телефонной книге и не отправляется на сервер. Для добавления в SKY укажи публичный SKY ID этого человека.", 12f, c.muted, false).apply {
+                setPadding(0, 0, 0, dp(10))
+            })
+            addView(skyId, LinearLayout.LayoutParams(MATCH, WRAP))
+        }
+        val dialog = AlertDialog.Builder(this).setTitle("Добавить контакт в SKY").setView(content)
+            .setNegativeButton("Отмена", null).setPositiveButton("Отправить запрос", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val publicId = skyId.text.toString().trim()
+                if (!Regex("^[0-9]{9}$").matches(publicId)) {
+                    skyId.error = "Введи корректный 9-значный SKY ID"
+                    return@setOnClickListener
+                }
+                dialog.dismiss()
+                performContactAction("request", publicId)
+            }
+        }
+        dialog.show()
+    }
+
+    private fun saveProfileToPhoneBook(profile: SkyNativeContactProfile) {
+        val insert = Intent(ContactsContract.Intents.Insert.ACTION).apply {
+            type = ContactsContract.Contacts.CONTENT_TYPE
+            putExtra(ContactsContract.Intents.Insert.NAME, profile.displayName)
+            putExtra(ContactsContract.Intents.Insert.NOTES, "SKY ID: ${profile.publicId}")
+        }
+        try { startActivity(insert) }
+        catch (_: Exception) {
+            Toast.makeText(this, "Не удалось открыть создание контакта Android.", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun showNewMessageDialog() {
@@ -2571,23 +2690,44 @@ class MainActivity : Activity() {
         selectedContactProfile = profile
         loading = false
         render()
+        loadProfileAvatar(profile.publicId)
     }
 
     private fun contactProfileScreen(parent: LinearLayout, profile: SkyNativeContactProfile) {
         val profileCard = vCard().apply {
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(20), dp(22), dp(20), dp(22))
+            setPadding(dp(20), dp(24), dp(20), dp(22))
         }
-        val profileAvatar = if (profile.publicId == conversationAvatarPublicId) conversationAvatarBitmap else null
-        profileCard.addView(conversationAvatarView(profile.displayName, profileAvatar, 76),
-            LinearLayout.LayoutParams(dp(76), dp(76)))
-        profileCard.addView(txt(profile.displayName, 22f, c.text, true).apply {
+        val profileAvatar = if (profile.publicId == conversationAvatarPublicId) conversationAvatarBitmap
+            else chatListAvatarBitmaps[profile.publicId]
+        profileCard.addView(conversationAvatarView(profile.displayName, profileAvatar, 104),
+            LinearLayout.LayoutParams(dp(104), dp(104)))
+        profileCard.addView(txt(profile.displayName, 23f, c.text, true).apply {
             gravity = Gravity.CENTER
             text = verifiedName(profile.displayName, profile.verified)
-            setPadding(0, dp(12), 0, dp(4))
+            setPadding(0, dp(14), 0, dp(3))
         })
-        profileCard.addView(txt("SKY ID: " + profile.publicId, 13f, c.muted, false).apply { gravity = Gravity.CENTER })
+        profileCard.addView(txt(if (profile.verified) "Подтверждённый профиль SKY" else "Пользователь SKY", 12f, c.muted, false).apply {
+            gravity = Gravity.CENTER
+        })
+        profileCard.addView(txt("SKY ID · " + profile.publicId, 13f, c.accent, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(8), 0, 0)
+        })
         parent.addView(profileCard)
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, dp(2), 0, dp(4))
+        }
+        actions.addView(profileAction("✉", "Сообщение") { createDirectConversation(profile.publicId) },
+            LinearLayout.LayoutParams(0, dp(76), 1f).apply { marginEnd = dp(6) })
+        actions.addView(profileAction("☎", "Аудио") { startProfileCall(profile, "audio") },
+            LinearLayout.LayoutParams(0, dp(76), 1f).apply { marginEnd = dp(6) })
+        actions.addView(profileAction("▣", "Видео") { startProfileCall(profile, "video") },
+            LinearLayout.LayoutParams(0, dp(76), 1f))
+        parent.addView(actions)
+        parent.addView(primary("Сохранить в телефонную книгу") { saveProfileToPhoneBook(profile) })
         val relation = when {
             profile.blockedByMe -> "Пользователь заблокирован тобой."
             profile.blockedByThem -> "Этот пользователь ограничил взаимодействие с тобой."
@@ -2596,10 +2736,8 @@ class MainActivity : Activity() {
             contacts.any { it.publicId == profile.publicId && it.status == "pending" } -> "Запрос на добавление отправлен."
             else -> "Пока не добавлен в контакты."
         }
-        parent.addView(txt(relation, 13f, c.muted, false).apply {
-            gravity = Gravity.CENTER
-            setPadding(dp(8), dp(8), dp(8), dp(12))
-        })
+        parent.addView(info("Статус контакта", relation, "SKY"))
+        parent.addView(info("Публичный идентификатор", profile.publicId, "SKY ID"))
         val incoming = contacts.any { it.publicId == profile.publicId && it.status == "pending" && it.direction == "incoming" }
         val outgoing = contacts.any { it.publicId == profile.publicId && it.status == "pending" && it.direction != "incoming" }
         if (profile.blockedByMe) {
@@ -2608,17 +2746,43 @@ class MainActivity : Activity() {
             if (incoming) {
                 parent.addView(primary("Принять запрос") { performContactAction("accept", profile.publicId) })
                 parent.addView(primary("Отклонить запрос") { performContactAction("decline", profile.publicId) })
+            } else if (profile.isContact) {
+                parent.addView(primary("Удалить из контактов") { confirmContactAction("delete", profile.publicId) })
+            } else if (outgoing) {
+                parent.addView(primary("Отменить запрос") { performContactAction("cancel", profile.publicId) })
             } else {
-                parent.addView(primary("Открыть переписку") { createDirectConversation(profile.publicId) })
-                if (profile.isContact) {
-                    parent.addView(primary("Удалить из контактов") { confirmContactAction("delete", profile.publicId) })
-                } else if (outgoing) {
-                    parent.addView(primary("Отменить запрос") { performContactAction("cancel", profile.publicId) })
-                } else {
-                    parent.addView(primary("Добавить в контакты") { performContactAction("request", profile.publicId) })
-                }
+                parent.addView(primary("Добавить в контакты") { performContactAction("request", profile.publicId) })
             }
             parent.addView(primary("Заблокировать") { confirmContactAction("block", profile.publicId) })
+        }
+    }
+
+    private fun startProfileCall(profile: SkyNativeContactProfile, media: String) {
+        val existingConversationId = profile.conversationId
+            ?: selectedConversation?.takeIf { it.kind == "direct" && it.otherPublicId == profile.publicId }?.id
+        if (existingConversationId != null) {
+            startCallWithPermissions(existingConversationId, profile.displayName, media)
+            return
+        }
+        if (loading) return
+        loading = true
+        worker.execute {
+            try {
+                val opened = SkyNativeMessagingRepository(this).openDirectConversation(profile.publicId)
+                runOnUiThread {
+                    loading = false
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    val conversationId = opened.conversationId
+                    if (conversationId.isNullOrBlank()) {
+                        Toast.makeText(this, "Не удалось открыть переписку для звонка.", Toast.LENGTH_LONG).show()
+                    } else startCallWithPermissions(conversationId, profile.displayName, media)
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    loading = false
+                    if (!isFinishing && !isDestroyed) Toast.makeText(this, contactError(error), Toast.LENGTH_LONG).show()
+                }
+            }
         }
     }
 
@@ -2696,11 +2860,6 @@ class MainActivity : Activity() {
 
     private fun calls(parent: LinearLayout) {
         parent.addView(hero("Звонки SKY", "Аудио- и видеозвонки через защищённое соединение с ретрансляцией TURN.", "◉"))
-        val connected = callManager?.isConnected() == true
-        parent.addView(info("Сигнализация", if (connected) "Подключена к серверу звонков SKY." else "Подключаемся к серверу звонков…", "VDS · WebSocket"))
-        parent.addView(primary("Переподключить звонки") {
-            account?.let { prepareCallSignaling(it) }
-        })
         val entries = SkyNativeCallHistoryStore(this).list()
         parent.addView(heading("Недавние звонки"))
         if (entries.isEmpty()) {
@@ -3555,8 +3714,39 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun requestChatListAvatars() {
+        conversations.asSequence().filter { it.kind == "direct" }.mapNotNull { it.otherPublicId }.distinct().forEach { publicId ->
+            if (chatListAvatarBitmaps.containsKey(publicId) || !chatListAvatarRequests.add(publicId)) return@forEach
+            worker.execute {
+                var bytes: ByteArray? = null
+                var decoded: Bitmap? = null
+                try {
+                    bytes = SkyNativeProfileRepository(this).avatar(publicId)
+                    if (bytes != null) decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                } catch (_: Exception) {
+                    // A missing avatar falls back to initials; chat list stays usable.
+                } finally { bytes?.fill(0) }
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) {
+                        decoded?.recycle()
+                        return@runOnUiThread
+                    }
+                    if (decoded != null && conversations.any { it.kind == "direct" && it.otherPublicId == publicId }) {
+                        chatListAvatarBitmaps[publicId] = decoded!!
+                        if (tab == Tab.CHATS && chatsFilter == ChatsFilter.COMMON && selectedConversation == null) render()
+                    } else decoded?.recycle()
+                }
+            }
+        }
+    }
+
     private fun loadConversationAvatar(conversation: SkyNativeConversation) {
         val publicId = conversation.otherPublicId?.takeIf { conversation.kind == "direct" } ?: return
+        loadProfileAvatar(publicId)
+    }
+
+    private fun loadProfileAvatar(publicId: String) {
+        if (chatListAvatarBitmaps.containsKey(publicId)) return
         if (conversationAvatarPublicId != publicId) {
             conversationAvatarBitmap?.recycle()
             conversationAvatarBitmap = null
@@ -3571,19 +3761,16 @@ class MainActivity : Activity() {
                 bytes = SkyNativeProfileRepository(this).avatar(publicId)
                 if (bytes != null) decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
             } catch (_: Exception) {
-                // A missing avatar must not block opening or using a chat.
-            } finally {
-                bytes?.fill(0)
-            }
+                // A missing avatar must not block opening the chat or profile.
+            } finally { bytes?.fill(0) }
             runOnUiThread {
                 if (conversationAvatarLoadingFor == publicId) conversationAvatarLoadingFor = null
-                if (!isFinishing && !isDestroyed && selectedConversation?.otherPublicId == publicId) {
+                val isVisible = selectedConversation?.otherPublicId == publicId || selectedContactProfile?.publicId == publicId
+                if (!isFinishing && !isDestroyed && isVisible) {
                     conversationAvatarBitmap?.recycle()
                     conversationAvatarBitmap = decoded
                     if (decoded != null) render()
-                } else {
-                    decoded?.recycle()
-                }
+                } else decoded?.recycle()
             }
         }
     }
@@ -3630,6 +3817,21 @@ class MainActivity : Activity() {
             setOnClickListener { click() }
         }
     }
+
+    private fun profileAction(symbol: String, label: String, click: () -> Unit): View =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(6), dp(10), dp(6), dp(8))
+            background = rounded(c.soft, 17)
+            addView(txt(symbol, 21f, c.accent, true).apply { gravity = Gravity.CENTER })
+            addView(txt(label, 11f, c.text, true).apply {
+                gravity = Gravity.CENTER
+                textAlignment = View.TEXT_ALIGNMENT_CENTER
+                setPadding(0, dp(3), 0, 0)
+            })
+            setOnClickListener { click() }
+        }
 
     private fun primary(title: String, click: () -> Unit): View = txt(title, 14f, Color.WHITE, true).apply {
         gravity = Gravity.CENTER; setPadding(dp(15), dp(13), dp(15), dp(13)); background = rounded(c.accent, 15); setOnClickListener { click() }
@@ -3856,6 +4058,7 @@ class MainActivity : Activity() {
         private const val PROFILE_AVATAR_REQUEST = 710
         private const val HISTORY_PAGE_SIZE = 50
         private const val STORY_MEDIA_REQUEST = 711
+        private const val PHONEBOOK_CONTACT_PICK_REQUEST = 712
         private val UUID_PATTERN = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$")
         private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
