@@ -1484,6 +1484,7 @@ class MainActivity : Activity() {
                     authMessage = null
                     render()
                     loadConversations()
+                    loadStories()
                 }
             } catch (error: Exception) {
                 runOnUiThread {
