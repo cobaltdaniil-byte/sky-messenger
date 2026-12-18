@@ -29,6 +29,8 @@ internal class SkyNativeMlsStoreManager(context: Context) {
     private val deviceRegistration = SkyNativeDeviceRegistrationRepository(app)
     private val deviceKeys = SkyDeviceSigningKeyStore()
 
+    private data class ExistingDatabase(val deviceId: String, val file: File)
+
     /**
      * Read-only existence check for legacy local history. Unlike ensureReady(),
      * this never creates a directory/database, derives a storage key, or opens
@@ -39,10 +41,17 @@ internal class SkyNativeMlsStoreManager(context: Context) {
         require(ACCOUNT_ID_PATTERN.matches(accountPublicId)) {
             "native_mls_account_public_id_invalid"
         }
-        val identity = identities.read(accountPublicId) ?: return false
-        val directory = File(app.noBackupFilesDir, "sky-mls-state-v1")
-        if (!directory.exists() || !directory.isDirectory) return false
+        return existingDatabase(accountPublicId) != null
+    }
 
+    /**
+     * Resolve only an already-present database file. This helper never creates
+     * directories, files, AndroidKeyStore aliases or SQLCipher state.
+     */
+    private fun existingDatabase(accountPublicId: String): ExistingDatabase? {
+        val identity = identities.read(accountPublicId) ?: return null
+        val directory = File(app.noBackupFilesDir, "sky-mls-state-v1")
+        if (!directory.exists() || !directory.isDirectory) return null
         val accountHash = MessageDigest.getInstance("SHA-256")
             .digest(accountPublicId.toByteArray(Charsets.UTF_8))
             .let { digest ->
@@ -56,7 +65,8 @@ internal class SkyNativeMlsStoreManager(context: Context) {
         require(database.canonicalFile.parentFile == directory.canonicalFile) {
             "native_mls_database_path_invalid"
         }
-        return database.isFile && database.length() > 0L
+        if (!database.isFile || database.length() <= 0L) return null
+        return ExistingDatabase(identity.deviceId, database)
     }
 
     @Synchronized
@@ -477,19 +487,49 @@ internal class SkyNativeMlsStoreManager(context: Context) {
         }
     }
 
-    /** Returns a bounded, ordered history page decoded from the SQLCipher store. */
+    /**
+     * Reads history only from a database file that already exists. Unlike
+     * ensureReady()/withStorageKey(), this path cannot initialize or migrate
+     * the store and never opens it with write access.
+     */
+    @Synchronized
+    fun loadExistingConversationMessages(
+        accountPublicId: String,
+        conversationId: String,
+        limit: Long = 500,
+    ): List<SkyNativeDecryptedMlsMessage> {
+        require(ACCOUNT_ID_PATTERN.matches(accountPublicId)) {
+            "native_mls_account_public_id_invalid"
+        }
+        require(UUID_PATTERN.matches(conversationId)) { "mls_conversation_id_invalid" }
+        require(limit in 1..500) { "mls_history_query_invalid" }
+        val existing = existingDatabase(accountPublicId) ?: return emptyList()
+        var masterKey: ByteArray? = null
+        var storageKey: ByteArray? = null
+        try {
+            masterKey = auth.restoreAccountMasterKey(accountPublicId)
+                ?: throw IllegalStateException("native_mls_account_master_key_unavailable")
+            storageKey = SkyNativeMlsStorageKey.derive(
+                masterKey, accountPublicId, existing.deviceId,
+            )
+            val frame = SkyNativeMlsNative.loadConversationMessages(
+                existing.file.absolutePath, storageKey, conversationId, limit,
+            )
+            return SkyNativeMlsHistoryFrame.decodeAndErase(frame)
+        } finally {
+            masterKey?.fill(0)
+            storageKey?.fill(0)
+        }
+    }
+
+    /** Legacy alias kept read-only for callers that display old history. */
     @Synchronized
     fun loadConversationMessages(
         accountPublicId: String,
         conversationId: String,
         limit: Long = 500,
     ): List<SkyNativeDecryptedMlsMessage> =
-        withStorageKey(accountPublicId) { store, storageKey ->
-            val frame = SkyNativeMlsNative.loadConversationMessages(
-                store.databasePath, storageKey, conversationId, limit,
-            )
-            SkyNativeMlsHistoryFrame.decodeAndErase(frame)
-        }
+        loadExistingConversationMessages(accountPublicId, conversationId, limit)
 
     private fun <T> withStorageKey(
         accountPublicId: String,
