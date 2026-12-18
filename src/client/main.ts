@@ -1,3 +1,4 @@
+// Web-chat UX: encrypted voice notes, unread-message totals and desktop notifications.
 import "./styles.css";
 import { applySkyLanguage, getSavedSkyLanguage, saveSkyLanguage, translateSkyText, type SkyLanguage } from "./localization.js";
 // [deploy-vds] Publish SKY branding, premium navigation icons, full-bleed avatar and Chats reset.
