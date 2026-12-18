@@ -8928,7 +8928,10 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
     mlsMessageInput.disabled = false;
     mlsMessageInput.placeholder = "Напиши сообщение…";
   }
-  if (mlsMessageSend) mlsMessageSend.disabled = false;
+  if (mlsMessageSend) mlsMessageSend.disabled = cloudMessageActionInFlight;
+  // Re-enable voice recording whenever a regular conversation is opened.
+  // closeConversation() disables this control, so it must be restored here too.
+  if (mlsVoiceRecordButton) mlsVoiceRecordButton.disabled = cloudMessageActionInFlight;
   if (mlsSetupPanel) mlsSetupPanel.hidden = true;
   if (mlsMessageStatus) mlsMessageStatus.textContent = "";
   if (!mlsGroupManager) {
