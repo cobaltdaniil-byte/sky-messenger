@@ -615,5 +615,6 @@ internal class SkyNativeMlsStoreManager(context: Context) {
 
     private companion object {
         val ACCOUNT_ID_PATTERN = Regex("^(?:1|[0-9]{9})$")
+        val UUID_PATTERN = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$")
     }
 }
