@@ -21,6 +21,8 @@ test("cloud chat composer uses server-encrypted messages without an MLS handshak
   const openBlock = source.slice(openStart, openEnd);
   assert.ok(openStart >= 0 && openEnd > openStart, "openConversation block must be present");
   assert.match(openBlock, /await refreshCloudMessages\(conversation\.conversation_uuid\)/);
+  assert.match(openBlock, /mlsVoiceRecordButton\) mlsVoiceRecordButton\.disabled = cloudMessageActionInFlight/,
+    "the microphone button must be re-enabled whenever a chat is opened");
   assert.doesNotMatch(openBlock, /runAutomaticMlsConversationSetup/);
 });
 
