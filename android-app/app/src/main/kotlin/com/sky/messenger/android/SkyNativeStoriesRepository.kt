@@ -65,6 +65,7 @@ class SkyNativeStoriesRepository(context: Context) {
     }
 
     fun createStory(
+        authorPublicId: String,
         kind: String,
         contentType: String,
         content: ByteArray,
@@ -86,7 +87,7 @@ class SkyNativeStoriesRepository(context: Context) {
             if (kind == "video") require(contentType in setOf("video/mp4", "video/webm"))
         }
 
-        val account = SkyNativeAuthRepositoryAccount.read(sessionStore)
+        require(authorPublicId.matches(PUBLIC_ID_PATTERN)) { "story_author_invalid" }
         val keyConfig = request("/api/v1/messages/crypto-config", "GET")
         require(keyConfig.optInt("version", -1) == 1 &&
             keyConfig.optString("algorithm") == SkyCloudMessageCrypto.ALGORITHM) {
@@ -98,7 +99,7 @@ class SkyNativeStoriesRepository(context: Context) {
 
         val storyId = UUID.randomUUID().toString()
         val contentEnvelope = SkyCloudMediaCrypto.encrypt(
-            publicKey, keyId, storyId, account, "content", content,
+            publicKey, keyId, storyId, authorPublicId, "content", content,
         )
         val body = JSONObject()
             .put("storyId", storyId)
@@ -109,7 +110,7 @@ class SkyNativeStoriesRepository(context: Context) {
         if (thumbnail != null) {
             body.put(
                 "thumbnailEnvelope",
-                SkyCloudMediaCrypto.encrypt(publicKey, keyId, storyId, account, "thumbnail", thumbnail),
+                SkyCloudMediaCrypto.encrypt(publicKey, keyId, storyId, authorPublicId, "thumbnail", thumbnail),
             )
         }
         val result = request("/api/v1/stories", "POST", body)
@@ -118,7 +119,7 @@ class SkyNativeStoriesRepository(context: Context) {
             id = created.optString("id"),
             kind = created.optString("kind"),
             contentType = created.optString("contentType"),
-            authorPublicId = account,
+            authorPublicId = authorPublicId,
             authorName = "",
             authorVerified = false,
             createdAt = created.optLong("createdAt", System.currentTimeMillis()),
@@ -298,35 +299,3 @@ class SkyNativeStoriesRepository(context: Context) {
     }
 }
 
-/** Resolve the authenticated public ID without exposing the session token. */
-private object SkyNativeAuthRepositoryAccount {
-    fun read(store: SkySessionStore): String {
-        val token = store.read() ?: throw SkyNativeMessagingException("session_missing")
-        return try {
-            val connection = (URL("https://msg.cobaltinc.ru/api/v1/auth/me").openConnection() as HttpURLConnection)
-            try {
-                connection.requestMethod = "GET"
-                connection.connectTimeout = 8_000
-                connection.readTimeout = 15_000
-                connection.setRequestProperty("Cookie", "__Host-sky_session=$token")
-                connection.setRequestProperty("Accept", "application/json")
-                val status = connection.responseCode
-                if (status !in 200..299) throw SkyNativeMessagingException("not_authenticated", status)
-                val body = connection.inputStream.use { it.readBytes() }
-                try {
-                    val account = JSONObject(String(body, StandardCharsets.UTF_8)).optJSONObject("account")
-                        ?: throw SkyNativeMessagingException("account_missing")
-                    account.optString("id").also { require(it.matches(Regex("^(1|[0-9]{9})$"))) }
-                } finally {
-                    body.fill(0)
-                }
-            } finally {
-                connection.disconnect()
-            }
-        } catch (error: SkyNativeMessagingException) {
-            throw error
-        } catch (_: Exception) {
-            throw SkyNativeMessagingException("account_lookup_failed")
-        }
-    }
-}
