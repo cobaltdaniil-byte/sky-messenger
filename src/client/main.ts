@@ -1882,7 +1882,6 @@ function notifyIncomingMessage(conversationId: string): void {
     icon: "/icon-192.png",
     badge: "/favicon.svg",
     tag: "sky-message-" + conversationId,
-    renotify: false,
     data: { conversationId },
   };
   void (async () => {
