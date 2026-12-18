@@ -84,7 +84,11 @@ class MainActivity : Activity() {
     )
     private data class VoiceMessagePayload(
         val durationMs: Long,
-        val encodedAudio: String,
+        val encodedAudio: String?,
+        val conversationId: String? = null,
+        val clientMessageId: String? = null,
+        val contentType: String = "audio/webm",
+        val sizeBytes: Int? = null,
     )
 
     private val worker = Executors.newSingleThreadExecutor()
@@ -116,6 +120,7 @@ class MainActivity : Activity() {
     private var pendingVoiceConversationId: String? = null
     private var activeVoicePlayer: MediaPlayer? = null
     private var activeVoiceFile: java.io.File? = null
+    private var voicePlaybackRequestId = 0
     private var contacts: List<SkyNativeContact> = emptyList()
     private var ownProfile: SkyNativeOwnProfile? = null
     private var ownProfileAvatar: Bitmap? = null
@@ -1256,8 +1261,11 @@ class MainActivity : Activity() {
                 bubble.addView(senderView)
             }
             val voicePayload = parseVoiceMessage(message.text)
+                ?: parseVoiceMessage(message, conversation.id)
             if (voicePayload != null) {
                 bubble.addView(voiceMessageView(voicePayload))
+            } else if (SkyVoiceMessageFormat.isMarker(message.text)) {
+                bubble.addView(voiceMessageUnavailableView())
             } else {
                 val body = message.text ?: "Старое сообщение пока недоступно для отображения."
                 bubble.addView(txt(body, 15f, if (message.text == null) c.muted else c.text, false).apply {
@@ -1488,6 +1496,33 @@ class MainActivity : Activity() {
         return VoiceMessagePayload(duration, encoded)
     }
 
+    /** Parse the browser SKY_VOICE_V1 marker and verify it against the server media columns. */
+    private fun parseVoiceMessage(
+        message: SkyNativeCloudMessage,
+        conversationId: String,
+    ): VoiceMessagePayload? {
+        val metadata = SkyVoiceMessageFormat.parse(message.text) ?: return null
+        if (message.mediaId?.lowercase() != metadata.mediaId ||
+            message.mediaContentType != metadata.contentType ||
+            message.mediaDurationMs != metadata.durationMs ||
+            message.mediaSizeBytes != metadata.sizeBytes.toLong()) {
+            return null
+        }
+        return VoiceMessagePayload(
+            durationMs = metadata.durationMs,
+            encodedAudio = null,
+            conversationId = conversationId,
+            clientMessageId = message.clientMessageId,
+            contentType = metadata.contentType,
+            sizeBytes = metadata.sizeBytes,
+        )
+    }
+
+    private fun voiceMessageUnavailableView(): View =
+        txt("Голосовое сообщение недоступно", 13f, c.muted, false).apply {
+            setPadding(dp(2), dp(8), dp(2), dp(8))
+        }
+
     private fun voiceMessageView(payload: VoiceMessagePayload): View =
         LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1518,14 +1553,86 @@ class MainActivity : Activity() {
 
     private fun playVoiceMessage(payload: VoiceMessagePayload, playButton: TextView) {
         releaseVoicePlayback()
-        var bytes: ByteArray? = null
-        var file: java.io.File? = null
+        val requestId = voicePlaybackRequestId
+        playButton.text = "…"
+        worker.execute {
+            var bytes: ByteArray? = null
+            var file: java.io.File? = null
+            try {
+                bytes = if (payload.encodedAudio != null) {
+                    Base64.decode(payload.encodedAudio, Base64.DEFAULT).also {
+                        if (it.isEmpty() || it.size > MAX_VOICE_RECORD_BYTES) {
+                            it.fill(0)
+                            throw IllegalArgumentException("voice_payload_invalid")
+                        }
+                    }
+                } else {
+                    val conversationId = payload.conversationId
+                        ?: throw IllegalArgumentException("voice_conversation_missing")
+                    val clientMessageId = payload.clientMessageId
+                        ?: throw IllegalArgumentException("voice_message_id_missing")
+                    val expectedSize = payload.sizeBytes
+                        ?: throw IllegalArgumentException("voice_media_size_missing")
+                    SkyNativeMessagingRepository(this).voiceMessageMedia(
+                        conversationId,
+                        clientMessageId,
+                        payload.contentType,
+                        expectedSize,
+                    )
+                }
+                val maximumBytes = if (payload.encodedAudio != null) {
+                    MAX_VOICE_RECORD_BYTES
+                } else {
+                    SkyVoiceMessageFormat.MAX_MEDIA_BYTES
+                }
+                if (bytes.isEmpty() || bytes.size > maximumBytes ||
+                    (payload.sizeBytes != null && bytes.size != payload.sizeBytes)) {
+                    throw IllegalArgumentException("voice_payload_invalid")
+                }
+                val extension = when (payload.contentType) {
+                    "audio/ogg" -> "ogg"
+                    "audio/mp4" -> "m4a"
+                    "audio/mpeg" -> "mp3"
+                    else -> "webm"
+                }
+                file = java.io.File(cacheDir, "sky-play-" + UUID.randomUUID().toString() + "." + extension)
+                file.writeBytes(bytes)
+                val audioFile = file
+                runOnUiThread {
+                    if (requestId != voicePlaybackRequestId || isFinishing || isDestroyed) {
+                        audioFile.delete()
+                        return@runOnUiThread
+                    }
+                    prepareVoicePlayer(audioFile, playButton, requestId)
+                }
+            } catch (_: Exception) {
+                runOnUiThread {
+                    if (requestId == voicePlaybackRequestId && !isFinishing && !isDestroyed) {
+                        playButton.text = "▶"
+                        Toast.makeText(
+                            this,
+                            "Не удалось загрузить или воспроизвести голосовое сообщение.",
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                }
+                file?.delete()
+            } finally {
+                bytes?.fill(0)
+            }
+        }
+    }
+
+    private fun prepareVoicePlayer(
+        audioFile: java.io.File,
+        playButton: TextView,
+        requestId: Int,
+    ) {
+        if (requestId != voicePlaybackRequestId || isFinishing || isDestroyed) {
+            audioFile.delete()
+            return
+        }
         try {
-            bytes = Base64.decode(payload.encodedAudio, Base64.DEFAULT)
-            if (bytes.isEmpty() || bytes.size > MAX_VOICE_RECORD_BYTES) throw IllegalArgumentException("voice_payload_invalid")
-            file = java.io.File(cacheDir, "sky-play-" + UUID.randomUUID().toString() + ".webm")
-            file.writeBytes(bytes)
-            val audioFile = file
             val player = MediaPlayer()
             activeVoicePlayer = player
             activeVoiceFile = audioFile
@@ -1537,7 +1644,8 @@ class MainActivity : Activity() {
             )
             player.setDataSource(audioFile.absolutePath)
             player.setOnPreparedListener {
-                if (activeVoicePlayer === it && !isFinishing && !isDestroyed) {
+                if (requestId == voicePlaybackRequestId &&
+                    activeVoicePlayer === it && !isFinishing && !isDestroyed) {
                     playButton.text = "Ⅱ"
                     it.start()
                 }
@@ -1553,15 +1661,17 @@ class MainActivity : Activity() {
             }
             player.prepareAsync()
         } catch (_: Exception) {
-            file?.delete()
-            releaseVoicePlayback()
-            Toast.makeText(this, "Не удалось воспроизвести голосовое сообщение.", Toast.LENGTH_LONG).show()
-        } finally {
-            bytes?.fill(0)
+            audioFile.delete()
+            if (requestId == voicePlaybackRequestId) {
+                releaseVoicePlayback()
+                playButton.text = "▶"
+                Toast.makeText(this, "Не удалось воспроизвести голосовое сообщение.", Toast.LENGTH_LONG).show()
+            }
         }
     }
 
     private fun releaseVoicePlayback() {
+        voicePlaybackRequestId += 1
         val player = activeVoicePlayer
         activeVoicePlayer = null
         try { player?.setOnCompletionListener(null) } catch (_: Exception) { }
