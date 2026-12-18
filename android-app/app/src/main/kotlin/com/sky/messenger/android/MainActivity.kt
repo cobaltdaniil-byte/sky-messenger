@@ -57,6 +57,7 @@ class MainActivity : Activity() {
     private var conversations: List<SkyNativeConversation> = emptyList()
     private var selectedConversation: SkyNativeConversation? = null
     private var cloudMessages: List<SkyNativeCloudMessage> = emptyList()
+    private var groupMembersByPublicId: Map<String, SkyNativeGroupMember> = emptyMap()
     private var historyCursor: Long? = null
     private var historyHasMore = false
     private var historyLoadingOlder = false
@@ -321,6 +322,7 @@ class MainActivity : Activity() {
         }
         selectedConversation = conversation
         cloudMessages = emptyList()
+        groupMembersByPublicId = emptyMap()
         historyCursor = null
         historyHasMore = false
         historyLoadingOlder = false
@@ -332,6 +334,7 @@ class MainActivity : Activity() {
         worker.execute {
             try {
                 val repository = SkyNativeMessagingRepository(this)
+                val groupProfiles = readGroupMemberProfiles(conversation)
                 val history = loadVisibleConversationHistory(repository, accountPublicId, conversation.id)
                 // Mark-read is a separate receipt update; a temporary receipt error
                 // must not hide a successfully loaded message history.
@@ -344,6 +347,7 @@ class MainActivity : Activity() {
                     loading = false
                     if (isFinishing || isDestroyed || selectedConversation?.id != conversation.id) return@runOnUiThread
                     cloudMessages = history.messages
+                    groupMembersByPublicId = groupProfiles
                     historyCursor = history.oldestRemoteMessageAt
                     historyHasMore = history.hasMoreRemoteMessages
                     historyLoadingOlder = false
@@ -456,13 +460,37 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun readGroupMemberProfiles(conversation: SkyNativeConversation): Map<String, SkyNativeGroupMember> {
+        if (conversation.kind != "group") return emptyMap()
+        return try {
+            SkyNativeGroupsRepository(this).info(conversation.id).members.associateBy { it.publicId }
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    private fun refreshGroupMemberProfiles(conversation: SkyNativeConversation) {
+        if (conversation.kind != "group") return
+        worker.execute {
+            val profiles = readGroupMemberProfiles(conversation)
+            runOnUiThread {
+                if (isFinishing || isDestroyed || selectedConversation?.id != conversation.id) return@runOnUiThread
+                groupMembersByPublicId = profiles
+                render()
+            }
+        }
+    }
+
     private fun reconcileAfterLiveReconnect() {
         if (isFinishing || isDestroyed || account == null) return
         loadConversations()
         loadStories()
         if (tab == Tab.CONTACTS) loadContacts()
         if (tab == Tab.BOTS) loadBots()
-        selectedConversation?.let { refreshOpenConversationFromLive(it) }
+        selectedConversation?.let {
+            if (it.kind == "group") refreshGroupMemberProfiles(it)
+            refreshOpenConversationFromLive(it)
+        }
     }
     private fun handleNativeLiveEvent(type: String, conversationId: String?) {
         if (isFinishing || isDestroyed || account == null) return
@@ -473,7 +501,10 @@ class MainActivity : Activity() {
                 if (open != null && conversationId == open.id) refreshOpenConversationFromLive(open)
                 else if (tab == Tab.CHATS || tab == Tab.GROUPS) loadConversations()
             }
-            "conversation.changed" -> loadConversations()
+            "conversation.changed" -> {
+                loadConversations()
+                selectedConversation?.takeIf { it.kind == "group" }?.let { refreshGroupMemberProfiles(it) }
+            }
         }
     }
 
@@ -643,6 +674,17 @@ class MainActivity : Activity() {
                 background = rounded(if (own) c.soft else c.card, 17)
             }
             card.addView(txt(if (own) "Вы" else "@" + message.senderPublicId, 12f, c.accent, true))
+            val senderProfile = groupMembersByPublicId[message.senderPublicId]
+            val senderTitle = when {
+                own -> if (senderProfile?.verified == true) "Вы ✓" else "Вы"
+                conversation.kind == "direct" && message.senderPublicId == conversation.otherPublicId -> {
+                    (conversation.otherDisplayName ?: "@" + message.senderPublicId) +
+                        if (conversation.otherVerified == true) " ✓" else ""
+                }
+                senderProfile != null -> senderProfile.displayName + if (senderProfile.verified) " ✓" else ""
+                else -> "@" + message.senderPublicId
+            }
+            card.addView(txt(senderTitle, 12f, c.accent, true))
             val body = message.text ?: "Старое сообщение сохранено в прежнем зашифрованном формате. Оно не удалено, но новый облачный режим не может открыть его без прежней локальной истории."
             card.addView(txt(body, 15f, if (message.text == null) c.muted else c.text, false).apply {
                 setPadding(0, dp(5), 0, dp(5))
@@ -1463,9 +1505,14 @@ class MainActivity : Activity() {
     private fun refreshConversationsAfterGroupChange() {
         try {
             val fresh = SkyNativeMessagingRepository(this).conversations()
+            val activeGroup = selectedConversation?.takeIf { it.kind == "group" }
+            val profiles = activeGroup?.let { readGroupMemberProfiles(it) }
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 conversations = fresh
+                if (activeGroup != null && selectedConversation?.id == activeGroup.id && profiles != null) {
+                    groupMembersByPublicId = profiles
+                }
                 render()
             }
         } catch (_: Exception) { }
