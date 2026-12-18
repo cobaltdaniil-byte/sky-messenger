@@ -7,6 +7,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.messaging.FirebaseMessaging
@@ -94,6 +96,23 @@ internal object SkyNativeFirebaseMessaging {
         )
     }
 
+    /**
+     * Render the app's adaptive launcher icon for the large notification artwork.
+     * This keeps the full official SKY logo (blue/purple background and dove) in the notification shade.
+     */
+    private fun appBrandIcon(context: Context): Bitmap? {
+        return try {
+            val drawable = context.packageManager.getApplicationIcon(context.packageName)
+            val size = (64f * context.resources.displayMetrics.density).toInt().coerceAtLeast(64)
+            Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888).also { bitmap ->
+                drawable.setBounds(0, 0, size, size)
+                drawable.draw(Canvas(bitmap))
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     fun showMessageNotification(context: Context, conversationId: String, messageId: String) {
         if (!UUID_PATTERN.matches(conversationId) || !UUID_PATTERN.matches(messageId)) return
         ensureChannel(context)
@@ -116,7 +135,8 @@ internal object SkyNativeFirebaseMessaging {
             Notification.Builder(context)
         }
         val notification = builder
-            .setSmallIcon(R.drawable.ic_sky)
+            .setSmallIcon(R.drawable.ic_notification_sky)
+            .setLargeIcon(appBrandIcon(context))
             .setContentTitle("SKY")
             .setContentText("Новое сообщение")
             .setCategory(Notification.CATEGORY_MESSAGE)

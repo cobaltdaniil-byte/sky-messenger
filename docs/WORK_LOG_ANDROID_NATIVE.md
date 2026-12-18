@@ -284,3 +284,12 @@ Validation state:
 - This is native Android View UI only. It does not change the Web/PWA navigation.
 - Test build remains sourced from `native/android-kotlin-foundation-2026-12-14`, not `main`. Its debug application ID is `com.sky.messenger.app.icetest4`, with versionName `2.0.4-ice-test-4` and versionCode `204`; it installs alongside the production application and does not overwrite it.
 - Firebase Cloud Messaging is retained only as the native push-delivery transport. The VDS registers device tokens and remains the source of message data; FCM payloads contain identifiers only, not message content. No VDS/server or Web app changes are made here.
+
+
+## Official SKY identity in native push notifications — 18 December 2026
+
+- Replaced the generic notification glyph with a dedicated white-on-transparent dove silhouette extracted from the owner's selected sixth SKY logo. This meets Android's monochrome small-icon requirement for the status bar and notification header.
+- Added the full-color adaptive application icon as the notification large icon, so the SKY blue/purple tile and white dove are visible in the expanded notification shade.
+- Added Firebase Messaging default-notification-icon metadata as a fallback for SDK-displayed notifications. The app's launcher icon itself remains the previously selected SKY logo.
+- Notification content remains generic ("Новое сообщение"); FCM payloads still contain identifiers only. No message content, VDS route, server, database, Web/PWA or production settings were changed.
+- Native-only source changes; CI must validate the exact commit before APK delivery.

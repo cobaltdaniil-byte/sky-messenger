@@ -20,6 +20,9 @@
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:usesCleartextTraffic="false">
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_icon"
+            android:resource="@drawable/ic_notification_sky" />
         <service
             android:name=".SkyNativeFirebaseMessagingService"
             android:exported="false">
