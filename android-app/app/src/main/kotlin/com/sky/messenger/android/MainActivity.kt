@@ -382,20 +382,14 @@ class MainActivity : Activity() {
                 if (open != null && conversationId == open.id) refreshOpenConversationFromLive(open)
                 else if (tab == Tab.CHATS || tab == Tab.GROUPS) loadConversations()
             }
-            "conversation.changed" -> {
-                loadConversations()
-                val open = selectedConversation
-                if (open != null && (conversationId == null || conversationId == open.id)) {
-                    refreshOpenConversationFromLive(open)
-                }
-            }
+            "conversation.changed" -> loadConversations()
         }
     }
 
     private var refreshingOpenConversation = false
 
     private fun refreshOpenConversationFromLive(conversation: SkyNativeConversation) {
-        if (refreshingOpenConversation || loading || selectedConversation?.id != conversation.id) return
+        if (refreshingOpenConversation || selectedConversation?.id != conversation.id) return
         val accountPublicId = account?.id ?: return
         refreshingOpenConversation = true
         worker.execute {
