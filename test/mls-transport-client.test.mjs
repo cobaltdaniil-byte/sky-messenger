@@ -453,10 +453,12 @@ test("browser MLS transport sends, polls and acknowledges opaque serialized MLS 
       keyPackage: generated.publicPackage,
       privateKeyPackage: generated.privatePackage,
     });
+    // Exercise the real transport adapter above the former 256 KiB client cap.
+    const largeApplicationMessage = new Uint8Array(300 * 1024).fill(0x5a);
     const outgoing = await (await import("ts-mls")).createApplicationMessage({
       context,
       state: group,
-      message: encoder.encode("opaque transport test"),
+      message: largeApplicationMessage,
     });
     const bytes = encodeMlsWireMessage(outgoing.message);
     for (const item of outgoing.consumed) item.fill(0);

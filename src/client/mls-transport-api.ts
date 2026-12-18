@@ -129,6 +129,7 @@ export interface MlsTransportApi {
 }
 
 const MAX_OPAQUE_PAYLOAD_BYTES = 256 * 1024;
+const MAX_DELIVERY_PAYLOAD_BYTES = 512 * 1024;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const CLIENT_MESSAGE_ID_PATTERN = /^[A-Za-z0-9_-]{16,80}$/;
 const PACKET_TYPES = new Set<MlsPacketType>(["proposal", "commit", "welcome", "application"]);
@@ -602,8 +603,11 @@ export function createMlsTransportApi(
            excludedRecipientPublicId !== undefined || deviceRevocationTargetId !== undefined)) {
         throw new Error("MLS group-member removal routing requires a broadcast Commit and a valid target account ID");
       }
+      const maxDeliveryBytes = type === "application"
+        ? MAX_DELIVERY_PAYLOAD_BYTES
+        : MAX_OPAQUE_PAYLOAD_BYTES;
       if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0 ||
-          bytes.byteLength > MAX_OPAQUE_PAYLOAD_BYTES) {
+          bytes.byteLength > maxDeliveryBytes) {
         throw new Error("Invalid or oversized MLS delivery payload");
       }
       const decoded = decodeMlsWireMessage(bytes);
@@ -758,7 +762,10 @@ export function createMlsTransportApi(
           throw new Error("MLS delivery item is malformed");
         }
         const bytes = decodeBase64Url(value.payload);
-        if (!bytes || bytes.byteLength === 0 || bytes.byteLength > MAX_OPAQUE_PAYLOAD_BYTES) {
+        const maxDeliveryBytes = value.type === "application"
+          ? MAX_DELIVERY_PAYLOAD_BYTES
+          : MAX_OPAQUE_PAYLOAD_BYTES;
+        if (!bytes || bytes.byteLength === 0 || bytes.byteLength > maxDeliveryBytes) {
           throw new Error("MLS delivery payload is invalid or oversized");
         }
         if (await digestBytes(bytes) !== value.digest) throw new Error("MLS delivery digest mismatch");
