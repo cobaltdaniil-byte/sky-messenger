@@ -380,7 +380,7 @@ class MainActivity : Activity() {
         val remoteMessages = repository.cloudMessages(conversationId, limit = HISTORY_PAGE_SIZE)
         // Preserve the user's old SQLCipher MLS history without initializing or writing its store.
         val localLegacyMessages = try {
-            SkyNativeMlsConversationRepository(this).loadExistingLocalHistory(accountPublicId, conversationId)
+            SkyLegacyMlsHistoryRepository(this).loadExistingLocalHistory(accountPublicId, conversationId)
         } catch (_: Exception) {
             emptyList()
         }
