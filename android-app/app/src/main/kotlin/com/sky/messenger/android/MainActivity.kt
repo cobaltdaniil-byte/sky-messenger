@@ -42,6 +42,11 @@ import java.util.concurrent.Executors
 class MainActivity : Activity() {
     private enum class Tab { CHATS, GROUPS, CALLS, BOTS, CONTACTS, SETTINGS }
     private data class Colors(val bg: Int, val card: Int, val text: Int, val muted: Int, val accent: Int, val soft: Int, val status: Int)
+    private data class VisibleConversationHistory(
+        val messages: List<SkyNativeCloudMessage>,
+        val oldestRemoteMessageAt: Long?,
+        val hasMoreRemoteMessages: Boolean,
+    )
 
     private val worker = Executors.newSingleThreadExecutor()
     private val prefs by lazy { getSharedPreferences("sky_native_preferences_v1", MODE_PRIVATE) }
@@ -52,6 +57,10 @@ class MainActivity : Activity() {
     private var conversations: List<SkyNativeConversation> = emptyList()
     private var selectedConversation: SkyNativeConversation? = null
     private var cloudMessages: List<SkyNativeCloudMessage> = emptyList()
+    private var historyCursor: Long? = null
+    private var historyHasMore = false
+    private var historyLoadingOlder = false
+    private var historyHasLoadedOlder = false
     private var messageDraft = ""
     private var conversationLoadError: String? = null
     private var contacts: List<SkyNativeContact> = emptyList()
@@ -312,6 +321,10 @@ class MainActivity : Activity() {
         }
         selectedConversation = conversation
         cloudMessages = emptyList()
+        historyCursor = null
+        historyHasMore = false
+        historyLoadingOlder = false
+        historyHasLoadedOlder = false
         messageDraft = ""
         conversationLoadError = null
         loading = true
@@ -319,7 +332,7 @@ class MainActivity : Activity() {
         worker.execute {
             try {
                 val repository = SkyNativeMessagingRepository(this)
-                val mergedMessages = loadVisibleConversationMessages(repository, accountPublicId, conversation.id)
+                val history = loadVisibleConversationHistory(repository, accountPublicId, conversation.id)
                 // Mark-read is a separate receipt update; a temporary receipt error
                 // must not hide a successfully loaded message history.
                 try {
@@ -330,7 +343,11 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     loading = false
                     if (isFinishing || isDestroyed || selectedConversation?.id != conversation.id) return@runOnUiThread
-                    cloudMessages = mergedMessages
+                    cloudMessages = history.messages
+                    historyCursor = history.oldestRemoteMessageAt
+                    historyHasMore = history.hasMoreRemoteMessages
+                    historyLoadingOlder = false
+                    historyHasLoadedOlder = false
                     conversationLoadError = null
                     render()
                 }
@@ -351,12 +368,12 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun loadVisibleConversationMessages(
+    private fun loadVisibleConversationHistory(
         repository: SkyNativeMessagingRepository,
         accountPublicId: String,
         conversationId: String,
-    ): List<SkyNativeCloudMessage> {
-        val remoteMessages = repository.cloudMessages(conversationId, limit = 50)
+    ): VisibleConversationHistory {
+        val remoteMessages = repository.cloudMessages(conversationId, limit = HISTORY_PAGE_SIZE)
         // Preserve the user's old SQLCipher MLS history without initializing or writing its store.
         val localLegacyMessages = try {
             SkyNativeMlsConversationRepository(this).loadExistingLocalHistory(accountPublicId, conversationId)
@@ -364,10 +381,11 @@ class MainActivity : Activity() {
             emptyList()
         }
         val localByClientId = localLegacyMessages.associateBy { it.clientMessageId }
-        return (
+        val merged = mergeCloudMessages(
             remoteMessages.filterNot { message ->
                 message.legacyEncrypted && localByClientId.containsKey(message.clientMessageId)
-            } + localLegacyMessages.map { message ->
+            },
+            localLegacyMessages.map { message ->
                 SkyNativeCloudMessage(
                     id = message.clientMessageId,
                     clientMessageId = message.clientMessageId,
@@ -379,9 +397,63 @@ class MainActivity : Activity() {
                     deliveredCount = 0,
                     readCount = 0,
                 )
-            }
-        ).distinctBy { it.clientMessageId }
+            },
+        )
+        return VisibleConversationHistory(
+            messages = merged,
+            oldestRemoteMessageAt = remoteMessages.minOfOrNull { it.createdAt },
+            hasMoreRemoteMessages = remoteMessages.size == HISTORY_PAGE_SIZE,
+        )
+    }
+
+    private fun mergeCloudMessages(
+        first: List<SkyNativeCloudMessage>,
+        second: List<SkyNativeCloudMessage>,
+    ): List<SkyNativeCloudMessage> =
+        (first + second).distinctBy { it.clientMessageId }
             .sortedWith(compareBy<SkyNativeCloudMessage> { it.createdAt }.thenBy { it.clientMessageId })
+
+    private fun loadOlderConversationMessages(conversation: SkyNativeConversation) {
+        if (historyLoadingOlder || !historyHasMore || loading) return
+        val before = historyCursor ?: run {
+            historyHasMore = false
+            render()
+            return
+        }
+        val existingMessages = cloudMessages
+        historyLoadingOlder = true
+        render()
+        worker.execute {
+            try {
+                val older = SkyNativeMessagingRepository(this).cloudMessages(
+                    conversation.id,
+                    before = before,
+                    limit = HISTORY_PAGE_SIZE,
+                )
+                val merged = mergeCloudMessages(older, existingMessages)
+                val nextCursor = older.minOfOrNull { it.createdAt }
+                runOnUiThread {
+                    historyLoadingOlder = false
+                    if (isFinishing || isDestroyed || selectedConversation?.id != conversation.id) return@runOnUiThread
+                    cloudMessages = merged
+                    if (older.isEmpty()) {
+                        historyHasMore = false
+                    } else {
+                        historyHasLoadedOlder = true
+                        historyCursor = nextCursor ?: before
+                        historyHasMore = older.size == HISTORY_PAGE_SIZE
+                    }
+                    render()
+                }
+            } catch (_: Exception) {
+                runOnUiThread {
+                    historyLoadingOlder = false
+                    if (isFinishing || isDestroyed || selectedConversation?.id != conversation.id) return@runOnUiThread
+                    Toast.makeText(this, "Не удалось загрузить более ранние сообщения.", Toast.LENGTH_SHORT).show()
+                    render()
+                }
+            }
+        }
     }
 
     private fun reconcileAfterLiveReconnect() {
@@ -414,12 +486,18 @@ class MainActivity : Activity() {
         worker.execute {
             try {
                 val repository = SkyNativeMessagingRepository(this)
-                val fresh = loadVisibleConversationMessages(repository, accountPublicId, conversation.id)
+                val fresh = loadVisibleConversationHistory(repository, accountPublicId, conversation.id)
+                val alreadyLoaded = cloudMessages
+                val hadOlderPage = historyHasLoadedOlder
                 try { repository.markConversationRead(conversation.id) } catch (_: Exception) { }
                 runOnUiThread {
                     refreshingOpenConversation = false
                     if (isFinishing || isDestroyed || selectedConversation?.id != conversation.id) return@runOnUiThread
-                    cloudMessages = fresh
+                    cloudMessages = if (hadOlderPage) mergeCloudMessages(alreadyLoaded, fresh.messages) else fresh.messages
+                    if (!hadOlderPage) {
+                        historyCursor = fresh.oldestRemoteMessageAt
+                        historyHasMore = fresh.hasMoreRemoteMessages
+                    }
                     conversationLoadError = null
                     render()
                 }
@@ -461,7 +539,7 @@ class MainActivity : Activity() {
                 )
                 val sent = repository.sendCloudMessage(conversation.id, clientMessageId, envelope)
                 val refreshed = try {
-                    repository.cloudMessages(conversation.id, limit = 50)
+                    repository.cloudMessages(conversation.id, limit = HISTORY_PAGE_SIZE)
                 } catch (_: Exception) {
                     null
                 }
@@ -472,25 +550,35 @@ class MainActivity : Activity() {
                         // Read receipts are best effort; the accepted message is already durable.
                     }
                 }
-                val visibleMessages = refreshed ?: (
-                    cloudMessages.filterNot { it.clientMessageId == clientMessageId } +
-                        SkyNativeCloudMessage(
-                            id = sent.messageId,
-                            clientMessageId = clientMessageId,
-                            senderPublicId = accountPublicId,
-                            senderIsSelf = true,
-                            text = text,
-                            legacyEncrypted = false,
-                            createdAt = sent.createdAt,
-                            deliveredCount = 0,
-                            readCount = 0,
-                        )
-                    )
+                val sentMessage = SkyNativeCloudMessage(
+                    id = sent.messageId,
+                    clientMessageId = clientMessageId,
+                    senderPublicId = accountPublicId,
+                    senderIsSelf = true,
+                    text = text,
+                    legacyEncrypted = false,
+                    createdAt = sent.createdAt,
+                    deliveredCount = 0,
+                    readCount = 0,
+                )
+                val visibleMessages = refreshed?.let { newPage ->
+                    val latest = newPage.map { message ->
+                        if (message.clientMessageId == clientMessageId) message else message
+                    }
+                    if (historyHasLoadedOlder) mergeCloudMessages(cloudMessages, latest) else latest
+                } ?: mergeCloudMessages(
+                    cloudMessages.filterNot { it.clientMessageId == clientMessageId },
+                    listOf(sentMessage),
+                )
                 runOnUiThread {
                     loading = false
                     if (isFinishing || isDestroyed || selectedConversation?.id != conversation.id) return@runOnUiThread
                     messageDraft = ""
                     cloudMessages = visibleMessages
+                    if (refreshed != null && !historyHasLoadedOlder) {
+                        historyCursor = refreshed.minOfOrNull { it.createdAt }
+                        historyHasMore = refreshed.size == HISTORY_PAGE_SIZE
+                    }
                     conversationLoadError = if (refreshed == null) {
                         "Сообщение отправлено. История обновится при следующем открытии чата."
                     } else {
@@ -542,6 +630,11 @@ class MainActivity : Activity() {
         conversationLoadError?.let { parent.addView(info("Статус переписки", it, "SKY")) }
         if (!loading && conversationLoadError == null && cloudMessages.isEmpty()) {
             parent.addView(emptyState("Пока нет сообщений", "Напиши первое сообщение. Подключать ключи других устройств больше не требуется."))
+        }
+        if (historyHasMore) {
+            parent.addView(primary(
+                if (historyLoadingOlder) "Загружаем предыдущие сообщения…" else "Загрузить более ранние сообщения",
+            ) { loadOlderConversationMessages(conversation) })
         }
         cloudMessages.forEach { message ->
             val own = message.senderIsSelf || message.senderPublicId == account?.id
@@ -3072,6 +3165,7 @@ class MainActivity : Activity() {
         private const val NOTIFICATION_PERMISSION_REQUEST = 708
         private const val CALL_PERMISSION_REQUEST = 709
         private const val PROFILE_AVATAR_REQUEST = 710
+        private const val HISTORY_PAGE_SIZE = 50
         private const val STORY_MEDIA_REQUEST = 711
         private val UUID_PATTERN = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$")
         private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
