@@ -50,6 +50,12 @@ internal object SkyNativeFirebaseMessaging {
         }
     }
 
+    /** Initialize the default Firebase app before Android starts the background FCM service. */
+    fun initialize(context: Context) {
+        firebaseApp(context.applicationContext)
+        ensureChannel(context.applicationContext)
+    }
+
     fun register(context: Context, accountPublicId: String) {
         if (firebaseApp(context.applicationContext) == null) return
         FirebaseMessaging.getInstance().token
