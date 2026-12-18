@@ -1879,7 +1879,7 @@ function notifyIncomingMessage(conversationId: string): void {
     : (conversation?.other_display_name || "Новое сообщение");
   const options: NotificationOptions = {
     body: "Новое сообщение",
-    icon: "/icon-192.png",
+    icon: "/icon-192.svg",
     badge: "/favicon.svg",
     tag: "sky-message-" + conversationId,
     data: { conversationId },
