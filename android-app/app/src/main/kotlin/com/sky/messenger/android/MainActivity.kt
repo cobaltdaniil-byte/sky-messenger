@@ -30,6 +30,7 @@ import android.text.TextWatcher
 import android.widget.Toast
 import android.widget.Spinner
 import android.widget.ArrayAdapter
+import org.json.JSONObject
 import org.webrtc.SurfaceViewRenderer
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -1118,8 +1119,8 @@ class MainActivity : Activity() {
     }
 
     private fun showCreateGroupDialog() {
-        val name = EditText(this).apply { hint = "Название группы"; singleLine = true }
-        val member = EditText(this).apply { hint = "SKY ID первого участника"; inputType = InputType.TYPE_CLASS_NUMBER; singleLine = true }
+        val name = EditText(this).apply { hint = "Название группы"; isSingleLine = true }
+        val member = EditText(this).apply { hint = "SKY ID первого участника"; inputType = InputType.TYPE_CLASS_NUMBER; isSingleLine = true }
         val form = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(8), dp(20), dp(4))
@@ -1338,7 +1339,7 @@ class MainActivity : Activity() {
     }
 
     private fun showGroupRename(conversation: SkyNativeConversation, current: String) {
-        val field = EditText(this).apply { setText(current); singleLine = true }
+        val field = EditText(this).apply { setText(current); isSingleLine = true }
         AlertDialog.Builder(this).setTitle("Название группы").setView(field)
             .setNegativeButton("Отмена", null)
             .setPositiveButton("Сохранить") { _, _ ->
@@ -1428,8 +1429,8 @@ class MainActivity : Activity() {
     }
 
     private fun showCreateBotDialog() {
-        val name = EditText(this).apply { hint = "Имя бота"; singleLine = true }
-        val username = EditText(this).apply { hint = "username_bot"; singleLine = true }
+        val name = EditText(this).apply { hint = "Имя бота"; isSingleLine = true }
+        val username = EditText(this).apply { hint = "username_bot"; isSingleLine = true }
         val description = EditText(this).apply { hint = "Описание"; minLines = 2; maxLines = 3 }
         val commands = EditText(this).apply { hint = "Команды через запятую (start, help)" }
         val visibility = Spinner(this).apply {
@@ -3118,6 +3119,7 @@ class MainActivity : Activity() {
         private const val NOTIFICATION_PERMISSION_REQUEST = 708
         private const val CALL_PERMISSION_REQUEST = 709
         private const val PROFILE_AVATAR_REQUEST = 710
+        private const val STORY_MEDIA_REQUEST = 711
         private val UUID_PATTERN = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$")
         private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
