@@ -52,6 +52,8 @@ import { isOpaqueClientConfigured } from "./opaque-client.js";
 import { mountRecoveryEnrollmentPrompt, mountRecoverySetup } from "./recovery-setup.js";
 import { messagingApi, retryGroupRosterLookup, type ContactEntry, type ContactProfile, type ConversationEntry, type StoredMessage, type CloudMessageCryptoConfig } from "./messaging-api.js";
 import { encryptCloudMessage } from "../cloud-message-crypto.js";
+import { encryptCloudMedia } from "../cloud-media-crypto.js";
+import { createVoiceMessageMarker, parseVoiceMessageMarker } from "../voice-message-format.js";
 import { mountStoriesUI } from "./stories-ui.js";
 import { createMlsGroupManager, loadMlsConversationGroup, type MlsGroupManager } from "./mls-group-manager.js";
 import { createMlsTransportApi, type MlsMessageReceiptSummary, type MlsTransportApi } from "./mls-transport-api.js";
@@ -462,11 +464,18 @@ app.innerHTML = `
                   <label class="visually-hidden" for="mls-message-input">Сообщение</label>
                   <textarea id="mls-message-input" rows="1" maxlength="12000" placeholder="Напиши сообщение…" required></textarea>
                   <div class="mls-message-actions">
+                    <button class="mls-voice-action" id="mls-voice-record" type="button"
+                      aria-label="Записать голосовое сообщение" title="Записать голосовое сообщение">●</button>
+                    <button class="mls-voice-action" id="mls-voice-stop" type="button"
+                      aria-label="Остановить запись и отправить" title="Остановить и отправить" hidden>■</button>
+                    <button class="mls-voice-action is-cancel" id="mls-voice-cancel" type="button"
+                      aria-label="Отменить запись" title="Отменить запись" hidden>×</button>
                     <button class="install-button mls-send-button" id="mls-message-send" type="submit" aria-label="Отправить сообщение">
                       <img class="mls-send-dove" src="/sky-send-dove-v17.svg?rev=18" alt="" aria-hidden="true" />
                       <span class="visually-hidden">Отправить</span>
                     </button>
                   </div>
+                  <p class="mls-voice-status" id="mls-voice-status" role="status" aria-live="polite" hidden></p>
                 </form>
                   <p class="privacy-note conversation-privacy-note">Сообщения передаются по защищённому соединению и хранятся на сервере в зашифрованном виде.</p>
                 </section>
@@ -1593,6 +1602,8 @@ function openLiveEventsSocket(): void {
       const updatedConversation = loadedConversations.find(
         (conversation) => conversation.conversation_uuid === value.conversationId,
       );
+      void refreshUnreadConversationBadges();
+      void notifyIncomingMessage(value.conversationId);
       if (updatedConversation) {
         updatedConversation.latest_message_at = Math.max(
           updatedConversation.latest_message_at ?? updatedConversation.created_at,
@@ -1853,6 +1864,35 @@ function showMainView(name: MainViewName): void {
   if (storiesPanel) storiesPanel.hidden = name !== "chats";
   if (chatCategoryTabs) chatCategoryTabs.hidden = name !== "chats";
   if (name === "calls") renderCallHistory();
+}
+
+function notifyIncomingMessage(conversationId: string): void {
+  if (!("Notification" in window) || Notification.permission !== "granted") return;
+  if (document.visibilityState === "visible" && document.hasFocus() &&
+      activeConversationId === conversationId) return;
+  const conversation = loadedConversations.find((item) =>
+    item.conversation_uuid === conversationId,
+  );
+  const title = conversation?.kind === "group"
+    ? (conversation.group_name || "Групповой чат")
+    : (conversation?.other_display_name || "Новое сообщение");
+  const options: NotificationOptions = {
+    body: "Новое сообщение",
+    icon: "/icon-192.png",
+    badge: "/favicon.svg",
+    tag: "sky-message-" + conversationId,
+    renotify: false,
+    data: { conversationId },
+  };
+  void (async () => {
+    try {
+      const registration = await navigator.serviceWorker?.getRegistration();
+      if (registration) await registration.showNotification(title, options);
+      else new Notification(title, options);
+    } catch {
+      try { new Notification(title, options); } catch { /* browser notification surface unavailable */ }
+    }
+  })();
 }
 
 function updateUnreadChatBadge(count: number): void {
@@ -4159,6 +4199,10 @@ const mlsMessageForm = document.querySelector<HTMLFormElement>("#mls-message-for
 const mlsMessageInput = document.querySelector<HTMLTextAreaElement>("#mls-message-input");
 const mlsMessageSend = document.querySelector<HTMLButtonElement>("#mls-message-send");
 const mlsMessageStatus = document.querySelector<HTMLElement>("#mls-message-status");
+const mlsVoiceRecordButton = document.querySelector<HTMLButtonElement>("#mls-voice-record");
+const mlsVoiceStopButton = document.querySelector<HTMLButtonElement>("#mls-voice-stop");
+const mlsVoiceCancelButton = document.querySelector<HTMLButtonElement>("#mls-voice-cancel");
+const mlsVoiceStatus = document.querySelector<HTMLElement>("#mls-voice-status");
 
 function bindEnterToSubmit(
   input: HTMLTextAreaElement | null,
@@ -6000,11 +6044,11 @@ function renderConversations(conversations: ConversationEntry[]): void {
 
 
 async function refreshUnreadConversationBadges(): Promise<void> {
-  const transport = activeMlsReceiptTransport;
-  if (!transport || !conversationList || document.visibilityState !== "visible") return;
+  const accountAtStart = liveAccountPublicId;
+  if (!accountAtStart || !conversationList || document.visibilityState !== "visible") return;
   try {
-    const unread = await transport.getUnreadConversationCounts();
-    if (transport !== activeMlsReceiptTransport || !conversationList) return;
+    const unread = await messagingApi.unreadConversationCounts();
+    if (accountAtStart !== liveAccountPublicId || !conversationList) return;
     updateUnreadChatBadge(countUnreadConversations(unread));
     const counts = new Map(unread.map((item) => [item.conversationId, item.unreadCount]));
     for (const button of Array.from(
@@ -7434,6 +7478,11 @@ function updateMlsComposerAvailability(joined: boolean): void {
     mlsMessageInput.placeholder = "Напиши сообщение…";
   }
   if (mlsMessageSend) mlsMessageSend.disabled = !canCompose || cloudMessageActionInFlight;
+  if (mlsVoiceRecordButton) {
+    mlsVoiceRecordButton.disabled = !canCompose || cloudMessageActionInFlight ||
+      Boolean(activeVoiceRecorder);
+  }
+  if (mlsVoiceStopButton) mlsVoiceStopButton.disabled = !canCompose || cloudMessageActionInFlight;
 }
 
 function groupAuthorFingerprint(authorsByDeliveryId?: ReadonlyMap<string, MlsMessageAuthor>): string {
@@ -8431,6 +8480,195 @@ function triggerMlsMessageSend(event: Event): void {
 mlsMessageSend?.addEventListener("click", triggerMlsMessageSend);
 mlsMessageForm?.addEventListener("submit", triggerMlsMessageSend);
 
+let activeVoiceRecorder: MediaRecorder | null = null;
+let activeVoiceStream: MediaStream | null = null;
+let activeVoiceChunks: Blob[] = [];
+let voiceRecordingStartedAt = 0;
+let voiceRecordingConversationId: string | null = null;
+let voiceRecordingCancelled = false;
+let voiceRecordingLimitTimer: number | null = null;
+
+function clearVoiceRecordingTimer(): void {
+  if (voiceRecordingLimitTimer !== null) window.clearTimeout(voiceRecordingLimitTimer);
+  voiceRecordingLimitTimer = null;
+}
+
+function resetVoiceRecordingUi(): void {
+  if (mlsVoiceRecordButton) mlsVoiceRecordButton.hidden = false;
+  if (mlsVoiceStopButton) mlsVoiceStopButton.hidden = true;
+  if (mlsVoiceCancelButton) mlsVoiceCancelButton.hidden = true;
+  if (mlsVoiceStatus) {
+    mlsVoiceStatus.hidden = true;
+    mlsVoiceStatus.textContent = "";
+  }
+  if (mlsVoiceRecordButton) mlsVoiceRecordButton.disabled = !activeConversation;
+}
+
+function cancelVoiceRecording(): void {
+  voiceRecordingCancelled = true;
+  clearVoiceRecordingTimer();
+  const recorder = activeVoiceRecorder;
+  if (recorder && recorder.state !== "inactive") {
+    recorder.stop();
+    return;
+  }
+  activeVoiceStream?.getTracks().forEach((track) => track.stop());
+  activeVoiceStream = null;
+  activeVoiceRecorder = null;
+  activeVoiceChunks = [];
+  voiceRecordingConversationId = null;
+  resetVoiceRecordingUi();
+}
+
+async function sendCloudVoiceMessage(blob: Blob, durationMs: number, conversationId: string): Promise<void> {
+  const senderPublicId = activeAccountPublicId;
+  if (!senderPublicId || activeConversationId !== conversationId || cloudMessageActionInFlight) return;
+  if (blob.size < 1 || blob.size > 6 * 1024 * 1024) {
+    throw new Error("Голосовое сообщение должно быть не больше 6 МБ.");
+  }
+  const contentType = blob.type.split(";")[0]?.toLowerCase() ?? "";
+  if (!["audio/webm", "audio/ogg", "audio/mp4", "audio/mpeg"].includes(contentType)) {
+    throw new Error("Браузер создал неподдерживаемый формат аудио. Попробуй Chrome или Safari.");
+  }
+  cloudMessageActionInFlight = true;
+  if (mlsMessageSend) mlsMessageSend.disabled = true;
+  if (mlsVoiceRecordButton) mlsVoiceRecordButton.disabled = true;
+  setMlsMessageStatus("Шифруем голосовое сообщение…");
+  try {
+    const config = cloudMessageCryptoConfig ?? await messagingApi.messageEncryptionConfig();
+    if (config.version !== 1 || config.algorithm !== "RSA-OAEP-256+A256GCM") {
+      throw new Error("Сервер использует неподдерживаемый формат шифрования.");
+    }
+    cloudMessageCryptoConfig = config;
+    const mediaId = crypto.randomUUID();
+    const audioBytes = new Uint8Array(await blob.arrayBuffer());
+    const sizeBytes = audioBytes.byteLength;
+    let mediaEnvelope;
+    try {
+      mediaEnvelope = await encryptCloudMedia(
+        config.publicKey,
+        config.keyId,
+        { storyId: mediaId, authorPublicId: senderPublicId, assetKind: "content" },
+        audioBytes,
+      );
+    } finally {
+      audioBytes.fill(0);
+    }
+    const boundedDuration = Math.max(1_000, Math.min(120_000, Math.floor(durationMs)));
+    const voiceType = contentType as "audio/webm" | "audio/ogg" | "audio/mp4" | "audio/mpeg";
+    const marker = createVoiceMessageMarker({
+      version: 1, mediaId, contentType: voiceType,
+      durationMs: boundedDuration, sizeBytes,
+    });
+    const clientMessageId = crypto.randomUUID().replace(/-/gu, "");
+    const envelope = await encryptCloudMessage(
+      config.publicKey,
+      config.keyId,
+      { conversationId, clientMessageId, senderPublicId },
+      marker,
+    );
+    await messagingApi.sendEncryptedMessage(conversationId, clientMessageId, envelope, {
+      mediaId, contentType: voiceType, durationMs: boundedDuration, sizeBytes,
+      envelope: mediaEnvelope,
+    });
+    if (activeConversationId === conversationId) {
+      await refreshCloudMessages(conversationId);
+      setMlsMessageStatus("Голосовое сообщение отправлено.");
+    }
+    const conversation = loadedConversations.find((item) =>
+      item.conversation_uuid === conversationId,
+    );
+    if (conversation) {
+      conversation.latest_message_at = Date.now();
+      loadedConversations.sort((left, right) =>
+        (right.latest_message_at ?? right.created_at) - (left.latest_message_at ?? left.created_at),
+      );
+      renderConversations(loadedConversations);
+    }
+  } finally {
+    cloudMessageActionInFlight = false;
+    if (mlsMessageSend) mlsMessageSend.disabled = !activeConversation;
+    if (mlsVoiceRecordButton) mlsVoiceRecordButton.disabled = !activeConversation;
+  }
+}
+
+async function startVoiceRecording(): Promise<void> {
+  if (!activeConversationId || cloudMessageActionInFlight || activeVoiceRecorder) return;
+  if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === "undefined") {
+    setMlsMessageStatus("Запись голосовых доступна только в поддерживаемом браузере по HTTPS.", "error");
+    return;
+  }
+  let stream: MediaStream | null = null;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    });
+    const supportedTypes = ["audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/mp4"];
+    const mimeType = supportedTypes.find((type) => MediaRecorder.isTypeSupported(type));
+    const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+    activeVoiceStream = stream;
+    activeVoiceRecorder = recorder;
+    activeVoiceChunks = [];
+    voiceRecordingStartedAt = Date.now();
+    voiceRecordingConversationId = activeConversationId;
+    voiceRecordingCancelled = false;
+    recorder.addEventListener("dataavailable", (event) => {
+      if (event.data.size > 0) activeVoiceChunks.push(event.data);
+    });
+    recorder.addEventListener("stop", () => {
+      clearVoiceRecordingTimer();
+      const chunks = activeVoiceChunks;
+      const conversationId = voiceRecordingConversationId;
+      const cancelled = voiceRecordingCancelled;
+      const duration = Math.max(0, Date.now() - voiceRecordingStartedAt);
+      const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
+      activeVoiceChunks = [];
+      activeVoiceStream?.getTracks().forEach((track) => track.stop());
+      activeVoiceStream = null;
+      activeVoiceRecorder = null;
+      voiceRecordingConversationId = null;
+      resetVoiceRecordingUi();
+      if (cancelled) return;
+      if (!conversationId || conversationId !== activeConversationId) {
+        setMlsMessageStatus("Запись отменена: переписка уже изменилась.", "error");
+        return;
+      }
+      void sendCloudVoiceMessage(blob, duration, conversationId).catch((error) => {
+        setMlsMessageStatus("Не удалось отправить голосовое: " + publicError(error), "error");
+      });
+    }, { once: true });
+    recorder.addEventListener("error", () => {
+      voiceRecordingCancelled = true;
+      if (recorder.state !== "inactive") recorder.stop();
+      setMlsMessageStatus("Не удалось записать голосовое сообщение.", "error");
+    }, { once: true });
+    recorder.start(250);
+    if (mlsVoiceRecordButton) mlsVoiceRecordButton.hidden = true;
+    if (mlsVoiceStopButton) mlsVoiceStopButton.hidden = false;
+    if (mlsVoiceCancelButton) mlsVoiceCancelButton.hidden = false;
+    if (mlsVoiceStatus) {
+      mlsVoiceStatus.hidden = false;
+      mlsVoiceStatus.textContent = "Идёт запись. Нажми ■, чтобы отправить.";
+    }
+    voiceRecordingLimitTimer = window.setTimeout(() => {
+      if (activeVoiceRecorder === recorder && recorder.state !== "inactive") recorder.stop();
+    }, 120_000);
+  } catch (error) {
+    stream?.getTracks().forEach((track) => track.stop());
+    activeVoiceStream = null;
+    activeVoiceRecorder = null;
+    resetVoiceRecordingUi();
+    setMlsMessageStatus("Нет доступа к микрофону: " + publicError(error), "error");
+  }
+}
+
+mlsVoiceRecordButton?.addEventListener("click", () => void startVoiceRecording());
+mlsVoiceStopButton?.addEventListener("click", () => {
+  if (activeVoiceRecorder && activeVoiceRecorder.state !== "inactive") activeVoiceRecorder.stop();
+});
+mlsVoiceCancelButton?.addEventListener("click", cancelVoiceRecording);
+
 function cloudMessageDisplayRows(rows: StoredMessage[], conversationId: string): {
   messages: MlsConversationDisplayMessage[];
   authors: Map<string, MlsMessageAuthor>;
@@ -8446,6 +8684,11 @@ function cloudMessageDisplayRows(rows: StoredMessage[], conversationId: string):
     const body = isLegacy
       ? "Сообщение сохранено в старом формате. Оно не удалено; для просмотра нужна прежняя архивная копия."
       : (row.text ?? "");
+    const voice = !isLegacy ? parseVoiceMessageMarker(body) : null;
+    const validVoice = Boolean(voice && row.media_id === voice.mediaId &&
+      row.media_content_type === voice.contentType &&
+      Number(row.media_duration_ms) === voice.durationMs &&
+      Number(row.media_size_bytes) === voice.sizeBytes);
     messages.push({
       deliveryId: row.client_message_id,
       direction: Number(row.sender_is_self) === 1 ? "outbound" : "inbound",
@@ -8454,6 +8697,10 @@ function cloudMessageDisplayRows(rows: StoredMessage[], conversationId: string):
       authenticatedData: new Uint8Array(0),
       senderLeafIndex: 0,
       archived: isLegacy,
+      ...(validVoice && voice ? {
+        voiceMediaUrl: `/api/v1/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(row.client_message_id)}/media`,
+        voiceDurationMs: voice.durationMs,
+      } : {}),
       ...(!isLegacy ? {
         receiptSummary: {
           clientMessageId: row.client_message_id,
