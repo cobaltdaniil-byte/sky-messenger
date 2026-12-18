@@ -234,3 +234,9 @@ Validation state:
 - Source commits: `ef8953adcebde2aa71dc0887b9141f2abaf44687` (privacy-to-devices navigation), `2bf191ed77ff7bec50bd60297a2e712293fb79c1` (blocked contacts screen), and `6be78ef1b0b209d60fee19e67d3a31625a043ed9` (accurate call settings).
 - PIN and biometric application lock are still explicitly pending; the UI does not claim that they already work. No backend, VDS, API, database or production changes were made.
 - Native CI for the latest source is queued/running; no release APK has been produced.
+
+
+## Blocked-contact refresh correction — 18 December 2026
+
+- The new blocked-contacts privacy page initially loaded contact data but the existing contact loader only re-rendered the Contacts tab. Updated its completion callback to also re-render when Settings → Privacy → Blocked contacts is open.
+- Fix commit: `6eb470cf7614b73508f6c0e0122cd206a05a93f0`. Exact-source native CI run `50246148879` is queued; no successful compile claim yet.
