@@ -6,6 +6,8 @@ import type { MlsMessageReceiptSummary } from "./mls-transport-api.js";
 export interface MlsConversationDisplayMessage extends MlsStoredApplicationMessage {
   archived: boolean;
   receiptSummary?: MlsMessageReceiptSummary;
+  voiceMediaUrl?: string;
+  voiceDurationMs?: number;
 }
 
 export interface MlsMessageAuthor {
@@ -333,16 +335,36 @@ export function renderMlsConversationMessages(
       meta.append(archive);
     }
 
-    const body = document.createElement("p");
-    body.className = "message-body";
-    try {
-      body.textContent = decoder.decode(message.message);
-    } catch {
-      body.classList.add("message-body-error");
-      body.textContent = "Не удалось отобразить содержимое этого сообщения.";
+    if (message.voiceMediaUrl) {
+      const voice = document.createElement("div");
+      voice.className = "voice-message-player";
+      const label = document.createElement("span");
+      label.className = "voice-message-label";
+      label.textContent = "Голосовое сообщение";
+      const duration = document.createElement("span");
+      duration.className = "voice-message-duration";
+      const totalSeconds = Math.max(1, Math.ceil((message.voiceDurationMs ?? 0) / 1000));
+      duration.textContent = String(Math.floor(totalSeconds / 60)).padStart(2, "0") + ":" +
+        String(totalSeconds % 60).padStart(2, "0");
+      const audio = document.createElement("audio");
+      audio.className = "voice-message-audio";
+      audio.controls = true;
+      audio.preload = "none";
+      audio.src = message.voiceMediaUrl;
+      audio.setAttribute("aria-label", "Прослушать голосовое сообщение");
+      voice.append(label, duration, audio);
+      item.append(voice, meta);
+    } else {
+      const body = document.createElement("p");
+      body.className = "message-body";
+      try {
+        body.textContent = decoder.decode(message.message);
+      } catch {
+        body.classList.add("message-body-error");
+        body.textContent = "Не удалось отобразить содержимое этого сообщения.";
+      }
+      item.append(body, meta);
     }
-
-    item.append(body, meta);
     container.append(item);
   }
   container.scrollTop = container.scrollHeight;

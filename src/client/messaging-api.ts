@@ -1,4 +1,5 @@
 import type { CloudMessageEnvelope } from "../cloud-message-crypto.js";
+import type { CloudMediaEnvelope } from "../cloud-media-crypto.js";
 
 export interface ContactEntry {
   status: "pending" | "accepted" | "blocked";
@@ -147,6 +148,10 @@ export interface StoredMessage {
   created_at: number;
   delivered_count: number;
   read_count: number;
+  media_id?: string | null;
+  media_content_type?: string | null;
+  media_duration_ms?: number | null;
+  media_size_bytes?: number | null;
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -372,6 +377,12 @@ export const messagingApi = {
   async conversations(): Promise<ConversationListResult> {
     return request<ConversationListResult>("/api/v1/conversations");
   },
+  async unreadConversationCounts(): Promise<Array<{ conversationId: string; unreadCount: number }>> {
+    const result = await request<{
+      unread: Array<{ conversationId: string; unreadCount: number }>;
+    }>("/api/v1/conversations/unread-counts");
+    return result.unread;
+  },
   async messageEncryptionConfig(): Promise<CloudMessageCryptoConfig> {
     return request<CloudMessageCryptoConfig>("/api/v1/messages/crypto-config");
   },
@@ -393,10 +404,19 @@ export const messagingApi = {
     conversationId: string,
     clientMessageId: string,
     envelope: CloudMessageEnvelope,
+    media?: {
+      mediaId: string;
+      contentType: string;
+      durationMs: number;
+      sizeBytes: number;
+      envelope: CloudMediaEnvelope;
+    },
   ): Promise<{ messageId: string; createdAt: number }> {
     return request(
       `/api/v1/conversations/${encodeURIComponent(conversationId)}/messages`,
-      { method: "POST", body: JSON.stringify({ clientMessageId, envelope }) },
+      { method: "POST", body: JSON.stringify({
+        clientMessageId, envelope, ...(media ? { media } : {}),
+      }) },
     );
   },
 };
