@@ -2697,3 +2697,13 @@
 - Добавлена миграция `0041_voice_messages.sql` (nullable поля + unique media id index). Проверка дополнена тестом на сохранность старых текстовых сообщений.
 - Коммиты этапа: `ca58de101cbaee500f48020d01846b70f3c6faef`, `1cb6a2def0d29c14a30db7f131d330fcce912d1e`, `0c8b0e91e41af169a9592b8c09cd1bf7d3a01ce8`, `7577f3483a32ee3d51c725e52a05e454d210d93a`, `5e894979593550ef40e7f2c888abd7b65a202406`, `b3a3c9541ce1201074f690535b15dfb4de5650c3`.
 - Первые тестовые запуски выявили и помогли исправить несовместимый `NotificationOptions.renotify` и устаревшее ожидание 40 миграций в test fixture. Повторный CI ожидает финального результата; VDS deployment ещё не выполнялся.
+
+
+## 2026-12-18 — Публикация голосовых сообщений и уведомлений на VDS
+
+- Production deploy workflow `50349319754` — SUCCESS on `d4a8642e66aa2f7d015156cc6922f6b84525f2c4`.
+- Перед DDL создан и проверен `pg_dump`: `/var/backups/sky-messenger/pre-migration-20261218T172640Z-d4a8642e.dump`; 830176 bytes; SHA-256 `23c08c165689e880b5b32fec2d859e874a0052ee4fec5fea30e5d0eaa6de51d5`.
+- PostgreSQL после применения миграции: 41 migration, 58 security triggers, 5 accounts. Все 5 существовавших аккаунтов сохранены; мигратор запускался дважды для проверки идемпотентности.
+- VDS build/restart completed; live workflow confirmed `STATIC_CACHE_POLICY_OK`, `TURN_AUTHENTICATED_RELAY_TEST=passed`, and `DEPLOYMENT_OK https://msg.cobaltinc.ru/`.
+- Full application validation on the preceding functional commit `00b1a0051b683b5bdb9590b7f7bccedb013de48d` — SUCCESS: TypeScript, 411 automated tests, PostgreSQL/SQLite migration checks, PWA build, three-user browser E2E and mobile-width regression.
+- Parallel validation of the release commit failed during fresh npm dependency installation because the registry returned HTTP 404 for `ws@8.23.4`; deployment's own dependency install, production build and public smoke checks all passed. This is recorded as a package-registry/validation issue, not as an application test failure.
