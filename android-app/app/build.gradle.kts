@@ -11,6 +11,12 @@ val skyReleaseStoreFile = System.getenv("SKY_RELEASE_STORE_FILE")
 val skyReleaseStorePassword = System.getenv("SKY_RELEASE_STORE_PASSWORD")
 val skyReleaseKeyAlias = System.getenv("SKY_RELEASE_KEY_ALIAS")
 val skyReleaseKeyPassword = System.getenv("SKY_RELEASE_KEY_PASSWORD")
+val firebaseAppId = System.getenv("SKY_FIREBASE_APP_ID")?.trim().orEmpty()
+val firebaseApiKey = System.getenv("SKY_FIREBASE_API_KEY")?.trim().orEmpty()
+val firebaseProjectId = System.getenv("SKY_FIREBASE_PROJECT_ID")?.trim().orEmpty()
+val firebaseSenderId = System.getenv("SKY_FIREBASE_SENDER_ID")?.trim().orEmpty()
+fun buildConfigString(value: String): String = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
 val skyReleaseSigningReady = listOf(
     skyReleaseStoreFile,
     skyReleaseStorePassword,
@@ -34,6 +40,10 @@ android {
         versionName = "2.0.4"
         manifestPlaceholders["appLabel"] = "SKY MESSENGER"
         buildConfigField("String", "OPAQUE_SERVER_PUBLIC_KEY", "\"$opaqueServerPublicKey\"")
+        buildConfigField("String", "FIREBASE_APP_ID", buildConfigString(firebaseAppId))
+        buildConfigField("String", "FIREBASE_API_KEY", buildConfigString(firebaseApiKey))
+        buildConfigField("String", "FIREBASE_PROJECT_ID", buildConfigString(firebaseProjectId))
+        buildConfigField("String", "FIREBASE_SENDER_ID", buildConfigString(firebaseSenderId))
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -73,6 +83,8 @@ android {
 dependencies {
     // The native application intentionally has no Capacitor or WebView dependency.
     implementation("com.google.code.gson:gson:2.15.0")
+    implementation(platform("com.google.firebase:firebase-bom:35.3.0"))
+    implementation("com.google.firebase:firebase-messaging")
     testImplementation("junit:junit:4.13.2")
     // Android org.json is a stub on the host JVM; use the reference implementation for crypto unit tests only.
     testImplementation("org.json:json:20261213")
