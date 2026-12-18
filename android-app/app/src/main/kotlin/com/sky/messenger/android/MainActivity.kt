@@ -4133,7 +4133,8 @@ class MainActivity : Activity() {
                     val incoming = recent.filter {
                         it.createdAt > previousAt &&
                             !it.senderIsSelf &&
-                            it.senderPublicId != currentAccount.id
+                            it.senderPublicId != currentAccount.id &&
+                            (conversation.kind != "direct" || it.readCount == 0)
                     }
                     if (incoming.isNotEmpty()) {
                         val newest = incoming.maxByOrNull { it.createdAt }!!
@@ -4215,7 +4216,7 @@ class MainActivity : Activity() {
                         }
                         persistUnreadState()
                         val shouldRefreshChatList =
-                            (tab == Tab.CHATS || tab == Tab.GROUPS) &&
+                            ((tab == Tab.CHATS && chatsFilter != ChatsFilter.BOTS) || tab == Tab.GROUPS) &&
                                 selectedConversation == null &&
                                 selectedContactProfile == null &&
                                 settingsPage == null
