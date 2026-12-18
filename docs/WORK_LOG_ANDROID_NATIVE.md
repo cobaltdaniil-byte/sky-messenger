@@ -265,3 +265,13 @@ Validation state:
 - CI workflow now runs only the targeted Rust regression `read_only_history_load_does_not_create_history_schema_or_database` for the legacy reader; it no longer runs the old OpenMLS group/KeyPackage protocol test suite. It still builds the native library required to open old SQLCipher history.
 - Workflow update commit: `2c2e6da268ea15f8490c5e3836e6eb2a8688f61b`. Exact-source run: `50247169179`, queued at this checkpoint. The Rust read-only test and Kotlin source compilation must both pass before this revision is marked validated.
 - The Kotlin manager is now only `SkyLegacyMlsHistoryStore`; the former general MLS store manager and its initialization, signing, group, KeyPackage, send, receive and ACK methods were removed from the Android Kotlin path. Only an existing-file history reader remains.
+
+
+## SKY launcher logo (selected option 6), premium navigation icons and test APK build — 18 December 2026
+
+- Applied the owner's selected **sixth SKY logo** from the 17 December premium icon sheet: second row, first icon — white flying dove on a blue-to-purple rounded-square gradient with SKY wordmark. This is the launcher artwork; no COBA/owl artwork is included.
+- Replaced six temporary Unicode symbols in native bottom navigation with consistent vector icons for Chats, Groups, Calls, Bots, Contacts and Settings. Existing theme tint and labels remain.
+- Fixed the current Kotlin compile blocker in FCM registration by initializing/reusing the default Firebase app and using the public no-argument FirebaseMessaging.getInstance() API.
+- Updated native CI to run JVM unit tests and assemble the isolated debug APK, then upload it as a 7-day Actions artifact. The debug application ID remains com.sky.messenger.app.icetest4 so it installs alongside and does not overwrite the production application.
+- No Web/PWA/desktop, VDS/server/API/database, DNS, production application ID/signature, release signing keys, main branch or user data were changed.
+- Exact-source CI must pass before sharing an APK. This debug build is for device testing, not a production release.

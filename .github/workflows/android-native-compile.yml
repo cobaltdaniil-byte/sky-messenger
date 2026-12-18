@@ -163,5 +163,13 @@ jobs:
           SKY_FIREBASE_DEBUG_SENDER_ID: ${{ vars.SKY_FIREBASE_DEBUG_SENDER_ID }}
         run: |
           set -o pipefail
-          gradle --no-daemon --stacktrace --info -p android-app :app:testDebugUnitTest :app:compileDebugSources
+          gradle --no-daemon --stacktrace --info -p android-app :app:testDebugUnitTest :app:assembleDebug
 
+
+      - name: Upload isolated debug APK for device testing
+        uses: actions/upload-artifact@v4
+        with:
+          name: SKY-native-android-debug-apk
+          path: android-app/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7

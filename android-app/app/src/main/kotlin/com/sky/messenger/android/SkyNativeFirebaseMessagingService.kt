@@ -19,7 +19,7 @@ import java.util.concurrent.Executors
  * Message text and ciphertext never travel through Firebase.
  */
 internal object SkyNativeFirebaseMessaging {
-    private const val APP_NAME = "sky-native"
+    private const val DEFAULT_APP_NAME = "[DEFAULT]"
     private const val CHANNEL_ID = "sky_messages_v1"
     private val worker = Executors.newSingleThreadExecutor()
 
@@ -33,7 +33,7 @@ internal object SkyNativeFirebaseMessaging {
     private fun firebaseApp(context: Context): FirebaseApp? {
         if (!isConfigured()) return null
         return try {
-            FirebaseApp.getApps(context).firstOrNull { it.name == APP_NAME }
+            FirebaseApp.getApps(context).firstOrNull { it.name == DEFAULT_APP_NAME }
                 ?: FirebaseApp.initializeApp(
                     context,
                     FirebaseOptions.Builder()
@@ -42,7 +42,6 @@ internal object SkyNativeFirebaseMessaging {
                         .setProjectId(BuildConfig.FIREBASE_PROJECT_ID)
                         .setGcmSenderId(BuildConfig.FIREBASE_SENDER_ID)
                         .build(),
-                    APP_NAME,
                 )
         } catch (_: Exception) {
             null
@@ -50,8 +49,8 @@ internal object SkyNativeFirebaseMessaging {
     }
 
     fun register(context: Context, accountPublicId: String) {
-        val app = firebaseApp(context.applicationContext) ?: return
-        FirebaseMessaging.getInstance(app).token
+        if (firebaseApp(context.applicationContext) == null) return
+        FirebaseMessaging.getInstance().token
             .addOnSuccessListener { token ->
                 if (token.isNullOrBlank()) return@addOnSuccessListener
                 worker.execute {

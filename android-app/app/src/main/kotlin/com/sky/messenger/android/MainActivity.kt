@@ -260,12 +260,12 @@ class MainActivity : Activity() {
     private fun bottomBar(): View {
         val bar = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(dp(4), dp(6), dp(4), dp(6)); setBackgroundColor(c.card); elevation = dp(12).toFloat() }
         val items = listOf(
-            Triple(Tab.CHATS, "▤", "Чаты"),
-            Triple(Tab.GROUPS, "◌", "Группы"),
-            Triple(Tab.CALLS, "◉", "Звонки"),
-            Triple(Tab.BOTS, "✣", "Боты"),
-            Triple(Tab.CONTACTS, "♙", "Контакты"),
-            Triple(Tab.SETTINGS, "⚙", "Настройки"),
+            Triple(Tab.CHATS, R.drawable.ic_nav_chats, "Чаты"),
+            Triple(Tab.GROUPS, R.drawable.ic_nav_groups, "Группы"),
+            Triple(Tab.CALLS, R.drawable.ic_nav_calls, "Звонки"),
+            Triple(Tab.BOTS, R.drawable.ic_nav_bots, "Боты"),
+            Triple(Tab.CONTACTS, R.drawable.ic_nav_contacts, "Контакты"),
+            Triple(Tab.SETTINGS, R.drawable.ic_nav_settings, "Настройки"),
         )
         items.forEach { item ->
             val selected = tab == item.first && settingsPage == null && selectedConversation == null && selectedBotChat == null
@@ -291,7 +291,14 @@ class MainActivity : Activity() {
                     }
                 }
             }
-            cell.addView(txt(item.second, 19f, if (selected) c.accent else c.muted, true))
+            cell.addView(
+                ImageView(this).apply {
+                    setImageResource(item.second)
+                    setColorFilter(if (selected) c.accent else c.muted)
+                    contentDescription = item.third
+                },
+                LinearLayout.LayoutParams(dp(23), dp(23)).apply { bottomMargin = dp(4) },
+            )
             cell.addView(txt(item.third, 9f, if (selected) c.accent else c.muted, selected))
             bar.addView(cell, LinearLayout.LayoutParams(0, WRAP, 1f))
         }
