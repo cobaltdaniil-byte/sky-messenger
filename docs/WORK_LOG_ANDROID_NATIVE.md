@@ -258,3 +258,10 @@ Validation state:
 - Source commits: `3376597fb16ead3a465c40fe0b72941d8ca5d481` (Rust read-only loader/test), `a5a39f55792b38b3e9275b4865feeb8edf8824b0` and `9a6e46eee09a52bb85d91acc4391a9aea5b17101` (strict existing-file/key path), `587e3d5fe51652189b693ffeee1a827489376b69` (history-only repository), and `bebed86ef110b5ece6bc4c8ebc8e84140520142a` (MainActivity uses the new adapter).
 - Exact-source native CI run `50246831677` is in progress. Do not mark the Rust read-only test or Kotlin compilation passed until the run finishes successfully.
 - Existing local files, identity metadata, AndroidKeyStore aliases and old history are not deleted, reset, initialized or migrated. No VDS/server/API/database, Web/PWA, main, release signing or APK changes.
+
+
+## Read-only history CI gate update — 18 December 2026
+
+- CI workflow now runs only the targeted Rust regression `read_only_history_load_does_not_create_history_schema_or_database` for the legacy reader; it no longer runs the old OpenMLS group/KeyPackage protocol test suite. It still builds the native library required to open old SQLCipher history.
+- Workflow update commit: `2c2e6da268ea15f8490c5e3836e6eb2a8688f61b`. Exact-source run: `50247169179`, queued at this checkpoint. The Rust read-only test and Kotlin source compilation must both pass before this revision is marked validated.
+- The Kotlin manager is now only `SkyLegacyMlsHistoryStore`; the former general MLS store manager and its initialization, signing, group, KeyPackage, send, receive and ACK methods were removed from the Android Kotlin path. Only an existing-file history reader remains.
