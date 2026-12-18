@@ -230,8 +230,8 @@ class MainActivity : Activity() {
         else if (selectedBotChat != null) row.addView(headerAction("‹") { selectedBotChat = null; botMessages = emptyList(); render() })
         else if (selectedConversation != null) row.addView(headerAction("‹") { selectedConversation = null; cloudMessages = emptyList(); conversationLoadError = null; render() })
         else if (tab != Tab.SETTINGS) {
-            row.addView(headerAction("⌕") { Toast.makeText(this, "Поиск подключим к каталогу SKY", Toast.LENGTH_SHORT).show() })
-            row.addView(headerAction("+") { Toast.makeText(this, "Создание чата подключим к существующему API", Toast.LENGTH_SHORT).show() })
+            row.addView(headerAction("⌕") { promptContactSearch() })
+            row.addView(headerAction("+") { showNewMessageDialog() })
         }
         return row
     }
@@ -1876,6 +1876,70 @@ class MainActivity : Activity() {
         parent.addView(primary(if (loading) "Загрузка…" else "Обновить контакты") { loadContacts() })
     }
 
+    private fun showNewMessageDialog() {
+        val field = EditText(this).apply {
+            hint = "9 цифр SKY ID"
+            inputType = InputType.TYPE_CLASS_NUMBER
+            maxLines = 1
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+        }
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(4), dp(22), 0)
+            addView(field, LinearLayout.LayoutParams(MATCH, WRAP))
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Новое сообщение")
+            .setMessage("Введи публичный SKY ID пользователя, чтобы открыть личную переписку.")
+            .setView(container)
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Открыть чат", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val publicId = field.text.toString().trim()
+                if (!Regex("^(1|[0-9]{9})$").matches(publicId)) {
+                    field.error = "Введи корректный SKY ID"
+                    return@setOnClickListener
+                }
+                dialog.dismiss()
+                createDirectConversation(publicId)
+            }
+        }
+        dialog.show()
+    }
+
+    private fun createDirectConversation(publicId: String) {
+        if (loading) return
+        loading = true
+        worker.execute {
+            try {
+                val repository = SkyNativeMessagingRepository(this)
+                val opened = repository.openDirectConversation(publicId)
+                val refreshed = repository.conversations()
+                val conversation = refreshed.firstOrNull { it.id == opened.conversationId }
+                    ?: throw SkyNativeMessagingException("conversation_not_found")
+                runOnUiThread {
+                    loading = false
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    conversations = refreshed
+                    contacts = repository.contacts()
+                    tab = Tab.CHATS
+                    settingsPage = null
+                    selectedBotChat = null
+                    render()
+                    openConversation(conversation)
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    loading = false
+                    if (!isFinishing && !isDestroyed) {
+                        Toast.makeText(this, contactError(error), Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
+    }
     private fun promptContactSearch() {
         val field = EditText(this).apply {
             hint = "9 цифр SKY ID"

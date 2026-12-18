@@ -155,3 +155,7 @@ The user-facing deliverable is a working native Android conversation, not a long
 ## 17 December 2026 — Native CI test-runtime fix
 
 Run 50144608408 passed Rust/OpenMLS, OPAQUE, both JNI architectures, pinned VDS public-key read, and native-only WebView/Capacitor guard. Four Cloud Chat crypto JVM tests failed because Android's host-test org.json is a stub. Added test-only org.json:json:20261213; this dependency is not included in the APK runtime. Await exact-HEAD CI before marking Kotlin validation complete. No APK, device state, user identity, Web/PWA, backend or production changes.
+
+## 18 December 2026 — Home actions
+
+The native messenger header search and plus actions now call the existing SKY ID profile lookup and direct-conversation API, respectively. New chat refreshes the account conversation list and opens the resulting conversation. No server/API change.

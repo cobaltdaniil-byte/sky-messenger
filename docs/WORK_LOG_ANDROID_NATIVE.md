@@ -175,3 +175,9 @@ Validation state:
 - Added testImplementation org.json:json:20261213 only to the JVM test classpath. The Android runtime continues using the platform org.json implementation; no JSON library is added to the production APK.
 - Maven Central identifies org.json:json 20261213 as the current reference implementation; its published license is Public Domain. Source: https://central.sonatype.com/artifact/org.json/json.
 - Fresh native CI on the exact new HEAD is required. No APK, no device installation, no account/SQLCipher/Keystore mutation, no server/VDS/API/schema/database/production, no Web/PWA, and no main-branch change.
+
+## Native home actions — direct search and new chat — 18 December 2026
+
+- Replaced the two non-functional home header Toast actions with real native behavior: search opens the existing SKY ID profile lookup; the plus action validates a public SKY ID, opens the direct conversation through the existing authenticated VDS API, refreshes the conversation list, and opens the chat screen.
+- No backend or database changes. The path reuses SkyNativeMessagingRepository.openDirectConversation and /api/v1/conversations.
+- Exact source commit follows; current WebRTC/Stories/Groups/FCM changes are preserved. Native CI must validate the exact commit before it is treated as compile-verified.
