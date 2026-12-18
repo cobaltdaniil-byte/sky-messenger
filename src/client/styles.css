@@ -7100,3 +7100,69 @@ body.admin-portal .pwa-install-panel { display: none !important; }
     grid-row: 2;
   }
 }
+
+
+/* Compact native-style voice recorder for the MLS web composer. */
+.mls-message-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 9px;
+}
+.mls-voice-button {
+  display: grid;
+  flex: 0 0 44px;
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  place-items: center;
+  padding: 0;
+  border: 1px solid #d6e8f4;
+  border-radius: 50%;
+  color: #267ead;
+  background: #f0f8fd;
+  cursor: pointer;
+  transition: background .16s, color .16s, border-color .16s, transform .16s;
+}
+.mls-voice-button svg {
+  width: 21px;
+  height: 21px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.mls-voice-button:hover:not(:disabled) { background: #e2f2fc; transform: translateY(-1px); }
+.mls-voice-button:disabled { opacity: .42; cursor: not-allowed; }
+.mls-voice-button.is-recording {
+  border-color: #df5361;
+  color: #fff;
+  background: #df5361;
+  animation: sky-voice-record-pulse 1.4s ease-in-out infinite;
+}
+.mls-voice-duration {
+  color: #ba394a;
+  font-size: .73rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 750;
+  white-space: nowrap;
+}
+@keyframes sky-voice-record-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(223,83,97,.18); }
+  50% { box-shadow: 0 0 0 5px rgba(223,83,97,.12); }
+}
+.voice-message-body { display: grid; gap: 5px; }
+.voice-message-player { display: block; width: min(270px, 100%); max-width: 100%; height: 38px; }
+.voice-message-duration { color: var(--muted); font-size: .72rem; font-variant-numeric: tabular-nums; }
+:root[data-theme="dark"] .mls-voice-button {
+  border-color: #294d6b;
+  color: #a9ddfa;
+  background: #17364f;
+}
+:root[data-theme="dark"] .mls-voice-button.is-recording {
+  border-color: #da5965;
+  color: #fff;
+  background: #c94b59;
+}

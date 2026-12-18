@@ -418,6 +418,13 @@ app.innerHTML = `
                   <label class="visually-hidden" for="mls-message-input">Сообщение</label>
                   <textarea id="mls-message-input" rows="1" maxlength="12000" placeholder="Напиши сообщение…" required></textarea>
                   <div class="mls-message-actions">
+                    <button class="mls-voice-button" id="mls-message-voice" type="button" aria-label="Записать голосовое сообщение" title="Записать голосовое сообщение">
+                      <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <rect x="9" y="2.5" width="6" height="12" rx="3"></rect>
+                        <path d="M5.5 10.5a6.5 6.5 0 0 0 13 0M12 17v4M8.5 21h7"></path>
+                      </svg>
+                    </button>
+                    <span class="mls-voice-duration" id="mls-message-voice-time" hidden>00:00 / 03:00</span>
                     <button class="install-button mls-send-button" id="mls-message-send" type="submit" aria-label="Отправить сообщение">
                       <img class="mls-send-dove" src="/sky-send-dove-v16.svg?rev=17" alt="" aria-hidden="true" />
                       <span class="visually-hidden">Отправить</span>
@@ -3805,6 +3812,8 @@ const mlsSyncButton = document.querySelector<HTMLButtonElement>("#mls-sync-inbox
 const mlsMessageForm = document.querySelector<HTMLFormElement>("#mls-message-form");
 const mlsMessageInput = document.querySelector<HTMLTextAreaElement>("#mls-message-input");
 const mlsMessageSend = document.querySelector<HTMLButtonElement>("#mls-message-send");
+const mlsMessageVoice = document.querySelector<HTMLButtonElement>("#mls-message-voice");
+const mlsMessageVoiceTime = document.querySelector<HTMLElement>("#mls-message-voice-time");
 const mlsMessageStatus = document.querySelector<HTMLElement>("#mls-message-status");
 
 function setMlsMessageStatus(
@@ -6361,6 +6370,9 @@ function updateMlsComposerAvailability(joined: boolean): void {
     mlsMessageInput.disabled = !canTypeDraft;
     mlsMessageInput.placeholder = "Напиши сообщение…";
   }
+  if (mlsMessageVoice) {
+    mlsMessageVoice.disabled = !joined || isMlsSendBusy(activeConversationId) || isMlsInvitationBusy(activeConversationId);
+  }
   if (mlsMessageSend) {
     // Groups remain clickable even before this device is joined so the user can
     // see a concrete diagnostic. The submit handler never creates/sends MLS
@@ -7201,6 +7213,7 @@ async function fileToProfileAvatarBase64(file: File): Promise<string> {
 }
 
 function closeConversation(): void {
+  stopWebVoiceRecording(true);
   if (conversationPreview) conversationPreview.hidden = true;
   if (chatEmptyPanel) chatEmptyPanel.hidden = false;
   messengerApp?.classList.remove("has-open-conversation");
@@ -7364,12 +7377,210 @@ function triggerMlsMessageSend(event: Event): void {
 mlsMessageSend?.addEventListener("click", triggerMlsMessageSend);
 mlsMessageForm?.addEventListener("submit", triggerMlsMessageSend);
 
-async function sendMlsMessageFromComposer(): Promise<void> {
+interface WebVoiceRecordingSession {
+  recorder: MediaRecorder;
+  stream: MediaStream;
+  chunks: Blob[];
+  conversationId: string;
+  startedAt: number;
+  timer: number | null;
+  autoStop: number | null;
+  cancelled: boolean;
+  oversized: boolean;
+}
+
+const WEB_VOICE_MAX_DURATION_MS = 180_000;
+const WEB_VOICE_MAX_BYTES = 320 * 1024;
+let webVoiceRecording: WebVoiceRecordingSession | null = null;
+
+function voiceRecordingElapsed(session: WebVoiceRecordingSession): number {
+  return Math.min(WEB_VOICE_MAX_DURATION_MS, Math.max(0, Date.now() - session.startedAt));
+}
+
+function voiceRecordingClock(elapsedMs: number): string {
+  const total = Math.floor(elapsedMs / 1000);
+  return String(Math.floor(total / 60)).padStart(2, "0") + ":" + String(total % 60).padStart(2, "0");
+}
+
+function updateWebVoiceRecordingUi(session: WebVoiceRecordingSession | null): void {
+  if (mlsMessageVoice) {
+    mlsMessageVoice.classList.toggle("is-recording", Boolean(session));
+    mlsMessageVoice.setAttribute(
+      "aria-label",
+      session ? "Остановить и отправить голосовое сообщение" : "Записать голосовое сообщение",
+    );
+    mlsMessageVoice.title = session ? "Остановить и отправить" : "Записать голосовое сообщение";
+    mlsMessageVoice.disabled = !session && !activeMlsJoined;
+  }
+  if (mlsMessageVoiceTime) {
+    mlsMessageVoiceTime.hidden = !session;
+    mlsMessageVoiceTime.textContent = session
+      ? voiceRecordingClock(voiceRecordingElapsed(session)) + " / 03:00"
+      : "00:00 / 03:00";
+  }
+}
+
+function stopWebVoiceRecording(discard = false): void {
+  const session = webVoiceRecording;
+  if (!session) return;
+  if (discard) session.cancelled = true;
+  if (session.timer !== null) window.clearInterval(session.timer);
+  if (session.autoStop !== null) window.clearTimeout(session.autoStop);
+  session.timer = null;
+  session.autoStop = null;
+  try {
+    if (session.recorder.state === "recording" || session.recorder.state === "paused") session.recorder.stop();
+  } catch {
+    session.cancelled = true;
+    session.stream.getTracks().forEach((track) => track.stop());
+    if (webVoiceRecording === session) webVoiceRecording = null;
+    updateWebVoiceRecordingUi(null);
+  }
+  if (webVoiceRecording === session && session.cancelled) {
+    webVoiceRecording = null;
+    updateWebVoiceRecordingUi(null);
+  }
+}
+
+function encodeVoiceAudioBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunkSize = 32 * 1024;
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(offset, Math.min(bytes.length, offset + chunkSize)));
+  }
+  return btoa(binary);
+}
+
+async function sendRecordedWebVoice(session: WebVoiceRecordingSession): Promise<void> {
+  if (session.cancelled) return;
+  if (session.oversized) {
+    setMlsMessageStatus("Голосовое сообщение превысило допустимый размер 320 КиБ. Запиши короче.", "error");
+    return;
+  }
+  if (activeConversationId !== session.conversationId || !activeConversation) {
+    setMlsMessageStatus("Переписка закрыта. Голосовое сообщение не отправлено.", "error");
+    return;
+  }
+  const elapsed = Math.max(500, voiceRecordingElapsed(session));
+  const blob = new Blob(session.chunks, { type: "audio/webm;codecs=opus" });
+  if (blob.size < 256 || blob.size > WEB_VOICE_MAX_BYTES) {
+    setMlsMessageStatus("Не удалось подготовить аудио. Размер записи должен быть не более 320 КиБ.", "error");
+    return;
+  }
+  if (!activeMlsJoined) {
+    setMlsMessageStatus("Для голосового сообщения сначала дождись подключения защищённого чата.", "error");
+    return;
+  }
+  let bytes: Uint8Array | null = null;
+  try {
+    bytes = new Uint8Array(await blob.arrayBuffer());
+    if (bytes.length > WEB_VOICE_MAX_BYTES) throw new Error("voice_message_too_large");
+    const payload = "SKYVOICE2|" + String(elapsed) + "|" + encodeVoiceAudioBase64(bytes);
+    if (payload.length > 450_000) throw new Error("voice_message_payload_too_large");
+    if (mlsMessageActionInFlight) {
+      setMlsMessageStatus("Сейчас уже отправляется другое сообщение. Повтори отправку голосового.", "error");
+      return;
+    }
+    mlsMessageActionInFlight = true;
+    setMlsMessageStatus("Шифруем и отправляем голосовое сообщение…");
+    try { await sendMlsMessageFromComposer(payload); }
+    finally { mlsMessageActionInFlight = false; }
+  } catch (error) {
+    setMlsMessageStatus("Не удалось отправить голосовое сообщение: " + publicError(error), "error");
+  } finally {
+    bytes?.fill(0);
+  }
+}
+
+async function startWebVoiceRecording(): Promise<void> {
+  const conversationId = activeConversationId;
+  if (!conversationId || !activeConversation || !mlsMessageVoice) return;
+  if (!activeMlsJoined) {
+    setMlsMessageStatus("Сначала дождись подключения защищённого чата, затем можно записывать голосовое.");
+    return;
+  }
+  if (typeof MediaRecorder === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+    setMlsMessageStatus("Этот браузер не поддерживает запись аудио. Открой SKY в Chrome или другом браузере с MediaRecorder.", "error");
+    return;
+  }
+  if (!MediaRecorder.isTypeSupported("audio/webm;codecs=opus")) {
+    setMlsMessageStatus("В этом браузере нет поддержки WebM/Opus — голосовые сообщения недоступны.", "error");
+    return;
+  }
+  let stream: MediaStream | null = null;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    });
+    if (activeConversationId !== conversationId || !activeMlsJoined) {
+      stream.getTracks().forEach((track) => track.stop());
+      return;
+    }
+    const recorder = new MediaRecorder(stream, {
+      mimeType: "audio/webm;codecs=opus",
+      audioBitsPerSecond: 12_000,
+    });
+    const session: WebVoiceRecordingSession = {
+      recorder, stream, chunks: [], conversationId, startedAt: Date.now(),
+      timer: null, autoStop: null, cancelled: false, oversized: false,
+    };
+    webVoiceRecording = session;
+    recorder.addEventListener("dataavailable", (event: BlobEvent) => {
+      if (event.data.size <= 0 || session.cancelled) return;
+      session.chunks.push(event.data);
+      const total = session.chunks.reduce((sum, chunk) => sum + chunk.size, 0);
+      if (total > WEB_VOICE_MAX_BYTES) {
+        session.oversized = true;
+        setMlsMessageStatus("Достигнут предел размера аудио 320 КиБ. Останавливаем запись…");
+        if (recorder.state === "recording") recorder.stop();
+      }
+    });
+    recorder.addEventListener("stop", () => {
+      if (session.timer !== null) window.clearInterval(session.timer);
+      if (session.autoStop !== null) window.clearTimeout(session.autoStop);
+      session.timer = null;
+      session.autoStop = null;
+      session.stream.getTracks().forEach((track) => track.stop());
+      if (webVoiceRecording === session) webVoiceRecording = null;
+      updateWebVoiceRecordingUi(null);
+      void sendRecordedWebVoice(session);
+    }, { once: true });
+    recorder.addEventListener("error", () => {
+      session.cancelled = true;
+      if (webVoiceRecording === session) webVoiceRecording = null;
+      if (session.timer !== null) window.clearInterval(session.timer);
+      if (session.autoStop !== null) window.clearTimeout(session.autoStop);
+      session.stream.getTracks().forEach((track) => track.stop());
+      updateWebVoiceRecordingUi(null);
+      setMlsMessageStatus("Ошибка записи аудио. Проверь доступ к микрофону и попробуй ещё раз.", "error");
+    }, { once: true });
+    recorder.start(500);
+    session.timer = window.setInterval(() => updateWebVoiceRecordingUi(session), 1000);
+    session.autoStop = window.setTimeout(() => {
+      if (recorder.state === "recording") recorder.stop();
+    }, WEB_VOICE_MAX_DURATION_MS);
+    updateWebVoiceRecordingUi(session);
+    setMlsMessageStatus("Запись голосового сообщения… Нажми микрофон ещё раз, чтобы отправить. Максимум 03:00.");
+  } catch (error) {
+    stream?.getTracks().forEach((track) => track.stop());
+    setMlsMessageStatus("Не удалось начать запись: " + publicError(error), "error");
+    updateWebVoiceRecordingUi(null);
+  }
+}
+
+mlsMessageVoice?.addEventListener("click", () => {
+  if (webVoiceRecording) stopWebVoiceRecording(false);
+  else void startWebVoiceRecording();
+});
+window.addEventListener("pagehide", () => stopWebVoiceRecording(true));
+
+async function sendMlsMessageFromComposer(messageOverride?: string): Promise<void> {
   const manager = mlsGroupManager;
   const conversationId = activeConversationId;
   if (!conversationId || !mlsMessageInput || !mlsMessageSend) return;
 
-  const text = mlsMessageInput.value;
+  const isVoiceMessage = messageOverride !== undefined;
+  const text = messageOverride ?? mlsMessageInput.value;
   if (text.trim().length === 0) {
     setMlsMessageStatus("Введи текст сообщения и нажми отправку.");
     mlsMessageInput.focus();
@@ -7396,7 +7607,15 @@ async function sendMlsMessageFromComposer(): Promise<void> {
     );
     return;
   }
+  if (isVoiceMessage && !activeMlsJoined) {
+    setMlsMessageStatus("Голосовые можно отправлять после подключения защищённого чата. Запись не поставлена в очередь.");
+    return;
+  }
   if (pendingMlsDraftSendConversationId === conversationId) {
+    if (isVoiceMessage) {
+      setMlsMessageStatus("Сначала заверши отправку сохранённого черновика, затем отправь голосовое.");
+      return;
+    }
     try {
       await persistPendingMlsDraft(conversationId, text);
       if (activeConversationId === conversationId && activeConversation) {
@@ -7413,6 +7632,10 @@ async function sendMlsMessageFromComposer(): Promise<void> {
   }
 
   if (!activeMlsJoined) {
+    if (isVoiceMessage) {
+      setMlsMessageStatus("Защищённое подключение ещё не завершено. Голосовое сообщение не отправлено.");
+      return;
+    }
     const queueDirect = canQueueDirectConversationMessage();
     const queueGroup = canQueuePendingGroupMessage();
     if (queueDirect || queueGroup) {
@@ -7486,7 +7709,7 @@ async function sendMlsMessageFromComposer(): Promise<void> {
 
     // Read the field after the sync wait so text typed during reconciliation
     // is not lost when the message is queued.
-    const submissionText = mlsMessageInput.value;
+    const submissionText = messageOverride ?? mlsMessageInput.value;
     if (submissionText.trim().length === 0) {
       setMlsMessageStatus("Введи текст сообщения и нажми отправку.");
       return;
@@ -7505,7 +7728,7 @@ async function sendMlsMessageFromComposer(): Promise<void> {
       // separately rather than presenting a successful local queue as a send failure.
       console.warn("[SKY] Could not remove the consumed pending message draft:", publicError(cleanupError));
     }
-    mlsMessageInput.value = "";
+    if (!isVoiceMessage) mlsMessageInput.value = "";
     setMlsMessageStatus(directConversation
       ? "Сообщение отправляется…"
       : "Зашифрованное сообщение сохранено на устройстве. Передаём его группе…");
@@ -7558,6 +7781,7 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
   setMainSearchOpen(false);
   if (!conversationPreview || !messageHistory || !conversationTitle) return;
   if (activeConversationId !== conversation.conversation_uuid) {
+    stopWebVoiceRecording(true);
     pendingActiveMlsSyncConversationId = null;
     if (mlsMessageInput) mlsMessageInput.value = "";
     setMlsMessageStatus("");
@@ -8107,6 +8331,7 @@ async function logoutFromCurrentAccount(): Promise<void> {
     }
   }
 
+  stopWebVoiceRecording(true);
   stopLiveEvents();
   activeMlsReceiptTransport = null;
   activeMlsReadReceiptFingerprint = "";
@@ -8171,6 +8396,7 @@ adminLogoutButton?.addEventListener("click", () => {
 });
 
 window.addEventListener("pagehide", () => {
+  stopWebVoiceRecording(true);
   pendingCleanup();
   mlsOutboxRetrySchedules.clear();
   clearAllMlsOutboxRetryTimers();
