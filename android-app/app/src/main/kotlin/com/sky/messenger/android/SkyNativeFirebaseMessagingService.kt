@@ -122,7 +122,7 @@ internal object SkyNativeFirebaseMessaging {
             return
         }
         saveStatus(context, "registering")
-        FirebaseMessaging.getInstance(app).token
+        FirebaseMessaging.getInstance().token
             .addOnSuccessListener { token ->
                 if (token.isNullOrBlank()) {
                     saveStatus(context, "token_error")
