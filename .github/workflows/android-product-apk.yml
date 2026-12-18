@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feature/vds-node-migration
+      - feature/web-bots-2026-12-17
     paths:
       - ".github/workflows/android-product-apk.yml"
       - "android-app/**"
@@ -12,6 +13,8 @@ on:
       - "src/client/calls.ts"
       - "src/client/android-native-runtime.ts"
       - "src/client/device-registration.ts"
+      - "src/client/android-native-runtime.ts"
+      - "test/android-fcm-push.test.mjs"
       - "test/messenger-search-ui.test.mjs"
       - "test/android-product-app.test.mjs"
       - "test/calls-client.test.mjs"
@@ -27,7 +30,7 @@ concurrency:
 
 jobs:
   build:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
     name: Build installable SKY Android application
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -47,6 +50,27 @@ jobs:
         run: |
           npm run typecheck
           npm test
+
+      - name: Validate Firebase Android client configuration
+        shell: bash
+        env:
+          SKY_FIREBASE_APP_ID: ${{ vars.SKY_FIREBASE_APP_ID }}
+          SKY_FIREBASE_API_KEY: ${{ vars.SKY_FIREBASE_API_KEY }}
+          SKY_FIREBASE_PROJECT_ID: ${{ vars.SKY_FIREBASE_PROJECT_ID }}
+          SKY_FIREBASE_SENDER_ID: ${{ vars.SKY_FIREBASE_SENDER_ID }}
+        run: |
+          set -euo pipefail
+          for name in SKY_FIREBASE_APP_ID SKY_FIREBASE_API_KEY SKY_FIREBASE_PROJECT_ID SKY_FIREBASE_SENDER_ID; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "::error::Missing GitHub Actions Variable: $name. Add the Android client settings from Firebase Project settings."
+              exit 1
+            fi
+          done
+          [[ "$SKY_FIREBASE_SENDER_ID" =~ ^[0-9]+$ ]] || {
+            echo "::error::SKY_FIREBASE_SENDER_ID must be the numeric Firebase project number."
+            exit 1
+          }
+          echo "Firebase Android client configuration is present; values are not printed."
 
       - name: Load the pinned OPAQUE server public key from the verified VDS
         shell: bash
@@ -132,6 +156,11 @@ jobs:
           cache-provider: basic
 
       - name: Compile and package SKY Android
+        env:
+          SKY_FIREBASE_APP_ID: ${{ vars.SKY_FIREBASE_APP_ID }}
+          SKY_FIREBASE_API_KEY: ${{ vars.SKY_FIREBASE_API_KEY }}
+          SKY_FIREBASE_PROJECT_ID: ${{ vars.SKY_FIREBASE_PROJECT_ID }}
+          SKY_FIREBASE_SENDER_ID: ${{ vars.SKY_FIREBASE_SENDER_ID }}
         run: gradle --no-daemon -p android-app :app:assembleDebug
 
       - name: Record APK checksum
