@@ -275,3 +275,12 @@ Validation state:
 - Updated native CI to run JVM unit tests and assemble the isolated debug APK, then upload it as a 7-day Actions artifact. The debug application ID remains com.sky.messenger.app.icetest4 so it installs alongside and does not overwrite the production application.
 - No Web/PWA/desktop, VDS/server/API/database, DNS, production application ID/signature, release signing keys, main branch or user data were changed.
 - Exact-source CI must pass before sharing an APK. This debug build is for device testing, not a production release.
+
+
+## Floating SKY bottom navigation capsule — 18 December 2026
+
+- Redesigned the six-item native bottom navigation as a centered floating rounded capsule with a soft vertical gradient, subtle border and elevation shadow; the selected destination retains its own rounded highlight. Existing icon vectors, labels, click behavior and refresh routing are unchanged.
+- Light and dark themes use corresponding capsule surfaces. The bottom frame keeps transparent breathing room around the floating control so the shadow remains visible.
+- This is native Android View UI only. It does not change the Web/PWA navigation.
+- Test build remains sourced from `native/android-kotlin-foundation-2026-12-14`, not `main`. Its debug application ID is `com.sky.messenger.app.icetest4`, with versionName `2.0.4-ice-test-4` and versionCode `204`; it installs alongside the production application and does not overwrite it.
+- Firebase Cloud Messaging is retained only as the native push-delivery transport. The VDS registers device tokens and remains the source of message data; FCM payloads contain identifiers only, not message content. No VDS/server or Web app changes are made here.

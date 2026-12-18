@@ -258,7 +258,34 @@ class MainActivity : Activity() {
     }
 
     private fun bottomBar(): View {
-        val bar = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(dp(4), dp(6), dp(4), dp(6)); setBackgroundColor(c.card); elevation = dp(12).toFloat() }
+        // Floating Telegram-style navigation capsule with a soft glass-like gradient.
+        val frame = FrameLayout(this).apply {
+            setPadding(dp(12), dp(5), dp(12), dp(12))
+            clipChildren = false
+            clipToPadding = false
+        }
+        val pill = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(5), dp(5), dp(5), dp(5))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                if (theme == "dark") {
+                    intArrayOf(Color.parseColor("#273247"), Color.parseColor("#151D2C"))
+                } else {
+                    intArrayOf(Color.WHITE, Color.parseColor("#F2F7FF"))
+                },
+            ).apply {
+                cornerRadius = dp(30).toFloat()
+                setStroke(dp(1), if (theme == "dark") Color.parseColor("#40506B") else Color.parseColor("#E2EAF7"))
+            }
+            elevation = dp(16).toFloat()
+            clipToOutline = true
+        }
+        frame.addView(
+            pill,
+            FrameLayout.LayoutParams(MATCH, WRAP, Gravity.CENTER),
+        )
         val items = listOf(
             Triple(Tab.CHATS, R.drawable.ic_nav_chats, "Чаты"),
             Triple(Tab.GROUPS, R.drawable.ic_nav_groups, "Группы"),
@@ -272,8 +299,9 @@ class MainActivity : Activity() {
             val cell = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                setPadding(dp(1), dp(6), dp(1), dp(5))
-                background = rounded(if (selected) c.soft else Color.TRANSPARENT, 13)
+                setPadding(dp(1), dp(7), dp(1), dp(6))
+                minimumHeight = dp(54)
+                background = rounded(if (selected) c.soft else Color.TRANSPARENT, 24)
                 setOnClickListener {
                     tab = item.first
                     settingsPage = null
@@ -297,12 +325,12 @@ class MainActivity : Activity() {
                     setColorFilter(if (selected) c.accent else c.muted)
                     contentDescription = item.third
                 },
-                LinearLayout.LayoutParams(dp(23), dp(23)).apply { bottomMargin = dp(4) },
+                LinearLayout.LayoutParams(dp(22), dp(22)).apply { bottomMargin = dp(3) },
             )
             cell.addView(txt(item.third, 9f, if (selected) c.accent else c.muted, selected))
-            bar.addView(cell, LinearLayout.LayoutParams(0, WRAP, 1f))
+            pill.addView(cell, LinearLayout.LayoutParams(0, WRAP, 1f))
         }
-        return bar
+        return frame
     }
 
     private fun chats(parent: LinearLayout) {
