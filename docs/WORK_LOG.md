@@ -2686,3 +2686,14 @@
   - Deployment output confirmed STATIC_CACHE_POLICY_OK, TURN_AUTHENTICATED_RELAY_TEST=passed and DEPLOYMENT_OK https://msg.cobaltinc.ru/.
   - Published SKY brand: original send-button dove silhouette adapted into the selected white-on-blue/purple identity; shared mark used in web/PWA auth, header, navigation, admin brand and send button; favicon and PWA SVG icons/manifest/cache updated.
   - Work remained limited to web/PWA and project documentation in feature/web-bots-2026-12-17. main, Android native source, server logic and account/message data were not edited by this branding change.
+
+
+## 2026-12-18 — Голосовые сообщения, unread badges, браузерные уведомления и Stories navigation
+
+- В `feature/web-bots-2026-12-17` добавлен формат голосового сообщения с отдельным cloud-encrypted media envelope. Клиент записывает аудио через MediaRecorder; сервер проверяет metadata, MIME/signature, размер и длительность до сохранения. Файл отдаётся только участникам разговора после проверки membership и серверной расшифровки; история показывает встроенный audio player вместо технического маркера.
+- Добавлен API `GET /api/v1/conversations/unread-counts`. Каждая строка чата показывает свой счётчик непрочитанных сообщений, общий badge показывает сумму всех непрочитанных сообщений.
+- Новые события `message.created` показывают приватное системное уведомление через Service Worker при выданном браузером разрешении; клик фокусирует вкладку и открывает переписку. Уведомления не содержат текст сообщения и аудио. Полноценная доставка при закрытом браузере требует отдельного Web Push-подключения; не считать её готовой.
+- Stories viewer получил видимые стрелки навигации по бокам; свайпы и keyboard navigation сохранены.
+- Добавлена миграция `0041_voice_messages.sql` (nullable поля + unique media id index). Проверка дополнена тестом на сохранность старых текстовых сообщений.
+- Коммиты этапа: `ca58de101cbaee500f48020d01846b70f3c6faef`, `1cb6a2def0d29c14a30db7f131d330fcce912d1e`, `0c8b0e91e41af169a9592b8c09cd1bf7d3a01ce8`, `7577f3483a32ee3d51c725e52a05e454d210d93a`, `5e894979593550ef40e7f2c888abd7b65a202406`, `b3a3c9541ce1201074f690535b15dfb4de5650c3`.
+- Первые тестовые запуски выявили и помогли исправить несовместимый `NotificationOptions.renotify` и устаревшее ожидание 40 миграций в test fixture. Повторный CI ожидает финального результата; VDS deployment ещё не выполнялся.

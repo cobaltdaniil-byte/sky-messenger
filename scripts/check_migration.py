@@ -3764,3 +3764,74 @@ assert connection.execute(
     (push_device_id,),
 ).fetchone() == (0,), "Revoking an Android device must delete its FCM registration"
 print("SKY encrypted, device-bound FCM token migration checks passed.")
+
+
+# Additive voice-media migration: old text-only messages remain valid and
+# new encrypted media metadata is stored alongside, never instead of, the
+# existing encrypted message envelope.
+voice_message_migration = (
+    Path(__file__).resolve().parents[1] / "migrations" / "0041_voice_messages.sql"
+).read_text(encoding="utf-8")
+connection.executescript(voice_message_migration)
+
+voice_columns = {
+    row[1] for row in connection.execute("PRAGMA table_info(encrypted_messages)").fetchall()
+}
+assert {
+    "media_id", "media_content_type", "media_duration_ms",
+    "media_size_bytes", "media_envelope_json",
+} <= voice_columns
+
+legacy_message_media = connection.execute(
+    """SELECT media_id, media_content_type, media_duration_ms, media_size_bytes,
+              media_envelope_json
+       FROM encrypted_messages WHERE message_uuid = ?""",
+    ("message-one",),
+).fetchone()
+assert legacy_message_media == (None, None, None, None, None), (
+    "Pre-existing text messages must keep working without media metadata"
+)
+
+connection.execute(
+    """INSERT INTO encrypted_messages (
+         message_uuid, conversation_uuid, sender_uuid, client_message_id,
+         envelope_json, created_at, media_id, media_content_type,
+         media_duration_ms, media_size_bytes, media_envelope_json
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+    (
+        "voice-message-one", "direct-conversation", "owner-account",
+        "voice-client-message-one", '{"version":1,"ciphertext":"voice-marker"}',
+        challenge_now + 300, "voice-media-one", "audio/webm", 12_500, 48_000,
+        '{"version":1,"encrypted":true}',
+    ),
+)
+voice_message_row = connection.execute(
+    """SELECT media_id, media_content_type, media_duration_ms, media_size_bytes,
+              media_envelope_json
+       FROM encrypted_messages WHERE message_uuid = ?""",
+    ("voice-message-one",),
+).fetchone()
+assert voice_message_row == (
+    "voice-media-one", "audio/webm", 12_500, 48_000, '{"version":1,"encrypted":true}',
+)
+
+try:
+    connection.execute(
+        """INSERT INTO encrypted_messages (
+             message_uuid, conversation_uuid, sender_uuid, client_message_id,
+             envelope_json, created_at, media_id, media_content_type,
+             media_duration_ms, media_size_bytes, media_envelope_json
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (
+            "voice-message-duplicate", "direct-conversation", "owner-account",
+            "voice-client-message-duplicate", '{"version":1,"ciphertext":"voice-marker"}',
+            challenge_now + 301, "voice-media-one", "audio/webm", 12_500, 48_000,
+            '{"version":1,"encrypted":true}',
+        ),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("Voice media identifiers must be unique")
+
+print("SKY additive encrypted voice-message migration checks passed.")
