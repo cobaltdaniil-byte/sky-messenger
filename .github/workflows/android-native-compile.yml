@@ -268,12 +268,12 @@ jobs:
             echo "::error::Unexpected APK package identity: $PACKAGE_ID"
             exit 1
           }
-          [[ "$VERSION_CODE" == "1013" ]] || {
-            echo "::error::Expected APK versionCode 1013, got $VERSION_CODE."
+          [[ "$VERSION_CODE" == "1014" ]] || {
+            echo "::error::Expected APK versionCode 1014, got $VERSION_CODE."
             exit 1
           }
-          [[ "$PACKAGE_VERSION" == "2.0.13" ]] || {
-            echo "::error::Expected APK versionName 2.0.13, got $PACKAGE_VERSION."
+          [[ "$PACKAGE_VERSION" == "2.0.14" ]] || {
+            echo "::error::Expected APK versionName 2.0.14, got $PACKAGE_VERSION."
             exit 1
           }
           sha256sum "$APK" | tee "$APK.sha256"
