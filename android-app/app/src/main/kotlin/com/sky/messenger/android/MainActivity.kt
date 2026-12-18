@@ -673,7 +673,6 @@ class MainActivity : Activity() {
                 setPadding(dp(14), dp(12), dp(14), dp(12))
                 background = rounded(if (own) c.soft else c.card, 17)
             }
-            card.addView(txt(if (own) "Вы" else "@" + message.senderPublicId, 12f, c.accent, true))
             val senderProfile = groupMembersByPublicId[message.senderPublicId]
             val senderTitle = when {
                 own -> if (senderProfile?.verified == true) "Вы ✓" else "Вы"
