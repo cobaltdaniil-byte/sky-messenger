@@ -2690,7 +2690,17 @@ class MainActivity : Activity() {
             if (tab == Tab.CALLS && !isFinishing && !isDestroyed) render()
             return
         }
-        if (state.incoming) showIncomingCallDialog(state) else showActiveCallDialog(state)
+        if (state.incoming) {
+            if (shouldAcceptIncomingCall(state.conversationId)) {
+                showIncomingCallDialog(state)
+            } else {
+                callDialogIncoming = true
+                callManager?.rejectIncoming()
+                Toast.makeText(this, "Входящий звонок отклонён настройками конфиденциальности.", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            showActiveCallDialog(state)
+        }
     }
 
     private fun showIncomingCallDialog(state: SkyNativeCallUiState) {
@@ -3495,6 +3505,49 @@ class MainActivity : Activity() {
             setOnClickListener { click() }
         }
 
+    private fun currentDeviceDisplayName(): String {
+        val model = Build.MODEL.orEmpty().trim()
+        val friendly = when (model.uppercase(Locale.ROOT)) {
+            "SM-S721B", "SM-S721U", "SM-S721W", "SM-S721N" -> "Samsung Galaxy S24 FE"
+            else -> model.ifBlank { "Android" }
+        }
+        return "SKY Android · " + friendly
+    }
+
+    private fun callPrivacyLabel(): String = when (prefs.getString("privacy_call_access", "all")) {
+        "contacts" -> "Мои контакты"
+        "nobody" -> "Никто"
+        else -> "Все"
+    }
+
+    private fun showCallPrivacyChooser() {
+        val labels = arrayOf("Все", "Мои контакты", "Никто")
+        val keys = arrayOf("all", "contacts", "nobody")
+        val selected = keys.indexOf(prefs.getString("privacy_call_access", "all")).coerceAtLeast(0)
+        AlertDialog.Builder(this)
+            .setTitle("Кто может звонить")
+            .setSingleChoiceItems(labels, selected) { dialog, which ->
+                prefs.edit().putString("privacy_call_access", keys[which]).apply()
+                dialog.dismiss()
+                render()
+            }
+            .setNegativeButton("Закрыть", null)
+            .show()
+    }
+
+    private fun shouldAcceptIncomingCall(conversationId: String): Boolean {
+        return when (prefs.getString("privacy_call_access", "all")) {
+            "nobody" -> false
+            "contacts" -> {
+                val peerId = conversations.firstOrNull { it.id == conversationId }?.otherPublicId
+                !peerId.isNullOrBlank() && contacts.any {
+                    it.publicId == peerId && it.status == "accepted"
+                }
+            }
+            else -> true
+        }
+    }
+
     private fun settingsDetail(parent: LinearLayout, page: String) {
         parent.addView(heading(page))
         when (page) {
@@ -3521,29 +3574,46 @@ class MainActivity : Activity() {
                 note(parent, "Расширенные настройки появятся вместе с нативным экраном переписки.")
             }
             "Конфиденциальность и безопасность" -> {
-                note(parent, "Ключи и локальная идентичность хранятся в Android Keystore. Не удаляй приложение и не очищай его данные.")
+                note(parent, "Ключи и локальная идентичность хранятся в Android Keystore. Настройки видимости, помеченные как «Все», пока являются значениями по умолчанию: серверный API ещё не умеет ограничивать их по категориям.")
                 info(
                     "Кто может читать переписку",
                     "Личные сообщения доступны участникам личного чата, групповые — участникам группы. SKY использует облачное шифрование для синхронизации; сервер обрабатывает содержимое сообщений. Это не сквозное E2EE.",
                     "Доступ к сообщениям",
                 )
                 info(
-                    "Кто видит, что ты в сети",
-                    "В текущем API нет настройки статуса «В сети» или «Был(а) недавно». Поэтому скрытие онлайн-статуса пока нельзя переключить в приложении.",
-                    "Видимость",
+                    "Номер телефона",
+                    "Скрыт. Номер не является публичным идентификатором SKY и не показывается в профиле собеседникам.",
+                    "Скрыт",
                 )
                 info(
-                    "Личные данные",
-                    "Номер телефона не показывается в публичном профиле и не передаётся собеседникам в переписке.",
-                    "Профиль",
+                    "Кто видит время последнего посещения",
+                    "Все. API пока не поддерживает серверные правила видимости времени посещения и статуса «В сети».",
+                    "По умолчанию · Все",
                 )
+                info(
+                    "Кто видит фотографии профиля",
+                    "Все авторизованные пользователи, которым доступен профиль. Разделения «Все / контакты / никто» на сервере пока нет.",
+                    "По умолчанию · Все",
+                )
+                info(
+                    "Пересылка сообщений",
+                    "Все. Отдельная серверная политика пересылки и действие «Переслать» пока не подключены.",
+                    "По умолчанию · Все",
+                )
+                parent.addView(row("☎", "Кто может звонить", callPrivacyLabel()) {
+                    showCallPrivacyChooser()
+                })
+                parent.addView(row("▣", "Устройства", "Активные сеансы и отключённые устройства") {
+                    openSettings("Устройства")
+                })
+                parent.addView(row("⊘", "Чёрный список", "Заблокированные аккаунты") {
+                    openSettings("Заблокированные контакты")
+                })
                 info(
                     "Пароль и фраза восстановления",
                     "Не выводятся на экран и не сохраняются приложением в открытом виде.",
                     "Защита аккаунта",
                 )
-                deviceManagementSection(parent)
-                parent.addView(secondaryAction("Заблокированные контакты") { openSettings("Заблокированные контакты") })
             }
             "Заблокированные контакты" -> {
                 note(parent, "Здесь можно проверить список заблокированных аккаунтов и вернуть им возможность писать тебе.")
@@ -3572,31 +3642,26 @@ class MainActivity : Activity() {
                 parent.addView(primary(if (loading) "Обновляем…" else "Обновить список") { loadContacts() })
             }
             "Устройства" -> {
-                note(parent, "Устройства привязаны к вашему аккаунту. Ключ подписи хранится в Android Keystore и не покидает телефон.")
-                if (devicesLoading) {
-                    info("Обновляем список", "Получаем зарегистрированные устройства аккаунта.", "Защищённое соединение")
-                }
+                note(parent, "Сервер передаёт fingerprint и время активности, но не название модели для других устройств. Текущий телефон определяется Android и показывается с его локальной моделью.")
+                if (devicesLoading) info("Обновляем список", "Получаем устройства аккаунта.", "Защищённое соединение")
                 devicesError?.let { info("Не удалось загрузить устройства", it, "Проверка") }
                 registeredDevices.forEach { device ->
                     val current = device.isCurrentDevice
                     val revoked = device.revokedAt != null
                     val title = when {
-                        current -> "Это устройство"
-                        revoked -> "Отозванное устройство"
+                        current -> currentDeviceDisplayName()
+                        revoked -> "Отключённое устройство"
                         else -> "Другое устройство"
                     }
-                    val subtitle = "Ключ: " + device.fingerprint.take(12) + "… · " +
-                        if (revoked) "доступ отозван" else if (current) "текущая сессия" else "последняя активность: " + device.lastSeenAt
-                    parent.addView(row("▣", title, subtitle,
-                        if (current) "Текущее" else if (revoked) "Отозвано" else "Отозвать") {
-                        if (!current && !revoked) {
-                            android.app.AlertDialog.Builder(this)
-                                .setTitle("Отозвать устройство?")
-                                .setMessage("Это устройство потеряет доступ к аккаунту SKY. Отменить действие после отзыва нельзя.")
-                                .setNegativeButton("Отмена", null)
-                                .setPositiveButton("Отозвать") { _, _ -> revokeRegisteredDevice(device.id) }
-                                .show()
-                        }
+                    val subtitle = "Последняя активность · " + formatDeviceDate(device.lastSeenAt) +
+                        " · ключ " + device.fingerprint.take(10) + "…"
+                    parent.addView(row(
+                        "▣",
+                        title,
+                        subtitle,
+                        if (current) "Текущее" else if (revoked) "Отключено" else "Отозвать",
+                    ) {
+                        if (!current && !revoked) confirmRevokeDevice(device.id)
                     })
                 }
                 val currentRegistered = registeredDevices.any { it.isCurrentDevice && it.revokedAt == null }
@@ -3604,11 +3669,8 @@ class MainActivity : Activity() {
                     parent.addView(primary(
                         if (deviceRegistrationLoading) "Регистрируем устройство…" else "Зарегистрировать это устройство",
                     ) { registerCurrentDevice() })
-                } else {
-                    val current = registeredDevices.first { it.isCurrentDevice && it.revokedAt == null }
-                    info("Текущее устройство", "Зарегистрировано · ключ " + current.fingerprint.take(16) + "…", "Android Keystore")
                 }
-                parent.addView(primary(if (devicesLoading) "Обновляем…" else "Обновить список устройств") { loadDevices() })
+                parent.addView(secondaryAction(if (devicesLoading) "Обновляем…" else "Обновить список устройств") { loadDevices() })
             }
             "Аккаунт" -> {
                 loadOwnProfile()
@@ -4037,7 +4099,7 @@ class MainActivity : Activity() {
         tab = Tab.SETTINGS
         settingsPage = page
         render()
-        if (page == "Конфиденциальность и безопасность") {
+        if (page == "Конфиденциальность и безопасность" || page == "Устройства") {
             loadDevices()
             loadContacts()
         }
