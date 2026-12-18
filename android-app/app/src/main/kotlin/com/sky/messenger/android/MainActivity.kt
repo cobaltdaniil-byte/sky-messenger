@@ -3,6 +3,9 @@ package com.sky.messenger.android
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.IntentFilter
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.net.Uri
@@ -19,6 +22,8 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
@@ -49,6 +54,11 @@ class MainActivity : Activity() {
     private enum class Tab { CHATS, GROUPS, CALLS, BOTS, CONTACTS, SETTINGS }
     private enum class ChatsFilter { COMMON, BOTS, GROUPS }
     private data class Colors(val bg: Int, val card: Int, val text: Int, val muted: Int, val accent: Int, val soft: Int, val status: Int)
+    private data class IncomingNotice(
+        val conversationId: String,
+        val messageId: String,
+        val senderName: String?,
+    )
     private data class VisibleConversationHistory(
         val messages: List<SkyNativeCloudMessage>,
         val oldestRemoteMessageAt: Long?,
@@ -76,6 +86,15 @@ class MainActivity : Activity() {
     private var contacts: List<SkyNativeContact> = emptyList()
     private var ownProfile: SkyNativeOwnProfile? = null
     private var ownProfileAvatar: Bitmap? = null
+    private var conversationAvatarBitmap: Bitmap? = null
+    private var conversationAvatarPublicId: String? = null
+    private var conversationAvatarLoadingFor: String? = null
+    private val observedMessageIdsByConversation = mutableMapOf<String, MutableSet<String>>()
+    private val announcedMessageIds = linkedSetOf<String>()
+    private val latestMessageAtByConversation = mutableMapOf<String, Long>()
+    private var incomingPollInFlight = false
+    private var foregroundReceiverRegistered = false
+    private var activityResumed = false
     private var ownProfileLoading = false
     private var ownProfileLoaded = false
     private var ownProfileError: String? = null
@@ -128,6 +147,30 @@ class MainActivity : Activity() {
     private var confirmationFields: List<android.widget.EditText> = emptyList()
     private lateinit var c: Colors
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val systemBackCallback = OnBackInvokedCallback { handleBackNavigation() }
+    private val foregroundMessageReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val conversationId = intent?.getStringExtra(EXTRA_PUSH_CONVERSATION_ID) ?: return
+            val messageId = intent.getStringExtra(EXTRA_PUSH_MESSAGE_ID) ?: return
+            if (!UUID_PATTERN.matches(conversationId) || !UUID_PATTERN.matches(messageId)) return
+            val conversation = conversations.firstOrNull { it.id == conversationId }
+                ?: selectedConversation?.takeIf { it.id == conversationId }
+            announceIncomingMessage(
+                conversationId,
+                messageId,
+                conversation?.otherDisplayName ?: conversation?.groupName,
+            )
+            pollIncomingMessages()
+        }
+    }
+    private val incomingMessageRefreshTask = object : Runnable {
+        override fun run() {
+            if (activityResumed && !isFinishing && !isDestroyed) {
+                if (account != null) pollIncomingMessages()
+                mainHandler.postDelayed(this, 5_000L)
+            }
+        }
+    }
     private val storyRefreshTask = object : Runnable {
         override fun run() {
             if (account != null && !isFinishing && !isDestroyed) loadStories()
@@ -139,28 +182,62 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         theme = prefs.getString("theme", "sky") ?: "sky"
         pendingPushConversationId = intent?.getStringExtra(EXTRA_PUSH_CONVERSATION_ID)
+        onBackInvokedDispatcher.registerOnBackInvokedCallback(
+            OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+            systemBackCallback,
+        )
         render()
         checkAccount()
     }
 
     override fun onResume() {
         super.onResume()
+        activityResumed = true
+        registerReceiver(
+            foregroundMessageReceiver,
+            IntentFilter(ACTION_FOREGROUND_MESSAGE),
+            Context.RECEIVER_NOT_EXPORTED,
+        )
+        foregroundReceiverRegistered = true
+        isInForeground = true
         mainHandler.removeCallbacks(storyRefreshTask)
-        if (account != null) loadStories()
+        mainHandler.removeCallbacks(incomingMessageRefreshTask)
+        if (account != null) {
+            loadStories()
+            pollIncomingMessages()
+        }
         mainHandler.postDelayed(storyRefreshTask, 90_000L)
+        mainHandler.postDelayed(incomingMessageRefreshTask, 1_500L)
     }
 
     override fun onPause() {
+        activityResumed = false
+        isInForeground = false
         mainHandler.removeCallbacks(storyRefreshTask)
+        mainHandler.removeCallbacks(incomingMessageRefreshTask)
+        if (foregroundReceiverRegistered) {
+            try { unregisterReceiver(foregroundMessageReceiver) } catch (_: Exception) { }
+            foregroundReceiverRegistered = false
+        }
         super.onPause()
     }
 
     override fun onDestroy() {
+        activityResumed = false
+        isInForeground = false
         mainHandler.removeCallbacks(storyRefreshTask)
+        mainHandler.removeCallbacks(incomingMessageRefreshTask)
+        if (foregroundReceiverRegistered) {
+            try { unregisterReceiver(foregroundMessageReceiver) } catch (_: Exception) { }
+            foregroundReceiverRegistered = false
+        }
+        onBackInvokedDispatcher.unregisterOnBackInvokedCallback(systemBackCallback)
         if (!authChecking) pendingRegistration?.close()
         pendingRecoveryWords = ""
         ownProfileAvatar?.recycle()
         ownProfileAvatar = null
+        conversationAvatarBitmap?.recycle()
+        conversationAvatarBitmap = null
         callManager?.detachVideoRenderers()
         callManager?.dispose()
         callManager = null
@@ -219,14 +296,55 @@ class MainActivity : Activity() {
     }
 
 
-    @Deprecated("Use system back navigation on newer Android versions")
+    @Deprecated("The Android 13+ back dispatcher is registered in onCreate.")
     override fun onBackPressed() {
-        if (settingsPage != null) { settingsPage = null; render() }
-        else if (selectedContactProfile != null) { selectedContactProfile = null; render() }
-        else if (selectedBotChat != null) { selectedBotChat = null; botMessages = emptyList(); render() }
-        else if (selectedConversation != null) { selectedConversation = null; cloudMessages = emptyList(); conversationLoadError = null; render() }
-        else if (tab != Tab.CHATS) { tab = Tab.CHATS; render() }
-        else super.onBackPressed()
+        handleBackNavigation()
+    }
+
+    private fun handleBackNavigation() {
+        when {
+            settingsPage != null -> {
+                settingsPage = null
+                render()
+            }
+            selectedContactProfile != null -> {
+                selectedContactProfile = null
+                render()
+            }
+            selectedBotChat != null -> {
+                selectedBotChat = null
+                botMessages = emptyList()
+                tab = Tab.CHATS
+                chatsFilter = ChatsFilter.BOTS
+                render()
+            }
+            selectedConversation != null -> closeConversationToChats()
+            tab != Tab.CHATS || chatsFilter != ChatsFilter.COMMON -> {
+                tab = Tab.CHATS
+                chatsFilter = ChatsFilter.COMMON
+                render()
+                loadConversations()
+            }
+            else -> finish()
+        }
+    }
+
+    private fun closeConversationToChats() {
+        selectedConversation = null
+        cloudMessages = emptyList()
+        groupMembersByPublicId = emptyMap()
+        messageDraft = ""
+        conversationLoadError = null
+        historyCursor = null
+        historyHasMore = false
+        historyLoadingOlder = false
+        historyHasLoadedOlder = false
+        selectedContactProfile = null
+        selectedBotChat = null
+        tab = Tab.CHATS
+        chatsFilter = ChatsFilter.COMMON
+        render()
+        loadConversations()
     }
 
     private fun palette(): Colors = when (theme) {
@@ -254,27 +372,48 @@ class MainActivity : Activity() {
                 insets
             }
         }
-        // The conversation toolbar belongs to the authenticated app only.
-        // Never show chat actions while the user is still on the sign-in screen.
         if (account != null) root.addView(header())
-        val scroll = ScrollView(this).apply { isFillViewport = true; setPadding(dp(18), dp(8), dp(18), dp(18)); clipToPadding = false }
-        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        if (account == null) authScreen(body)
-        else if (settingsPage != null) settingsDetail(body, settingsPage!!)
-        else if (selectedContactProfile != null) contactProfileScreen(body, selectedContactProfile!!)
-        else if (selectedBotChat != null) botChatScreen(body, selectedBotChat!!)
-        else if (selectedConversation != null) conversationScreen(body, selectedConversation!!)
-        else when (tab) {
-            Tab.CHATS -> chats(body)
-            Tab.GROUPS -> groups(body)
-            Tab.CALLS -> calls(body)
-            Tab.BOTS -> bots(body)
-            Tab.CONTACTS -> contactList(body)
-            Tab.SETTINGS -> settings(body)
+
+        val activeConversation = selectedConversation?.takeIf {
+            selectedContactProfile == null && settingsPage == null && selectedBotChat == null
         }
-        scroll.addView(body)
-        root.addView(scroll, LinearLayout.LayoutParams(MATCH, 0, 1f))
-        if (account != null) root.addView(bottomBar())
+        if (account != null && activeConversation != null) {
+            // Telegram-style conversation layout: history scrolls independently,
+            // while the composer stays fixed at the bottom.
+            val messagesScroll = ScrollView(this).apply {
+                isFillViewport = true
+                setPadding(dp(12), dp(6), dp(12), dp(8))
+                clipToPadding = false
+            }
+            val messageBody = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            conversationScreen(messageBody, activeConversation)
+            messagesScroll.addView(messageBody)
+            root.addView(messagesScroll, LinearLayout.LayoutParams(MATCH, 0, 1f))
+            messagesScroll.post { messagesScroll.fullScroll(View.FOCUS_DOWN) }
+            root.addView(conversationComposer(activeConversation))
+        } else {
+            val scroll = ScrollView(this).apply {
+                isFillViewport = true
+                setPadding(dp(18), dp(8), dp(18), dp(18))
+                clipToPadding = false
+            }
+            val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            if (account == null) authScreen(body)
+            else if (settingsPage != null) settingsDetail(body, settingsPage!!)
+            else if (selectedContactProfile != null) contactProfileScreen(body, selectedContactProfile!!)
+            else if (selectedBotChat != null) botChatScreen(body, selectedBotChat!!)
+            else when (tab) {
+                Tab.CHATS -> chats(body)
+                Tab.GROUPS -> groups(body)
+                Tab.CALLS -> calls(body)
+                Tab.BOTS -> bots(body)
+                Tab.CONTACTS -> contactList(body)
+                Tab.SETTINGS -> settings(body)
+            }
+            scroll.addView(body)
+            root.addView(scroll, LinearLayout.LayoutParams(MATCH, 0, 1f))
+            if (account != null && selectedConversation == null) root.addView(bottomBar())
+        }
         setContentView(root)
     }
 
@@ -294,38 +433,61 @@ class MainActivity : Activity() {
             return row
         }
         if (selectedBotChat != null) {
-            row.addView(headerAction("‹") { selectedBotChat = null; botMessages = emptyList(); render() })
+            row.addView(headerAction("‹") {
+                selectedBotChat = null
+                botMessages = emptyList()
+                chatsFilter = ChatsFilter.BOTS
+                render()
+            })
             row.addView(txt(selectedBotChat!!.botName, 20f, c.text, true), LinearLayout.LayoutParams(0, WRAP, 1f))
             return row
         }
         val conversation = selectedConversation
         if (conversation != null) {
-            row.addView(headerAction("‹") {
-                selectedConversation = null
-                cloudMessages = emptyList()
-                conversationLoadError = null
-                render()
+            row.setPadding(dp(10), dp(7), dp(10), dp(7))
+            row.setBackgroundColor(c.card)
+            row.elevation = dp(2).toFloat()
+            row.addView(iconAction(R.drawable.ic_action_back, "Назад к общим чатам") {
+                closeConversationToChats()
             })
+            val name = conversation.groupName ?: conversation.otherDisplayName ?: conversation.otherPublicId ?: "Переписка"
+            val identity = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(3), dp(2), dp(2), dp(2))
+                setOnClickListener {
+                    if (conversation.kind == "direct" && !conversation.otherPublicId.isNullOrBlank()) {
+                        showContactProfile(conversation.otherPublicId!!)
+                    } else if (conversation.kind == "group") showGroupManager(conversation)
+                }
+            }
+            val avatar = if (
+                conversation.kind == "direct" &&
+                conversation.otherPublicId == conversationAvatarPublicId
+            ) conversationAvatarBitmap else null
+            identity.addView(conversationAvatarView(name, avatar, 42))
             val titleColumn = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(dp(8), dp(2), dp(4), dp(2))
+                setPadding(dp(10), dp(1), dp(3), dp(1))
             }
-            val name = conversation.groupName ?: conversation.otherDisplayName ?: conversation.otherPublicId ?: "Переписка"
-            val nameView = txt(name, 17f, c.text, true)
+            val nameView = txt(name, 16f, c.text, true)
             if (conversation.kind == "direct") nameView.text = verifiedName(name, conversation.otherVerified == true)
             titleColumn.addView(nameView)
-            val subtitle = if (conversation.kind == "direct") "ID: " + (conversation.otherPublicId ?: "—")
-                else conversation.memberCount.toString() + " участников"
-            titleColumn.addView(txt(subtitle, 11f, c.muted, false))
-            titleColumn.setOnClickListener {
-                if (conversation.kind == "direct" && !conversation.otherPublicId.isNullOrBlank()) {
-                    showContactProfile(conversation.otherPublicId!!)
-                } else if (conversation.kind == "group") showGroupManager(conversation)
+            val subtitle = if (conversation.kind == "direct") {
+                "SKY ID · " + (conversation.otherPublicId ?: "—")
+            } else {
+                conversation.memberCount.toString() + " участников"
             }
-            row.addView(titleColumn, LinearLayout.LayoutParams(0, WRAP, 1f))
+            titleColumn.addView(txt(subtitle, 11f, c.muted, false))
+            identity.addView(titleColumn, LinearLayout.LayoutParams(0, WRAP, 1f))
+            row.addView(identity, LinearLayout.LayoutParams(0, WRAP, 1f))
             if (conversation.kind == "direct") {
-                row.addView(headerAction("☎") { startCallWithPermissions(conversation.id, name, "audio") })
-                row.addView(headerAction("▣") { startCallWithPermissions(conversation.id, name, "video") })
+                row.addView(iconAction(R.drawable.ic_action_phone, "Аудиозвонок") {
+                    startCallWithPermissions(conversation.id, name, "audio")
+                })
+                row.addView(iconAction(R.drawable.ic_action_video, "Видеозвонок") {
+                    startCallWithPermissions(conversation.id, name, "video")
+                })
             } else {
                 row.addView(headerAction("⋯") { showGroupManager(conversation) })
             }
@@ -522,6 +684,14 @@ class MainActivity : Activity() {
                     loading = false
                     if (isFinishing || isDestroyed || selectedConversation?.id != conversation.id) return@runOnUiThread
                     cloudMessages = history.messages
+                    observedMessageIdsByConversation.getOrPut(conversation.id) { mutableSetOf() }
+                        .addAll(history.messages.map { it.id })
+                    history.messages.maxOfOrNull { it.createdAt }?.let {
+                        latestMessageAtByConversation[conversation.id] = maxOf(
+                            latestMessageAtByConversation[conversation.id] ?: 0L,
+                            it,
+                        )
+                    }
                     groupMembersByPublicId = groupProfiles
                     historyCursor = history.oldestRemoteMessageAt
                     historyHasMore = history.hasMoreRemoteMessages
@@ -529,6 +699,7 @@ class MainActivity : Activity() {
                     historyHasLoadedOlder = false
                     conversationLoadError = null
                     render()
+                    if (conversation.kind == "direct") loadConversationAvatar(conversation)
                 }
             } catch (error: Exception) {
                 runOnUiThread {
@@ -781,6 +952,11 @@ class MainActivity : Activity() {
                     if (isFinishing || isDestroyed || selectedConversation?.id != conversation.id) return@runOnUiThread
                     messageDraft = ""
                     cloudMessages = visibleMessages
+                    observedMessageIdsByConversation.getOrPut(conversation.id) { mutableSetOf() }.add(sent.messageId)
+                    latestMessageAtByConversation[conversation.id] = maxOf(
+                        latestMessageAtByConversation[conversation.id] ?: 0L,
+                        sent.createdAt,
+                    )
                     if (refreshed != null && !historyHasLoadedOlder) {
                         historyCursor = refreshed.minOfOrNull { it.createdAt }
                         historyHasMore = refreshed.size == HISTORY_PAGE_SIZE
@@ -861,12 +1037,19 @@ class MainActivity : Activity() {
             })
             parent.addView(bubbleFrame)
         }
+    }
+
+    private fun conversationComposer(conversation: SkyNativeConversation): View {
         val composerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(7), dp(5), dp(7), dp(5))
-            background = rounded(c.card, 26)
-            layoutParams = LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(8) }
+            setPadding(dp(12), dp(7), dp(12), dp(8))
+            background = rounded(c.bg, 0)
+        }
+        val inputBackground = GradientDrawable().apply {
+            setColor(c.card)
+            cornerRadius = dp(26).toFloat()
+            setStroke(dp(1), if (theme == "dark") Color.rgb(61, 82, 108) else Color.rgb(224, 233, 245))
         }
         val composer = EditText(this).apply {
             hint = "Сообщение"
@@ -878,8 +1061,8 @@ class MainActivity : Activity() {
             minLines = 1
             maxLines = 4
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-            background = null
+            setPadding(dp(15), dp(9), dp(15), dp(9))
+            background = inputBackground
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
@@ -889,13 +1072,22 @@ class MainActivity : Activity() {
             })
         }
         composerRow.addView(composer, LinearLayout.LayoutParams(0, WRAP, 1f))
-        composerRow.addView(txt("➤", 21f, Color.WHITE, true).apply {
-            gravity = Gravity.CENTER
+        val sendButton = FrameLayout(this).apply {
             background = rounded(c.accent, 24)
-            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
-            setOnClickListener { if (!loading) sendCloudMessage(conversation, composer.text.toString()) }
-        })
-        parent.addView(composerRow)
+            contentDescription = "Отправить сообщение"
+            isEnabled = !loading
+            layoutParams = LinearLayout.LayoutParams(dp(46), dp(46)).apply { marginStart = dp(9) }
+            addView(ImageView(this@MainActivity).apply {
+                setImageResource(R.drawable.ic_action_send)
+                setColorFilter(Color.WHITE)
+                contentDescription = "Отправить"
+            }, FrameLayout.LayoutParams(dp(21), dp(21), Gravity.CENTER))
+            setOnClickListener {
+                if (!loading) sendCloudMessage(conversation, composer.text.toString())
+            }
+        }
+        composerRow.addView(sendButton)
+        return composerRow
     }
 
     private fun prepareNotifications(currentAccount: SkyNativeAccount) {
@@ -2386,11 +2578,9 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(20), dp(22), dp(20), dp(22))
         }
-        profileCard.addView(txt(initials(profile.displayName), 28f, Color.WHITE, true).apply {
-            gravity = Gravity.CENTER
-            background = rounded(c.accent, 40)
-            layoutParams = LinearLayout.LayoutParams(dp(76), dp(76))
-        })
+        val profileAvatar = if (profile.publicId == conversationAvatarPublicId) conversationAvatarBitmap else null
+        profileCard.addView(conversationAvatarView(profile.displayName, profileAvatar, 76),
+            LinearLayout.LayoutParams(dp(76), dp(76)))
         profileCard.addView(txt(profile.displayName, 22f, c.text, true).apply {
             gravity = Gravity.CENTER
             text = verifiedName(profile.displayName, profile.verified)
@@ -3365,6 +3555,82 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun loadConversationAvatar(conversation: SkyNativeConversation) {
+        val publicId = conversation.otherPublicId?.takeIf { conversation.kind == "direct" } ?: return
+        if (conversationAvatarPublicId != publicId) {
+            conversationAvatarBitmap?.recycle()
+            conversationAvatarBitmap = null
+            conversationAvatarPublicId = publicId
+        }
+        if (conversationAvatarBitmap != null || conversationAvatarLoadingFor == publicId) return
+        conversationAvatarLoadingFor = publicId
+        worker.execute {
+            var bytes: ByteArray? = null
+            var decoded: Bitmap? = null
+            try {
+                bytes = SkyNativeProfileRepository(this).avatar(publicId)
+                if (bytes != null) decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            } catch (_: Exception) {
+                // A missing avatar must not block opening or using a chat.
+            } finally {
+                bytes?.fill(0)
+            }
+            runOnUiThread {
+                if (conversationAvatarLoadingFor == publicId) conversationAvatarLoadingFor = null
+                if (!isFinishing && !isDestroyed && selectedConversation?.otherPublicId == publicId) {
+                    conversationAvatarBitmap?.recycle()
+                    conversationAvatarBitmap = decoded
+                    if (decoded != null) render()
+                } else {
+                    decoded?.recycle()
+                }
+            }
+        }
+    }
+
+    private fun conversationAvatarView(name: String, bitmap: Bitmap?, sizeDp: Int): View {
+        val frame = FrameLayout(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(c.soft)
+            }
+            clipToOutline = true
+            layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
+        }
+        if (bitmap != null) {
+            frame.addView(ImageView(this).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                setImageBitmap(bitmap)
+                clipToOutline = true
+            }, FrameLayout.LayoutParams(MATCH, MATCH))
+        } else {
+            frame.addView(txt(initials(name), (sizeDp * 0.34f).coerceAtLeast(13f), Color.WHITE, true).apply {
+                gravity = Gravity.CENTER
+            }, FrameLayout.LayoutParams(MATCH, MATCH))
+        }
+        return frame
+    }
+
+    private fun iconAction(drawableId: Int, description: String, click: () -> Unit): View {
+        return FrameLayout(this).apply {
+            background = rounded(c.soft, 20)
+            contentDescription = description
+            isClickable = true
+            isFocusable = true
+            addView(ImageView(this@MainActivity).apply {
+                setImageResource(drawableId)
+                setColorFilter(c.accent)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                contentDescription = description
+            }, FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply {
+                marginStart = dp(3)
+                marginEnd = dp(3)
+            }
+            setOnClickListener { click() }
+        }
+    }
+
     private fun primary(title: String, click: () -> Unit): View = txt(title, 14f, Color.WHITE, true).apply {
         gravity = Gravity.CENTER; setPadding(dp(15), dp(13), dp(15), dp(13)); background = rounded(c.accent, 15); setOnClickListener { click() }
     }
@@ -3421,6 +3687,9 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     val selectedId = selectedConversation?.id
                     conversations = result
+                    result.forEach { conversation ->
+                        latestMessageAtByConversation.putIfAbsent(conversation.id, conversation.latestMessageAt ?: 0L)
+                    }
                     if (selectedId != null) {
                         val refreshedSelection = result.firstOrNull { it.id == selectedId }
                         if (refreshedSelection != null) selectedConversation = refreshedSelection
@@ -3437,6 +3706,132 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun announceIncomingMessage(
+        conversationId: String,
+        messageId: String,
+        fallbackName: String?,
+    ) {
+        if (!activityResumed || !announcedMessageIds.add(messageId)) return
+        while (announcedMessageIds.size > 256) announcedMessageIds.remove(announcedMessageIds.first())
+        val conversation = conversations.firstOrNull { it.id == conversationId }
+            ?: selectedConversation?.takeIf { it.id == conversationId }
+        val name = (conversation?.otherDisplayName ?: conversation?.groupName ?: fallbackName)
+            ?.takeIf { it.isNotBlank() } ?: "Новый контакт"
+        val text = if (conversation?.kind == "group") {
+            "Новое сообщение в группе «$name»"
+        } else {
+            "$name написал вам"
+        }
+        Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+    }
+
+    /**
+     * FCM is the fast wake-up path. This foreground poll also refreshes live
+     * conversations when a push is delayed or no Firebase app is configured.
+     */
+    private fun pollIncomingMessages() {
+        val currentAccount = account ?: return
+        if (!activityResumed || loading || incomingPollInFlight) return
+        val activeConversation = selectedConversation?.takeIf { selectedContactProfile == null }
+        val knownIds = activeConversation?.let {
+            observedMessageIdsByConversation[it.id]?.toSet() ?: emptySet()
+        } ?: emptySet()
+        val latestSnapshot = latestMessageAtByConversation.toMap()
+        incomingPollInFlight = true
+        worker.execute {
+            var activeMessages: List<SkyNativeCloudMessage>? = null
+            var freshConversations: List<SkyNativeConversation>? = null
+            var notices: List<IncomingNotice> = emptyList()
+            try {
+                val repository = SkyNativeMessagingRepository(this)
+                if (activeConversation != null) {
+                    val fetched = repository.cloudMessages(activeConversation.id, limit = HISTORY_PAGE_SIZE)
+                    activeMessages = fetched
+                    val incoming = fetched.filter {
+                        it.id !in knownIds && !it.senderIsSelf && it.senderPublicId != currentAccount.id
+                    }
+                    if (incoming.isNotEmpty()) {
+                        try { repository.markConversationRead(activeConversation.id) } catch (_: Exception) { }
+                        val latestIncoming = incoming.maxByOrNull { it.createdAt }!!
+                        notices = listOf(
+                            IncomingNotice(
+                                activeConversation.id,
+                                latestIncoming.id,
+                                activeConversation.otherDisplayName ?: activeConversation.groupName,
+                            ),
+                        )
+                    }
+                } else {
+                    val fresh = repository.conversations()
+                    freshConversations = fresh
+                    val found = mutableListOf<IncomingNotice>()
+                    if (latestSnapshot.isNotEmpty()) {
+                        fresh.forEach { conversation ->
+                            val previousAt = latestSnapshot[conversation.id] ?: return@forEach
+                            val latestAt = conversation.latestMessageAt ?: 0L
+                            if (latestAt <= previousAt) return@forEach
+                            val recent = repository.cloudMessages(conversation.id, limit = 10)
+                            val newestIncoming = recent.filter {
+                                it.createdAt > previousAt &&
+                                    !it.senderIsSelf &&
+                                    it.senderPublicId != currentAccount.id
+                            }.maxByOrNull { it.createdAt }
+                            if (newestIncoming != null) {
+                                found += IncomingNotice(
+                                    conversation.id,
+                                    newestIncoming.id,
+                                    conversation.otherDisplayName ?: conversation.groupName,
+                                )
+                            }
+                        }
+                    }
+                    notices = found
+                }
+            } catch (_: Exception) {
+                // Keep the last known state; the next foreground poll retries.
+            } finally {
+                runOnUiThread {
+                    incomingPollInFlight = false
+                    if (!activityResumed || isFinishing || isDestroyed || account?.id != currentAccount.id) {
+                        return@runOnUiThread
+                    }
+                    if (activeConversation != null) {
+                        val fetched = activeMessages
+                        if (selectedConversation?.id == activeConversation.id && fetched != null) {
+                            val observed = observedMessageIdsByConversation.getOrPut(activeConversation.id) { mutableSetOf() }
+                            observed.addAll(fetched.map { it.id })
+                            val merged = if (historyHasLoadedOlder) {
+                                mergeCloudMessages(cloudMessages, fetched)
+                            } else {
+                                mergeCloudMessages(fetched, cloudMessages.filter { it.legacyEncrypted })
+                            }
+                            if (merged != cloudMessages) {
+                                cloudMessages = merged
+                                render()
+                            }
+                            fetched.maxOfOrNull { it.createdAt }?.let {
+                                latestMessageAtByConversation[activeConversation.id] = it
+                            }
+                        }
+                    } else {
+                        val fresh = freshConversations
+                        if (fresh != null) {
+                            conversations = fresh
+                            fresh.forEach { latestMessageAtByConversation[it.id] = it.latestMessageAt ?: 0L }
+                            if (
+                                (tab == Tab.CHATS || tab == Tab.GROUPS) &&
+                                selectedConversation == null &&
+                                selectedContactProfile == null &&
+                                settingsPage == null
+                            ) render()
+                        }
+                    }
+                    notices.forEach { announceIncomingMessage(it.conversationId, it.messageId, it.senderName) }
+                }
+            }
+        }
+    }
+
     private fun loadContacts() {
         if (loading || SkySessionStore(this).read() == null) return
         loading = true
@@ -3450,6 +3845,10 @@ class MainActivity : Activity() {
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
     companion object {
+        @Volatile
+        var isInForeground: Boolean = false
+
+        const val ACTION_FOREGROUND_MESSAGE = "com.sky.messenger.android.FOREGROUND_MESSAGE"
         const val EXTRA_PUSH_CONVERSATION_ID = "sky.push.conversation_id"
         const val EXTRA_PUSH_MESSAGE_ID = "sky.push.message_id"
         private const val NOTIFICATION_PERMISSION_REQUEST = 708

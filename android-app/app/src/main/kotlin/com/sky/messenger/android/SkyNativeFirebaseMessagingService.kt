@@ -172,8 +172,17 @@ class SkyNativeFirebaseMessagingService : FirebaseMessagingService() {
         val messageId = data["messageId"] ?: return
         if (!UUID_PATTERN.matches(conversationId) || !UUID_PATTERN.matches(messageId)) return
 
-        // Display a generic notification. The FCM payload contains identifiers only.
-        SkyNativeFirebaseMessaging.showMessageNotification(this, conversationId, messageId)
+        if (MainActivity.isInForeground) {
+            sendBroadcast(
+                Intent(MainActivity.ACTION_FOREGROUND_MESSAGE)
+                    .setPackage(packageName)
+                    .putExtra(MainActivity.EXTRA_PUSH_CONVERSATION_ID, conversationId)
+                    .putExtra(MainActivity.EXTRA_PUSH_MESSAGE_ID, messageId),
+            )
+        } else {
+            // Background delivery keeps the normal system notification behavior.
+            SkyNativeFirebaseMessaging.showMessageNotification(this, conversationId, messageId)
+        }
         deliveryWorker.execute {
             try {
                 SkyNativeMessagingRepository(this)
