@@ -1917,13 +1917,14 @@ class MainActivity : Activity() {
                 val repository = SkyNativeMessagingRepository(this)
                 val opened = repository.openDirectConversation(publicId)
                 val refreshed = repository.conversations()
+                val refreshedContacts = repository.contacts()
                 val conversation = refreshed.firstOrNull { it.id == opened.conversationId }
                     ?: throw SkyNativeMessagingException("conversation_not_found")
                 runOnUiThread {
                     loading = false
                     if (isFinishing || isDestroyed) return@runOnUiThread
                     conversations = refreshed
-                    contacts = repository.contacts()
+                    contacts = refreshedContacts
                     tab = Tab.CHATS
                     settingsPage = null
                     selectedBotChat = null
