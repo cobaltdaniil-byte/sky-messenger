@@ -10,9 +10,6 @@ val skyFirebaseSenderId = providers.environmentVariable("SKY_FIREBASE_SENDER_ID"
 fun buildConfigString(value: String): String =
     "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
-    id("com.android.application")
-}
-
 android {
     namespace = "com.sky.messenger.android"
     compileSdk = 37
@@ -32,22 +29,21 @@ android {
 
     buildTypes {
         debug {
-            // Each CI run uses a fresh debug signature. A fresh package suffix lets
-            // this APK install beside every previous test build without touching its data.
+            // Keep parallel test builds isolated from any existing installation.
             applicationIdSuffix = ".icetest4"
             versionNameSuffix = "-ice-test-4"
             manifestPlaceholders["appLabel"] = "SKY MESSENGER TEST 4"
         }
     }
 
+    buildFeatures {
+        buildConfig = true
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21
     }
-}
-
-buildFeatures {
-    buildConfig = true
 }
 
 dependencies {
