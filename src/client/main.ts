@@ -1542,6 +1542,7 @@ function openLiveEventsSocket(): void {
         );
         renderConversations(loadedConversations);
       }
+      scheduleUnreadConversationBadgeRefresh();
     }
 
     // Group membership changes must refresh the roster before MLS sync. For a
@@ -4846,6 +4847,18 @@ function renderConversations(conversations: ConversationEntry[]): void {
   filterMessengerLists(mainSearchInput?.value ?? "");
 }
 
+
+let unreadConversationBadgeRefreshTimer: number | null = null;
+
+function scheduleUnreadConversationBadgeRefresh(): void {
+  if (unreadConversationBadgeRefreshTimer !== null) {
+    window.clearTimeout(unreadConversationBadgeRefreshTimer);
+  }
+  unreadConversationBadgeRefreshTimer = window.setTimeout(() => {
+    unreadConversationBadgeRefreshTimer = null;
+    void refreshUnreadConversationBadges();
+  }, 180);
+}
 
 async function refreshUnreadConversationBadges(): Promise<void> {
   const transport = activeMlsReceiptTransport;
