@@ -2887,7 +2887,7 @@ class MainActivity : Activity() {
                 })
             }
         }
-        parent.addView(info("Защита звонка", "Сигнализация использует авторизованный WebSocket. Аудио/видео идёт по WebRTC через прямой маршрут или TURN. Запись медиа на сервер не отправляется.", "WebRTC"))
+        parent.addView(info("Звонки по WebRTC", "Голос и видео идут по прямому соединению или через ретрансляцию TURN. Технические параметры подключения здесь не отображаются.", "WebRTC"))
     }
 
     private fun settings(parent: LinearLayout) {
@@ -3720,17 +3720,23 @@ class MainActivity : Activity() {
             worker.execute {
                 var bytes: ByteArray? = null
                 var decoded: Bitmap? = null
+                var requestFailed = false
                 try {
                     bytes = SkyNativeProfileRepository(this).avatar(publicId)
-                    if (bytes != null) decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    if (bytes != null) {
+                        decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                        if (decoded == null) requestFailed = true
+                    }
                 } catch (_: Exception) {
-                    // A missing avatar falls back to initials; chat list stays usable.
+                    // A temporary network error may be retried on the next chat-list refresh.
+                    requestFailed = true
                 } finally { bytes?.fill(0) }
                 runOnUiThread {
                     if (isFinishing || isDestroyed) {
                         decoded?.recycle()
                         return@runOnUiThread
                     }
+                    if (requestFailed) chatListAvatarRequests.remove(publicId)
                     if (decoded != null && conversations.any { it.kind == "direct" && it.otherPublicId == publicId }) {
                         chatListAvatarBitmaps[publicId] = decoded!!
                         if (tab == Tab.CHATS && chatsFilter == ChatsFilter.COMMON && selectedConversation == null) render()
