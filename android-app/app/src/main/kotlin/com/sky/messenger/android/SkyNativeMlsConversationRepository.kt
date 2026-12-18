@@ -16,7 +16,7 @@ internal data class SkyNativeDecryptedMlsMessage(
 )
 
 internal class SkyLegacyMlsHistoryRepository(context: Context) {
-    private val stores = SkyNativeMlsStoreManager(context.applicationContext)
+    private val stores = SkyLegacyMlsHistoryStore(context.applicationContext)
 
     fun loadExistingLocalHistory(
         accountPublicId: String,
