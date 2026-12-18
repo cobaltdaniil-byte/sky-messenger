@@ -39,7 +39,7 @@ class SkyFirebaseMessagingService : FirebaseMessagingService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val notification = NotificationCompat.Builder(this, SkyApplication.MESSAGE_CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_sky)
+            .setSmallIcon(R.drawable.ic_sky_notification)
             .setContentTitle("SKY")
             .setContentText("Новое сообщение")
             .setPriority(NotificationCompat.PRIORITY_HIGH)
