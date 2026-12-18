@@ -605,7 +605,10 @@ class MainActivity : Activity() {
                     }
                 }
             }
-            val iconHolder = FrameLayout(this)
+            val iconHolder = FrameLayout(this).apply {
+                clipChildren = false
+                clipToPadding = false
+            }
             iconHolder.addView(ImageView(this).apply {
                 setImageResource(item.second)
                 setColorFilter(if (selected) c.accent else c.muted)
@@ -3988,9 +3991,8 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     val selectedId = selectedConversation?.id
                     conversations = result
-                    result.forEach { conversation ->
-                        latestMessageAtByConversation.putIfAbsent(conversation.id, conversation.latestMessageAt ?: 0L)
-                    }
+                    // Missing cursors are established by the first foreground poll so
+                    // direct-chat unread receipts can be initialized accurately.
                     persistUnreadState()
                     if (selectedId != null) {
                         val refreshedSelection = result.firstOrNull { it.id == selectedId }
@@ -4057,11 +4059,46 @@ class MainActivity : Activity() {
                     if (latestAt <= 0L) return@forEach
                     val previousAt = latestSnapshot[conversation.id]
                     if (previousAt == null) {
-                        // First run: establish a neutral baseline without old unread badges.
+                        if (activeConversation?.id == conversation.id) {
+                            latestUpdates[conversation.id] = latestAt
+                            unreadUpdates[conversation.id] = 0
+                            return@forEach
+                        }
+                        if (conversation.kind == "direct") {
+                            val recent = try {
+                                repository.cloudMessages(conversation.id, limit = 100)
+                            } catch (_: Exception) {
+                                return@forEach
+                            }
+                            val unread = recent.count {
+                                !it.senderIsSelf &&
+                                    it.senderPublicId != currentAccount.id &&
+                                    it.readCount == 0
+                            }
+                            if (unread > 0) unreadUpdates[conversation.id] = unread
+                        }
+                        // Establish a cursor after checking existing one-to-one receipts.
                         latestUpdates[conversation.id] = latestAt
                         return@forEach
                     }
-                    if (latestAt <= previousAt) return@forEach
+                    if (latestAt <= previousAt) {
+                        // Direct chats expose one receipt per recipient, so this also
+                        // synchronizes a read action performed on the Web client.
+                        if (conversation.kind == "direct" && (unreadSnapshot[conversation.id] ?: 0) > 0) {
+                            val recent = try {
+                                repository.cloudMessages(conversation.id, limit = 100)
+                            } catch (_: Exception) {
+                                return@forEach
+                            }
+                            val unread = recent.count {
+                                !it.senderIsSelf &&
+                                    it.senderPublicId != currentAccount.id &&
+                                    it.readCount == 0
+                            }
+                            unreadUpdates[conversation.id] = unread
+                        }
+                        return@forEach
+                    }
                     if (activeConversation?.id == conversation.id) {
                         latestUpdates[conversation.id] = latestAt
                         unreadUpdates[conversation.id] = 0
@@ -4073,14 +4110,32 @@ class MainActivity : Activity() {
                         // Preserve the old cursor so the next poll can retry this chat.
                         return@forEach
                     }
+                    latestUpdates[conversation.id] = latestAt
+                    if (conversation.kind == "direct") {
+                        // One-to-one conversations have exactly one recipient receipt.
+                        val unread = recent.count {
+                            !it.senderIsSelf &&
+                                it.senderPublicId != currentAccount.id &&
+                                it.readCount == 0
+                        }
+                        unreadUpdates[conversation.id] = unread
+                    } else {
+                        // Group receipts are aggregate across members; count new local arrivals.
+                        val incoming = recent.filter {
+                            it.createdAt > previousAt &&
+                                !it.senderIsSelf &&
+                                it.senderPublicId != currentAccount.id
+                        }
+                        if (incoming.isNotEmpty()) {
+                            unreadUpdates[conversation.id] = (unreadSnapshot[conversation.id] ?: 0) + incoming.size
+                        }
+                    }
                     val incoming = recent.filter {
                         it.createdAt > previousAt &&
                             !it.senderIsSelf &&
                             it.senderPublicId != currentAccount.id
                     }
-                    latestUpdates[conversation.id] = latestAt
                     if (incoming.isNotEmpty()) {
-                        unreadUpdates[conversation.id] = (unreadSnapshot[conversation.id] ?: 0) + incoming.size
                         val newest = incoming.maxByOrNull { it.createdAt }!!
                         notices += IncomingNotice(
                             conversation.id,
