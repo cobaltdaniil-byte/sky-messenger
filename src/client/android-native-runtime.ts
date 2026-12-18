@@ -14,6 +14,17 @@ interface NativeSkyAudioRoutePlugin {
   clearRoute(): Promise<{ success?: boolean; cleared?: boolean }>;
 }
 
+interface NativeSkyFirebasePushPlugin {
+  getToken(): Promise<{ token: string }>;
+  getNotificationPermission(): Promise<{ granted: boolean; configured: boolean }>;
+  requestNotificationPermission(): Promise<{ granted: boolean }>;
+  getLaunchNotification(): Promise<{ conversationId?: string; messageId?: string }>;
+  addListener(
+    eventName: "tokenReceived" | "notificationOpened",
+    listener: (event: { token?: string; conversationId?: string }) => void,
+  ): Promise<{ remove(): Promise<void> }>;
+}
+
 const isAndroidNativeApp =
   typeof window !== "undefined" &&
   Capacitor.isNativePlatform() &&
@@ -38,6 +49,12 @@ if (isAndroidNativeApp) {
   });
 
   const routePlugin = registerPlugin<NativeSkyAudioRoutePlugin>("SkyAudioRoute");
+  Object.defineProperty(window, "SkyNativeFirebasePush", {
+    configurable: false,
+    enumerable: false,
+    writable: false,
+    value: registerPlugin<NativeSkyFirebasePushPlugin>("SkyFirebasePush"),
+  });
   Object.defineProperty(window, "SkyNativeAudioRoute", {
     configurable: false,
     enumerable: false,
@@ -45,3 +62,7 @@ if (isAndroidNativeApp) {
     value: routePlugin,
   });
 }
+
+export const androidNativePushPlugin: NativeSkyFirebasePushPlugin | null = isAndroidNativeApp
+  ? registerPlugin<NativeSkyFirebasePushPlugin>("SkyFirebasePush")
+  : null;
