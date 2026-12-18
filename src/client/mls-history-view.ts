@@ -57,7 +57,10 @@ function createVoiceAudioSource(payload: VoiceMessagePayload): string | null {
     if (binary.length === 0 || binary.length > MAX_VOICE_AUDIO_BYTES) return null;
     const bytes = new Uint8Array(binary.length);
     for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
-    const blob = new Blob([bytes], { type: "audio/webm" });
+    const copy = bytes.slice();
+    const audioBuffer = copy.buffer as ArrayBuffer;
+    const blob = new Blob([audioBuffer], { type: "audio/webm" });
+    copy.fill(0);
     bytes.fill(0);
     const url = URL.createObjectURL(blob);
     voiceAudioObjectUrls.add(url);
@@ -208,7 +211,9 @@ export function wipeMlsHistoryArchiveMap(
   archive.clear();
 }
 
-window.addEventListener("pagehide", revokeVoiceAudioObjectUrls);
+if (typeof window !== "undefined") {
+  window.addEventListener("pagehide", revokeVoiceAudioObjectUrls);
+}
 
 function bytesEqual(left: Uint8Array, right: Uint8Array): boolean {
   if (left.byteLength !== right.byteLength) return false;

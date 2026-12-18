@@ -7392,6 +7392,7 @@ interface WebVoiceRecordingSession {
 const WEB_VOICE_MAX_DURATION_MS = 180_000;
 const WEB_VOICE_MAX_BYTES = 320 * 1024;
 let webVoiceRecording: WebVoiceRecordingSession | null = null;
+let webVoiceRecordingStarting = false;
 
 function voiceRecordingElapsed(session: WebVoiceRecordingSession): number {
   return Math.min(WEB_VOICE_MAX_DURATION_MS, Math.max(0, Date.now() - session.startedAt));
@@ -7410,7 +7411,11 @@ function updateWebVoiceRecordingUi(session: WebVoiceRecordingSession | null): vo
       session ? "Остановить и отправить голосовое сообщение" : "Записать голосовое сообщение",
     );
     mlsMessageVoice.title = session ? "Остановить и отправить" : "Записать голосовое сообщение";
-    mlsMessageVoice.disabled = !session && !activeMlsJoined;
+    mlsMessageVoice.disabled = !session && (
+      !activeMlsJoined ||
+      isMlsSendBusy(activeConversationId) ||
+      isMlsInvitationBusy(activeConversationId)
+    );
   }
   if (mlsMessageVoiceTime) {
     mlsMessageVoiceTime.hidden = !session;
@@ -7494,7 +7499,8 @@ async function sendRecordedWebVoice(session: WebVoiceRecordingSession): Promise<
 
 async function startWebVoiceRecording(): Promise<void> {
   const conversationId = activeConversationId;
-  if (!conversationId || !activeConversation || !mlsMessageVoice) return;
+  if (!conversationId || !activeConversation || !mlsMessageVoice ||
+      webVoiceRecording || webVoiceRecordingStarting) return;
   if (!activeMlsJoined) {
     setMlsMessageStatus("Сначала дождись подключения защищённого чата, затем можно записывать голосовое.");
     return;
@@ -7507,6 +7513,7 @@ async function startWebVoiceRecording(): Promise<void> {
     setMlsMessageStatus("В этом браузере нет поддержки WebM/Opus — голосовые сообщения недоступны.", "error");
     return;
   }
+  webVoiceRecordingStarting = true;
   let stream: MediaStream | null = null;
   try {
     stream = await navigator.mediaDevices.getUserMedia({
@@ -7565,6 +7572,8 @@ async function startWebVoiceRecording(): Promise<void> {
     stream?.getTracks().forEach((track) => track.stop());
     setMlsMessageStatus("Не удалось начать запись: " + publicError(error), "error");
     updateWebVoiceRecordingUi(null);
+  } finally {
+    webVoiceRecordingStarting = false;
   }
 }
 
