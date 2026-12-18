@@ -1,6 +1,6 @@
 name: SKY native Android compile check
-# Native-only validation. The emulator test installs a disposable debug test APK
-# on a throwaway CI emulator; it never publishes or delivers a product APK.
+# Native-only CI: validate the Kotlin cloud-chat client and compile the legacy read-only
+# local-history JNI library. No MLS handshake, KeyPackage publication, emulator test or APK release.
 
 on:
   push:
@@ -49,18 +49,12 @@ jobs:
       - name: Set up Rust toolchain
         uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
-          target: aarch64-linux-android,x86_64-linux-android
+          target: aarch64-linux-android
           cache-workspaces: |
             android-app/native-opaque -> target
             android-app/native-mls -> target
 
-      - name: Test native OpenMLS ciphersuite and SQLCipher dependency foundation
-        shell: bash
-        run: |
-          set -euo pipefail
-          cargo test --manifest-path android-app/native-mls/Cargo.toml
-
-      - name: Test OPAQUE Rust core and compile Android arm64 JNI libraries
+      - name: Compile native authentication and legacy-history JNI libraries
         shell: bash
         run: |
           set -euo pipefail
@@ -83,28 +77,6 @@ jobs:
           cargo build --manifest-path android-app/native-mls/Cargo.toml --release --target aarch64-linux-android
           install -m 0644 android-app/native-mls/target/aarch64-linux-android/release/libsky_native_mls.so android-app/app/src/main/jniLibs/arm64-v8a/libsky_native_mls.so
           file android-app/app/src/main/jniLibs/arm64-v8a/libsky_native_mls.so
-
-      - name: Build x86_64 JNI libraries for the disposable Android emulator
-        shell: bash
-        run: |
-          set -euo pipefail
-          NDK="$ANDROID_HOME/ndk/27.2.12479018"
-          TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          X86_LINKER="$TOOLCHAIN/x86_64-linux-android33-clang"
-          test -x "$X86_LINKER"
-          export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$X86_LINKER"
-          export CC="$X86_LINKER"
-          export AR="$TOOLCHAIN/llvm-ar"
-          export RANLIB="$TOOLCHAIN/llvm-ranlib"
-          export CC_x86_64_linux_android="$CC"
-          export AR_x86_64_linux_android="$AR"
-          export RANLIB_x86_64_linux_android="$RANLIB"
-          cargo build --manifest-path android-app/native-opaque/Cargo.toml --release --target x86_64-linux-android
-          cargo build --manifest-path android-app/native-mls/Cargo.toml --release --target x86_64-linux-android
-          mkdir -p android-app/app/src/main/jniLibs/x86_64
-          install -m 0644 android-app/native-opaque/target/x86_64-linux-android/release/libsky_opaque.so android-app/app/src/main/jniLibs/x86_64/libsky_opaque.so
-          install -m 0644 android-app/native-mls/target/x86_64-linux-android/release/libsky_native_mls.so android-app/app/src/main/jniLibs/x86_64/libsky_native_mls.so
-          file android-app/app/src/main/jniLibs/x86_64/*.so
 
       - name: Load the pinned OPAQUE server public key from the verified VDS (read-only)
         shell: bash
@@ -191,30 +163,3 @@ jobs:
           set -o pipefail
           gradle --no-daemon --stacktrace --info -p android-app :app:testDebugUnitTest :app:compileDebugSources
 
-      - name: Enable KVM for Android emulator or opt in to TCG fallback
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [[ -c /dev/kvm ]]; then
-            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
-            sudo udevadm control --reload-rules
-            sudo udevadm trigger --name-match=kvm
-            sudo chmod 0666 /dev/kvm
-          fi
-          if [[ -r /dev/kvm && -w /dev/kvm ]]; then
-            echo "KVM is accessible to the runner; Android Emulator will use hardware acceleration."
-          else
-            echo "ANDROID_I_WANT_MY_TCG=yes" >> "$GITHUB_ENV"
-            echo "::warning::KVM is unavailable; explicitly allowing Android Emulator 37.3+ software TCG mode."
-          fi
-
-      - name: Run OpenMLS AndroidKeyStore integration test on a disposable emulator
-        uses: reactivecircus/android-emulator-runner@v2.38.0
-        with:
-          api-level: 35
-          target: google_apis
-          arch: x86_64
-          profile: pixel_2
-          disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: gradle --no-daemon --stacktrace -p android-app :app:connectedDebugAndroidTest
