@@ -91,9 +91,6 @@ class MainActivity : Activity() {
     private var devicesLoading = false
     private var deviceRegistrationLoading = false
     private var devicesError: String? = null
-    private var mlsStoreLoading = false
-    private var mlsStoreStatus: String? = null
-    private var mlsStoreError: String? = null
     private var loading = false
     private var account: SkyNativeAccount? = null
     private var authChecking = true
@@ -3028,50 +3025,6 @@ class MainActivity : Activity() {
                 serverStatus = if (result.success) "Доступен · HTTP " + result.httpStatus + " · " + result.durationMs + " мс"
                     else "Нет соединения · " + (result.errorCode ?: "ошибка сети")
                 if (tab == Tab.CHATS && settingsPage == null) render()
-            }
-        }
-    }
-
-    private fun initializeMlsStore() {
-        val currentAccount = account ?: return
-        if (mlsStoreLoading) return
-        mlsStoreLoading = true
-        mlsStoreError = null
-        render()
-        worker.execute {
-            try {
-                val status = SkyNativeMlsStoreManager(this).ensureReady(currentAccount.id)
-                runOnUiThread {
-                    mlsStoreLoading = false
-                    if (isFinishing || isDestroyed) return@runOnUiThread
-                    mlsStoreStatus = if (status.created) {
-                        "Создано новое зашифрованное хранилище MLS SQLCipher. Набор шифров: 0x0001. Ключ подписи устройства будет подключён отдельно."
-                    } else {
-                        "Существующее зашифрованное хранилище MLS проверено без смены идентичности. Набор шифров: 0x0001."
-                    }
-                    mlsStoreError = null
-                    render()
-                }
-            } catch (error: Exception) {
-                runOnUiThread {
-                    mlsStoreLoading = false
-                    if (isFinishing || isDestroyed) return@runOnUiThread
-                    mlsStoreError = when (error.message) {
-                        "native_mls_device_identity_missing" -> "Сначала зарегистрируй это устройство в разделе «Устройства»."
-                        "native_mls_account_master_key_unavailable" -> "Не удалось восстановить ключ аккаунта. Локальные данные не изменялись."
-                        "storage_marker_missing_or_unreadable", "storage_format_version_unsupported" ->
-                            "Файл хранилища существует, но не прошёл проверку. Он сохранён без изменений."
-                        "sqlcipher_unavailable" -> "Сборка SQLCipher недоступна на этом устройстве."
-                        "mls_signing_identity_metadata_missing",
-                        "mls_signing_identity_not_initialized",
-                        "mls_signing_identity_private_key_missing",
-                        "mls_signing_identity_public_key_invalid",
-                        "mls_signing_identity_mismatch" ->
-                            "Ключ подписи MLS отсутствует или повреждён. Новый ключ автоматически не создавался; данные сохранены."
-                        else -> "Проверка не прошла. Существующий файл и ключи не удалялись."
-                    }
-                    render()
-                }
             }
         }
     }
