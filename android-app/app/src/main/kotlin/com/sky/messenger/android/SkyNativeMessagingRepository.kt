@@ -305,18 +305,25 @@ class SkyNativeMessagingRepository(context: Context) {
                 require(PUBLIC_ID_PATTERN.matches(it.senderPublicId))
                 require(it.deliveredCount >= 0 && it.readCount >= 0)
                 require(it.legacyEncrypted == (it.text == null))
-                val mediaFields = listOf(it.mediaId, it.mediaContentType, it.mediaDurationMs, it.mediaSizeBytes)
+                val mediaId = it.mediaId
+                val mediaContentType = it.mediaContentType
+                val mediaDurationMs = it.mediaDurationMs
+                val mediaSizeBytes = it.mediaSizeBytes
+                val mediaFields = listOf(mediaId, mediaContentType, mediaDurationMs, mediaSizeBytes)
                 require(mediaFields.all { field -> field == null } || mediaFields.all { field -> field != null })
-                if (it.mediaId != null) {
-                    require(UUID_PATTERN.matches(it.mediaId))
-                    require(it.mediaContentType in VOICE_CONTENT_TYPES)
-                    require(it.mediaDurationMs in 1_000L..120_000L)
-                    require(it.mediaSizeBytes in 1L..MAX_VOICE_MEDIA_BYTES.toLong())
+                if (mediaId != null) {
+                    val safeContentType = requireNotNull(mediaContentType)
+                    val safeDuration = requireNotNull(mediaDurationMs)
+                    val safeSize = requireNotNull(mediaSizeBytes)
+                    require(UUID_PATTERN.matches(mediaId))
+                    require(safeContentType in VOICE_CONTENT_TYPES)
+                    require(safeDuration in 1_000L..120_000L)
+                    require(safeSize in 1L..MAX_VOICE_MEDIA_BYTES.toLong())
                     require(SkyVoiceMessageFormat.parse(it.text)?.let { marker ->
-                        marker.mediaId == it.mediaId.lowercase() &&
-                            marker.contentType == it.mediaContentType &&
-                            marker.durationMs == it.mediaDurationMs &&
-                            marker.sizeBytes.toLong() == it.mediaSizeBytes
+                        marker.mediaId == mediaId.lowercase() &&
+                            marker.contentType == safeContentType &&
+                            marker.durationMs == safeDuration &&
+                            marker.sizeBytes.toLong() == safeSize
                     } == true)
                 }
             }
