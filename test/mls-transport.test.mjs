@@ -1769,7 +1769,7 @@ const CONVERSATION_PREFIX = "/api/v1/conversations/";
 const KEY_PACKAGE_PATH = "/api/v1/mls/key-packages";
 
 // Regression: ordinary direct delivery must stay usable before group-only migration 0016.
-test("MLS delivery send is idempotent and polling works before group-removal migration 0016", async () => {
+test("MLS delivery accepts a 300 KiB application packet, remains idempotent and polls before migration 0016", async () => {
   const db = new MemoryTransportDb();
   // Preview had migrations 0001-0013 applied while later group migrations
   // were still pending. Ordinary direct messages must not query migration 0016.
@@ -1787,7 +1787,7 @@ test("MLS delivery send is idempotent and polling works before group-removal mig
   db.directDeviceMemberships.add(
     conversationId + ":" + recipientAccount.accountUuid + ":" + recipient.device.deviceId,
   );
-  const payload = Uint8Array.from([7, 9, 11, 13]);
+  const payload = new Uint8Array(300 * 1024).fill(7);
   const path = `${CONVERSATION_PREFIX}${conversationId}/mls/deliveries`;
   const send = (body = payload, packetType = "application") => {
     activateTestDevice(db, account, sender);
