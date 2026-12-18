@@ -1076,7 +1076,8 @@ class MainActivity : Activity() {
                 val info = SkyNativeGroupsRepository(this).info(conversation.id)
                 runOnUiThread {
                     if (isFinishing || isDestroyed) return@runOnUiThread
-                    val actions = mutableListOf("Участники (" + info.members.size + ")", "Создать ссылку-приглашение")
+                    val actions = mutableListOf("Участники (" + info.members.size + ")")
+                    if (info.canInvite) actions.add("Создать ссылку-приглашение")
                     if (info.canEditDetails) {
                         actions.add("Изменить название")
                         actions.add("Изменить описание")
@@ -1085,12 +1086,12 @@ class MainActivity : Activity() {
                     AlertDialog.Builder(this).setTitle(info.groupName)
                         .setMessage(info.description.ifBlank { "Групповая переписка SKY" })
                         .setItems(actions.toTypedArray()) { _, index ->
-                            when (index) {
-                                0 -> showGroupMembers(info)
-                                1 -> showGroupInviteExpiry(conversation.id)
-                                2 -> if (info.canEditDetails) showGroupRename(conversation, info.groupName) else Unit
-                                3 -> if (info.canEditDetails) showGroupDescription(conversation, info.description) else Unit
-                                4 -> if (info.isCreator) showGroupJoinRequests(conversation.id) else Unit
+                            when (actions[index]) {
+                                "Участники (" + info.members.size + ")" -> showGroupMembers(info)
+                                "Создать ссылку-приглашение" -> showGroupInviteExpiry(conversation.id)
+                                "Изменить название" -> showGroupRename(conversation, info.groupName)
+                                "Изменить описание" -> showGroupDescription(conversation, info.description)
+                                "Запросы на вступление" -> showGroupJoinRequests(conversation.id)
                             }
                         }.setNegativeButton("Готово", null).show()
                 }
@@ -2458,7 +2459,7 @@ class MainActivity : Activity() {
         worker.execute {
             try {
                 val result = SkyNativeMessagingRepository(this).conversations()
-                runOnUiThread { conversations = result; loading = false; if (tab == Tab.CHATS && settingsPage == null) render() }
+                runOnUiThread { conversations = result; loading = false; if ((tab == Tab.CHATS || tab == Tab.GROUPS) && settingsPage == null) render() }
             } catch (_: Exception) { runOnUiThread { loading = false } }
         }
     }
