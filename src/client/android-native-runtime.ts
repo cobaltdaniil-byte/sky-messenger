@@ -49,12 +49,6 @@ if (isAndroidNativeApp) {
   });
 
   const routePlugin = registerPlugin<NativeSkyAudioRoutePlugin>("SkyAudioRoute");
-  Object.defineProperty(window, "SkyNativeFirebasePush", {
-    configurable: false,
-    enumerable: false,
-    writable: false,
-    value: registerPlugin<NativeSkyFirebasePushPlugin>("SkyFirebasePush"),
-  });
   Object.defineProperty(window, "SkyNativeAudioRoute", {
     configurable: false,
     enumerable: false,
