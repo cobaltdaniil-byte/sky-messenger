@@ -59,6 +59,8 @@ jobs:
         run: |
           set -euo pipefail
           cargo test --manifest-path android-app/native-opaque/Cargo.toml
+          # Run only the legacy SQLCipher read-only regression; do not run old MLS protocol tests.
+          cargo test --manifest-path android-app/native-mls/Cargo.toml --lib read_only_history_load_does_not_create_history_schema_or_database
           NDK="$ANDROID_HOME/ndk/27.2.12479018"
           TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
           test -x "$TOOLCHAIN/aarch64-linux-android33-clang"
