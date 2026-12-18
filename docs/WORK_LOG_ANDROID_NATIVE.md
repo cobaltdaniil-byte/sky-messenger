@@ -240,3 +240,10 @@ Validation state:
 
 - The new blocked-contacts privacy page initially loaded contact data but the existing contact loader only re-rendered the Contacts tab. Updated its completion callback to also re-render when Settings → Privacy → Blocked contacts is open.
 - Fix commit: `6eb470cf7614b73508f6c0e0122cd206a05a93f0`. Exact-source native CI run `50246148879` is queued; no successful compile claim yet.
+
+
+## Native Stories and bots API verification boundary — 18 December 2026
+
+- The Android branch contains native Stories UI/repository (text/photo/video, viewer, reactions, viewer list and delete) and BotFather/owned/public bot UI/repositories. These are client-side implementations only and must not be presented as complete server-backed features yet.
+- Read-only inspection of the available VDS source branch found no Stories or bots route modules/handlers. The native clients expect `/api/v1/stories`, `/api/v1/my-bots`, `/api/v1/bots`, and `/api/v1/bot-chats` contracts. Unauthenticated public endpoint inspection was unavailable, so deployed API availability remains unverified rather than conclusively absent.
+- Do not invent routes, write server changes, or replace these screens with fake success states. Stage 21 remains open until the actual deployed VDS contracts are confirmed or an owner-approved API implementation is scheduled. Web/PWA and VDS were not changed.
