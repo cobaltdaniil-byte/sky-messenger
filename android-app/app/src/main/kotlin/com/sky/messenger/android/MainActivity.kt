@@ -1387,14 +1387,14 @@ class MainActivity : Activity() {
                     stories = result
                     storiesLoading = false
                     storiesError = null
-                    if (tab == Tab.CHATS && selectedConversation == null && settingsPage == null) render()
+                    if (tab == Tab.CHATS && selectedConversation == null && selectedContactProfile == null && settingsPage == null) render()
                 }
             } catch (error: Exception) {
                 runOnUiThread {
                     if (isFinishing || isDestroyed) return@runOnUiThread
                     storiesLoading = false
                     storiesError = storyErrorText(error)
-                    if (tab == Tab.CHATS && selectedConversation == null && settingsPage == null) render()
+                    if (tab == Tab.CHATS && selectedConversation == null && selectedContactProfile == null && settingsPage == null) render()
                 }
             }
         }
@@ -3431,7 +3431,7 @@ class MainActivity : Activity() {
                         }
                     }
                     loading = false
-                    if ((tab == Tab.CHATS || tab == Tab.GROUPS) && settingsPage == null) render()
+                    if ((tab == Tab.CHATS || tab == Tab.GROUPS) && selectedContactProfile == null && settingsPage == null) render()
                 }
             } catch (_: Exception) { runOnUiThread { loading = false } }
         }
