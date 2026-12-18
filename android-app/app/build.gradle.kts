@@ -40,8 +40,8 @@ android {
         applicationId = "com.sky.messenger.app"
         minSdk = 33
         targetSdk = 37
-        versionCode = 1007
-        versionName = "2.0.7"
+        versionCode = 1008
+        versionName = "2.0.8"
         manifestPlaceholders["appLabel"] = "SKY MESSENGER"
         buildConfigField("String", "OPAQUE_SERVER_PUBLIC_KEY", "\"$opaqueServerPublicKey\"")
         buildConfigField("String", "FIREBASE_APP_ID", buildConfigString(""))

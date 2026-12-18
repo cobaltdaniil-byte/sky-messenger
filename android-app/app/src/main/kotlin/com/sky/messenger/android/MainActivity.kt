@@ -13,6 +13,8 @@ import android.media.MediaMetadataRetriever
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -28,6 +30,9 @@ import android.widget.TextView
 import android.text.InputType
 import android.text.Editable
 import android.text.TextWatcher
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.widget.Toast
 import android.widget.Spinner
 import android.widget.ArrayAdapter
@@ -42,6 +47,7 @@ import java.util.concurrent.Executors
 /** Native-only SKY shell. No WebView, Capacitor, or browser assets. */
 class MainActivity : Activity() {
     private enum class Tab { CHATS, GROUPS, CALLS, BOTS, CONTACTS, SETTINGS }
+    private enum class ChatsFilter { COMMON, BOTS, GROUPS }
     private data class Colors(val bg: Int, val card: Int, val text: Int, val muted: Int, val accent: Int, val soft: Int, val status: Int)
     private data class VisibleConversationHistory(
         val messages: List<SkyNativeCloudMessage>,
@@ -52,11 +58,13 @@ class MainActivity : Activity() {
     private val worker = Executors.newSingleThreadExecutor()
     private val prefs by lazy { getSharedPreferences("sky_native_preferences_v1", MODE_PRIVATE) }
     private var tab = Tab.CHATS
+    private var chatsFilter = ChatsFilter.COMMON
     private var settingsPage: String? = null
     private var theme = "sky"
     private var serverStatus = "Проверяем соединение…"
     private var conversations: List<SkyNativeConversation> = emptyList()
     private var selectedConversation: SkyNativeConversation? = null
+    private var selectedContactProfile: SkyNativeContactProfile? = null
     private var cloudMessages: List<SkyNativeCloudMessage> = emptyList()
     private var groupMembersByPublicId: Map<String, SkyNativeGroupMember> = emptyMap()
     private var historyCursor: Long? = null
@@ -119,17 +127,36 @@ class MainActivity : Activity() {
     private var phoneField: android.widget.EditText? = null
     private var confirmationFields: List<android.widget.EditText> = emptyList()
     private lateinit var c: Colors
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val storyRefreshTask = object : Runnable {
+        override fun run() {
+            if (account != null && !isFinishing && !isDestroyed) loadStories()
+            if (!isFinishing && !isDestroyed) mainHandler.postDelayed(this, 90_000L)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         theme = prefs.getString("theme", "sky") ?: "sky"
         pendingPushConversationId = intent?.getStringExtra(EXTRA_PUSH_CONVERSATION_ID)
         render()
-        checkServer()
         checkAccount()
     }
 
+    override fun onResume() {
+        super.onResume()
+        mainHandler.removeCallbacks(storyRefreshTask)
+        if (account != null) loadStories()
+        mainHandler.postDelayed(storyRefreshTask, 90_000L)
+    }
+
+    override fun onPause() {
+        mainHandler.removeCallbacks(storyRefreshTask)
+        super.onPause()
+    }
+
     override fun onDestroy() {
+        mainHandler.removeCallbacks(storyRefreshTask)
         if (!authChecking) pendingRegistration?.close()
         pendingRecoveryWords = ""
         ownProfileAvatar?.recycle()
@@ -195,6 +222,7 @@ class MainActivity : Activity() {
     @Deprecated("Use system back navigation on newer Android versions")
     override fun onBackPressed() {
         if (settingsPage != null) { settingsPage = null; render() }
+        else if (selectedContactProfile != null) { selectedContactProfile = null; render() }
         else if (selectedBotChat != null) { selectedBotChat = null; botMessages = emptyList(); render() }
         else if (selectedConversation != null) { selectedConversation = null; cloudMessages = emptyList(); conversationLoadError = null; render() }
         else if (tab != Tab.CHATS) { tab = Tab.CHATS; render() }
@@ -233,6 +261,7 @@ class MainActivity : Activity() {
         val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         if (account == null) authScreen(body)
         else if (settingsPage != null) settingsDetail(body, settingsPage!!)
+        else if (selectedContactProfile != null) contactProfileScreen(body, selectedContactProfile!!)
         else if (selectedBotChat != null) botChatScreen(body, selectedBotChat!!)
         else if (selectedConversation != null) conversationScreen(body, selectedConversation!!)
         else when (tab) {
@@ -250,23 +279,71 @@ class MainActivity : Activity() {
     }
 
     private fun header(): View {
-        val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(22), dp(15), dp(18), dp(12)) }
+        val row = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(18), dp(12), dp(16), dp(10))
+        }
+        if (settingsPage != null) {
+            row.addView(headerAction("‹") { settingsPage = null; render() })
+            row.addView(txt(settingsPage!!, 20f, c.text, true), LinearLayout.LayoutParams(0, WRAP, 1f))
+            return row
+        }
+        if (selectedContactProfile != null) {
+            row.addView(headerAction("‹") { selectedContactProfile = null; render() })
+            row.addView(txt("Профиль", 20f, c.text, true), LinearLayout.LayoutParams(0, WRAP, 1f))
+            return row
+        }
+        if (selectedBotChat != null) {
+            row.addView(headerAction("‹") { selectedBotChat = null; botMessages = emptyList(); render() })
+            row.addView(txt(selectedBotChat!!.botName, 20f, c.text, true), LinearLayout.LayoutParams(0, WRAP, 1f))
+            return row
+        }
+        val conversation = selectedConversation
+        if (conversation != null) {
+            row.addView(headerAction("‹") {
+                selectedConversation = null
+                cloudMessages = emptyList()
+                conversationLoadError = null
+                render()
+            })
+            val titleColumn = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(8), dp(2), dp(4), dp(2))
+            }
+            val name = conversation.groupName ?: conversation.otherDisplayName ?: conversation.otherPublicId ?: "Переписка"
+            val nameView = txt(name, 17f, c.text, true)
+            if (conversation.kind == "direct") nameView.text = verifiedName(name, conversation.otherVerified == true)
+            titleColumn.addView(nameView)
+            val subtitle = if (conversation.kind == "direct") "ID: " + (conversation.otherPublicId ?: "—")
+                else conversation.memberCount.toString() + " участников"
+            titleColumn.addView(txt(subtitle, 11f, c.muted, false))
+            titleColumn.setOnClickListener {
+                if (conversation.kind == "direct" && !conversation.otherPublicId.isNullOrBlank()) {
+                    showContactProfile(conversation.otherPublicId!!)
+                } else if (conversation.kind == "group") showGroupManager(conversation)
+            }
+            row.addView(titleColumn, LinearLayout.LayoutParams(0, WRAP, 1f))
+            if (conversation.kind == "direct") {
+                row.addView(headerAction("☎") { startCallWithPermissions(conversation.id, name, "audio") })
+                row.addView(headerAction("▣") { startCallWithPermissions(conversation.id, name, "video") })
+            } else {
+                row.addView(headerAction("⋯") { showGroupManager(conversation) })
+            }
+            return row
+        }
         val title = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        title.addView(txt("SKY", 11f, c.accent, true))
-        val pageTitle = settingsPage ?: selectedBotChat?.botName ?: selectedConversation?.let { it.groupName ?: it.otherDisplayName ?: "Переписка" } ?: when (tab) {
-            Tab.CHATS -> "Сообщения"
+        title.addView(txt("SKY", 10f, c.accent, true))
+        val pageTitle = when (tab) {
+            Tab.CHATS -> "Чаты"
             Tab.GROUPS -> "Группы"
             Tab.CALLS -> "Звонки"
             Tab.BOTS -> "Боты"
             Tab.CONTACTS -> "Контакты"
             Tab.SETTINGS -> "Настройки"
         }
-        title.addView(txt(pageTitle, 25f, c.text, true))
+        title.addView(txt(pageTitle, 23f, c.text, true))
         row.addView(title, LinearLayout.LayoutParams(0, WRAP, 1f))
-        if (settingsPage != null) row.addView(headerAction("‹") { settingsPage = null; render() })
-        else if (selectedBotChat != null) row.addView(headerAction("‹") { selectedBotChat = null; botMessages = emptyList(); render() })
-        else if (selectedConversation != null) row.addView(headerAction("‹") { selectedConversation = null; cloudMessages = emptyList(); conversationLoadError = null; render() })
-        else if (tab != Tab.SETTINGS) {
+        if (tab == Tab.CHATS) {
             row.addView(headerAction("⌕") { promptContactSearch() })
             row.addView(headerAction("+") { showNewMessageDialog() })
         }
@@ -304,14 +381,12 @@ class MainActivity : Activity() {
         )
         val items = listOf(
             Triple(Tab.CHATS, R.drawable.ic_nav_chats, "Чаты"),
-            Triple(Tab.GROUPS, R.drawable.ic_nav_groups, "Группы"),
             Triple(Tab.CALLS, R.drawable.ic_nav_calls, "Звонки"),
-            Triple(Tab.BOTS, R.drawable.ic_nav_bots, "Боты"),
             Triple(Tab.CONTACTS, R.drawable.ic_nav_contacts, "Контакты"),
             Triple(Tab.SETTINGS, R.drawable.ic_nav_settings, "Настройки"),
         )
         items.forEach { item ->
-            val selected = tab == item.first && settingsPage == null && selectedConversation == null && selectedBotChat == null
+            val selected = tab == item.first && settingsPage == null && selectedContactProfile == null && selectedConversation == null && selectedBotChat == null
             val cell = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
@@ -322,15 +397,15 @@ class MainActivity : Activity() {
                     tab = item.first
                     settingsPage = null
                     selectedConversation = null
+                    selectedContactProfile = null
                     selectedBotChat = null
                     cloudMessages = emptyList()
                     botMessages = emptyList()
                     conversationLoadError = null
                     render()
                     when (tab) {
-                        Tab.CHATS, Tab.GROUPS -> loadConversations()
+                        Tab.CHATS -> loadConversations()
                         Tab.CONTACTS -> loadContacts()
-                        Tab.BOTS -> loadBots()
                         else -> Unit
                     }
                 }
@@ -351,17 +426,66 @@ class MainActivity : Activity() {
 
     private fun chats(parent: LinearLayout) {
         storyStrip(parent)
-        parent.addView(hero("Ваше пространство общения", "Личные сообщения, группы и важные контакты — в одном месте.", "✦"))
-        parent.addView(heading("Недавние чаты"))
-        val directs = conversations.filter { it.kind == "direct" }
-        if (directs.isEmpty()) parent.addView(emptyState("Пока нет личных переписок", "Найди пользователя по SKY ID в разделе «Контакты» и открой личный чат."))
-        else directs.forEach { item ->
-            val name = item.otherDisplayName ?: item.otherPublicId ?: "Чат SKY"
-            parent.addView(row(initials(name), name, "Личная переписка · @" + (item.otherPublicId ?: "SKY")) { openConversation(item) })
+        parent.addView(chatFilterBar())
+        when (chatsFilter) {
+            ChatsFilter.COMMON -> {
+                parent.addView(heading("Недавние чаты"))
+                val directs = conversations.filter { it.kind == "direct" }
+                if (directs.isEmpty()) {
+                    parent.addView(emptyState("Пока нет переписок", "Найди человека по SKY ID, чтобы начать общение."))
+                } else {
+                    directs.forEach { item ->
+                        val name = item.otherDisplayName ?: item.otherPublicId ?: "Чат SKY"
+                        val id = item.otherPublicId ?: "SKY"
+                        parent.addView(row(initials(name), name, "SKY ID · " + id, "›", item.otherVerified == true) {
+                            openConversation(item)
+                        })
+                    }
+                }
+            }
+            ChatsFilter.BOTS -> bots(parent)
+            ChatsFilter.GROUPS -> groups(parent)
         }
-        parent.addView(heading("Подключение"))
-        parent.addView(info("Сервер SKY", serverStatus, "Защищённое HTTPS-соединение"))
-        parent.addView(primary("Проверить соединение") { checkServer() })
+    }
+
+    private fun chatFilterBar(): View {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            background = rounded(c.card, 18)
+            layoutParams = LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(8) }
+        }
+        val items = listOf(
+            ChatsFilter.COMMON to "Общие",
+            ChatsFilter.BOTS to "Боты",
+            ChatsFilter.GROUPS to "Группы",
+        )
+        items.forEach { item ->
+            val selected = chatsFilter == item.first
+            val chip = txt(item.second, 13f, if (selected) c.accent else c.muted, selected).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(8), dp(11), dp(8), dp(11))
+                background = rounded(if (selected) c.soft else Color.TRANSPARENT, 14)
+                setOnClickListener {
+                    chatsFilter = item.first
+                    tab = Tab.CHATS
+                    selectedConversation = null
+                    selectedContactProfile = null
+                    selectedBotChat = null
+                    cloudMessages = emptyList()
+                    botMessages = emptyList()
+                    conversationLoadError = null
+                    render()
+                    when (chatsFilter) {
+                        ChatsFilter.COMMON, ChatsFilter.GROUPS -> loadConversations()
+                        ChatsFilter.BOTS -> loadBots()
+                    }
+                }
+            }
+            container.addView(chip, LinearLayout.LayoutParams(0, WRAP, 1f))
+        }
+        return container
     }
 
     private fun openConversation(conversation: SkyNativeConversation) {
@@ -537,7 +661,7 @@ class MainActivity : Activity() {
         loadConversations()
         loadStories()
         if (tab == Tab.CONTACTS) loadContacts()
-        if (tab == Tab.BOTS) loadBots()
+        if (tab == Tab.BOTS || (tab == Tab.CHATS && chatsFilter == ChatsFilter.BOTS)) loadBots()
         selectedConversation?.let {
             if (it.kind == "group") refreshGroupMemberProfiles(it)
             refreshOpenConversationFromLive(it)
@@ -687,31 +811,11 @@ class MainActivity : Activity() {
     }
 
     private fun conversationScreen(parent: LinearLayout, conversation: SkyNativeConversation) {
-        val name = conversation.groupName ?: conversation.otherDisplayName ?: conversation.otherPublicId ?: "Переписка SKY"
-        val subtitle = if (conversation.kind == "group") "Группа · ${conversation.memberCount} участников" else "Личная переписка · SKY"
-        parent.addView(info(name, subtitle, "ОБЛАЧНЫЙ ЧАТ"))
-        if (conversation.kind == "group") {
-            parent.addView(primary("Управление группой") { showGroupManager(conversation) })
-        }
-        if (conversation.kind == "direct") {
-            val callActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-            callActions.addView(primary("Аудиозвонок") {
-                startCallWithPermissions(conversation.id, name, "audio")
-            }, LinearLayout.LayoutParams(0, WRAP, 1f).apply { marginEnd = dp(6) })
-            callActions.addView(primary("Видеозвонок") {
-                startCallWithPermissions(conversation.id, name, "video")
-            }, LinearLayout.LayoutParams(0, WRAP, 1f).apply { marginStart = dp(6) })
-            parent.addView(callActions)
-        }
-        parent.addView(info(
-            "Облачное шифрование SKY",
-            "Сообщение шифруется перед отправкой и хранится на сервере в зашифрованном виде. Для синхронизации сервер расшифровывает его и передаёт по HTTPS. Это не сквозное E2EE.",
-            "AES-256-GCM · RSA-OAEP",
-        ))
-        if (loading) parent.addView(emptyState("Обновляем переписку", "Загружаем историю или отправляем зашифрованное сообщение…"))
-        conversationLoadError?.let { parent.addView(info("Статус переписки", it, "SKY")) }
+        if (conversation.kind == "group") parent.addView(primary("Управление группой") { showGroupManager(conversation) })
+        if (loading) parent.addView(emptyState("Обновляем переписку", "Загружаем сообщения…"))
+        conversationLoadError?.let { parent.addView(info("Переписка", it, "Не удалось обновить")) }
         if (!loading && conversationLoadError == null && cloudMessages.isEmpty()) {
-            parent.addView(emptyState("Пока нет сообщений", "Напиши первое сообщение. Подключать ключи других устройств больше не требуется."))
+            parent.addView(emptyState("Пока нет сообщений", "Напиши первое сообщение."))
         }
         if (historyHasMore) {
             parent.addView(primary(
@@ -720,32 +824,49 @@ class MainActivity : Activity() {
         }
         cloudMessages.forEach { message ->
             val own = message.senderIsSelf || message.senderPublicId == account?.id
-            val card = vCard().apply {
-                setPadding(dp(14), dp(12), dp(14), dp(12))
-                background = rounded(if (own) c.soft else c.card, 17)
+            val bubbleFrame = FrameLayout(this).apply {
+                clipChildren = false
+                clipToPadding = false
+                layoutParams = LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(5) }
             }
-            val senderProfile = groupMembersByPublicId[message.senderPublicId]
-            val senderTitle = when {
-                own -> if (senderProfile?.verified == true) "Вы ✓" else "Вы"
-                conversation.kind == "direct" && message.senderPublicId == conversation.otherPublicId -> {
-                    (conversation.otherDisplayName ?: "@" + message.senderPublicId) +
-                        if (conversation.otherVerified == true) " ✓" else ""
+            val bubble = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(13), dp(9), dp(13), dp(7))
+                background = rounded(if (own) c.soft else c.card, 18)
+                elevation = dp(1).toFloat()
+            }
+            if (conversation.kind == "group") {
+                val senderProfile = groupMembersByPublicId[message.senderPublicId]
+                val senderName = when {
+                    own -> "Вы"
+                    senderProfile != null -> senderProfile.displayName
+                    else -> "@" + message.senderPublicId
                 }
-                senderProfile != null -> senderProfile.displayName + if (senderProfile.verified) " ✓" else ""
-                else -> "@" + message.senderPublicId
+                val senderView = txt(senderName, 11f, c.accent, true)
+                senderView.text = verifiedName(senderName, senderProfile?.verified == true)
+                bubble.addView(senderView)
             }
-            card.addView(txt(senderTitle, 12f, c.accent, true))
-            val body = message.text ?: "Старое сообщение сохранено в прежнем зашифрованном формате. Оно не удалено, но новый облачный режим не может открыть его без прежней локальной истории."
-            card.addView(txt(body, 15f, if (message.text == null) c.muted else c.text, false).apply {
-                setPadding(0, dp(5), 0, dp(5))
+            val body = message.text ?: "Старое сообщение пока недоступно для отображения."
+            bubble.addView(txt(body, 15f, if (message.text == null) c.muted else c.text, false).apply {
+                maxWidth = (resources.displayMetrics.widthPixels - dp(112)).coerceAtLeast(dp(180))
+                setPadding(0, dp(2), 0, dp(3))
             })
-            if (!message.legacyEncrypted && (message.deliveredCount > 0 || message.readCount > 0)) {
-                card.addView(txt(
-                    "Доставлено: ${message.deliveredCount} · Прочитано: ${message.readCount}",
-                    10f, c.muted, false,
-                ))
-            }
-            parent.addView(card)
+            val time = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(message.createdAt))
+            val receipt = if (own && message.readCount > 0) "  ✓✓" else if (own && message.deliveredCount > 0) "  ✓" else ""
+            bubble.addView(txt(time + receipt, 10f, c.muted, false).apply { gravity = Gravity.END })
+            val gravity = if (own) Gravity.END else Gravity.START
+            bubbleFrame.addView(bubble, FrameLayout.LayoutParams(WRAP, WRAP, gravity).apply {
+                marginStart = dp(8)
+                marginEnd = dp(8)
+            })
+            parent.addView(bubbleFrame)
+        }
+        val composerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(7), dp(5), dp(7), dp(5))
+            background = rounded(c.card, 26)
+            layoutParams = LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(8) }
         }
         val composer = EditText(this).apply {
             hint = "Сообщение"
@@ -757,8 +878,8 @@ class MainActivity : Activity() {
             minLines = 1
             maxLines = 4
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            background = rounded(c.card, 14)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = null
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
@@ -767,11 +888,14 @@ class MainActivity : Activity() {
                 override fun afterTextChanged(s: Editable?) = Unit
             })
         }
-        parent.addView(composer, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(12) })
-        parent.addView(primary(if (loading) "Отправка…" else "Отправить") {
-            if (!loading) sendCloudMessage(conversation, composer.text.toString())
+        composerRow.addView(composer, LinearLayout.LayoutParams(0, WRAP, 1f))
+        composerRow.addView(txt("➤", 21f, Color.WHITE, true).apply {
+            gravity = Gravity.CENTER
+            background = rounded(c.accent, 24)
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+            setOnClickListener { if (!loading) sendCloudMessage(conversation, composer.text.toString()) }
         })
-        parent.addView(primary("Обновить сообщения") { openConversation(conversation) })
+        parent.addView(composerRow)
     }
 
     private fun prepareNotifications(currentAccount: SkyNativeAccount) {
@@ -876,7 +1000,6 @@ class MainActivity : Activity() {
         }
         strip.addView(row)
         parent.addView(strip, LinearLayout.LayoutParams(MATCH, WRAP))
-        parent.addView(primary(if (storiesLoading) "Обновляем истории…" else "Обновить истории") { loadStories() })
     }
 
     private fun showStoryCreateOptions() {
@@ -1288,12 +1411,11 @@ class MainActivity : Activity() {
 
 
     private fun groups(parent: LinearLayout) {
-        parent.addView(hero("Группы SKY", "Общие переписки, приглашения и управление участниками.", "◌"))
-        parent.addView(primary("Создать группу") { showCreateGroupDialog() })
+        parent.addView(heading("Группы"))
+        parent.addView(primary("＋ Создать группу") { showCreateGroupDialog() })
         parent.addView(primary("Вступить по ссылке") { showRedeemGroupInviteDialog() })
-        parent.addView(heading("Мои группы"))
         val groups = conversations.filter { it.kind == "group" }
-        if (groups.isEmpty()) parent.addView(emptyState("Пока нет групп", "Создай группу с одним из своих контактов или вступи по ссылке."))
+        if (groups.isEmpty()) parent.addView(emptyState("Пока нет групп", "Создай группу или вступи по приглашению."))
         else groups.forEach { item ->
             val name = item.groupName ?: "Группа SKY"
             parent.addView(row("◌", name, item.memberCount.toString() + " участников") { openConversation(item) })
@@ -1329,7 +1451,7 @@ class MainActivity : Activity() {
                             if (isFinishing || isDestroyed) return@runOnUiThread
                             conversations = fresh
                             val conversation = fresh.firstOrNull { it.id == id }
-                            if (conversation != null) openConversation(conversation) else { tab = Tab.GROUPS; render() }
+                            if (conversation != null) openConversation(conversation) else { tab = Tab.CHATS; chatsFilter = ChatsFilter.GROUPS; render() }
                         }
                     } catch (error: Exception) {
                         runOnUiThread { Toast.makeText(this, groupErrorText(error), Toast.LENGTH_LONG).show() }
@@ -1583,7 +1705,7 @@ class MainActivity : Activity() {
     }
 
     private fun bots(parent: LinearLayout) {
-        parent.addView(hero("Боты SKY", "BotFather, личные боты и общедоступный каталог.", "✣"))
+        parent.addView(heading("Боты"))
         parent.addView(row("BF", "BotFather", "Создание и управление своими ботами", "Открыть") { showBotFather() })
         botsError?.let { parent.addView(info("Боты", it, "Проверка")) }
         parent.addView(heading("Мои боты"))
@@ -1726,7 +1848,8 @@ class MainActivity : Activity() {
                     if (isFinishing || isDestroyed) return@runOnUiThread
                     selectedBotChat = chat
                     botMessages = messages
-                    tab = Tab.BOTS
+                    tab = Tab.CHATS
+                    chatsFilter = ChatsFilter.BOTS
                     render()
                 }
             } catch (error: Exception) {
@@ -1832,7 +1955,7 @@ class MainActivity : Activity() {
         if (botsLoading || SkySessionStore(this).read() == null) return
         botsLoading = true
         botsError = null
-        if (tab == Tab.BOTS && selectedBotChat == null) render()
+        if ((tab == Tab.BOTS || (tab == Tab.CHATS && chatsFilter == ChatsFilter.BOTS)) && selectedBotChat == null) render()
         worker.execute {
             try {
                 val repository = SkyNativeBotsRepository(this)
@@ -1846,14 +1969,14 @@ class MainActivity : Activity() {
                     botChats = chats
                     botsLoading = false
                     botsError = null
-                    if (tab == Tab.BOTS) render()
+                    if (tab == Tab.BOTS || (tab == Tab.CHATS && chatsFilter == ChatsFilter.BOTS)) render()
                 }
             } catch (error: Exception) {
                 runOnUiThread {
                     if (isFinishing || isDestroyed) return@runOnUiThread
                     botsLoading = false
                     botsError = botErrorText(error)
-                    if (tab == Tab.BOTS) render()
+                    if (tab == Tab.BOTS || (tab == Tab.CHATS && chatsFilter == ChatsFilter.BOTS)) render()
                 }
             }
         }
@@ -2125,8 +2248,8 @@ class MainActivity : Activity() {
                 item.direction == "incoming" -> "Входящий запрос"
                 else -> "Запрос отправлен"
             }
-            val subtitle = "@" + item.publicId + " · " + state + if (item.verified) " · ✓" else ""
-            parent.addView(row(initials(item.displayName), item.displayName, subtitle) {
+            val subtitle = "@" + item.publicId + " · " + state
+            parent.addView(row(initials(item.displayName), item.displayName, subtitle, "›", item.verified) {
                 showContactProfile(item.publicId)
             })
         }
@@ -2184,6 +2307,7 @@ class MainActivity : Activity() {
                     contacts = refreshedContacts
                     tab = Tab.CHATS
                     settingsPage = null
+                    selectedContactProfile = null
                     selectedBotChat = null
                     render()
                     openConversation(conversation)
@@ -2252,50 +2376,70 @@ class MainActivity : Activity() {
     }
 
     private fun displayContactProfile(profile: SkyNativeContactProfile) {
+        selectedContactProfile = profile
+        loading = false
+        render()
+    }
+
+    private fun contactProfileScreen(parent: LinearLayout, profile: SkyNativeContactProfile) {
+        val profileCard = vCard().apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(20), dp(22), dp(20), dp(22))
+        }
+        profileCard.addView(txt(initials(profile.displayName), 28f, Color.WHITE, true).apply {
+            gravity = Gravity.CENTER
+            background = rounded(c.accent, 40)
+            layoutParams = LinearLayout.LayoutParams(dp(76), dp(76))
+        })
+        profileCard.addView(txt(profile.displayName, 22f, c.text, true).apply {
+            gravity = Gravity.CENTER
+            text = verifiedName(profile.displayName, profile.verified)
+            setPadding(0, dp(12), 0, dp(4))
+        })
+        profileCard.addView(txt("SKY ID: " + profile.publicId, 13f, c.muted, false).apply { gravity = Gravity.CENTER })
+        parent.addView(profileCard)
         val relation = when {
-            profile.blockedByMe -> "Ты заблокировал этого пользователя."
+            profile.blockedByMe -> "Пользователь заблокирован тобой."
             profile.blockedByThem -> "Этот пользователь ограничил взаимодействие с тобой."
             profile.isContact -> "Уже находится в твоих контактах."
-            contacts.any { it.publicId == profile.publicId && it.status == "pending" && it.direction == "incoming" } -> "Пользователь отправил тебе запрос."
-            contacts.any { it.publicId == profile.publicId && it.status == "pending" } -> "Запрос на добавление уже отправлен."
+            contacts.any { it.publicId == profile.publicId && it.status == "pending" && it.direction == "incoming" } -> "Входящий запрос на добавление."
+            contacts.any { it.publicId == profile.publicId && it.status == "pending" } -> "Запрос на добавление отправлен."
             else -> "Пока не добавлен в контакты."
         }
-        val options = when {
-            profile.blockedByMe -> listOf("Разблокировать")
-            profile.blockedByThem -> emptyList()
-            profile.isContact -> listOf("Открыть переписку", "Удалить из контактов", "Заблокировать")
-            contacts.any { it.publicId == profile.publicId && it.status == "pending" && it.direction == "incoming" } ->
-                listOf("Принять запрос", "Отклонить запрос", "Заблокировать")
-            contacts.any { it.publicId == profile.publicId && it.status == "pending" } ->
-                listOf("Отменить запрос", "Открыть переписку", "Заблокировать")
-            else -> listOf("Добавить в контакты", "Открыть переписку", "Заблокировать")
-        }
-        val title = profile.displayName + if (profile.verified) "  ✓" else ""
-        val message = "SKY ID: " + profile.publicId + "\n" + relation
-        val builder = AlertDialog.Builder(this).setTitle(title).setMessage(message).setNegativeButton("Закрыть", null)
-        if (options.isNotEmpty()) {
-            builder.setItems(options.toTypedArray()) { _, which ->
-                val action = when (options[which]) {
-                    "Разблокировать" -> "unblock"
-                    "Открыть переписку" -> "open"
-                    "Удалить из контактов" -> "delete"
-                    "Заблокировать" -> "block"
-                    "Принять запрос" -> "accept"
-                    "Отклонить запрос" -> "decline"
-                    "Отменить запрос" -> "cancel"
-                    else -> "request"
+        parent.addView(txt(relation, 13f, c.muted, false).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(8), dp(8), dp(8), dp(12))
+        })
+        val incoming = contacts.any { it.publicId == profile.publicId && it.status == "pending" && it.direction == "incoming" }
+        val outgoing = contacts.any { it.publicId == profile.publicId && it.status == "pending" && it.direction != "incoming" }
+        if (profile.blockedByMe) {
+            parent.addView(primary("Разблокировать") { performContactAction("unblock", profile.publicId) })
+        } else if (!profile.blockedByThem) {
+            if (incoming) {
+                parent.addView(primary("Принять запрос") { performContactAction("accept", profile.publicId) })
+                parent.addView(primary("Отклонить запрос") { performContactAction("decline", profile.publicId) })
+            } else {
+                parent.addView(primary("Открыть переписку") { createDirectConversation(profile.publicId) })
+                if (profile.isContact) {
+                    parent.addView(primary("Удалить из контактов") { confirmContactAction("delete", profile.publicId) })
+                } else if (outgoing) {
+                    parent.addView(primary("Отменить запрос") { performContactAction("cancel", profile.publicId) })
+                } else {
+                    parent.addView(primary("Добавить в контакты") { performContactAction("request", profile.publicId) })
                 }
-                if (action == "block" || action == "delete") {
-                    AlertDialog.Builder(this)
-                        .setTitle(if (action == "block") "Заблокировать пользователя?" else "Удалить из контактов?")
-                        .setMessage(if (action == "block") "Пользователь не сможет начать с тобой переписку." else "Зашифрованная история переписки не удаляется.")
-                        .setNegativeButton("Отмена", null)
-                        .setPositiveButton("Продолжить") { _, _ -> performContactAction(action, profile.publicId) }
-                        .show()
-                } else performContactAction(action, profile.publicId)
             }
+            parent.addView(primary("Заблокировать") { confirmContactAction("block", profile.publicId) })
         }
-        builder.show()
+    }
+
+    private fun confirmContactAction(action: String, publicId: String) {
+        val isBlock = action == "block"
+        AlertDialog.Builder(this)
+            .setTitle(if (isBlock) "Заблокировать пользователя?" else "Удалить из контактов?")
+            .setMessage(if (isBlock) "Пользователь не сможет начать с тобой переписку." else "История переписки останется сохранённой.")
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Продолжить") { _, _ -> performContactAction(action, publicId) }
+            .show()
     }
 
     private fun performContactAction(action: String, publicId: String) {
@@ -2325,6 +2469,7 @@ class MainActivity : Activity() {
                         conversations = chats
                         tab = Tab.CHATS
                     }
+                    val shouldRefreshProfile = selectedContactProfile?.publicId == publicId && action != "open"
                     val message = when (action) {
                         "request" -> "Запрос на добавление отправлен"
                         "accept" -> "Запрос принят"
@@ -2338,6 +2483,7 @@ class MainActivity : Activity() {
                     }
                     Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
                     render()
+                    if (shouldRefreshProfile) showContactProfile(publicId)
                 }
             } catch (error: Exception) {
                 runOnUiThread {
@@ -3188,18 +3334,35 @@ class MainActivity : Activity() {
 
     private fun heading(title: String): View = txt(title, 16f, c.text, true).apply { setPadding(dp(2), dp(18), dp(2), dp(9)) }
 
-    private fun row(icon: String, title: String, subtitle: String, click: () -> Unit): View = row(icon, title, subtitle, "›", click)
+    private fun row(icon: String, title: String, subtitle: String, click: () -> Unit): View =
+        row(icon, title, subtitle, "›", false, click)
 
-    private fun row(icon: String, title: String, subtitle: String, trailing: String, click: () -> Unit): View {
+    private fun row(icon: String, title: String, subtitle: String, trailing: String, click: () -> Unit): View =
+        row(icon, title, subtitle, trailing, false, click)
+
+    private fun row(icon: String, title: String, subtitle: String, trailing: String, verified: Boolean, click: () -> Unit): View {
         val card = hCard()
-        card.addView(txt(icon, 17f, c.accent, true).apply { gravity = Gravity.CENTER; background = rounded(c.soft, 13) }, LinearLayout.LayoutParams(dp(40), dp(40)))
-        val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(11), 0, dp(6), 0) }
-        column.addView(txt(title, 13f, c.text, true))
+        card.addView(txt(icon, 17f, c.accent, true).apply {
+            gravity = Gravity.CENTER
+            background = rounded(c.soft, 13)
+        }, LinearLayout.LayoutParams(dp(40), dp(40)))
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(11), 0, dp(6), 0)
+        }
+        column.addView(txt(title, 13f, c.text, true).apply { text = verifiedName(title, verified) })
         column.addView(txt(subtitle, 11f, c.muted, false).apply { setPadding(0, dp(3), 0, 0) })
         card.addView(column, LinearLayout.LayoutParams(0, WRAP, 1f))
         card.addView(txt(trailing, 19f, c.muted, false))
         card.setOnClickListener { click() }
         return card
+    }
+
+    private fun verifiedName(name: String, verified: Boolean): CharSequence {
+        if (!verified) return name
+        return SpannableString(name + "  ✓").apply {
+            setSpan(ForegroundColorSpan(c.accent), name.length + 2, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
     }
 
     private fun primary(title: String, click: () -> Unit): View = txt(title, 14f, Color.WHITE, true).apply {
