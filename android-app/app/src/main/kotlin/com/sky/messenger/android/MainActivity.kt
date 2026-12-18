@@ -1631,7 +1631,9 @@ class MainActivity : Activity() {
                 if (tab == Tab.CALLS && !isFinishing && !isDestroyed) render()
             }
             override fun onCallError(message: String) {
-                Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
+                if (!isFinishing && !isDestroyed) {
+                    Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
+                }
             }
         })
         callManager = created
@@ -1715,7 +1717,7 @@ class MainActivity : Activity() {
             callMuteButton = null
             callSpeakerButton = null
             callCameraButton = null
-            ensureCallManager().detachVideoRenderers()
+            callManager?.detachVideoRenderers()
             if (tab == Tab.CALLS && !isFinishing && !isDestroyed) render()
             return
         }
