@@ -18,6 +18,60 @@ export interface MlsMessageAuthor {
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 
+export interface VoiceMessagePayload {
+  durationMs: number;
+  encodedAudio: string;
+}
+
+const VOICE_MESSAGE_PREFIXES = ["SKYVOICE2|", "SKYVOICE1|"] as const;
+const MAX_VOICE_AUDIO_BYTES = 320 * 1024;
+const MAX_VOICE_AUDIO_BASE64_CHARS = 437_000;
+const voiceAudioObjectUrls = new Set<string>();
+
+/** Parse the shared WebM/Opus message payload; v1 remains readable for older clients. */
+export function parseVoiceMessagePayload(value: string): VoiceMessagePayload | null {
+  const prefix = VOICE_MESSAGE_PREFIXES.find((candidate) => value.startsWith(candidate));
+  if (!prefix) return null;
+  const rest = value.slice(prefix.length);
+  const separator = rest.indexOf("|");
+  if (separator <= 0) return null;
+  const durationMs = Number(rest.slice(0, separator));
+  const encodedAudio = rest.slice(separator + 1);
+  if (!Number.isSafeInteger(durationMs) || durationMs < 500 || durationMs > 180_000 ||
+      encodedAudio.length < 4 || encodedAudio.length > MAX_VOICE_AUDIO_BASE64_CHARS ||
+      encodedAudio.length % 4 !== 0 ||
+      !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u.test(encodedAudio)) {
+    return null;
+  }
+  return { durationMs, encodedAudio };
+}
+
+function revokeVoiceAudioObjectUrls(): void {
+  for (const url of voiceAudioObjectUrls) URL.revokeObjectURL(url);
+  voiceAudioObjectUrls.clear();
+}
+
+function createVoiceAudioSource(payload: VoiceMessagePayload): string | null {
+  try {
+    const binary = atob(payload.encodedAudio);
+    if (binary.length === 0 || binary.length > MAX_VOICE_AUDIO_BYTES) return null;
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+    const blob = new Blob([bytes], { type: "audio/webm" });
+    bytes.fill(0);
+    const url = URL.createObjectURL(blob);
+    voiceAudioObjectUrls.add(url);
+    return url;
+  } catch {
+    return null;
+  }
+}
+
+function formatVoiceDuration(durationMs: number): string {
+  const totalSeconds = Math.ceil(durationMs / 1000);
+  return Math.floor(totalSeconds / 60) + ":" + String(totalSeconds % 60).padStart(2, "0");
+}
+
 /**
  * Converts authenticated, decrypted archive records into an in-memory,
  * conversation-scoped read-only history. Input payloads and intermediate
@@ -154,6 +208,8 @@ export function wipeMlsHistoryArchiveMap(
   archive.clear();
 }
 
+window.addEventListener("pagehide", revokeVoiceAudioObjectUrls);
+
 function bytesEqual(left: Uint8Array, right: Uint8Array): boolean {
   if (left.byteLength !== right.byteLength) return false;
   for (let index = 0; index < left.byteLength; index += 1) {
@@ -173,6 +229,7 @@ export function renderMlsConversationMessages(
   } = {},
 ): void {
   const showAuthorLabels = options.showAuthorLabels ?? true;
+  revokeVoiceAudioObjectUrls();
   container.replaceChildren();
   if (messages.length === 0) {
     const empty = document.createElement("p");
@@ -333,16 +390,41 @@ export function renderMlsConversationMessages(
       meta.append(archive);
     }
 
-    const body = document.createElement("p");
-    body.className = "message-body";
-    try {
-      body.textContent = decoder.decode(message.message);
-    } catch {
-      body.classList.add("message-body-error");
-      body.textContent = "Не удалось отобразить содержимое этого сообщения.";
+    const bodyText = (() => {
+      try { return decoder.decode(message.message); } catch { return null; }
+    })();
+    const voicePayload = bodyText ? parseVoiceMessagePayload(bodyText) : null;
+    if (voicePayload) {
+      const body = document.createElement("div");
+      body.className = "message-body voice-message-body";
+      const source = createVoiceAudioSource(voicePayload);
+      if (source) {
+        const player = document.createElement("audio");
+        player.className = "voice-message-player";
+        player.controls = true;
+        player.preload = "metadata";
+        player.src = source;
+        player.setAttribute("aria-label", "Голосовое сообщение");
+        const duration = document.createElement("span");
+        duration.className = "voice-message-duration";
+        duration.textContent = formatVoiceDuration(voicePayload.durationMs);
+        body.append(player, duration);
+      } else {
+        body.textContent = "Не удалось открыть голосовое сообщение.";
+        body.classList.add("message-body-error");
+      }
+      item.append(body, meta);
+    } else {
+      const body = document.createElement("p");
+      body.className = "message-body";
+      if (bodyText === null) {
+        body.classList.add("message-body-error");
+        body.textContent = "Не удалось отобразить содержимое этого сообщения.";
+      } else {
+        body.textContent = bodyText;
+      }
+      item.append(body, meta);
     }
-
-    item.append(body, meta);
     container.append(item);
   }
   container.scrollTop = container.scrollHeight;

@@ -5,6 +5,7 @@ import {
   decodeMlsHistoryArchiveMessages,
   mergeMlsConversationMessages,
   wipeMlsHistoryArchiveMap,
+  parseVoiceMessagePayload,
 } from "../.test-build/src/client/mls-history-view.js";
 
 const groupRecordId = "sky-group-record";
@@ -126,4 +127,26 @@ test("conflicting duplicate archive delivery IDs fail closed and wipe all input 
   );
   assert.ok(first.payload.every(byte => byte === 0));
   assert.ok(conflicting.payload.every(byte => byte === 0));
+});
+
+
+test("parses three-minute WebM/Opus voice payloads in current and legacy formats", () => {
+  const audio = Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x01, 0x02, 0x03]).toString("base64");
+  assert.deepEqual(parseVoiceMessagePayload("SKYVOICE2|180000|" + audio), {
+    durationMs: 180000,
+    encodedAudio: audio,
+  });
+  assert.deepEqual(parseVoiceMessagePayload("SKYVOICE1|6000|" + audio), {
+    durationMs: 6000,
+    encodedAudio: audio,
+  });
+});
+
+test("rejects malformed, oversized and over-three-minute voice payloads", () => {
+  const audio = Buffer.from([0x01, 0x02, 0x03]).toString("base64");
+  assert.equal(parseVoiceMessagePayload("ordinary text"), null);
+  assert.equal(parseVoiceMessagePayload("SKYVOICE2|180001|" + audio), null);
+  assert.equal(parseVoiceMessagePayload("SKYVOICE2|499|" + audio), null);
+  assert.equal(parseVoiceMessagePayload("SKYVOICE2|180000|***="), null);
+  assert.equal(parseVoiceMessagePayload("SKYVOICE2|180000|" + "A".repeat(437004)), null);
 });
