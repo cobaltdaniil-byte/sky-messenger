@@ -98,6 +98,7 @@ dependencies {
     // The native application intentionally has no Capacitor or WebView dependency.
     implementation("com.google.code.gson:gson:2.15.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.1")
+    implementation("io.github.webrtc-sdk:android:150.7871.10")
     implementation(platform("com.google.firebase:firebase-bom:35.3.0"))
     implementation("com.google.firebase:firebase-messaging")
     testImplementation("junit:junit:4.13.2")
