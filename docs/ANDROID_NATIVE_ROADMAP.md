@@ -168,3 +168,10 @@ The native live WebSocket reconnect path now triggers REST reconciliation for co
 ## 18 December 2026 — Native profile avatar
 
 The account screen now uses the existing authenticated self-profile/avatar endpoints to show and upload/delete the account JPEG avatar. The image is re-encoded and bounded to 256 KiB on device. Display-name editing is not exposed because the existing API has no update route; no backend changes were made.
+
+## Release identity correction — 18 December 2026
+
+- The installable native release must retain `applicationId = com.sky.messenger.app`; the `.icetest4` application ID is reserved for debug-only builds.
+- Release CI now retrieves the persistent signing identity from the verified VDS signing directory and checks certificate fingerprint `A948F626852518EA0371D0C77B9B4257E9D5A37B349627D4AE4B7BA7A9A6A187`. It must fail closed if that exact key is unavailable or mismatched; never create a new key.
+- Native release version is set to `2.0.5 (1005)` to supersede the previously reported installed build `1004`.
+- Stage 23 remains incomplete until the exact-source signed APK build succeeds, its package/certificate/version checks pass, and an install-over-existing-app test confirms account, chats, files and existing local data remain available.

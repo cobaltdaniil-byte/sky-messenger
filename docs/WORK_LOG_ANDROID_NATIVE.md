@@ -293,3 +293,13 @@ Validation state:
 - Added Firebase Messaging default-notification-icon metadata as a fallback for SDK-displayed notifications. The app's launcher icon itself remains the previously selected SKY logo.
 - Notification content remains generic ("Новое сообщение"); FCM payloads still contain identifiers only. No message content, VDS route, server, database, Web/PWA or production settings were changed.
 - Native-only source changes; CI must validate the exact commit before APK delivery.
+
+
+## Original-package native Android update and persistent signing identity — 18 December 2026
+
+- The native Android release variant uses the original application ID `com.sky.messenger.app`; the isolated `.icetest4` suffix remains debug-only and is not used for the deliverable update APK.
+- Advanced `versionCode` to `1005` and `versionName` to `2.0.5`, so the update is above the previously reported installed build `1004`.
+- Reconfigured native CI to build `:app:assembleRelease`, retrieve the existing `sky-release.jks` and its protected environment file from the verified VDS path `/etc/sky-messenger/android-signing/`, verify the known release certificate SHA-256 fingerprint, and sign the APK with that existing key. It refuses to generate a replacement key.
+- Added post-build checks for the exact application ID, version code/name and release certificate before publishing the 30-day artifact `SKY-native-android-update-apk`.
+- The original signing key and passwords are not committed to GitHub source. The VDS retrieval is read-only; there are no VDS, database, Web/PWA, production or main-branch changes.
+- This change configures an in-place update build; Android upgrade/data preservation is not yet device-verified. The exact-source CI run and installation over the existing Samsung app must pass before calling the update ready.

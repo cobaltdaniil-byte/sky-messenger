@@ -1,7 +1,6 @@
-name: SKY native Android compile check
-# Native-only CI: validate the Kotlin cloud-chat client and compile the legacy read-only
-# local-history JNI library. No MLS handshake, KeyPackage publication, emulator test or APK release.
-
+name: SKY native Android release build
+# Builds the native Kotlin app as an in-place update using the original package ID
+# and the persistent signing certificate stored on the verified VDS.
 on:
   push:
     branches:
@@ -15,12 +14,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: sky-native-android-${{ github.ref }}
+  group: sky-native-android-\${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   compile:
-    name: Compile and validate native Android application
+    name: Compile, sign and verify native Android update APK
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -59,7 +58,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo test --manifest-path android-app/native-opaque/Cargo.toml
-          # Run only the legacy SQLCipher read-only regression; do not run old MLS protocol tests.
+          # Only the strict read-only legacy-history regression is executed.
           cargo test --manifest-path android-app/native-mls/Cargo.toml --lib read_only_history_load_does_not_create_history_schema_or_database
           NDK="$ANDROID_HOME/ndk/27.2.12479018"
           TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
@@ -69,8 +68,6 @@ jobs:
           mkdir -p android-app/app/src/main/jniLibs/arm64-v8a
           install -m 0644 android-app/native-opaque/target/aarch64-linux-android/release/libsky_opaque.so android-app/app/src/main/jniLibs/arm64-v8a/libsky_opaque.so
           file android-app/app/src/main/jniLibs/arm64-v8a/libsky_opaque.so
-          # openssl-src (used by SQLCipher's vendored OpenSSL feature) does not
-          # infer the NDK's API-suffixed compiler name from Cargo's linker setting.
           export CC="$TOOLCHAIN/aarch64-linux-android33-clang"
           export AR="$TOOLCHAIN/llvm-ar"
           export RANLIB="$TOOLCHAIN/llvm-ranlib"
@@ -83,13 +80,13 @@ jobs:
       - name: Load the pinned OPAQUE server public key from the verified VDS (read-only)
         shell: bash
         env:
-          VPS_HOST: ${{ secrets.VPS_HOST }}
-          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
-          VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+          VPS_HOST: \${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: \${{ secrets.VPS_SSH_PORT }}
+          VPS_ROOT_PASSWORD: \${{ secrets.VPS_ROOT_PASSWORD }}
         run: |
           set -euo pipefail
-          VPS_HOST="${VPS_HOST:-240073.msk.web.highserver.ru}"
-          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          VPS_HOST="\${VPS_HOST:-240073.msk.web.highserver.ru}"
+          VPS_SSH_PORT="\${VPS_SSH_PORT:-22}"
           [[ -n "$VPS_ROOT_PASSWORD" ]] || { echo "::error::VPS_ROOT_PASSWORD is missing."; exit 1; }
           [[ "$VPS_HOST" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "::error::Invalid VPS hostname."; exit 1; }
           [[ "$VPS_SSH_PORT" =~ ^[0-9]+$ ]] && (( VPS_SSH_PORT >= 1 && VPS_SSH_PORT <= 65535 )) || exit 1
@@ -102,7 +99,7 @@ jobs:
           ACTUAL_FP="$(ssh-keygen -lf "$KEY_FILE" -E sha256 | awk '{print $2}' | sort -u)"
           EXPECTED_FP="SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8"
           [[ "$ACTUAL_FP" == "$EXPECTED_FP" ]] || {
-            echo "::error::VDS SSH host identity changed; refusing to build an APK with an unverified OPAQUE pin."
+            echo "::error::VDS SSH host identity changed; refusing to build with an unverified OPAQUE pin."
             exit 1
           }
 
@@ -132,6 +129,87 @@ jobs:
           unset PIN PIN_B64 SSHPASS VPS_ROOT_PASSWORD
           echo "Verified OPAQUE public-key pin loaded read-only from VDS."
 
+      - name: Retrieve and verify the original SKY Android release signing key from VDS
+        shell: bash
+        env:
+          VPS_HOST: \${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: \${{ secrets.VPS_SSH_PORT }}
+          VPS_ROOT_PASSWORD: \${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          VPS_HOST="\${VPS_HOST:-240073.msk.web.highserver.ru}"
+          VPS_SSH_PORT="\${VPS_SSH_PORT:-22}"
+          [[ -n "$VPS_ROOT_PASSWORD" ]] || { echo "::error::VPS_ROOT_PASSWORD is missing."; exit 1; }
+          [[ "$VPS_HOST" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "::error::Invalid VPS hostname."; exit 1; }
+          [[ "$VPS_SSH_PORT" =~ ^[0-9]+$ ]] && (( VPS_SSH_PORT >= 1 && VPS_SSH_PORT <= 65535 )) || exit 1
+
+          KNOWN_HOSTS="$RUNNER_TEMP/vps_known_hosts"
+          test -s "$KNOWN_HOSTS"
+          ACTUAL_FP="$(ssh-keygen -lf "$KNOWN_HOSTS" -E sha256 | awk '{print $2}' | sort -u)"
+          EXPECTED_FP="SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8"
+          [[ "$ACTUAL_FP" == "$EXPECTED_FP" ]] || {
+            echo "::error::VDS SSH host identity changed; refusing to access the Android signing key."
+            exit 1
+          }
+
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          REMOTE_DIR="/etc/sky-messenger/android-signing"
+          REMOTE_KEY="$REMOTE_DIR/sky-release.jks"
+          REMOTE_ENV="$REMOTE_DIR/sky-release.env"
+          STATE="$(sshpass -e ssh -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$KNOWN_HOSTS" \
+            -o PreferredAuthentications=password -o PubkeyAuthentication=no \
+            -o PasswordAuthentication=yes -o ConnectTimeout=10 -o LogLevel=ERROR \
+            root@"$VPS_HOST" \
+            "if [ -s '$REMOTE_KEY' ] && [ -s '$REMOTE_ENV' ]; then printf READY; else printf MISSING; fi")"
+          [[ "$STATE" == "READY" ]] || {
+            echo "::error::The original SKY release signing key is missing on VDS. Refusing to generate a replacement because that would break in-place updates."
+            exit 1
+          }
+
+          LOCAL_KEY="$RUNNER_TEMP/sky-release.jks"
+          LOCAL_ENV="$RUNNER_TEMP/sky-release.env"
+          sshpass -e scp -P "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$KNOWN_HOSTS" \
+            -o PreferredAuthentications=password -o PubkeyAuthentication=no \
+            -o PasswordAuthentication=yes \
+            root@"$VPS_HOST":"$REMOTE_KEY" "$LOCAL_KEY"
+          sshpass -e scp -P "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$KNOWN_HOSTS" \
+            -o PreferredAuthentications=password -o PubkeyAuthentication=no \
+            -o PasswordAuthentication=yes \
+            root@"$VPS_HOST":"$REMOTE_ENV" "$LOCAL_ENV"
+
+          chmod 600 "$LOCAL_KEY" "$LOCAL_ENV"
+          STORE_PASSWORD="$(sed -n 's/^STORE_PASSWORD=//p' "$LOCAL_ENV")"
+          KEY_PASSWORD="$(sed -n 's/^KEY_PASSWORD=//p' "$LOCAL_ENV")"
+          KEY_ALIAS="$(sed -n 's/^KEY_ALIAS=//p' "$LOCAL_ENV")"
+          [[ "$STORE_PASSWORD" =~ ^[A-Fa-f0-9]{64}$ ]] || { echo "::error::Invalid signing store password record."; exit 1; }
+          [[ "$KEY_PASSWORD" =~ ^[A-Fa-f0-9]{64}$ ]] || { echo "::error::Invalid signing key password record."; exit 1; }
+          [[ "$KEY_ALIAS" == "sky-release" && -s "$LOCAL_KEY" ]] || {
+            echo "::error::The original VDS signing key is missing or has an unexpected alias."
+            exit 1
+          }
+
+          CERT_SHA256="$(keytool -list -v -keystore "$LOCAL_KEY" -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" | awk -F': ' '/SHA256:/{gsub(":", "", $2); print toupper($2); exit}')"
+          EXPECTED_CERT_SHA256="A948F626852518EA0371D0C77B9B4257E9D5A37B349627D4AE4B7BA7A9A6A187"
+          [[ "$CERT_SHA256" == "$EXPECTED_CERT_SHA256" ]] || {
+            echo "::error::The VDS signing certificate does not match the previous SKY release."
+            exit 1
+          }
+
+          echo "::add-mask::$STORE_PASSWORD"
+          echo "::add-mask::$KEY_PASSWORD"
+          {
+            echo "SKY_RELEASE_STORE_FILE=$LOCAL_KEY"
+            echo "SKY_RELEASE_STORE_PASSWORD=$STORE_PASSWORD"
+            echo "SKY_RELEASE_KEY_PASSWORD=$KEY_PASSWORD"
+            echo "SKY_RELEASE_KEY_ALIAS=$KEY_ALIAS"
+            echo "SKY_RELEASE_CERT_SHA256=$CERT_SHA256"
+          } >> "$GITHUB_ENV"
+          echo "The original SKY release signing identity has been verified and loaded."
+          unset STORE_PASSWORD KEY_PASSWORD SSHPASS VPS_ROOT_PASSWORD
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
         with:
@@ -154,22 +232,61 @@ jobs:
           test -s android-app/app/src/main/jniLibs/arm64-v8a/libsky_native_mls.so
           echo "Native Android target has no WebView/Capacitor assets and contains the arm64 JNI libraries."
 
-      - name: Run native envelope compatibility unit tests and compile Android sources
+      - name: Run native tests and build the signed in-place update APK
         shell: bash
         env:
-          SKY_FIREBASE_DEBUG_APP_ID: ${{ vars.SKY_FIREBASE_DEBUG_APP_ID }}
-          SKY_FIREBASE_DEBUG_API_KEY: ${{ vars.SKY_FIREBASE_DEBUG_API_KEY }}
-          SKY_FIREBASE_DEBUG_PROJECT_ID: ${{ vars.SKY_FIREBASE_DEBUG_PROJECT_ID }}
-          SKY_FIREBASE_DEBUG_SENDER_ID: ${{ vars.SKY_FIREBASE_DEBUG_SENDER_ID }}
+          SKY_FIREBASE_DEBUG_APP_ID: \${{ vars.SKY_FIREBASE_DEBUG_APP_ID }}
+          SKY_FIREBASE_DEBUG_API_KEY: \${{ vars.SKY_FIREBASE_DEBUG_API_KEY }}
+          SKY_FIREBASE_DEBUG_PROJECT_ID: \${{ vars.SKY_FIREBASE_DEBUG_PROJECT_ID }}
+          SKY_FIREBASE_DEBUG_SENDER_ID: \${{ vars.SKY_FIREBASE_DEBUG_SENDER_ID }}
         run: |
-          set -o pipefail
-          gradle --no-daemon --stacktrace --info -p android-app :app:testDebugUnitTest :app:assembleDebug
+          set -euo pipefail
+          gradle --no-daemon --stacktrace --info -p android-app :app:testDebugUnitTest :app:assembleRelease
 
+      - name: Verify APK package identity, version and original release signature
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="android-app/app/build/outputs/apk/release/app-release.apk"
+          test -s "$APK"
+          APK_SIGNER="$ANDROID_HOME/build-tools/37.0.0/apksigner"
+          AAPT="$ANDROID_HOME/build-tools/37.0.0/aapt"
+          test -x "$APK_SIGNER"
+          test -x "$AAPT"
+          "$APK_SIGNER" verify --verbose --print-certs "$APK" > "$RUNNER_TEMP/apk-signature.txt"
+          ACTUAL_CERT_SHA256="$(awk -F': ' '/certificate SHA-256 digest:/{print toupper($NF); exit}' "$RUNNER_TEMP/apk-signature.txt")"
+          EXPECTED_CERT_SHA256="$(printf '%s' "$SKY_RELEASE_CERT_SHA256" | tr '[:lower:]' '[:upper:]')"
+          [[ -n "$ACTUAL_CERT_SHA256" && "$ACTUAL_CERT_SHA256" == "$EXPECTED_CERT_SHA256" ]] || {
+            echo "::error::APK signature does not match the previous SKY release signing identity."
+            cat "$RUNNER_TEMP/apk-signature.txt"
+            exit 1
+          }
+          PACKAGE_ID="$("$AAPT" dump badging "$APK" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")"
+          VERSION_CODE="$("$AAPT" dump badging "$APK" | sed -n "s/^package: name='[^']*' versionCode='\([^']*\)'.*/\1/p")"
+          PACKAGE_VERSION="$("$AAPT" dump badging "$APK" | sed -n "s/^package: name='[^']*' versionCode='[^']*' versionName='\([^']*\)'.*/\1/p")"
+          [[ "$PACKAGE_ID" == "com.sky.messenger.app" ]] || {
+            echo "::error::Unexpected APK package identity: $PACKAGE_ID"
+            exit 1
+          }
+          [[ "$VERSION_CODE" == "1005" ]] || {
+            echo "::error::Expected APK versionCode 1005, got $VERSION_CODE."
+            exit 1
+          }
+          [[ "$PACKAGE_VERSION" == "2.0.5" ]] || {
+            echo "::error::Expected APK versionName 2.0.5, got $PACKAGE_VERSION."
+            exit 1
+          }
+          sha256sum "$APK" | tee "$APK.sha256"
+          echo "The APK uses the original SKY package ID and release certificate."
+          echo "Application ID: $PACKAGE_ID"
+          echo "Version: $PACKAGE_VERSION ($VERSION_CODE)"
 
-      - name: Upload isolated debug APK for device testing
-        uses: actions/upload-artifact@v4
+      - name: Upload signed native Android update APK
+        uses: actions/upload-artifact@v7
         with:
-          name: SKY-native-android-debug-apk
-          path: android-app/app/build/outputs/apk/debug/app-debug.apk
+          name: SKY-native-android-update-apk
+          path: |
+            android-app/app/build/outputs/apk/release/app-release.apk
+            android-app/app/build/outputs/apk/release/app-release.apk.sha256
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 30
