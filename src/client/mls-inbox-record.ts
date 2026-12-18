@@ -40,7 +40,7 @@ export interface DecodedMlsInboxRecord {
 
 const MAGIC = new Uint8Array([0x53, 0x4b, 0x59, 0x49]); // SKYI
 const PREFIX_BYTES = 8;
-const MAX_RECORD_BYTES = 256 * 1024;
+const MAX_RECORD_BYTES = 512 * 1024;
 const MAX_HEADER_BYTES = 16 * 1024;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 const RECORD_ID_PATTERN = /^[A-Za-z0-9._:-]{1,256}$/u;

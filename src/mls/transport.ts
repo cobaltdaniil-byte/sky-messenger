@@ -7,6 +7,7 @@ import { publishLiveEvent, publishLiveEventToDevices } from "../live-events.js";
 const KEY_PACKAGE_PATH = "/api/v1/mls/key-packages";
 const CONVERSATION_PREFIX = "/api/v1/conversations/";
 const MAX_OPAQUE_PAYLOAD_BYTES = 256 * 1024;
+const MAX_DELIVERY_PAYLOAD_BYTES = 512 * 1024;
 const KEY_PACKAGE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const DELIVERY_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_PAGE_SIZE = 50;
@@ -53,7 +54,7 @@ function asBytes(value: unknown): Uint8Array | null {
   }
   // Cloudflare D1 returns BLOB columns as number[] through its Worker binding API.
   // Validate every byte before converting so malformed storage fails closed.
-  if (Array.isArray(value) && value.length <= MAX_OPAQUE_PAYLOAD_BYTES &&
+  if (Array.isArray(value) && value.length <= MAX_DELIVERY_PAYLOAD_BYTES &&
       value.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255)) {
     return Uint8Array.from(value);
   }
@@ -1750,7 +1751,7 @@ async function sendDelivery(
     return json({ error: "recipient_routing_only_allowed_for_welcome_or_commit_exclusion" }, 400);
   }
 
-  const body = await readBoundedBody(request, MAX_OPAQUE_PAYLOAD_BYTES);
+  const body = await readBoundedBody(request, MAX_DELIVERY_PAYLOAD_BYTES);
   if (body.tooLarge) return json({ error: "payload_too_large" }, 413);
   if (!body.bytes) return json({ error: "empty_or_invalid_payload" }, 400);
 
@@ -3186,7 +3187,7 @@ async function pollDeliveries(
   const deliveries = [];
   for (const row of mergedRows) {
     const payload = asBytes(row.payload);
-    if (!payload || payload.byteLength === 0 || payload.byteLength > MAX_OPAQUE_PAYLOAD_BYTES) {
+    if (!payload || payload.byteLength === 0 || payload.byteLength > MAX_DELIVERY_PAYLOAD_BYTES) {
       return json({ error: "delivery_storage_invalid" }, 503);
     }
     deliveries.push({

@@ -420,7 +420,7 @@ function createGroupSession(
         }
         if (transportPayload !== undefined &&
             (!(transportPayload instanceof Uint8Array) ||
-             transportPayload.byteLength === 0 || transportPayload.byteLength > 256 * 1024)) {
+             transportPayload.byteLength === 0 || transportPayload.byteLength > 512 * 1024)) {
           throw new Error("MLS incoming transport payload is invalid or oversized");
         }
         wireBytes = transportPayload === undefined
@@ -1046,7 +1046,7 @@ function createGroupSession(
           throw new Error("MLS send conversation does not match the stored group");
         }
         if (conversationId !== undefined &&
-            message.byteLength + (authenticatedData?.byteLength ?? 0) > 220 * 1024) {
+            message.byteLength + (authenticatedData?.byteLength ?? 0) > 480 * 1024) {
           throw new Error("MLS application message exceeds the local history size limit");
         }
         const result = await createApplicationMessage({
@@ -1376,7 +1376,8 @@ function createGroupSession(
               throw new Error("Malformed encrypted MLS outbox record");
             }
             const wireBytes = decodeBase64Url(payload.wireBytes);
-            if (wireBytes.byteLength === 0 || wireBytes.byteLength > 256 * 1024) {
+            const maxWireBytes = packetType === "application" ? 512 * 1024 : 256 * 1024;
+            if (wireBytes.byteLength === 0 || wireBytes.byteLength > maxWireBytes) {
               wireBytes.fill(0);
               throw new Error("MLS outbox packet is empty or oversized");
             }

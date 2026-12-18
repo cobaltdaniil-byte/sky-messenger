@@ -1727,7 +1727,7 @@ test("publishing a same-account group rejoin KeyPackage wakes the already-joined
   }
 });
 
-test("KeyPackage and delivery endpoints enforce the 256 KiB binary body limit", async () => {
+test("KeyPackages retain the 256 KiB limit and MLS deliveries allow up to 512 KiB", async () => {
   const db = new MemoryTransportDb();
   const oversized = new Uint8Array(256 * 1024 + 1);
   const packageRequest = makeRequest("/api/v1/mls/key-packages", {
@@ -1747,6 +1747,7 @@ test("KeyPackage and delivery endpoints enforce the 256 KiB binary body limit", 
   );
   assert.equal(packageResponse.status, 413);
 
+  const deliveryOversized = new Uint8Array(512 * 1024 + 1);
   const deliveryRequest = makeRequest(`${CONVERSATION_PREFIX}${conversationId}/mls/deliveries`, {
     method: "POST",
     headers: {
@@ -1754,7 +1755,7 @@ test("KeyPackage and delivery endpoints enforce the 256 KiB binary body limit", 
       "X-SKY-MLS-Type": "application",
       "Idempotency-Key": "client-message-id-oversized",
     },
-    body: oversized,
+    body: deliveryOversized,
   });
   const deliveryResponse = await handleMlsTransportRequest(
     deliveryRequest,
