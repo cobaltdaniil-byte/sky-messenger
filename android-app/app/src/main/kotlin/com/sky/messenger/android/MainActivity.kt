@@ -308,35 +308,7 @@ class MainActivity : Activity() {
         worker.execute {
             try {
                 val repository = SkyNativeMessagingRepository(this)
-                val remoteMessages = repository.cloudMessages(conversation.id, limit = 50)
-                // Keep the user's old SQLCipher MLS history readable on this device.
-                // This is a read-only local lookup: a fresh cloud-only install does not
-                // initialize an MLS store or request a Welcome/KeyPackage.
-                val localLegacyMessages = try {
-                    SkyNativeMlsConversationRepository(this)
-                        .loadExistingLocalHistory(accountPublicId, conversation.id)
-                } catch (_: Exception) {
-                    emptyList()
-                }
-                val localByClientId = localLegacyMessages.associateBy { it.clientMessageId }
-                val mergedMessages = (
-                    remoteMessages.filterNot { message ->
-                        message.legacyEncrypted && localByClientId.containsKey(message.clientMessageId)
-                    } + localLegacyMessages.map { message ->
-                        SkyNativeCloudMessage(
-                            id = message.clientMessageId,
-                            clientMessageId = message.clientMessageId,
-                            senderPublicId = message.senderPublicId,
-                            senderIsSelf = message.senderPublicId == accountPublicId,
-                            text = message.text,
-                            legacyEncrypted = true,
-                            createdAt = message.createdAt,
-                            deliveredCount = 0,
-                            readCount = 0,
-                        )
-                    }
-                ).distinctBy { it.clientMessageId }
-                    .sortedWith(compareBy<SkyNativeCloudMessage> { it.createdAt }.thenBy { it.clientMessageId })
+                val mergedMessages = loadVisibleConversationMessages(repository, accountPublicId, conversation.id)
                 // Mark-read is a separate receipt update; a temporary receipt error
                 // must not hide a successfully loaded message history.
                 try {
@@ -364,6 +336,82 @@ class MainActivity : Activity() {
                     }
                     render()
                 }
+            }
+        }
+    }
+
+    private fun loadVisibleConversationMessages(
+        repository: SkyNativeMessagingRepository,
+        accountPublicId: String,
+        conversationId: String,
+    ): List<SkyNativeCloudMessage> {
+        val remoteMessages = repository.cloudMessages(conversationId, limit = 50)
+        // Preserve the user's old SQLCipher MLS history without initializing or writing its store.
+        val localLegacyMessages = try {
+            SkyNativeMlsConversationRepository(this).loadExistingLocalHistory(accountPublicId, conversationId)
+        } catch (_: Exception) {
+            emptyList()
+        }
+        val localByClientId = localLegacyMessages.associateBy { it.clientMessageId }
+        return (
+            remoteMessages.filterNot { message ->
+                message.legacyEncrypted && localByClientId.containsKey(message.clientMessageId)
+            } + localLegacyMessages.map { message ->
+                SkyNativeCloudMessage(
+                    id = message.clientMessageId,
+                    clientMessageId = message.clientMessageId,
+                    senderPublicId = message.senderPublicId,
+                    senderIsSelf = message.senderPublicId == accountPublicId,
+                    text = message.text,
+                    legacyEncrypted = true,
+                    createdAt = message.createdAt,
+                    deliveredCount = 0,
+                    readCount = 0,
+                )
+            }
+        ).distinctBy { it.clientMessageId }
+            .sortedWith(compareBy<SkyNativeCloudMessage> { it.createdAt }.thenBy { it.clientMessageId })
+    }
+
+    private fun handleNativeLiveEvent(type: String, conversationId: String?) {
+        if (isFinishing || isDestroyed || account == null) return
+        when (type) {
+            "stories.changed" -> loadStories()
+            "message.created", "receipt.updated" -> {
+                val open = selectedConversation
+                if (open != null && conversationId == open.id) refreshOpenConversationFromLive(open)
+                else if (tab == Tab.CHATS || tab == Tab.GROUPS) loadConversations()
+            }
+            "conversation.changed" -> {
+                loadConversations()
+                val open = selectedConversation
+                if (open != null && (conversationId == null || conversationId == open.id)) {
+                    refreshOpenConversationFromLive(open)
+                }
+            }
+        }
+    }
+
+    private var refreshingOpenConversation = false
+
+    private fun refreshOpenConversationFromLive(conversation: SkyNativeConversation) {
+        if (refreshingOpenConversation || loading || selectedConversation?.id != conversation.id) return
+        val accountPublicId = account?.id ?: return
+        refreshingOpenConversation = true
+        worker.execute {
+            try {
+                val repository = SkyNativeMessagingRepository(this)
+                val fresh = loadVisibleConversationMessages(repository, accountPublicId, conversation.id)
+                try { repository.markConversationRead(conversation.id) } catch (_: Exception) { }
+                runOnUiThread {
+                    refreshingOpenConversation = false
+                    if (isFinishing || isDestroyed || selectedConversation?.id != conversation.id) return@runOnUiThread
+                    cloudMessages = fresh
+                    conversationLoadError = null
+                    render()
+                }
+            } catch (_: Exception) {
+                runOnUiThread { refreshingOpenConversation = false }
             }
         }
     }
@@ -1635,6 +1683,9 @@ class MainActivity : Activity() {
                     Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
                 }
             }
+            override fun onLiveEvent(type: String, conversationId: String?) {
+                handleNativeLiveEvent(type, conversationId)
+            }
         })
         callManager = created
         return created
@@ -2851,7 +2902,21 @@ class MainActivity : Activity() {
         worker.execute {
             try {
                 val result = SkyNativeMessagingRepository(this).conversations()
-                runOnUiThread { conversations = result; loading = false; if ((tab == Tab.CHATS || tab == Tab.GROUPS) && settingsPage == null) render() }
+                runOnUiThread {
+                    val selectedId = selectedConversation?.id
+                    conversations = result
+                    if (selectedId != null) {
+                        val refreshedSelection = result.firstOrNull { it.id == selectedId }
+                        if (refreshedSelection != null) selectedConversation = refreshedSelection
+                        else {
+                            selectedConversation = null
+                            cloudMessages = emptyList()
+                            conversationLoadError = "Доступ к этой переписке изменился."
+                        }
+                    }
+                    loading = false
+                    if ((tab == Tab.CHATS || tab == Tab.GROUPS) && settingsPage == null) render()
+                }
             } catch (_: Exception) { runOnUiThread { loading = false } }
         }
     }

@@ -181,3 +181,9 @@ Validation state:
 - Replaced the two non-functional home header Toast actions with real native behavior: search opens the existing SKY ID profile lookup; the plus action validates a public SKY ID, opens the direct conversation through the existing authenticated VDS API, refreshes the conversation list, and opens the chat screen.
 - No backend or database changes. The path reuses SkyNativeMessagingRepository.openDirectConversation and /api/v1/conversations.
 - Exact source commit follows; current WebRTC/Stories/Groups/FCM changes are preserved. Native CI must validate the exact commit before it is treated as compile-verified.
+## Native live conversation refresh — 18 December 2026
+
+- Reused the already-authenticated native WebSocket used for VDS call signaling to receive the server's small live invalidation events: message.created, conversation.changed, receipt.updated and stories.changed.
+- Call signaling events continue to be handled by the WebRTC manager; message/story event frames contain no message text and trigger normal authenticated HTTPS API refreshes.
+- The current open conversation refresh preserves the user's unsent draft and merges read-only legacy local SQLCipher history. Conversation list and story feed now reconcile after VDS events.
+- No second socket, new API, backend, database, or schema change.

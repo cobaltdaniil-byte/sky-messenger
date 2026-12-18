@@ -159,3 +159,6 @@ Run 50144608408 passed Rust/OpenMLS, OPAQUE, both JNI architectures, pinned VDS 
 ## 18 December 2026 — Home actions
 
 The native messenger header search and plus actions now call the existing SKY ID profile lookup and direct-conversation API, respectively. New chat refreshes the account conversation list and opens the resulting conversation. No server/API change.
+## 18 December 2026 — Live native synchronization
+
+The existing authenticated native WebSocket now routes message.created, conversation.changed, receipt.updated and stories.changed invalidation events to MainActivity while retaining call.* handling. Chat content is refreshed through the authenticated HTTPS API; no message text is sent over the live event socket. Drafts remain intact during refresh.

@@ -62,6 +62,7 @@ interface SkyNativeCallListener {
     fun onCallState(state: SkyNativeCallUiState?)
     fun onCallFinished(entry: SkyNativeCallLogEntry)
     fun onCallError(message: String)
+    fun onLiveEvent(type: String, conversationId: String?)
 }
 
 class SkyNativeCallManager(
@@ -143,8 +144,16 @@ class SkyNativeCallManager(
             override fun onMessage(webSocket: WebSocket, text: String) {
                 if (text == "pong") return
                 val event = try { JSONObject(text) } catch (_: Exception) { return }
-                if (!event.optString("type").startsWith("call.")) return
-                rtcExecutor.execute { handleSignal(event) }
+                val type = event.optString("type")
+                if (type.startsWith("call.")) {
+                    rtcExecutor.execute { handleSignal(event) }
+                    return
+                }
+                if (type !in LIVE_EVENT_TYPES) return
+                val conversationId = event.optString("conversationId").takeIf {
+                    UUID_PATTERN.matches(it)
+                }
+                main.post { listener.onLiveEvent(type, conversationId) }
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
@@ -714,6 +723,7 @@ class SkyNativeCallManager(
         const val API_ORIGIN = "https://msg.cobaltinc.ru"
         const val LIVE_SOCKET_URL = "wss://msg.cobaltinc.ru/api/v1/live"
         const val ICE_CONFIG_URL = "https://msg.cobaltinc.ru/api/v1/calls/ice-servers"
+        val LIVE_EVENT_TYPES = setOf("message.created", "conversation.changed", "receipt.updated", "stories.changed")
         const val SESSION_COOKIE_NAME = "__Host-sky_session"
         val UUID_PATTERN = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$")
     }
