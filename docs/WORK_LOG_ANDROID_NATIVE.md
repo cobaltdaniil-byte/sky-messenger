@@ -216,3 +216,12 @@ Validation state:
 - Live message refresh and sending preserve already loaded older pages instead of replacing them with only the latest 50 messages. Empty final pages hide the pagination control; network errors preserve current content.
 - Implementation commit: `8535c6d18e7f5b33958062821de91f8f66ed900b`. Native CI run `50245471592` was queued for this exact source commit at the time of this note; do not mark compile-verified until it completes successfully.
 - This is a client-only change. No server/API, PostgreSQL, VDS, Web/PWA, account data, keys, or release APK was changed.
+
+
+## Native group author identity and media API audit — 18 December 2026
+
+- Group chat message headers now use the existing GET /api/v1/conversations/:conversationId/members response to show the member's display name and a `✓` marker when that member is verified. The current direct chat header uses the conversation's existing displayName/verified fields. No new server route or profile request fan-out was added.
+- Member identity maps are refreshed when a group opens, when the authenticated live socket reports `conversation.changed`, after reconnect, and after native group administration updates. If the member list cannot be loaded, the chat falls back to the sender's SKY ID; message display is not blocked.
+- Source commits: `93fca6f10a98e8761809fa34bb25abd3da3a7d37` (member profile wiring) and `c34f18b0de5420d70a51ec3941fe035e726792a0` (remove duplicate author label).
+- Audited the existing VDS messaging contract for Stage 16. The inspected `GET/POST /api/v1/conversations/:id/messages` route supports encrypted text envelopes and history/receipts; no established attachment upload/download or voice-message API was found in the checked VDS source. Stage 16 is recorded as blocked pending an owner-approved server/API capability. No routes, database schema, VDS files or production were changed, and no placeholder attachment UI was added.
+- CI for exact source commit `c34f18b0de5420d70a51ec3941fe035e726792a0` is queued as run `50245719280`; await a successful result before marking native compilation verified.
