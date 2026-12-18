@@ -6371,7 +6371,8 @@ function updateMlsComposerAvailability(joined: boolean): void {
     mlsMessageInput.placeholder = "Напиши сообщение…";
   }
   if (mlsMessageVoice) {
-    mlsMessageVoice.disabled = !joined || isMlsSendBusy(activeConversationId) || isMlsInvitationBusy(activeConversationId);
+    mlsMessageVoice.disabled = !webVoiceRecording &&
+      (!joined || isMlsSendBusy(activeConversationId) || isMlsInvitationBusy(activeConversationId));
   }
   if (mlsMessageSend) {
     // Groups remain clickable even before this device is joined so the user can
