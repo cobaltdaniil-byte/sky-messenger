@@ -4206,17 +4206,21 @@ class MainActivity : Activity() {
                                 latestMessageAtByConversation[conversation.id] = conversation.latestMessageAt ?: 0L
                             }
                         }
+                        var unreadChanged = false
                         unreadUpdates.forEach { (conversationId, count) ->
+                            val oldCount = unreadMessageCounts[conversationId] ?: 0
+                            if (oldCount != count) unreadChanged = true
                             if (count > 0) unreadMessageCounts[conversationId] = count
                             else unreadMessageCounts.remove(conversationId)
                         }
                         persistUnreadState()
-                        if (
+                        val shouldRefreshChatList =
                             (tab == Tab.CHATS || tab == Tab.GROUPS) &&
-                            selectedConversation == null &&
-                            selectedContactProfile == null &&
-                            settingsPage == null
-                        ) render()
+                                selectedConversation == null &&
+                                selectedContactProfile == null &&
+                                settingsPage == null
+                        // The Chats-tab badge remains visible on Calls, Contacts and Settings.
+                        if (selectedConversation == null && (shouldRefreshChatList || unreadChanged)) render()
                     }
                     notices.forEach { announceIncomingMessage(it.conversationId, it.messageId, it.senderName) }
                 }
