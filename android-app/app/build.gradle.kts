@@ -101,6 +101,8 @@ dependencies {
     implementation("io.github.webrtc-sdk:android:150.7871.10")
     implementation(platform("com.google.firebase:firebase-bom:35.3.0"))
     implementation("com.google.firebase:firebase-messaging")
+    implementation("com.google.zxing:core:3.5.3")
+    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
     testImplementation("junit:junit:4.13.2")
     // Android org.json is a stub on the host JVM; use the reference implementation for crypto unit tests only.
     testImplementation("org.json:json:20261213")
