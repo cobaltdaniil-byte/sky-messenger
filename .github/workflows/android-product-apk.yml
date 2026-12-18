@@ -3,7 +3,8 @@ name: Build SKY Android application APK
 on:
   push:
     branches:
-      - native/android-kotlin-foundation-2026-12-14
+      - release/android-premium-2.0.3-2026-12-14
+      - diagnostics/android-deep-logs-2026-12-14
     paths:
       - ".github/workflows/android-product-apk.yml"
       - "android-app/**"
@@ -73,46 +74,6 @@ jobs:
         run: |
           npm run typecheck
           npm test
-
-      - name: Validate Firebase Android client configuration
-        shell: bash
-        env:
-          SKY_FIREBASE_APP_ID: ${{ vars.SKY_FIREBASE_APP_ID }}
-          SKY_FIREBASE_API_KEY: ${{ vars.SKY_FIREBASE_API_KEY }}
-          SKY_FIREBASE_PROJECT_ID: ${{ vars.SKY_FIREBASE_PROJECT_ID }}
-          SKY_FIREBASE_SENDER_ID: ${{ vars.SKY_FIREBASE_SENDER_ID }}
-        run: |
-          set -euo pipefail
-          for name in SKY_FIREBASE_APP_ID SKY_FIREBASE_API_KEY SKY_FIREBASE_PROJECT_ID SKY_FIREBASE_SENDER_ID; do
-            value="${!name:-}"
-            [[ -n "$value" ]] || {
-              echo "::error::GitHub Actions Variable $name is missing."
-              exit 1
-            }
-          done
-          [[ "$SKY_FIREBASE_APP_ID" =~ ^1:[0-9]+:android:[A-Fa-f0-9]+$ ]] || {
-            echo "::error::SKY_FIREBASE_APP_ID is not a Firebase Android app ID."
-            exit 1
-          }
-          [[ "$SKY_FIREBASE_API_KEY" =~ ^AIza[0-9A-Za-z_-]{30,}$ ]] || {
-            echo "::error::SKY_FIREBASE_API_KEY does not look like a Firebase web API key."
-            exit 1
-          }
-          [[ "$SKY_FIREBASE_PROJECT_ID" =~ ^[a-z][a-z0-9-]{4,29}$ ]] || {
-            echo "::error::SKY_FIREBASE_PROJECT_ID is invalid."
-            exit 1
-          }
-          [[ "$SKY_FIREBASE_SENDER_ID" =~ ^[0-9]{5,20}$ ]] || {
-            echo "::error::SKY_FIREBASE_SENDER_ID must be the numeric Firebase project number."
-            exit 1
-          }
-          app_project_number="${SKY_FIREBASE_APP_ID#1:}"
-          app_project_number="${app_project_number%%:*}"
-          [[ "$app_project_number" == "$SKY_FIREBASE_SENDER_ID" ]] || {
-            echo "::error::Firebase App ID and sender ID belong to different Firebase projects."
-            exit 1
-          }
-          echo "Firebase Android client settings validated for SKY Messenger 2.0.15; values are not printed."
 
       - name: Load the pinned OPAQUE server public key from the verified VDS
         shell: bash
@@ -281,11 +242,6 @@ jobs:
           cache-provider: basic
 
       - name: Compile and sign the SKY Android release APK
-        env:
-          SKY_FIREBASE_APP_ID: ${{ vars.SKY_FIREBASE_APP_ID }}
-          SKY_FIREBASE_API_KEY: ${{ vars.SKY_FIREBASE_API_KEY }}
-          SKY_FIREBASE_PROJECT_ID: ${{ vars.SKY_FIREBASE_PROJECT_ID }}
-          SKY_FIREBASE_SENDER_ID: ${{ vars.SKY_FIREBASE_SENDER_ID }}
         run: gradle --no-daemon -p android-app :app:assembleRelease
 
       - name: Verify the release signature, package identity and APK checksum
@@ -312,13 +268,13 @@ jobs:
             echo "::error::Unexpected APK package identity: $PACKAGE_ID"
             exit 1
           }
-          [[ "$VERSION_CODE" == "1015" ]] || {
-            echo "::error::Expected APK versionCode 1015, got $VERSION_CODE."
+          [[ "$VERSION_CODE" == "204" ]] || {
+            echo "::error::Expected APK versionCode 204, got $VERSION_CODE."
             exit 1
           }
           PACKAGE_VERSION="$( "$AAPT" dump badging "$APK" | sed -n "s/^package: name='[^']*' versionCode='[^']*' versionName='\\([^']*\\)'.*/\\1/p")"
-          [[ "$PACKAGE_VERSION" == "2.0.15" ]] || {
-            echo "::error::Expected APK versionName 2.0.15, got $PACKAGE_VERSION."
+          [[ "$PACKAGE_VERSION" == "2.0.4" ]] || {
+            echo "::error::Expected APK versionName 2.0.4, got $PACKAGE_VERSION."
             exit 1
           }
           sha256sum "$APK" | tee "$APK.sha256"
