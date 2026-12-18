@@ -319,12 +319,6 @@ class SkyNativeMessagingRepository(context: Context) {
                     require(safeContentType in VOICE_CONTENT_TYPES)
                     require(safeDuration in 1_000L..120_000L)
                     require(safeSize in 1L..MAX_VOICE_MEDIA_BYTES.toLong())
-                    require(SkyVoiceMessageFormat.parse(it.text)?.let { marker ->
-                        marker.mediaId == mediaId.lowercase() &&
-                            marker.contentType == safeContentType &&
-                            marker.durationMs == safeDuration &&
-                            marker.sizeBytes.toLong() == safeSize
-                    } == true)
                 }
             }
         }
