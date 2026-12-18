@@ -1820,15 +1820,18 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
       SELECT message.conversation_uuid AS conversation_id,
         COUNT(*) AS unread_count
       FROM encrypted_messages message
+      INNER JOIN conversation_members mine
+        ON mine.conversation_uuid = message.conversation_uuid
+       AND mine.account_uuid = ?
       INNER JOIN message_receipts receipt
         ON receipt.message_uuid = message.message_uuid
-      WHERE receipt.account_uuid = ?
-        AND receipt.read_at IS NULL
-        AND message.sender_uuid <> ?
+       AND receipt.account_uuid = mine.account_uuid
+      WHERE receipt.read_at IS NULL
+        AND message.sender_uuid <> mine.account_uuid
         AND message.deleted_at IS NULL
       GROUP BY message.conversation_uuid
       ORDER BY message.conversation_uuid
-    `).bind(account.accountUuid, account.accountUuid)
+    `).bind(account.accountUuid)
       .all<{ conversation_id: string; unread_count: number }>();
     return json({
       unread: rows.results.map((row) => ({
