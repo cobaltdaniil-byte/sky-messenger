@@ -45,6 +45,7 @@ data class SkyNativeCallUiState(
     val connected: Boolean,
     val muted: Boolean,
     val speaker: Boolean,
+    val cameraEnabled: Boolean,
 )
 
 data class SkyNativeCallLogEntry(
@@ -85,6 +86,7 @@ class SkyNativeCallManager(
         var finished: Boolean = false,
         var muted: Boolean = false,
         var speaker: Boolean = false,
+        var cameraEnabled: Boolean = true,
         val pendingLocalIce: MutableList<IceCandidate> = mutableListOf(),
         val pendingRemoteIce: MutableList<IceCandidate> = mutableListOf(),
         var peer: PeerConnection? = null,
@@ -329,6 +331,7 @@ class SkyNativeCallManager(
     fun setCameraEnabled(enabled: Boolean) {
         rtcExecutor.execute {
             val call = activeCall ?: return@execute
+            call.cameraEnabled = enabled
             call.videoTrack?.setEnabled(enabled)
             publishStatus(stateOf(call, if (call.connectedAt != null) "На связи" else "Звонок"))
         }
@@ -672,6 +675,7 @@ class SkyNativeCallManager(
         connected = call.connectedAt != null,
         muted = call.muted,
         speaker = call.speaker,
+        cameraEnabled = call.cameraEnabled,
     )
 
     private fun publishStatus(state: SkyNativeCallUiState?) {
