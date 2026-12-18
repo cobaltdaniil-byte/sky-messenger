@@ -1374,6 +1374,26 @@ fn open_history_connection(path: &str, key: &[u8; 32]) -> Result<Connection, Str
     Ok(connection)
 }
 
+/// Open an existing history file without write access or schema creation.
+/// This is the only connection used by the legacy-history read path.
+fn open_history_connection_read_only(path: &str, key: &[u8; 32]) -> Result<Connection, String> {
+    if path.is_empty() || path.len() > 4096 || !Path::new(path).is_absolute() {
+        return Err("mls_history_database_path_invalid".to_owned());
+    }
+    let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|_| "storage_existing_database_open_failed".to_owned())?;
+    SkyMlsSqliteProvider::apply_key(&connection, key)?;
+    SkyMlsSqliteProvider::validate_sqlcipher(&connection)?;
+    let version: i64 = connection.query_row(
+        "SELECT format_version FROM sky_mls_storage_meta WHERE id = 1",
+        [], |row| row.get(0),
+    ).map_err(|_| "storage_marker_missing_or_unreadable".to_owned())?;
+    if version != SKY_STORAGE_FORMAT_VERSION {
+        return Err("storage_format_version_unsupported".to_owned());
+    }
+    Ok(connection)
+}
+
 
 fn save_conversation_message_on_connection(
     connection: &Connection,
@@ -1433,7 +1453,7 @@ pub fn load_conversation_messages(
     if !crate::key_package::valid_uuid(conversation_id) || limit == 0 || limit > 500 {
         return Err("mls_history_query_invalid".to_owned());
     }
-    let connection = open_history_connection(path, key)?;
+    let connection = open_history_connection_read_only(path, key)?;
     let exists: i64 = connection.query_row(
         "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='sky_mls_conversation_messages'",
         [], |row| row.get(0),
@@ -2091,6 +2111,41 @@ mod tests {
         assert!(open_history_connection(path.to_str().unwrap(), &wrong_key).is_err());
         wrong_key.zeroize();
         fs::remove_file(path).expect("remove only isolated history database");
+    }
+
+    #[test]
+    fn read_only_history_load_does_not_create_history_schema_or_database() {
+        let path = unique_test_db_path();
+        let provider = SkyMlsSqliteProvider::initialize_new_database(&path, &TEST_KEY)
+            .expect("initialize isolated base SQLCipher store");
+        drop(provider);
+
+        let conversation = "123e4567-e89b-42d3-a456-426614174000";
+        assert!(
+            load_conversation_messages(path.to_str().unwrap(), &TEST_KEY, conversation, 50)
+                .expect("read-only load with no history table")
+                .is_empty()
+        );
+
+        let connection = Connection::open_with_flags(
+            &path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY,
+        ).expect("reopen existing store without write access");
+        SkyMlsSqliteProvider::apply_key(&connection, &TEST_KEY).expect("unlock read-only store");
+        let table_count: i64 = connection.query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='sky_mls_conversation_messages'",
+            [], |row| row.get(0),
+        ).expect("query schema without modifying it");
+        assert_eq!(table_count, 0, "read-only history load must not create tables");
+        drop(connection);
+        fs::remove_file(path).expect("remove only isolated test database");
+
+        let missing = unique_test_db_path();
+        assert!(
+            load_conversation_messages(missing.to_str().unwrap(), &TEST_KEY, conversation, 50).is_err(),
+            "a missing history database must not be initialized"
+        );
+        assert!(!missing.exists(), "read-only open must not create a missing database");
     }
 
     #[test]
