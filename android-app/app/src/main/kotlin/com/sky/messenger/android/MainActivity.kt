@@ -2398,6 +2398,33 @@ class MainActivity : Activity() {
                 info("Биометрия", "Требуется интеграция Android BiometricPrompt.", "Защита")
                 info("Активные устройства", "Управление зарегистрированными устройствами, сеансами и отзывом доступа.", "Аккаунт")
                 parent.addView(primary("Управление устройствами") { openSettings("Устройства") })
+                parent.addView(primary("Заблокированные контакты") { openSettings("Заблокированные контакты") })
+            }
+            "Заблокированные контакты" -> {
+                note(parent, "Здесь можно проверить список заблокированных аккаунтов и вернуть им возможность писать тебе.")
+                val blocked = contacts.filter { it.status == "blocked" }
+                if (blocked.isEmpty()) {
+                    parent.addView(emptyState("Список пуст", "У тебя пока нет заблокированных контактов."))
+                } else {
+                    blocked.forEach { item ->
+                        parent.addView(row(
+                            initials(item.displayName),
+                            item.displayName + if (item.verified) " ✓" else "",
+                            "@" + item.publicId,
+                            "Разблокировать",
+                        ) {
+                            AlertDialog.Builder(this)
+                                .setTitle("Разблокировать пользователя?")
+                                .setMessage(item.displayName + " снова сможет отправлять тебе запросы и сообщения.")
+                                .setNegativeButton("Отмена", null)
+                                .setPositiveButton("Разблокировать") { _, _ ->
+                                    performContactAction("unblock", item.publicId)
+                                }
+                                .show()
+                        })
+                    }
+                }
+                parent.addView(primary(if (loading) "Обновляем…" else "Обновить список") { loadContacts() })
             }
             "Устройства" -> {
                 note(parent, "Устройства привязаны к вашему аккаунту. Ключ подписи хранится в Android Keystore и не покидает телефон.")
@@ -2859,6 +2886,7 @@ class MainActivity : Activity() {
         render()
         if (page == "Устройства") loadDevices()
         if (page == "Аккаунт") loadOwnProfile()
+        if (page == "Заблокированные контакты") loadContacts()
     }
 
     private fun loadOwnProfile(force: Boolean = false) {
