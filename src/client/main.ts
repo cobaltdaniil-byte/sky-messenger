@@ -1679,6 +1679,7 @@ function startLiveEvents(accountPublicId: string): void {
   liveAccountPublicId = accountPublicId;
   liveRetryDelay = 1000;
   openLiveEventsSocket();
+  void refreshUnreadConversationBadges();
 }
 
 function pauseLiveEvents(): void {
@@ -1869,7 +1870,7 @@ function showMainView(name: MainViewName): void {
 function notifyIncomingMessage(conversationId: string): void {
   if (!("Notification" in window) || Notification.permission !== "granted") return;
   if (document.visibilityState === "visible" && document.hasFocus() &&
-      activeConversationId === conversationId) return;
+      activeConversationId === conversationId && isActiveConversationViewVisible()) return;
   const conversation = loadedConversations.find((item) =>
     item.conversation_uuid === conversationId,
   );
@@ -8313,6 +8314,7 @@ async function fileToProfileAvatarBase64(file: File): Promise<string> {
 }
 
 function closeConversation(): void {
+  cancelVoiceRecording();
   closeBotConversation();
   if (conversationPreview) {
     conversationPreview.hidden = true;
@@ -8487,6 +8489,7 @@ let voiceRecordingStartedAt = 0;
 let voiceRecordingConversationId: string | null = null;
 let voiceRecordingCancelled = false;
 let voiceRecordingLimitTimer: number | null = null;
+let voiceRecordingRequestId = 0;
 
 function clearVoiceRecordingTimer(): void {
   if (voiceRecordingLimitTimer !== null) window.clearTimeout(voiceRecordingLimitTimer);
@@ -8501,10 +8504,14 @@ function resetVoiceRecordingUi(): void {
     mlsVoiceStatus.hidden = true;
     mlsVoiceStatus.textContent = "";
   }
-  if (mlsVoiceRecordButton) mlsVoiceRecordButton.disabled = !activeConversation;
+  if (mlsVoiceRecordButton) {
+    mlsVoiceRecordButton.disabled = !activeConversation || cloudMessageActionInFlight;
+  }
+  if (mlsMessageSend) mlsMessageSend.disabled = !activeConversation || cloudMessageActionInFlight;
 }
 
 function cancelVoiceRecording(): void {
+  voiceRecordingRequestId += 1;
   voiceRecordingCancelled = true;
   clearVoiceRecordingTimer();
   const recorder = activeVoiceRecorder;
@@ -8594,6 +8601,8 @@ async function sendCloudVoiceMessage(blob: Blob, durationMs: number, conversatio
 
 async function startVoiceRecording(): Promise<void> {
   if (!activeConversationId || cloudMessageActionInFlight || activeVoiceRecorder) return;
+  const requestedConversationId = activeConversationId;
+  const requestId = ++voiceRecordingRequestId;
   if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia ||
       typeof MediaRecorder === "undefined") {
     setMlsMessageStatus("Запись голосовых доступна только в поддерживаемом браузере по HTTPS.", "error");
@@ -8604,6 +8613,10 @@ async function startVoiceRecording(): Promise<void> {
     stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     });
+    if (requestId !== voiceRecordingRequestId || activeConversationId !== requestedConversationId) {
+      stream.getTracks().forEach((track) => track.stop());
+      return;
+    }
     const supportedTypes = ["audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/mp4"];
     const mimeType = supportedTypes.find((type) => MediaRecorder.isTypeSupported(type));
     const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
@@ -8611,7 +8624,7 @@ async function startVoiceRecording(): Promise<void> {
     activeVoiceRecorder = recorder;
     activeVoiceChunks = [];
     voiceRecordingStartedAt = Date.now();
-    voiceRecordingConversationId = activeConversationId;
+    voiceRecordingConversationId = requestedConversationId;
     voiceRecordingCancelled = false;
     recorder.addEventListener("dataavailable", (event) => {
       if (event.data.size > 0) activeVoiceChunks.push(event.data);
@@ -8806,6 +8819,7 @@ async function sendCloudMessageFromComposer(): Promise<void> {
 }
 
 async function openConversation(conversation: ConversationEntry): Promise<void> {
+  if (activeConversationId !== conversation.conversation_uuid) cancelVoiceRecording();
   setMainSearchOpen(false);
   if (!conversationPreview || !messageHistory || !conversationTitle) return;
   if (activeConversationId !== conversation.conversation_uuid) {
@@ -9448,6 +9462,24 @@ const storiesUI = mountStoriesUI(storiesPanel, {
     }
   },
 });
+
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.addEventListener("message", (event) => {
+    const value = event.data;
+    if (!value || value.type !== "sky-open-conversation" ||
+        typeof value.conversationId !== "string" ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value.conversationId)) return;
+    void (async () => {
+      await refreshMessenger();
+      const conversation = loadedConversations.find((item) =>
+        item.conversation_uuid === value.conversationId,
+      );
+      if (conversation) await openConversation(conversation);
+    })().catch((error) => {
+      console.warn("[SKY] Could not open notified conversation:", publicError(error));
+    });
+  });
+}
 
 void bootstrapApplication();
 
