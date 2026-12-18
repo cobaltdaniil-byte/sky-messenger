@@ -48,6 +48,7 @@ class MainActivity : Activity() {
     private var stories: List<SkyNativeStory> = emptyList()
     private var storiesLoading = false
     private var storiesError: String? = null
+    private var pendingPushConversationId: String? = null
     private var pendingStoryMediaKind: String? = null
     private var registeredDevices: List<SkyNativeRegisteredDevice> = emptyList()
     private var devicesLoading = false
@@ -77,6 +78,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         theme = prefs.getString("theme", "sky") ?: "sky"
+        pendingPushConversationId = intent?.getStringExtra(EXTRA_PUSH_CONVERSATION_ID)
         render()
         checkServer()
         checkAccount()
@@ -97,6 +99,16 @@ class MainActivity : Activity() {
         val kind = pendingStoryMediaKind ?: return
         pendingStoryMediaKind = null
         publishStoryMedia(uri, kind)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val conversationId = intent.getStringExtra(EXTRA_PUSH_CONVERSATION_ID)
+        if (!conversationId.isNullOrBlank()) {
+            pendingPushConversationId = conversationId
+            openPendingPushConversation()
+        }
     }
 
 
@@ -418,6 +430,61 @@ class MainActivity : Activity() {
             if (!loading) sendCloudMessage(conversation, composer.text.toString())
         })
         parent.addView(primary("Обновить сообщения") { openConversation(conversation) })
+    }
+
+    private fun prepareNotifications(currentAccount: SkyNativeAccount) {
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(
+                arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
+                NOTIFICATION_PERMISSION_REQUEST,
+            )
+        }
+        SkyNativeFirebaseMessaging.register(this, currentAccount.id)
+    }
+
+    private fun openPendingPushConversation() {
+        val conversationId = pendingPushConversationId ?: return
+        if (!UUID_PATTERN.matches(conversationId)) {
+            pendingPushConversationId = null
+            return
+        }
+        val currentAccount = account ?: return
+        if (loading) return
+        loading = true
+        worker.execute {
+            try {
+                val result = SkyNativeMessagingRepository(this).conversations()
+                runOnUiThread {
+                    loading = false
+                    if (isFinishing || isDestroyed || account?.id != currentAccount.id) return@runOnUiThread
+                    conversations = result
+                    val conversation = result.firstOrNull { it.id == conversationId }
+                    pendingPushConversationId = null
+                    if (conversation == null) {
+                        Toast.makeText(this, "Переписка больше недоступна.", Toast.LENGTH_SHORT).show()
+                        tab = Tab.CHATS
+                        selectedConversation = null
+                        render()
+                        return@runOnUiThread
+                    }
+                    tab = Tab.CHATS
+                    settingsPage = null
+                    selectedConversation = conversation
+                    cloudMessages = emptyList()
+                    conversationLoadError = null
+                    render()
+                    openConversation(conversation)
+                }
+            } catch (_: Exception) {
+                runOnUiThread {
+                    loading = false
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    Toast.makeText(this, "Не удалось открыть переписку из уведомления.", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
     }
 
     private fun storyStrip(parent: LinearLayout) {
@@ -1314,10 +1381,12 @@ class MainActivity : Activity() {
                     account = current
                     authChecking = false
                     render()
+                    if (current != null) prepareNotifications(current)
                     if (account != null) {
                         loadConversations()
                         loadStories()
                     }
+                    openPendingPushConversation()
                 }
             } catch (error: Exception) {
                 runOnUiThread {
@@ -1400,6 +1469,7 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     if (isFinishing || isDestroyed) return@runOnUiThread
                     account = createdAccount
+                    prepareNotifications(createdAccount)
                     pendingRegistration = null
                     pendingRecoveryWords = ""
                     loginValue = ""
@@ -1440,6 +1510,7 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     if (isFinishing || isDestroyed) return@runOnUiThread
                     account = result.account
+                    prepareNotifications(result.account)
                     authChecking = false
                     recoveryMode = false
                     registrationMode = false
@@ -1478,6 +1549,7 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     if (isFinishing || isDestroyed) return@runOnUiThread
                     account = result.account
+                    prepareNotifications(result.account)
                     authChecking = false
                     recoveryMode = false
                     registrationMode = false
@@ -1782,5 +1854,12 @@ class MainActivity : Activity() {
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
-    private companion object { const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT; const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT }
+    companion object {
+        const val EXTRA_PUSH_CONVERSATION_ID = "sky.push.conversation_id"
+        const val EXTRA_PUSH_MESSAGE_ID = "sky.push.message_id"
+        private const val NOTIFICATION_PERMISSION_REQUEST = 708
+        private val UUID_PATTERN = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$")
+        private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
+        private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
+    }
 }
