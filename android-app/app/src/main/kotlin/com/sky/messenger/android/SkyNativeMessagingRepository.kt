@@ -74,6 +74,10 @@ data class SkyNativeCloudMessage(
     val createdAt: Long,
     val deliveredCount: Int,
     val readCount: Int,
+    val mediaId: String? = null,
+    val mediaContentType: String? = null,
+    val mediaDurationMs: Long? = null,
+    val mediaSizeBytes: Long? = null,
 )
 
 data class SkyNativeCloudMessageSendResult(
@@ -291,14 +295,51 @@ class SkyNativeMessagingRepository(context: Context) {
                 createdAt = requiredLong(item, "created_at"),
                 deliveredCount = item.optInt("delivered_count", 0),
                 readCount = item.optInt("read_count", 0),
+                mediaId = nullableString(item, "media_id"),
+                mediaContentType = nullableString(item, "media_content_type"),
+                mediaDurationMs = nullableLong(item, "media_duration_ms"),
+                mediaSizeBytes = nullableLong(item, "media_size_bytes"),
             ).also {
                 require(UUID_PATTERN.matches(it.id))
                 require(it.clientMessageId.matches(CLIENT_MESSAGE_ID_PATTERN))
                 require(PUBLIC_ID_PATTERN.matches(it.senderPublicId))
                 require(it.deliveredCount >= 0 && it.readCount >= 0)
                 require(it.legacyEncrypted == (it.text == null))
+                val mediaFields = listOf(it.mediaId, it.mediaContentType, it.mediaDurationMs, it.mediaSizeBytes)
+                require(mediaFields.all { field -> field == null } || mediaFields.all { field -> field != null })
+                if (it.mediaId != null) {
+                    require(UUID_PATTERN.matches(it.mediaId))
+                    require(it.mediaContentType in VOICE_CONTENT_TYPES)
+                    require(it.mediaDurationMs in 1_000L..120_000L)
+                    require(it.mediaSizeBytes in 1L..MAX_VOICE_MEDIA_BYTES.toLong())
+                    require(SkyVoiceMessageFormat.parse(it.text)?.let { marker ->
+                        marker.mediaId == it.mediaId.lowercase() &&
+                            marker.contentType == it.mediaContentType &&
+                            marker.durationMs == it.mediaDurationMs &&
+                            marker.sizeBytes.toLong() == it.mediaSizeBytes
+                    } == true)
+                }
             }
         }
+    }
+
+    /**
+     * Downloads a voice attachment through the authenticated conversation media endpoint.
+     * The server returns the verified audio bytes; this method never accepts arbitrary URLs.
+     */
+    fun voiceMessageMedia(
+        conversationId: String,
+        clientMessageId: String,
+        expectedContentType: String,
+        expectedSizeBytes: Int,
+    ): ByteArray {
+        require(UUID_PATTERN.matches(conversationId)) { "invalid_conversation_id" }
+        require(clientMessageId.matches(CLIENT_MESSAGE_ID_PATTERN)) { "invalid_client_message_id" }
+        require(expectedContentType in VOICE_CONTENT_TYPES) { "invalid_voice_content_type" }
+        require(expectedSizeBytes in 1..MAX_VOICE_MEDIA_BYTES) { "invalid_voice_size" }
+        val path = "/api/v1/conversations/" + conversationId +
+            "/messages/" + clientMessageId + "/media"
+        return getBinary(path, expectedContentType, expectedSizeBytes)
     }
 
     /** Sends only the opaque encrypted envelope; no plaintext is placed in the request body. */
@@ -344,6 +385,65 @@ class SkyNativeMessagingRepository(context: Context) {
     private fun get(path: String): JSONObject = request(path, "GET", null)
 
     private fun post(path: String, body: JSONObject): JSONObject = request(path, "POST", body)
+
+    private fun getBinary(path: String, expectedContentType: String, expectedSizeBytes: Int): ByteArray {
+        require(path.startsWith("/api/v1/") && !path.contains("..")) { "api_path_rejected" }
+        val token = sessionStore.read() ?: throw SkyNativeMessagingException("session_missing")
+        var connection: HttpURLConnection? = null
+        try {
+            connection = (URL(API_BASE_URL + path).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = READ_TIMEOUT_MS
+                instanceFollowRedirects = false
+                useCaches = false
+                setRequestProperty("Accept", expectedContentType)
+                setRequestProperty("Cache-Control", "no-store")
+                setRequestProperty("Pragma", "no-cache")
+                setRequestProperty("Cookie", SESSION_COOKIE_NAME + "=" + token)
+                setRequestProperty("Connection", "close")
+            }
+            val status = connection.responseCode
+            if (status !in 200..299) {
+                val errorBytes = connection.errorStream?.use { readBounded(it, MAX_BINARY_ERROR_BYTES) }
+                    ?: ByteArray(0)
+                val code = try {
+                    JSONObject(String(errorBytes, StandardCharsets.UTF_8))
+                        .optString("error", "voice_message_media_unavailable")
+                } catch (_: Exception) {
+                    "voice_message_media_unavailable"
+                } finally {
+                    errorBytes.fill(0)
+                }
+                throw SkyNativeMessagingException(code, status)
+            }
+            val responseType = connection.contentType
+                ?.substringBefore(';')
+                ?.trim()
+                ?.lowercase()
+            if (responseType != expectedContentType) {
+                throw SkyNativeMessagingException("voice_message_media_content_type_mismatch", status)
+            }
+            val declaredLength = connection.contentLengthLong
+            if (declaredLength > 0L && declaredLength != expectedSizeBytes.toLong()) {
+                throw SkyNativeMessagingException("voice_message_media_size_mismatch", status)
+            }
+            val bytes = connection.inputStream.use { readBounded(it, MAX_VOICE_MEDIA_BYTES) }
+            if (bytes.size != expectedSizeBytes) {
+                bytes.fill(0)
+                throw SkyNativeMessagingException("voice_message_media_size_mismatch", status)
+            }
+            return bytes
+        } catch (error: SkyNativeMessagingException) {
+            throw error
+        } catch (_: IOException) {
+            throw SkyNativeMessagingException("network_unavailable")
+        } catch (_: Exception) {
+            throw SkyNativeMessagingException("voice_message_media_download_failed")
+        } finally {
+            connection?.disconnect()
+        }
+    }
 
     private fun request(path: String, method: String, body: JSONObject?): JSONObject {
         require(path.startsWith("/api/v1/") && !path.contains("..")) {
@@ -402,7 +502,10 @@ class SkyNativeMessagingRepository(context: Context) {
         }
     }
 
-    private fun readBounded(input: java.io.InputStream): ByteArray {
+    private fun readBounded(
+        input: java.io.InputStream,
+        maxBytes: Int = MAX_RESPONSE_BYTES,
+    ): ByteArray {
         val output = ByteArrayOutputStream()
         val buffer = ByteArray(8 * 1024)
         var total = 0
@@ -410,7 +513,7 @@ class SkyNativeMessagingRepository(context: Context) {
             val count = input.read(buffer)
             if (count < 0) break
             total += count
-            if (total > MAX_RESPONSE_BYTES) {
+            if (total > maxBytes) {
                 buffer.fill(0)
                 throw SkyNativeMessagingException("server_response_too_large")
             }
@@ -469,7 +572,10 @@ class SkyNativeMessagingRepository(context: Context) {
         const val CONNECT_TIMEOUT_MS = 8_000
         const val READ_TIMEOUT_MS = 15_000
         const val MAX_RESPONSE_BYTES = 8 * 1024 * 1024
+        const val MAX_VOICE_MEDIA_BYTES = 6 * 1024 * 1024
+        const val MAX_BINARY_ERROR_BYTES = 16 * 1024
         const val MAX_ITEMS = 200
+        val VOICE_CONTENT_TYPES = setOf("audio/webm", "audio/ogg", "audio/mp4", "audio/mpeg")
         val UUID_PATTERN = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$")
         val PUBLIC_ID_PATTERN = Regex("^(1|[0-9]{9})$")
         val CONTACT_ACTIONS = setOf("request", "accept", "cancel", "decline", "block", "unblock", "delete")
