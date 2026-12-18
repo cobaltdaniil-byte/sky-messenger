@@ -9,7 +9,6 @@ import com.getcapacitor.JSObject
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
-import com.getcapacitor.PermissionState
 import com.getcapacitor.annotation.CapacitorPlugin
 import com.getcapacitor.annotation.Permission
 import com.getcapacitor.annotation.PermissionCallback
@@ -53,7 +52,7 @@ class SkyFirebasePushPlugin : Plugin() {
 
     @PluginMethod
     fun getNotificationPermission(call: PluginCall) {
-        call.resolve(JSObject().put("granted", notificationsAllowed()))
+        call.resolve(JSObject().put("granted", notificationsAllowed()).put("configured", firebaseConfigured()))
     }
 
     @PluginMethod
@@ -89,6 +88,9 @@ class SkyFirebasePushPlugin : Plugin() {
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
             PackageManager.PERMISSION_GRANTED
     }
+
+    private fun firebaseConfigured(): Boolean =
+        FirebaseApp.getApps(context).any { it.name == FirebaseApp.DEFAULT_APP_NAME }
 
     companion object {
         @Volatile
