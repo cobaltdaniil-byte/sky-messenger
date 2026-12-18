@@ -15,6 +15,10 @@ val firebaseAppId = System.getenv("SKY_FIREBASE_APP_ID")?.trim().orEmpty()
 val firebaseApiKey = System.getenv("SKY_FIREBASE_API_KEY")?.trim().orEmpty()
 val firebaseProjectId = System.getenv("SKY_FIREBASE_PROJECT_ID")?.trim().orEmpty()
 val firebaseSenderId = System.getenv("SKY_FIREBASE_SENDER_ID")?.trim().orEmpty()
+val firebaseDebugAppId = System.getenv("SKY_FIREBASE_DEBUG_APP_ID")?.trim().orEmpty()
+val firebaseDebugApiKey = System.getenv("SKY_FIREBASE_DEBUG_API_KEY")?.trim().orEmpty()
+val firebaseDebugProjectId = System.getenv("SKY_FIREBASE_DEBUG_PROJECT_ID")?.trim().orEmpty()
+val firebaseDebugSenderId = System.getenv("SKY_FIREBASE_DEBUG_SENDER_ID")?.trim().orEmpty()
 fun buildConfigString(value: String): String = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
 val skyReleaseSigningReady = listOf(
@@ -40,10 +44,10 @@ android {
         versionName = "2.0.4"
         manifestPlaceholders["appLabel"] = "SKY MESSENGER"
         buildConfigField("String", "OPAQUE_SERVER_PUBLIC_KEY", "\"$opaqueServerPublicKey\"")
-        buildConfigField("String", "FIREBASE_APP_ID", buildConfigString(firebaseAppId))
-        buildConfigField("String", "FIREBASE_API_KEY", buildConfigString(firebaseApiKey))
-        buildConfigField("String", "FIREBASE_PROJECT_ID", buildConfigString(firebaseProjectId))
-        buildConfigField("String", "FIREBASE_SENDER_ID", buildConfigString(firebaseSenderId))
+        buildConfigField("String", "FIREBASE_APP_ID", buildConfigString(""))
+        buildConfigField("String", "FIREBASE_API_KEY", buildConfigString(""))
+        buildConfigField("String", "FIREBASE_PROJECT_ID", buildConfigString(""))
+        buildConfigField("String", "FIREBASE_SENDER_ID", buildConfigString(""))
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -64,6 +68,11 @@ android {
             applicationIdSuffix = ".icetest4"
             versionNameSuffix = "-ice-test-4"
             manifestPlaceholders["appLabel"] = "SKY MESSENGER TEST 4"
+            // The test package has its own optional Firebase app ID (package suffix .icetest4).
+            buildConfigField("String", "FIREBASE_APP_ID", buildConfigString(firebaseDebugAppId))
+            buildConfigField("String", "FIREBASE_API_KEY", buildConfigString(firebaseDebugApiKey))
+            buildConfigField("String", "FIREBASE_PROJECT_ID", buildConfigString(firebaseDebugProjectId))
+            buildConfigField("String", "FIREBASE_SENDER_ID", buildConfigString(firebaseDebugSenderId))
         }
         release {
             if (skyReleaseSigningReady) {
@@ -71,6 +80,11 @@ android {
             }
             isMinifyEnabled = false
             manifestPlaceholders["appLabel"] = "SKY MESSENGER"
+            // Production Firebase app is registered for applicationId com.sky.messenger.app.
+            buildConfigField("String", "FIREBASE_APP_ID", buildConfigString(firebaseAppId))
+            buildConfigField("String", "FIREBASE_API_KEY", buildConfigString(firebaseApiKey))
+            buildConfigField("String", "FIREBASE_PROJECT_ID", buildConfigString(firebaseProjectId))
+            buildConfigField("String", "FIREBASE_SENDER_ID", buildConfigString(firebaseSenderId))
         }
     }
 

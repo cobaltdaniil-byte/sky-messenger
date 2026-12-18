@@ -62,3 +62,16 @@ After adding the four GitHub Actions Variables, run **Build SKY native Android a
 8. Two blue checks from the current native APK are not yet a valid test: native MLS decryption and visible message presentation are still incomplete. The native shell intentionally does not mark encrypted records as read.
 
 FCM acceptance by Google is not counted as delivery. The sender's second grey check depends on the authenticated device acknowledgement stored by SKY.
+
+
+## Native Kotlin APK integration (18 December 2026)
+
+The production native package ID is `com.sky.messenger.app`. The current debug-only package suffix is `.icetest4`; do not register or build Firebase configuration for the old hybrid `.multi` package and do not install debug builds over the production app.
+
+For the signed native release build, use GitHub Actions Variables:
+- `SKY_FIREBASE_APP_ID`, `SKY_FIREBASE_API_KEY`, `SKY_FIREBASE_PROJECT_ID`, `SKY_FIREBASE_SENDER_ID`, registered for Android package `com.sky.messenger.app`.
+
+Optional debug emulator push tests use separate variables:
+- `SKY_FIREBASE_DEBUG_APP_ID`, `SKY_FIREBASE_DEBUG_API_KEY`, `SKY_FIREBASE_DEBUG_PROJECT_ID`, `SKY_FIREBASE_DEBUG_SENDER_ID`, registered for `com.sky.messenger.app.icetest4`.
+
+The native client initializes Firebase with these public app configuration values at runtime; no `google-services.json` or web/plugin bridge is used. Service-account private key remains VDS-only. When public Android variables are absent, messaging still builds but FCM initialization is disabled. The native app must not claim push is enabled until valid app configuration is embedded and a token successfully registers at `POST /api/v1/devices/push-token`.

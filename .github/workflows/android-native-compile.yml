@@ -182,6 +182,11 @@ jobs:
 
       - name: Run native envelope compatibility unit tests and compile Android sources
         shell: bash
+        env:
+          SKY_FIREBASE_DEBUG_APP_ID: ${{ vars.SKY_FIREBASE_DEBUG_APP_ID }}
+          SKY_FIREBASE_DEBUG_API_KEY: ${{ vars.SKY_FIREBASE_DEBUG_API_KEY }}
+          SKY_FIREBASE_DEBUG_PROJECT_ID: ${{ vars.SKY_FIREBASE_DEBUG_PROJECT_ID }}
+          SKY_FIREBASE_DEBUG_SENDER_ID: ${{ vars.SKY_FIREBASE_DEBUG_SENDER_ID }}
         run: |
           set -o pipefail
           gradle --no-daemon --stacktrace --info -p android-app :app:testDebugUnitTest :app:compileDebugSources

@@ -442,6 +442,7 @@ class MainActivity : Activity() {
             )
         }
         SkyNativeFirebaseMessaging.register(this, currentAccount.id)
+        if (pendingPushConversationId != null) openPendingPushConversation()
     }
 
     private fun openPendingPushConversation() {
