@@ -5,10 +5,13 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
 import java.nio.charset.StandardCharsets
 import java.util.UUID
+import java.util.concurrent.TimeUnit
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.OkHttpClient
 
 data class SkyNativeBot(
     val id: String,
@@ -52,6 +55,11 @@ data class SkyNativeCreatedBot(
 
 class SkyNativeBotsRepository(context: Context) {
     private val sessionStore = SkySessionStore(context.applicationContext)
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(CONNECT_TIMEOUT_MS.toLong(), TimeUnit.MILLISECONDS)
+        .readTimeout(READ_TIMEOUT_MS.toLong(), TimeUnit.MILLISECONDS)
+        .callTimeout(CALL_TIMEOUT_MS.toLong(), TimeUnit.MILLISECONDS)
+        .build()
 
     fun ownedBots(): List<SkyNativeBot> {
         val root = request("/api/v1/my-bots", "GET")
@@ -229,35 +237,29 @@ class SkyNativeBotsRepository(context: Context) {
         require(path.startsWith("/api/v1/") && !path.contains(".."))
         require(method in ALLOWED_METHODS)
         val cookie = sessionStore.read() ?: throw SkyNativeMessagingException("session_missing")
-        var connection: HttpURLConnection? = null
+        val builder = Request.Builder()
+            .url(API_BASE_URL + path)
+            .header("Accept", "application/json")
+            .header("Cache-Control", "no-store")
+            .header("Cookie", SESSION_COOKIE_NAME + "=" + cookie)
+        val payload = body?.toString()?.toByteArray(StandardCharsets.UTF_8)
         try {
-            connection = (URL(API_BASE_URL + path).openConnection() as HttpURLConnection).apply {
-                requestMethod = method
-                connectTimeout = CONNECT_TIMEOUT_MS
-                readTimeout = READ_TIMEOUT_MS
-                instanceFollowRedirects = false
-                useCaches = false
-                setRequestProperty("Accept", "application/json")
-                setRequestProperty("Cache-Control", "no-store")
-                setRequestProperty("Cookie", SESSION_COOKIE_NAME + "=" + cookie)
-                setRequestProperty("Connection", "close")
-                if (body != null) {
-                    doOutput = true
-                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            builder.method(method, payload?.toRequestBody(JSON_MEDIA_TYPE))
+            http.newCall(builder.build()).execute().use { response ->
+                val bytes = response.body?.byteStream()?.use { readBounded(it) } ?: ByteArray(0)
+                val result = try {
+                    if (bytes.isEmpty()) JSONObject()
+                    else JSONObject(String(bytes, StandardCharsets.UTF_8))
+                } catch (_: Exception) {
+                    throw SkyNativeMessagingException("invalid_server_response", response.code)
+                } finally {
+                    bytes.fill(0)
                 }
+                if (!response.isSuccessful) {
+                    throw SkyNativeMessagingException(result.optString("error", "bot_request_failed"), response.code)
+                }
+                return result
             }
-            if (body != null) {
-                val bytes = body.toString().toByteArray(StandardCharsets.UTF_8)
-                try { connection.outputStream.use { it.write(bytes) } } finally { bytes.fill(0) }
-            }
-            val status = connection.responseCode
-            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-            val bytes = stream?.use { readBounded(it) } ?: ByteArray(0)
-            val result = try { JSONObject(String(bytes, StandardCharsets.UTF_8)) }
-                catch (_: Exception) { throw SkyNativeMessagingException("invalid_server_response", status) }
-                finally { bytes.fill(0) }
-            if (status !in 200..299) throw SkyNativeMessagingException(result.optString("error", "bot_request_failed"), status)
-            return result
         } catch (error: SkyNativeMessagingException) {
             throw error
         } catch (_: IOException) {
@@ -265,7 +267,7 @@ class SkyNativeBotsRepository(context: Context) {
         } catch (_: Exception) {
             throw SkyNativeMessagingException("bot_api_request_failed")
         } finally {
-            connection?.disconnect()
+            payload?.fill(0)
         }
     }
 
@@ -288,10 +290,12 @@ class SkyNativeBotsRepository(context: Context) {
     }
 
     private companion object {
+        val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         const val API_BASE_URL = "https://msg.cobaltinc.ru"
         const val SESSION_COOKIE_NAME = "__Host-sky_session"
         const val CONNECT_TIMEOUT_MS = 8_000
         const val READ_TIMEOUT_MS = 15_000
+        const val CALL_TIMEOUT_MS = 30_000
         const val MAX_RESPONSE_BYTES = 2 * 1024 * 1024
         const val MAX_MESSAGE_LENGTH = 4_000
         val ALLOWED_METHODS = setOf("GET", "POST", "PATCH")
