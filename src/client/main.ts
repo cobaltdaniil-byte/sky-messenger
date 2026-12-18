@@ -60,7 +60,7 @@ import { createMlsTransportApi, type MlsMessageReceiptSummary, type MlsTransport
 import { canEnableMlsMessageSend, canInitializeCreatorOnlyMlsGroup, canQueuePendingMlsGroupMessage, canUseLocalMlsGroupState, getGroupMlsSendBlockCode, ensureMlsConversationGroup, flushMlsConversationOutbox, prepareMlsConversationInvitation, queueMlsConversationMessage, shouldDiscoverMlsKeyPackages, shouldReconcileMlsGroupsAfterAccountWideChange, shouldRetryMlsGroupKeyPackageDiscovery, shouldWaitForMlsGroupOperationIdle, findPendingDirectDeviceKeyPackage, shouldMarkMlsOutboxDeliveryRecovered, syncMlsConversation, syncMlsConversationInbox } from "./mls-conversation-service.js";
 import { mlsHistoryBackupApi } from "./mls-history-backup-api.js";
 import { createIndexedDbMlsHistoryArchiveStore } from "./mls-history-archive-store.js";
-import { countUnreadConversations } from "./unread-chat-count.js";
+import { countUnreadMessages } from "./unread-chat-count.js";
 import { renderQrCodeSvg } from "./qr-code.js";
 import { mlsStateVault } from "./mls-vault.js";
 import { decodeMlsInboxRecord } from "./mls-inbox-record.js";
@@ -6049,7 +6049,7 @@ async function refreshUnreadConversationBadges(): Promise<void> {
   try {
     const unread = await messagingApi.unreadConversationCounts();
     if (accountAtStart !== liveAccountPublicId || !conversationList) return;
-    updateUnreadChatBadge(countUnreadConversations(unread));
+    updateUnreadChatBadge(countUnreadMessages(unread));
     const counts = new Map(unread.map((item) => [item.conversationId, item.unreadCount]));
     for (const button of Array.from(
       conversationList.querySelectorAll<HTMLButtonElement>("button.conversation-button"),

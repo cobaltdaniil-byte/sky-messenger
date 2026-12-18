@@ -21,3 +21,18 @@ test("returns zero for an empty list and ignores non-positive or non-finite coun
     1,
   );
 });
+
+import { countUnreadMessages } from "../.test-build/src/client/unread-chat-count.js";
+
+test("the global badge shows total unread messages, not the number of chats", () => {
+  assert.equal(countUnreadMessages([{ unreadCount: 1 }, { unreadCount: 2 }, { unreadCount: 3 }]), 6);
+});
+
+test("global unread count ignores invalid values and rounds partial numbers down", () => {
+  assert.equal(countUnreadMessages([
+    { unreadCount: 2.8 },
+    { unreadCount: -1 },
+    { unreadCount: Number.NaN },
+    { unreadCount: Number.POSITIVE_INFINITY },
+  ]), 2);
+});
