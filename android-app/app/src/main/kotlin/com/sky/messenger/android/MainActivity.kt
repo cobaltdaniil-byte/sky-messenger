@@ -1559,7 +1559,7 @@ class MainActivity : Activity() {
             var bytes: ByteArray? = null
             var file: java.io.File? = null
             try {
-                bytes = if (payload.encodedAudio != null) {
+                val audioBytes = if (payload.encodedAudio != null) {
                     Base64.decode(payload.encodedAudio, Base64.DEFAULT).also {
                         if (it.isEmpty() || it.size > MAX_VOICE_RECORD_BYTES) {
                             it.fill(0)
@@ -1580,13 +1580,14 @@ class MainActivity : Activity() {
                         expectedSize,
                     )
                 }
+                bytes = audioBytes
                 val maximumBytes = if (payload.encodedAudio != null) {
                     MAX_VOICE_RECORD_BYTES
                 } else {
                     SkyVoiceMessageFormat.MAX_MEDIA_BYTES
                 }
-                if (bytes.isEmpty() || bytes.size > maximumBytes ||
-                    (payload.sizeBytes != null && bytes.size != payload.sizeBytes)) {
+                if (audioBytes.isEmpty() || audioBytes.size > maximumBytes ||
+                    (payload.sizeBytes != null && audioBytes.size != payload.sizeBytes)) {
                     throw IllegalArgumentException("voice_payload_invalid")
                 }
                 val extension = when (payload.contentType) {
@@ -1595,9 +1596,12 @@ class MainActivity : Activity() {
                     "audio/mpeg" -> "mp3"
                     else -> "webm"
                 }
-                file = java.io.File(cacheDir, "sky-play-" + UUID.randomUUID().toString() + "." + extension)
-                file.writeBytes(bytes)
-                val audioFile = file
+                val audioFile = java.io.File(
+                    cacheDir,
+                    "sky-play-" + UUID.randomUUID().toString() + "." + extension,
+                )
+                file = audioFile
+                audioFile.writeBytes(audioBytes)
                 runOnUiThread {
                     if (requestId != voicePlaybackRequestId || isFinishing || isDestroyed) {
                         audioFile.delete()
