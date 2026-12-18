@@ -162,3 +162,6 @@ The native messenger header search and plus actions now call the existing SKY ID
 ## 18 December 2026 — Live native synchronization
 
 The existing authenticated native WebSocket now routes message.created, conversation.changed, receipt.updated and stories.changed invalidation events to MainActivity while retaining call.* handling. Chat content is refreshed through the authenticated HTTPS API; no message text is sent over the live event socket. Drafts remain intact during refresh.
+## 18 December 2026 — Live reconnect reconciliation
+
+The native live WebSocket reconnect path now triggers REST reconciliation for conversations and stories, with contacts/bots refreshed when their tabs are active and the selected chat refreshed without discarding the draft.

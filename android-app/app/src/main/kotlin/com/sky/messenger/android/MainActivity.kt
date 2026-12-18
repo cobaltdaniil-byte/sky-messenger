@@ -373,6 +373,14 @@ class MainActivity : Activity() {
             .sortedWith(compareBy<SkyNativeCloudMessage> { it.createdAt }.thenBy { it.clientMessageId })
     }
 
+    private fun reconcileAfterLiveReconnect() {
+        if (isFinishing || isDestroyed || account == null) return
+        loadConversations()
+        loadStories()
+        if (tab == Tab.CONTACTS) loadContacts()
+        if (tab == Tab.BOTS) loadBots()
+        selectedConversation?.let { refreshOpenConversationFromLive(it) }
+    }
     private fun handleNativeLiveEvent(type: String, conversationId: String?) {
         if (isFinishing || isDestroyed || account == null) return
         when (type) {
@@ -1676,6 +1684,9 @@ class MainActivity : Activity() {
                 if (!isFinishing && !isDestroyed) {
                     Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
                 }
+            }
+            override fun onLiveConnected() {
+                reconcileAfterLiveReconnect()
             }
             override fun onLiveEvent(type: String, conversationId: String?) {
                 handleNativeLiveEvent(type, conversationId)

@@ -187,3 +187,7 @@ Validation state:
 - Call signaling events continue to be handled by the WebRTC manager; message/story event frames contain no message text and trigger normal authenticated HTTPS API refreshes.
 - The current open conversation refresh preserves the user's unsent draft and merges read-only legacy local SQLCipher history. Conversation list and story feed now reconcile after VDS events.
 - No second socket, new API, backend, database, or schema change.
+## Native live reconnect reconciliation — 18 December 2026
+
+- WebSocket onOpen now notifies MainActivity for both initial connect and reconnect. The app reloads conversations and stories, refreshes contacts/bots when those tabs are active, and reloads the currently open conversation without clearing its draft.
+- This reconciles missed invalidation events after network loss. It does not duplicate WebSocket connections or send message content over the socket.

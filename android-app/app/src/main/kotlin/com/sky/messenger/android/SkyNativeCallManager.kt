@@ -62,6 +62,7 @@ interface SkyNativeCallListener {
     fun onCallState(state: SkyNativeCallUiState?)
     fun onCallFinished(entry: SkyNativeCallLogEntry)
     fun onCallError(message: String)
+    fun onLiveConnected()
     fun onLiveEvent(type: String, conversationId: String?)
 }
 
@@ -139,6 +140,7 @@ class SkyNativeCallManager(
                 socket = webSocket
                 connecting = false
                 reconnectDelayMs = 1_000L
+                main.post { if (!disposed) listener.onLiveConnected() }
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
