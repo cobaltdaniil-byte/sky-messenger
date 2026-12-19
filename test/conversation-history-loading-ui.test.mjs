@@ -69,10 +69,14 @@ test("web voice recording stops into a seekable preview instead of sending autom
   assert.ok(source.includes('source: preview.objectUrl'));
   assert.match(source, /function renderVoicePreviewUi\(\): void[\s\S]*?createVoiceAudioPlayer\(/);
   assert.ok(historyView.includes("createVoiceAudioPlayer({"));
-  assert.match(player, /seek\.type = "range"/);
-  assert.match(player, /seek\.addEventListener\("input"/);
-  assert.match(player, /audio\.currentTime = voiceAudioSeekTime\(progress, duration\)/);
+  assert.match(player, /track\.setAttribute\("role", "slider"\)/);
+  assert.match(player, /track\.addEventListener\("pointerdown"/);
+  assert.match(player, /track\.addEventListener\("pointermove"/);
+  assert.match(player, /track\.addEventListener\("pointerup"/);
+  assert.match(player, /track\.addEventListener\("keydown"/);
+  assert.match(player, /audio\.currentTime = voiceAudioSeekTime\(boundedProgress, duration\)/);
   assert.match(player, /aria-valuetext/);
+  assert.doesNotMatch(player, /createElement\("input"\)[\s\S]{0,80}type = "range"/);
   assert.match(source, /if \(pendingVoicePreview && pendingVoicePreview\.conversationId === activeConversationId\)[\s\S]*?sendCloudVoiceMessage\(preview\.blob/);
 
   const stopStart = source.indexOf('recorder.addEventListener("stop", () => {');
