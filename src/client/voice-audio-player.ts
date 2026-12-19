@@ -119,7 +119,10 @@ export function createVoiceAudioPlayer(options: VoiceAudioPlayerOptions): HTMLDi
 
   const renderProgress = (progress: number, currentTime: number): void => {
     const duration = getDuration();
-    const currentLabel = formatVoiceAudioTime(currentTime);
+    const shownTime = pendingSeek === null
+      ? currentTime
+      : voiceAudioSeekTime(pendingSeek, duration);
+    const currentLabel = formatVoiceAudioTime(shownTime);
     const totalLabel = formatVoiceAudioTime(duration);
     const boundedProgress = Math.max(0, Math.min(SEEK_STEPS, progress));
     const percent = (boundedProgress / SEEK_STEPS) * 100;
