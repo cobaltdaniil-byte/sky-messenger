@@ -2,6 +2,7 @@ import { decodeMlsInboxRecord } from "./mls-inbox-record.js";
 import type { MlsHistoryArchiveRecord } from "./mls-history-backup.js";
 import type { MlsStoredApplicationMessage } from "./mls-group-manager.js";
 import type { MlsMessageReceiptSummary } from "./mls-transport-api.js";
+import { createVoiceAudioPlayer } from "./voice-audio-player.js";
 
 export interface MlsConversationDisplayMessage extends MlsStoredApplicationMessage {
   archived: boolean;
@@ -362,18 +363,11 @@ export function renderMlsConversationMessages(
       const label = document.createElement("span");
       label.className = "voice-message-label";
       label.textContent = "Голосовое сообщение";
-      const duration = document.createElement("span");
-      duration.className = "voice-message-duration";
-      const totalSeconds = Math.max(1, Math.ceil((message.voiceDurationMs ?? 0) / 1000));
-      duration.textContent = String(Math.floor(totalSeconds / 60)).padStart(2, "0") + ":" +
-        String(totalSeconds % 60).padStart(2, "0");
-      const audio = document.createElement("audio");
-      audio.className = "voice-message-audio";
-      audio.controls = true;
-      audio.preload = "none";
-      audio.src = message.voiceMediaUrl;
-      audio.setAttribute("aria-label", "Прослушать голосовое сообщение");
-      voice.append(label, duration, audio);
+      const player = createVoiceAudioPlayer({
+        source: message.voiceMediaUrl,
+        durationMs: message.voiceDurationMs,
+      });
+      voice.append(label, player);
       item.append(voice, meta);
     } else {
       const body = document.createElement("p");
