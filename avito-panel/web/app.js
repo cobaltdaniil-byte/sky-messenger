@@ -257,7 +257,50 @@ async function logout() {
   showAuth(false);
 }
 
+function toggleCustomRealtyRegion() {
+  const custom = $("#realty-region").value === "__custom__";
+  $("#realty-custom-region-wrap").classList.toggle("hidden", !custom);
+  if (custom) $("#realty-custom-region").focus();
+}
+
+function addRealtySearch() {
+  const regionSelect = $("#realty-region");
+  const region = regionSelect.value === "__custom__"
+    ? $("#realty-custom-region").value.trim().toLowerCase()
+    : regionSelect.value;
+  const category = $("#realty-category").value;
+  const deal = $("#realty-deal").value;
+
+  if (!region || !/^[a-z0-9_-]{2,80}$/.test(region)) {
+    toast("Укажи регион. Для другого региона введи его код из адреса Avito латиницей.", true);
+    $("#realty-custom-region").focus();
+    return;
+  }
+
+  const urlsField = $("#config-form").elements.namedItem("urls");
+  const urls = urlsField.value.split(/\\r?\\n/).map(value => value.trim()).filter(Boolean);
+  const searchUrl = "https://www.avito.ru/" + region + "/" + category + "/" + deal;
+
+  if (urls.includes(searchUrl)) {
+    toast("Такой поиск уже есть в списке.", true);
+    return;
+  }
+  if (urls.length >= 100) {
+    toast("Достигнут лимит: не более 100 поисковых ссылок.", true);
+    return;
+  }
+
+  urls.push(searchUrl);
+  urlsField.value = urls.join("\\n");
+  urlsField.dispatchEvent(new Event("input", { bubbles: true }));
+  urlsField.focus();
+  toast("Поиск добавлен: " + searchUrl);
+}
+
 document.addEventListener("DOMContentLoaded", () => {
+  $("#realty-region").addEventListener("change", toggleCustomRealtyRegion);
+  $("#add-realty-search-btn").addEventListener("click", addRealtySearch);
+  toggleCustomRealtyRegion();
   $("#setup-form").addEventListener("submit", submitSetup);
   $("#login-form").addEventListener("submit", submitLogin);
   $("#config-form").addEventListener("submit", saveConfig);
