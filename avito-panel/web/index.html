@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#f4f6fb">
+  <title>Avito Monitor — панель управления</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <main id="auth-screen" class="auth-shell hidden">
+    <section class="auth-card">
+      <div class="brand-mark">A</div>
+      <p class="eyebrow">AVITO MONITOR</p>
+      <h1 id="auth-title">Вход в панель</h1>
+      <p id="auth-description" class="muted">Управление поисками, сбором объявлений и выгрузками.</p>
+
+      <form id="setup-form" class="auth-form hidden">
+        <label>Логин
+          <input name="username" type="text" minlength="3" maxlength="32" autocomplete="username" placeholder="Например, admin" required>
+        </label>
+        <label>Пароль
+          <input name="password" type="password" minlength="14" maxlength="128" autocomplete="new-password" placeholder="Не менее 14 символов" required>
+        </label>
+        <label>Повтори пароль
+          <input name="confirm" type="password" minlength="14" maxlength="128" autocomplete="new-password" required>
+        </label>
+        <p class="form-hint">Это будет единственная учётная запись администратора. Пароль хранится в виде криптографического хеша.</p>
+        <button class="btn btn-primary btn-wide" type="submit">Создать администратора</button>
+      </form>
+
+      <form id="login-form" class="auth-form">
+        <label>Логин
+          <input name="username" type="text" autocomplete="username" placeholder="Логин администратора" required>
+        </label>
+        <label>Пароль
+          <input name="password" type="password" autocomplete="current-password" placeholder="Пароль" required>
+        </label>
+        <button class="btn btn-primary btn-wide" type="submit">Войти</button>
+      </form>
+      <p id="auth-error" class="auth-error hidden"></p>
+      <p class="auth-foot">Защищённая панель · Только для администратора</p>
+    </section>
+  </main>
+
+  <div id="app-shell" class="app-shell hidden">
+    <aside class="sidebar">
+      <div class="sidebar-brand">
+        <div class="brand-mark small">A</div>
+        <div>
+          <strong>Avito Monitor</strong>
+          <span>Панель управления</span>
+        </div>
+      </div>
+      <div class="sidebar-label">РАБОЧЕЕ ПРОСТРАНСТВО</div>
+      <nav class="nav">
+        <button class="nav-link active" data-section="overview"><span class="nav-icon">▦</span>Обзор</button>
+        <button class="nav-link" data-section="settings"><span class="nav-icon">⌕</span>Поиски и фильтры</button>
+        <button class="nav-link" data-section="results"><span class="nav-icon">▤</span>Результаты</button>
+        <button class="nav-link" data-section="logs"><span class="nav-icon">≋</span>Журнал работы</button>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="server-indicator"><span class="pulse-dot"></span><span>Сервис на VDS</span></div>
+        <div class="account-row">
+          <div class="account-avatar">A</div>
+          <div class="account-meta"><strong id="account-name">admin</strong><span>Администратор</span></div>
+          <button id="logout-btn" class="icon-btn" title="Выйти" aria-label="Выйти">↪</button>
+        </div>
+      </div>
+    </aside>
+
+    <div class="main-column">
+      <header class="topbar">
+        <div class="topbar-title">
+          <span class="eyebrow">МОНИТОРИНГ ОБЪЯВЛЕНИЙ</span>
+          <h1 id="page-title">Обзор</h1>
+        </div>
+        <div class="topbar-actions">
+          <span class="secure-pill"><span class="secure-dot"></span>HTTPS защищён</span>
+          <button class="btn btn-ghost" id="refresh-btn">↻ <span>Обновить</span></button>
+        </div>
+      </header>
+
+      <div class="content">
+        <section id="section-overview" class="page-section">
+          <div class="welcome-row">
+            <div>
+              <h2>Рабочий центр</h2>
+              <p class="muted">Управляй поиском и отслеживай новые предложения Авито в одном месте.</p>
+            </div>
+            <div class="worker-actions">
+              <button id="stop-btn" class="btn btn-light" disabled>Остановить</button>
+              <button id="start-btn" class="btn btn-primary">▶ Запустить сбор</button>
+            </div>
+          </div>
+
+          <div class="stat-grid">
+            <article class="stat-card">
+              <div class="stat-top"><span>Состояние парсера</span><span class="stat-icon blue">◉</span></div>
+              <div id="worker-state" class="stat-value">Проверка…</div>
+              <div id="worker-caption" class="stat-note">Сервис готов к запуску</div>
+            </article>
+            <article class="stat-card">
+              <div class="stat-top"><span>Объявлений в базе</span><span class="stat-icon violet">▤</span></div>
+              <div id="tracked-ads" class="stat-value">—</div>
+              <div class="stat-note">Уже обработано парсером</div>
+            </article>
+            <article class="stat-card">
+              <div class="stat-top"><span>Файлов выгрузки</span><span class="stat-icon green">⇩</span></div>
+              <div id="result-count" class="stat-value">—</div>
+              <div class="stat-note">Excel-файлы с объявлениями</div>
+            </article>
+            <article class="stat-card">
+              <div class="stat-top"><span>Последняя выгрузка</span><span class="stat-icon amber">◷</span></div>
+              <div id="latest-result" class="stat-value small-value">Пока нет</div>
+              <div id="latest-result-time" class="stat-note">После первого сбора появится здесь</div>
+            </article>
+          </div>
+
+          <div class="two-col">
+            <article class="panel-card">
+              <div class="panel-head">
+                <div><h3>Быстрые действия</h3><p class="muted">Основные операции с парсером</p></div>
+                <span class="panel-symbol">✦</span>
+              </div>
+              <button class="action-row" data-go="settings"><span class="action-icon">⌕</span><span><strong>Настроить поиск</strong><small>Ссылки, цены, слова и параметры сбора</small></span><b>›</b></button>
+              <button class="action-row" data-go="results"><span class="action-icon">⇩</span><span><strong>Открыть результаты</strong><small>Просмотр и скачивание Excel-выгрузок</small></span><b>›</b></button>
+              <button class="action-row" data-go="logs"><span class="action-icon">≋</span><span><strong>Посмотреть журнал</strong><small>Последние события и ошибки парсера</small></span><b>›</b></button>
+            </article>
+            <article class="panel-card">
+              <div class="panel-head">
+                <div><h3>Параметры сервиса</h3><p class="muted">Текущий режим работы</p></div>
+                <span class="panel-symbol">⚙</span>
+              </div>
+              <div class="info-row"><span>Движок</span><strong>DUF89 · 3.2.24</strong></div>
+              <div class="info-row"><span>Режим</span><strong>Фоновый сервис</strong></div>
+              <div class="info-row"><span>Формат выгрузки</span><strong>XLSX / Excel</strong></div>
+              <div class="info-row"><span>Автозапуск сбора</span><strong>По кнопке</strong></div>
+              <div class="notice"><span>i</span><p>Если Авито ограничит запросы, парсер зафиксирует ошибку и будет ждать. Автоматический обход блокировок и смена IP отключены.</p></div>
+            </article>
+          </div>
+        </section>
+
+        <section id="section-settings" class="page-section hidden">
+          <div class="section-intro">
+            <div><h2>Поиски и фильтры</h2><p class="muted">Добавь ссылки на выдачу Авито и настрой общие условия отбора.</p></div>
+            <button id="save-config-btn" class="btn btn-primary">Сохранить настройки</button>
+          </div>
+          <form id="config-form" class="settings-grid">
+            <article class="panel-card wide-card">
+              <div class="panel-head"><div><h3>Источники поиска</h3><p class="muted">Можно добавить несколько ссылок на поисковую выдачу. Фильтры ниже применяются ко всем ссылкам.</p></div><span class="panel-symbol">01</span></div>
+              <label>Ссылки на Avito <span class="label-hint">Одна ссылка на строку · до 100 ссылок</span>
+                <textarea name="urls" rows="5" placeholder="https://www.avito.ru/moskva/..."></textarea>
+              </label>
+              <div class="field-grid three">
+                <label>Страниц на ссылку
+                  <input name="pages" type="number" min="1" max="20" value="1">
+                </label>
+                <label>Пауза между циклами, сек
+                  <input name="pause_general" type="number" min="60" max="3600" value="120">
+                </label>
+                <label>Пауза между ссылками, сек
+                  <input name="pause_between_links" type="number" min="5" max="120" value="15">
+                </label>
+              </div>
+            </article>
+
+            <article class="panel-card">
+              <div class="panel-head"><div><h3>Цена и регион</h3><p class="muted">Ограничь выдачу по стоимости и местоположению.</p></div><span class="panel-symbol">02</span></div>
+              <div class="field-grid two">
+                <label>Цена от, ₽<input name="min_price" type="number" min="0" value="0"></label>
+                <label>Цена до, ₽<input name="max_price" type="number" min="0" value="999999999"></label>
+              </div>
+              <label>Регион или адрес
+                <input name="geo" type="text" maxlength="128" placeholder="Например, Москва">
+              </label>
+              <label>Максимальный возраст объявления, часов
+                <input name="max_age_hours" type="number" min="0" max="8760" value="0">
+                <span class="label-hint">0 — не ограничивать по возрасту</span>
+              </label>
+            </article>
+
+            <article class="panel-card">
+              <div class="panel-head"><div><h3>Ключевые слова</h3><p class="muted">Слова проверяются в названии и тексте объявления.</p></div><span class="panel-symbol">03</span></div>
+              <label>Обязательные слова <span class="label-hint">Одно слово или фраза на строку</span>
+                <textarea name="include_words" rows="3" placeholder="дизель&#10;без пробега"></textarea>
+              </label>
+              <label>Стоп-слова
+                <textarea name="exclude_words" rows="3" placeholder="битый&#10;под восстановление"></textarea>
+              </label>
+              <label>Игнорировать продавцов
+                <textarea name="exclude_sellers" rows="2" placeholder="Имя продавца на строку"></textarea>
+              </label>
+            </article>
+
+            <article class="panel-card">
+              <div class="panel-head"><div><h3>Данные объявления</h3><p class="muted">Дополнительные поля увеличивают время обработки.</p></div><span class="panel-symbol">04</span></div>
+              <label class="toggle-row"><span><strong>Просмотры</strong><small>Общее количество и за сегодня</small></span><input name="parse_views" type="checkbox" checked></label>
+              <label class="toggle-row"><span><strong>Полное описание</strong><small>Загружать текст из карточки</small></span><input name="parse_description" type="checkbox"></label>
+              <label class="toggle-row"><span><strong>Характеристики</strong><small>Параметры товара или объекта</small></span><input name="parse_params" type="checkbox" checked></label>
+              <label class="toggle-row"><span><strong>Пропускать забронированные</strong><small>Не сохранять зарезервированные объявления</small></span><input name="ignore_reserved" type="checkbox" checked></label>
+              <label class="toggle-row"><span><strong>Пропускать продвижение</strong><small>Игнорировать продвинутые объявления</small></span><input name="ignore_promoted" type="checkbox"></label>
+            </article>
+
+            <article class="panel-card">
+              <div class="panel-head"><div><h3>Telegram-уведомления</h3><p class="muted">Необязательно. Заполни, когда будешь готов подключить бота.</p></div><span class="panel-symbol">05</span></div>
+              <label>Токен Telegram-бота
+                <input name="telegram_token" type="password" autocomplete="new-password" placeholder="Оставь пустым, чтобы не менять сохранённый токен">
+              </label>
+              <label>Chat ID <span class="label-hint">Один ID на строку</span>
+                <textarea name="telegram_chat_ids" rows="2" placeholder="Оставь пустым, чтобы сохранить текущие значения"></textarea>
+              </label>
+              <div id="telegram-status" class="inline-status">Уведомления не настроены</div>
+            </article>
+
+            <div class="settings-footer">
+              <p class="muted">Безопасный режим включён: прокси-ротация, сторонний сервис cookies и автоматический обход блокировок отключены.</p>
+              <button class="btn btn-primary" type="submit">Сохранить настройки</button>
+            </div>
+          </form>
+        </section>
+
+        <section id="section-results" class="page-section hidden">
+          <div class="section-intro">
+            <div><h2>Результаты сбора</h2><p class="muted">Готовые таблицы Excel с найденными объявлениями.</p></div>
+            <button id="results-refresh-btn" class="btn btn-ghost">↻ Обновить список</button>
+          </div>
+          <article class="panel-card">
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead><tr><th>Файл</th><th>Размер</th><th>Создан</th><th></th></tr></thead>
+                <tbody id="results-body"><tr><td colspan="4" class="empty-cell">Файлов пока нет. Запусти сбор объявлений.</td></tr></tbody>
+              </table>
+            </div>
+          </article>
+        </section>
+
+        <section id="section-logs" class="page-section hidden">
+          <div class="section-intro">
+            <div><h2>Журнал работы</h2><p class="muted">Последние события парсера. Секреты и токены скрываются.</p></div>
+            <button id="logs-refresh-btn" class="btn btn-ghost">↻ Обновить журнал</button>
+          </div>
+          <article class="panel-card log-card">
+            <div class="log-toolbar"><span class="pulse-dot"></span><span>Журнал DUF89</span><span class="muted">Последние 180 строк</span></div>
+            <pre id="log-output" class="log-output">Загрузка журнала…</pre>
+          </article>
+        </section>
+
+        <footer class="footer">Avito Monitor <span>·</span> DUF89 Parser 3.2.24 <span>·</span> Частная панель управления</footer>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
