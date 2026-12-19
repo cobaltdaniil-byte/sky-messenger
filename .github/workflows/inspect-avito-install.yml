@@ -67,8 +67,28 @@ jobs:
           ls -la /opt/avito-panel/.venv/bin 2>/dev/null | head -n 20 || true
           echo "=== SYSTEMD UNITS ==="
           ls -l /etc/systemd/system/avito-panel.service /etc/systemd/system/avito-parser.service /etc/sudoers.d/avito-panel 2>/dev/null || true
-          echo "=== PANEL JOURNAL ==="
-          journalctl -u avito-panel.service -n 25 --no-pager 2>/dev/null || true
+          echo "=== PANEL JOURNAL (RECENT REQUESTS AND TRACEBACKS) ==="
+          journalctl -u avito-panel.service -n 160 --no-pager -o short-iso 2>/dev/null | sed -E 's/((password|token|cookie|authorization)[=: ]+)[^ ,;]+/\\1[REDACTED]/Ig' || true
+          echo "=== DEPLOYED AUTH IMPLEMENTATION ==="
+          grep -n -A12 -B2 'def password_hash\|def verify_password\|async def setup' /opt/avito-panel/app.py 2>/dev/null | sed -E 's/(password_hash|confirm).*/\\1 = [REDACTED]/' || true
+          echo "=== ADMIN DATABASE STATE (NO CREDENTIALS) ==="
+          if [[ -f /var/lib/avito-panel/panel.sqlite3 ]]; then
+            stat -c 'panel_db_owner=%U:%G mode=%a size=%s' /var/lib/avito-panel/panel.sqlite3
+            /opt/avito-panel/.venv/bin/python - <<'PY'
+          import os, sqlite3
+          p='/var/lib/avito-panel/panel.sqlite3'
+          try:
+              db=sqlite3.connect('file:'+p+'?mode=ro', uri=True, timeout=3)
+              print('admin_exists='+str(bool(db.execute('SELECT 1 FROM admins WHERE id=1').fetchone())).lower())
+              print('session_count='+str(db.execute('SELECT COUNT(*) FROM sessions').fetchone()[0]))
+              print('auth_attempt_rows='+str(db.execute('SELECT COUNT(*) FROM auth_attempts').fetchone()[0]))
+              db.close()
+          except Exception as e:
+              print('db_inspection_error='+type(e).__name__+': '+str(e)[:200])
+          PY
+          else
+            echo "PANEL_DB_MISSING"
+          fi
           echo "=== PACKAGE LOCKS ==="
           fuser /var/lib/dpkg/lock /var/lib/dpkg/lock-frontend /var/lib/apt/lists/lock 2>/dev/null || true
           echo "=== DOCKER ==="
