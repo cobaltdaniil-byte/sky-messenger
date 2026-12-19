@@ -24,6 +24,26 @@ internal object SkyVoiceMessageFormat {
     )
     private val CONTENT_TYPES = setOf("audio/webm", "audio/ogg", "audio/mp4", "audio/mpeg")
 
+    fun create(
+        mediaId: String,
+        contentType: String,
+        durationMs: Long,
+        sizeBytes: Int,
+    ): String {
+        val normalizedType = contentType.lowercase()
+        require(UUID_PATTERN.matches(mediaId)) { "invalid_voice_media_id" }
+        require(normalizedType in CONTENT_TYPES) { "invalid_voice_content_type" }
+        require(durationMs in 1_000L..120_000L) { "invalid_voice_duration" }
+        require(sizeBytes in 1..MAX_MEDIA_BYTES) { "invalid_voice_size" }
+        return PREFIX + JSONObject()
+            .put("version", 1)
+            .put("mediaId", mediaId.lowercase())
+            .put("contentType", normalizedType)
+            .put("durationMs", durationMs)
+            .put("sizeBytes", sizeBytes)
+            .toString()
+    }
+
     fun isMarker(value: String?): Boolean = value?.startsWith(PREFIX) == true
 
     fun parse(value: String?): SkyVoiceMessageMetadata? {
