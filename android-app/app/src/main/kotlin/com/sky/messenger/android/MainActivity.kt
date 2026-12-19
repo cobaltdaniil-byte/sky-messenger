@@ -1119,19 +1119,38 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun sendCloudMessage(conversation: SkyNativeConversation, rawText: String) {
-        if (loading) return
+    private fun sendCloudMessage(
+        conversation: SkyNativeConversation,
+        rawText: String,
+        voiceAudio: ByteArray? = null,
+        voiceDurationMs: Long? = null,
+    ) {
+        if (loading) {
+            voiceAudio?.fill(0)
+            return
+        }
         val text = rawText
-        if (text.isBlank()) return
-        val isVoiceMessage = text.startsWith(VOICE_MESSAGE_PREFIX) ||
+        val isLegacyInlineVoiceMessage = text.startsWith(VOICE_MESSAGE_PREFIX) ||
             text.startsWith(LEGACY_VOICE_MESSAGE_PREFIX)
-        if ((!isVoiceMessage && text.length > 12_000) ||
-            (isVoiceMessage && text.length > SkyCloudMessageCrypto.MAX_MESSAGE_LENGTH)) {
+        if (voiceAudio == null && text.isBlank()) return
+        if (voiceAudio == null &&
+            ((!isLegacyInlineVoiceMessage && text.length > 12_000) ||
+                (isLegacyInlineVoiceMessage && text.length > SkyCloudMessageCrypto.MAX_MESSAGE_LENGTH))) {
             conversationLoadError = "Сообщение слишком длинное. Максимум — 12 000 символов."
             render()
             return
         }
+        if (voiceAudio != null &&
+            (voiceAudio.isEmpty() || voiceAudio.size > MAX_VOICE_RECORD_BYTES ||
+                voiceDurationMs == null || voiceDurationMs < 1_000L ||
+                voiceDurationMs > MAX_VOICE_RECORD_DURATION_MS.toLong())) {
+            voiceAudio.fill(0)
+            conversationLoadError = "Голосовое сообщение не прошло проверку размера или длительности."
+            render()
+            return
+        }
         val accountPublicId = account?.id ?: run {
+            voiceAudio?.fill(0)
             conversationLoadError = "Сессия истекла. Войди в аккаунт снова."
             render()
             return
@@ -1140,19 +1159,58 @@ class MainActivity : Activity() {
         conversationLoadError = null
         render()
         worker.execute {
+            var outgoingText = text
+            var voiceMediaId: String? = null
+            var voiceContentType: String? = null
+            var voiceMediaDurationMs: Long? = null
+            var voiceMediaSizeBytes: Int? = null
             try {
                 val repository = SkyNativeMessagingRepository(this)
                 val config = repository.messageEncryptionConfig()
                 val clientMessageId = UUID.randomUUID().toString().replace("-", "")
+                val voiceMediaPayload = voiceAudio?.let { audio ->
+                    val mediaId = UUID.randomUUID().toString().lowercase()
+                    val contentType = "audio/webm"
+                    val duration = requireNotNull(voiceDurationMs)
+                    val mediaEnvelope = SkyCloudMediaCrypto.encrypt(
+                        publicKeyBase64Url = config.publicKey,
+                        expectedKeyId = config.keyId,
+                        storyId = mediaId,
+                        authorPublicId = accountPublicId,
+                        assetKind = "content",
+                        payload = audio,
+                    )
+                    voiceMediaId = mediaId
+                    voiceContentType = contentType
+                    voiceMediaDurationMs = duration
+                    voiceMediaSizeBytes = audio.size
+                    outgoingText = SkyVoiceMessageFormat.create(
+                        mediaId = mediaId,
+                        contentType = contentType,
+                        durationMs = duration,
+                        sizeBytes = audio.size,
+                    )
+                    JSONObject()
+                        .put("mediaId", mediaId)
+                        .put("contentType", contentType)
+                        .put("durationMs", duration)
+                        .put("sizeBytes", audio.size)
+                        .put("envelope", mediaEnvelope)
+                }
                 val envelope = SkyCloudMessageCrypto.encrypt(
                     publicKeyBase64Url = config.publicKey,
                     expectedKeyId = config.keyId,
                     conversationId = conversation.id,
                     clientMessageId = clientMessageId,
                     senderPublicId = accountPublicId,
-                    messageText = text,
+                    messageText = outgoingText,
                 )
-                val sent = repository.sendCloudMessage(conversation.id, clientMessageId, envelope)
+                val sent = repository.sendCloudMessage(
+                    conversation.id,
+                    clientMessageId,
+                    envelope,
+                    voiceMediaPayload,
+                )
                 val refreshed = try {
                     repository.cloudMessages(conversation.id, limit = HISTORY_PAGE_SIZE)
                 } catch (_: Exception) {
@@ -1170,11 +1228,15 @@ class MainActivity : Activity() {
                     clientMessageId = clientMessageId,
                     senderPublicId = accountPublicId,
                     senderIsSelf = true,
-                    text = text,
+                    text = outgoingText,
                     legacyEncrypted = false,
                     createdAt = sent.createdAt,
                     deliveredCount = 0,
                     readCount = 0,
+                    mediaId = voiceMediaId,
+                    mediaContentType = voiceContentType,
+                    mediaDurationMs = voiceMediaDurationMs,
+                    mediaSizeBytes = voiceMediaSizeBytes?.toLong(),
                 )
                 val visibleMessages = refreshed?.let { newPage ->
                     val latest = newPage.map { message ->
@@ -1216,10 +1278,15 @@ class MainActivity : Activity() {
                         "message_encryption_unavailable" -> "Облачное шифрование временно недоступно."
                         "contact_blocked" -> "Отправка сообщений этому контакту заблокирована."
                         "invalid_encrypted_message" -> "Сервер не принял формат зашифрованного сообщения."
+                        "invalid_voice_message_media", "invalid_voice_message_audio",
+                        "voice_message_metadata_mismatch", "voice_message_media_missing" ->
+                            "Сервер отклонил формат голосового сообщения. Повтори запись."
                         else -> "Сообщение не отправлено. Повтори попытку."
                     }
                     render()
                 }
+            } finally {
+                voiceAudio?.fill(0)
             }
         }
     }
@@ -1443,15 +1510,20 @@ class MainActivity : Activity() {
             try {
                 bytes = file.readBytes()
                 if (bytes.size > MAX_VOICE_RECORD_BYTES) throw IllegalArgumentException("voice_message_too_large")
-                val encoded = Base64.encodeToString(bytes, Base64.NO_WRAP)
-                val safeDuration = elapsed.coerceAtLeast(500L)
-                val voiceText = VOICE_MESSAGE_PREFIX + safeDuration.toString() + "|" + encoded
+                val audioForSend = bytes.copyOf()
+                val safeDuration = elapsed.coerceAtLeast(1_000L)
                 runOnUiThread {
                     file.delete()
-                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    if (isFinishing || isDestroyed) {
+                        audioForSend.fill(0)
+                        return@runOnUiThread
+                    }
                     if (selectedConversation?.id != conversation.id) {
+                        audioForSend.fill(0)
                         Toast.makeText(this, "Переписка закрыта. Голосовое сообщение не отправлено.", Toast.LENGTH_LONG).show()
-                    } else sendCloudMessage(conversation, voiceText)
+                    } else {
+                        sendCloudMessage(conversation, "", audioForSend, safeDuration)
+                    }
                 }
             } catch (_: Exception) {
                 runOnUiThread {
@@ -1490,7 +1562,7 @@ class MainActivity : Activity() {
         if (separator <= 0) return null
         val duration = rest.substring(0, separator).toLongOrNull() ?: return null
         val encoded = rest.substring(separator + 1)
-        if (duration !in 500L..MAX_VOICE_RECORD_DURATION_MS.toLong() ||
+        if (duration !in 500L..MAX_LEGACY_VOICE_DURATION_MS.toLong() ||
             encoded.isBlank() || encoded.length > MAX_VOICE_ENCODED_CHARS ||
             !encoded.matches(Regex("^[A-Za-z0-9+/]+={0,2}$"))) return null
         return VoiceMessagePayload(duration, encoded)
@@ -5330,8 +5402,9 @@ class MainActivity : Activity() {
         private const val PROFILE_AVATAR_REQUEST = 710
         private const val HISTORY_PAGE_SIZE = 50
         private const val VOICE_RECORD_PERMISSION_REQUEST = 5204
-        private const val MAX_VOICE_RECORD_BYTES = 320 * 1024
-        private const val MAX_VOICE_RECORD_DURATION_MS = 180_000
+        private const val MAX_VOICE_RECORD_BYTES = 6 * 1024 * 1024
+        private const val MAX_VOICE_RECORD_DURATION_MS = 120_000
+        private const val MAX_LEGACY_VOICE_DURATION_MS = 180_000
         private const val MAX_VOICE_ENCODED_CHARS = 437_000
         private const val VOICE_MESSAGE_PREFIX = "SKYVOICE2|"
         private const val LEGACY_VOICE_MESSAGE_PREFIX = "SKYVOICE1|"
