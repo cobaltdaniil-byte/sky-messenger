@@ -198,11 +198,9 @@ jobs:
               server_name avito.cobaltinc.ru;
 
               location ^~ /.well-known/acme-challenge/ {
-                  root /var/www/letsencrypt;
+                  alias /var/www/letsencrypt/.well-known/acme-challenge/;
                   default_type "text/plain";
                   add_header X-Avito-Challenge "avito-vhost" always;
-                  add_header X-Avito-Request-File "$request_filename" always;
-                  try_files $uri =404;
               }
 
               location / {
@@ -249,11 +247,9 @@ jobs:
               server_name avito.cobaltinc.ru;
 
               location ^~ /.well-known/acme-challenge/ {
-                  root /var/www/letsencrypt;
+                  alias /var/www/letsencrypt/.well-known/acme-challenge/;
                   default_type "text/plain";
                   add_header X-Avito-Challenge "avito-vhost" always;
-                  add_header X-Avito-Request-File "$request_filename" always;
-                  try_files $uri =404;
               }
 
               location / {
