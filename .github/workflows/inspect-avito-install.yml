@@ -87,3 +87,22 @@ jobs:
           curl --silent --show-error --fail --max-time 10 https://msg.cobaltinc.ru/health >/dev/null
           echo "MSG_HTTPS_HEALTH_OK"
           REMOTE
+
+      - name: Verify the public panel page and assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          DOMAIN="https://avito.cobaltinc.ru"
+          PAGE="$(curl --noproxy '*' -4 --silent --show-error --fail --max-time 15 "$DOMAIN/")"
+          grep -q "Первичная настройка" <<< "$PAGE"
+          CSS_CODE="$(curl --noproxy '*' -4 --silent --show-error --max-time 15 -o /dev/null -w '%{http_code}' "$DOMAIN/static/style.css")"
+          JS_CODE="$(curl --noproxy '*' -4 --silent --show-error --max-time 15 -o /dev/null -w '%{http_code}' "$DOMAIN/static/app.js")"
+          [[ "$CSS_CODE" == "200" && "$JS_CODE" == "200" ]]
+          STATE="$(curl --noproxy '*' -4 --silent --show-error --fail --max-time 15 "$DOMAIN/api/state")"
+          grep -q '"setup_open":true' <<< "$STATE"
+          AUTH_CODE="$(curl --noproxy '*' -4 --silent --show-error --max-time 15 -o /dev/null -w '%{http_code}' "$DOMAIN/api/config")"
+          [[ "$AUTH_CODE" == "401" ]]
+          echo "PUBLIC_PANEL_HTML_OK"
+          echo "PUBLIC_CSS_JS_OK"
+          echo "FIRST_ADMIN_SETUP_OPEN"
+          echo "UNAUTHENTICATED_API_BLOCKED"
