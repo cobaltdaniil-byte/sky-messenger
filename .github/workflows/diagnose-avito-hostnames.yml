@@ -1,0 +1,133 @@
+name: Diagnose Avito subdomain routing
+
+on:
+  push:
+    branches:
+      - infra/avito-ssl-2026-12-19
+    paths:
+      - ".github/workflows/diagnose-avito-hostnames.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: avito-routing-diagnostic
+  cancel-in-progress: false
+
+jobs:
+  diagnose:
+    name: Read-only DNS and Nginx diagnostics
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check both possible Avito hostnames in public DNS
+        shell: bash
+        run: |
+          set -euo pipefail
+          for DOMAIN in avito.cobaltinc.ru avito.cobalten.ru msg.cobaltinc.ru; do
+            echo "=== $DOMAIN ==="
+            for RESOLVER in 1.1.1.1 8.8.8.8; do
+              ANSWERS="$(dig +time=5 +tries=1 @"$RESOLVER" +short "$DOMAIN" A | awk -F. 'NF == 4 {print}' | sort -u || true)"
+              echo "$RESOLVER A: ${ANSWERS:-no IPv4 answer}"
+            done
+          done
+
+      - name: Install SSH client
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          VPS_HOST="${VPS_HOST:-240073.msk.web.highserver.ru}"
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          [[ -n "${VPS_ROOT_PASSWORD:-}" ]] || { echo "::error::VPS_ROOT_PASSWORD missing"; exit 1; }
+          [[ "$VPS_HOST" =~ ^[A-Za-z0-9.-]+$ ]] || exit 1
+          [[ "$VPS_SSH_PORT" =~ ^[0-9]+$ ]] && (( VPS_SSH_PORT >= 1 && VPS_SSH_PORT <= 65535 )) || exit 1
+          echo "VPS_HOST=$VPS_HOST" >> "$GITHUB_ENV"
+          echo "VPS_SSH_PORT=$VPS_SSH_PORT" >> "$GITHUB_ENV"
+          for source in /etc/apt/sources.list.d/* /etc/apt/sources.list; do
+            [[ -f "$source" ]] || continue
+            if sudo grep -q "packages.microsoft.com" "$source"; then sudo mv "$source" "$source.disabled"; fi
+          done
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass dnsutils
+
+      - name: Verify the pinned VDS host key
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+        run: |
+          set -euo pipefail
+          VPS_HOST="${VPS_HOST:-240073.msk.web.highserver.ru}"
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$RUNNER_TEMP/vps_known_hosts"
+          test -s "$RUNNER_TEMP/vps_known_hosts"
+          ACTUAL_FP="$(ssh-keygen -lf "$RUNNER_TEMP/vps_known_hosts" -E sha256 | awk '{print $2}' | sort -u)"
+          EXPECTED_FP="SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8"
+          [[ "$ACTUAL_FP" == "$EXPECTED_FP" ]] || { echo "::error::VDS SSH fingerprint changed"; exit 1; }
+
+      - name: Inspect Nginx routing and challenge webroot without changing configuration
+        shell: bash
+        env:
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          SSHPASS: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          sshpass -e ssh \
+            -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o PasswordAuthentication=yes \
+            -o ConnectTimeout=10 \
+            -o LogLevel=ERROR \
+            root@"$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          echo "=== NGINX HEALTH ==="
+          systemctl is-active nginx
+          nginx -t
+          echo "=== NGINX VHOST SUMMARY (listen/server_name/root/challenge locations only) ==="
+          nginx -T 2>/dev/null | awk '
+            /^server[[:space:]]*\{/ { in_server=1; print "SERVER {"; next }
+            in_server && /^}/ { print "}"; in_server=0; next }
+            in_server && /^[[:space:]]*(listen|server_name|root|index)[[:space:]]/ { print }
+            in_server && /^[[:space:]]*location[[:space:]]/ { print }
+          '
+          echo "=== AVITO SITE FILES ==="
+          for f in /etc/nginx/sites-available/avito.cobaltinc.ru /etc/nginx/sites-enabled/avito.cobaltinc.ru /etc/nginx/sites-available/avito.cobalten.ru /etc/nginx/sites-enabled/avito.cobalten.ru; do
+            if [[ -e "$f" || -L "$f" ]]; then ls -ld "$f"; else echo "ABSENT $f"; fi
+          done
+          echo "=== ACME WEBROOT PERMISSIONS ==="
+          for d in /var/www /var/www/letsencrypt /var/www/letsencrypt/.well-known /var/www/letsencrypt/.well-known/acme-challenge /var/www/avito-panel; do
+            if [[ -e "$d" ]]; then stat -c '%A %a %U:%G %n' "$d"; else echo "MISSING $d"; fi
+          done
+          echo "=== LOCAL HTTP ROUTING (proxy bypassed) ==="
+          for DOMAIN in avito.cobaltinc.ru avito.cobalten.ru msg.cobaltinc.ru; do
+            CODE="$(curl --noproxy '*' --silent --show-error --max-time 10 --resolve "$DOMAIN:80:127.0.0.1" -o /tmp/avito-diag-body -w '%{http_code}' "http://$DOMAIN/" || true)"
+            echo "$DOMAIN localhost:80 status=$CODE"
+            if [[ -s /tmp/avito-diag-body ]]; then
+              grep -Eo '<title>[^<]*</title>|AVITO MONITOR|SKY Messenger|SKY MESSENGER' /tmp/avito-diag-body | head -n 4 || true
+            fi
+          done
+          echo "=== LOCAL ACME CHALLENGE ROUTING ==="
+          if [[ -d /var/www/letsencrypt/.well-known/acme-challenge ]]; then
+            PROBE="/var/www/letsencrypt/.well-known/acme-challenge/avito-diagnostic-probe"
+            printf 'avito-diagnostic-probe' > "$PROBE"
+            for DOMAIN in avito.cobaltinc.ru avito.cobalten.ru; do
+              CODE="$(curl --noproxy '*' --silent --show-error --max-time 10 --resolve "$DOMAIN:80:127.0.0.1" -o /tmp/avito-acme-body -w '%{http_code}' "http://$DOMAIN/.well-known/acme-challenge/avito-diagnostic-probe" || true)"
+              BODY="$(cat /tmp/avito-acme-body 2>/dev/null || true)"
+              echo "$DOMAIN challenge status=$CODE body=$BODY"
+            done
+            rm -f "$PROBE"
+          else
+            echo "ACME_WEBROOT_DIRECTORY_MISSING"
+          fi
+          echo "=== EXISTING MESSENGER HEALTH ==="
+          curl --silent --show-error --fail --max-time 15 https://msg.cobaltinc.ru/health >/dev/null
+          echo "MSG_HTTPS_HEALTH_OK"
+          REMOTE
