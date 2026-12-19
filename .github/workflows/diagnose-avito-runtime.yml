@@ -1,0 +1,126 @@
+name: Diagnose Avito VDS runtime
+
+on:
+  push:
+    branches:
+      - infra/avito-ssl-2026-12-19
+    paths:
+      - ".github/workflows/diagnose-avito-runtime.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: avito-runtime-diagnostic
+  cancel-in-progress: false
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Install SSH client
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          VPS_HOST="${VPS_HOST:-240073.msk.web.highserver.ru}"
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          [[ -n "${VPS_ROOT_PASSWORD:-}" ]] || { echo "::error::VPS_ROOT_PASSWORD missing"; exit 1; }
+          [[ "$VPS_HOST" =~ ^[A-Za-z0-9.-]+$ ]] || exit 1
+          [[ "$VPS_SSH_PORT" =~ ^[0-9]+$ ]] && (( VPS_SSH_PORT >= 1 && VPS_SSH_PORT <= 65535 )) || exit 1
+          echo "VPS_HOST=$VPS_HOST" >> "$GITHUB_ENV"
+          echo "VPS_SSH_PORT=$VPS_SSH_PORT" >> "$GITHUB_ENV"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+
+      - name: Verify the pinned VDS host key
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+        run: |
+          set -euo pipefail
+          VPS_HOST="${VPS_HOST:-240073.msk.web.highserver.ru}"
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$RUNNER_TEMP/vps_known_hosts"
+          test -s "$RUNNER_TEMP/vps_known_hosts"
+          ACTUAL_FP="$(ssh-keygen -lf "$RUNNER_TEMP/vps_known_hosts" -E sha256 | awk '{print $2}' | sort -u)"
+          EXPECTED_FP="SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8"
+          [[ "$ACTUAL_FP" == "$EXPECTED_FP" ]] || { echo "::error::VDS SSH fingerprint changed"; exit 1; }
+
+      - name: Read runtime state only
+        shell: bash
+        env:
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          SSHPASS: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          sshpass -e ssh \
+            -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o PasswordAuthentication=yes \
+            -o ConnectTimeout=10 \
+            -o LogLevel=ERROR \
+            root@"$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          echo "=== OS ==="
+          . /etc/os-release
+          echo "$PRETTY_NAME"
+          echo "=== CPU / RAM / DISK ==="
+          nproc
+          free -h | sed -n '1,2p'
+          df -h / | sed -n '1,2p'
+          echo "=== RUNTIME BINARIES ==="
+          for cmd in python3 python3.11 python3.12 docker docker-compose nginx systemctl; do
+            if command -v "$cmd" >/dev/null 2>&1; then
+              printf '%s: ' "$cmd"
+              case "$cmd" in
+                python*) "$cmd" --version 2>&1 ;;
+                docker) docker --version ;;
+                docker-compose) docker-compose version --short 2>/dev/null || true ;;
+                nginx) nginx -v 2>&1 ;;
+                systemctl) echo available ;;
+              esac
+            else
+              echo "$cmd: not installed"
+            fi
+          done
+          echo "=== DOCKER STATE ==="
+          if command -v docker >/dev/null 2>&1; then
+            systemctl is-active docker || true
+            docker info --format 'server={{.ServerVersion}} storage={{.Driver}}' 2>&1 || true
+          fi
+          echo "=== NGINX VHOST ==="
+          nginx -t
+          nginx -T 2>/dev/null | awk '
+            /^# configuration file \/etc\/nginx\/conf.d\/avito[.]cobaltinc[.]ru[.]conf:/ { show=1; print; next }
+            show { print }
+            show && /^}$/ { blocks++; if (blocks==2) exit }
+          ' | sed -E 's/(privkey|password|token)[^;]*/\1 [REDACTED]/Ig'
+          echo "=== CERTIFICATE ==="
+          if [[ -s /etc/letsencrypt/live/avito.cobaltinc.ru/fullchain.pem ]]; then
+            openssl x509 -in /etc/letsencrypt/live/avito.cobaltinc.ru/fullchain.pem -noout -subject -issuer -dates
+          else
+            echo "AVITO_CERTIFICATE_MISSING"
+          fi
+          echo "=== PORT 8001 ==="
+          ss -ltnp | grep ':8001' || echo "port 8001 is free"
+          echo "=== AVITO PUBLIC PAGE ==="
+          curl --noproxy '*' -4 --silent --show-error --max-time 15 -o /tmp/avito-page -w 'HTTP %{http_code}\n' https://avito.cobaltinc.ru/ || true
+          grep -Eo '<title>[^<]*</title>|AVITO MONITOR|Панель мониторинга' /tmp/avito-page | head -n 5 || true
+          echo "=== SKY HEALTH (must remain OK) ==="
+          curl --silent --show-error --fail --max-time 15 https://msg.cobaltinc.ru/health >/dev/null
+          echo "MSG_HTTPS_HEALTH_OK"
+          echo "=== TARGET DIRECTORIES ==="
+          for p in /opt/avito-parser /opt/avito-panel /var/lib/avito-panel /var/www/avito-panel; do
+            [[ -e "$p" ]] && ls -ld "$p" || echo "ABSENT $p"
+          done
+          REMOTE
