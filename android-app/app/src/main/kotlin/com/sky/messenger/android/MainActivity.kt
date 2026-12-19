@@ -122,7 +122,6 @@ class MainActivity : Activity() {
     private var voiceMicRingView: View? = null
     private var voiceMicIconView: ImageView? = null
     private var voiceMicTimerView: TextView? = null
-    private var activeComposerInput: EditText? = null
     private var activeComposerSendButton: View? = null
     private var voiceRecordingUiTask: Runnable? = null
     private val voiceRecordingWaveformSamples = mutableListOf<Int>()
@@ -131,6 +130,7 @@ class MainActivity : Activity() {
     private var pendingVoicePreviewDurationMs = 0L
     private var pendingVoicePreviewSamples: List<Int> = emptyList()
     private var voicePreviewLoading = false
+    private var suppressVoiceMicClick = false
     private var activeVoicePlayer: MediaPlayer? = null
     private var activeVoiceFile: java.io.File? = null
     private var voicePlaybackRequestId = 0
@@ -1467,10 +1467,12 @@ class MainActivity : Activity() {
                         true
                     }
                     android.view.MotionEvent.ACTION_UP -> {
+                        suppressVoiceMicClick = true
                         if (voiceRecording && voiceRecordingConversationId == conversation.id) {
                             finishVoiceRecording(conversation)
                         }
                         view.performClick()
+                        mainHandler.post { suppressVoiceMicClick = false }
                         true
                     }
                     android.view.MotionEvent.ACTION_CANCEL -> {
@@ -1484,7 +1486,10 @@ class MainActivity : Activity() {
                 }
             }
             mic.setOnClickListener {
-                if (!loading && !voiceRecording && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                if (suppressVoiceMicClick || loading) return@setOnClickListener
+                if (voiceRecording && voiceRecordingConversationId == conversation.id) {
+                    finishVoiceRecording(conversation)
+                } else {
                     beginVoiceRecordingHold(conversation)
                 }
             }
