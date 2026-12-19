@@ -118,6 +118,19 @@ class MainActivity : Activity() {
     private var voiceRecordingStartedAt = 0L
     private var voiceRecordingConversationId: String? = null
     private var pendingVoiceConversationId: String? = null
+    private var voiceMicButtonView: FrameLayout? = null
+    private var voiceMicRingView: View? = null
+    private var voiceMicIconView: ImageView? = null
+    private var voiceMicTimerView: TextView? = null
+    private var activeComposerInput: EditText? = null
+    private var activeComposerSendButton: View? = null
+    private var voiceRecordingUiTask: Runnable? = null
+    private val voiceRecordingWaveformSamples = mutableListOf<Int>()
+    private var pendingVoicePreviewFile: java.io.File? = null
+    private var pendingVoicePreviewConversationId: String? = null
+    private var pendingVoicePreviewDurationMs = 0L
+    private var pendingVoicePreviewSamples: List<Int> = emptyList()
+    private var voicePreviewLoading = false
     private var activeVoicePlayer: MediaPlayer? = null
     private var activeVoiceFile: java.io.File? = null
     private var voicePlaybackRequestId = 0
@@ -353,7 +366,7 @@ class MainActivity : Activity() {
             val granted = grantResults.isNotEmpty() &&
                 grantResults.all { it == android.content.pm.PackageManager.PERMISSION_GRANTED }
             if (granted && conversationId != null) {
-                selectedConversation?.takeIf { it.id == conversationId }?.let { startVoiceRecording(it) }
+                Toast.makeText(this, "Доступ к микрофону включён. Удерживай кнопку микрофона, чтобы начать запись.", Toast.LENGTH_LONG).show()
             } else {
                 Toast.makeText(this, "Для голосового сообщения нужен доступ к микрофону.", Toast.LENGTH_LONG).show()
             }
@@ -476,7 +489,14 @@ class MainActivity : Activity() {
         val activeConversation = selectedConversation?.takeIf {
             selectedContactProfile == null && settingsPage == null && selectedBotChat == null
         }
-        if (activeConversation == null) activeComposerInput = null
+        if (activeConversation == null) {
+            activeComposerInput = null
+            activeComposerSendButton = null
+            voiceMicButtonView = null
+            voiceMicRingView = null
+            voiceMicIconView = null
+            voiceMicTimerView = null
+        }
         if (account != null && activeConversation != null) {
             // Telegram-style conversation layout: history scrolls independently,
             // while the composer stays fixed at the bottom.
@@ -1124,6 +1144,7 @@ class MainActivity : Activity() {
         rawText: String,
         voiceAudio: ByteArray? = null,
         voiceDurationMs: Long? = null,
+        voicePreviewFile: java.io.File? = null,
     ) {
         if (loading) {
             voiceAudio?.fill(0)
@@ -1250,6 +1271,14 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     loading = false
                     if (isFinishing || isDestroyed || selectedConversation?.id != conversation.id) return@runOnUiThread
+                    if (voicePreviewFile != null && pendingVoicePreviewFile == voicePreviewFile) {
+                        pendingVoicePreviewFile = null
+                        pendingVoicePreviewConversationId = null
+                        pendingVoicePreviewDurationMs = 0L
+                        pendingVoicePreviewSamples = emptyList()
+                        voicePreviewLoading = false
+                        voicePreviewFile.delete()
+                    }
                     messageDraft = ""
                     cloudMessages = visibleMessages
                     observedMessageIdsByConversation.getOrPut(conversation.id) { mutableSetOf() }.add(sent.messageId)
@@ -1362,10 +1391,18 @@ class MainActivity : Activity() {
         }
 
     private fun conversationComposer(conversation: SkyNativeConversation): View {
+        activeComposerInput = null
+        activeComposerSendButton = null
+        voiceMicButtonView = null
+        voiceMicRingView = null
+        voiceMicIconView = null
+        voiceMicTimerView = null
         val composerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(12), dp(7), dp(12), dp(8))
+            clipChildren = false
+            clipToPadding = false
             background = rounded(c.bg, 0)
         }
         val inputBackground = GradientDrawable().apply {
@@ -1373,48 +1410,116 @@ class MainActivity : Activity() {
             cornerRadius = dp(26).toFloat()
             setStroke(dp(1), if (theme == "dark") Color.rgb(61, 82, 108) else Color.rgb(224, 233, 245))
         }
-        val mic = FrameLayout(this).apply {
-            background = rounded(if (voiceRecording) Color.rgb(215, 65, 78) else c.soft, 23)
-            contentDescription = if (voiceRecording) "Отправить голосовое сообщение" else "Записать голосовое сообщение"
-            isEnabled = !loading
-            layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)).apply { marginEnd = dp(7) }
-            addView(ImageView(this@MainActivity).apply {
+        val previewFile = pendingVoicePreviewFile?.takeIf {
+            it.exists() && pendingVoicePreviewConversationId == conversation.id
+        }
+        if (previewFile != null) {
+            composerRow.addView(
+                voicePreviewComposerView(previewFile, inputBackground),
+                LinearLayout.LayoutParams(0, WRAP, 1f),
+            )
+        } else {
+            val voiceControls = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                clipChildren = false
+                clipToPadding = false
+                layoutParams = LinearLayout.LayoutParams(WRAP, WRAP).apply { marginEnd = dp(7) }
+            }
+            val mic = FrameLayout(this).apply {
+                clipChildren = false
+                clipToPadding = false
+                background = rounded(if (voiceRecording) c.accent else c.soft, 23)
+                contentDescription = if (voiceRecording) "Отпусти, чтобы закончить запись" else "Удерживай, чтобы записать голосовое сообщение"
+                isEnabled = !loading
+                layoutParams = LinearLayout.LayoutParams(dp(46), dp(46))
+            }
+            val meterRing = View(this).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.TRANSPARENT)
+                    setStroke(dp(2), c.accent)
+                }
+                alpha = if (voiceRecording) 0.65f else 0f
+            }
+            mic.addView(meterRing, FrameLayout.LayoutParams(dp(42), dp(42), Gravity.CENTER))
+            val micIcon = ImageView(this).apply {
                 setImageResource(R.drawable.ic_action_microphone)
                 setColorFilter(if (voiceRecording) Color.WHITE else c.accent)
                 scaleType = ImageView.ScaleType.FIT_CENTER
-                contentDescription = "Голосовое сообщение"
-            }, FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
-            setOnClickListener { if (!loading) toggleVoiceRecording(conversation) }
-        }
-        composerRow.addView(mic)
-        val composer = EditText(this).apply {
-            hint = if (voiceRecording) "Идёт запись голосового…" else "Сообщение"
-            isEnabled = !loading && !voiceRecording
-            isFocusable = true
-            isFocusableInTouchMode = true
-            setText(messageDraft)
-            setTextColor(c.text)
-            setHintTextColor(c.muted)
-            textSize = 15f
-            minLines = 1
-            maxLines = 4
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-            setPadding(dp(15), dp(9), dp(15), dp(9))
-            background = inputBackground
-            addTextChangedListener(object : TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                    messageDraft = s?.toString().orEmpty()
+                contentDescription = "Микрофон"
+            }
+            mic.addView(micIcon, FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
+            val recordingTimer = txt("00:00", 11f, c.accent, true).apply {
+                typeface = Typeface.MONOSPACE
+                gravity = Gravity.CENTER_VERTICAL
+                visibility = if (voiceRecording) View.VISIBLE else View.GONE
+                setPadding(dp(6), 0, dp(7), 0)
+            }
+            voiceMicButtonView = mic
+            voiceMicRingView = meterRing
+            voiceMicIconView = micIcon
+            voiceMicTimerView = recordingTimer
+            mic.setOnTouchListener { view, event ->
+                when (event.actionMasked) {
+                    android.view.MotionEvent.ACTION_DOWN -> {
+                        if (!loading) beginVoiceRecordingHold(conversation)
+                        true
+                    }
+                    android.view.MotionEvent.ACTION_UP -> {
+                        if (voiceRecording && voiceRecordingConversationId == conversation.id) {
+                            finishVoiceRecording(conversation)
+                        }
+                        view.performClick()
+                        true
+                    }
+                    android.view.MotionEvent.ACTION_CANCEL -> {
+                        if (voiceRecording && voiceRecordingConversationId == conversation.id) {
+                            cancelVoiceRecording()
+                            render()
+                        }
+                        true
+                    }
+                    else -> true
                 }
-                override fun afterTextChanged(s: Editable?) = Unit
-            })
+            }
+            mic.setOnClickListener {
+                if (!loading && !voiceRecording && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    beginVoiceRecordingHold(conversation)
+                }
+            }
+            voiceControls.addView(mic)
+            voiceControls.addView(recordingTimer)
+            composerRow.addView(voiceControls)
+            val composer = EditText(this).apply {
+                hint = "Сообщение"
+                isEnabled = !loading && !voiceRecording
+                isFocusable = true
+                isFocusableInTouchMode = true
+                setText(messageDraft)
+                setTextColor(c.text)
+                setHintTextColor(c.muted)
+                textSize = 15f
+                minLines = 1
+                maxLines = 4
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                setPadding(dp(15), dp(9), dp(15), dp(9))
+                background = inputBackground
+                addTextChangedListener(object : TextWatcher {
+                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                        messageDraft = s?.toString().orEmpty()
+                    }
+                    override fun afterTextChanged(s: Editable?) = Unit
+                })
+            }
+            activeComposerInput = composer
+            composerRow.addView(composer, LinearLayout.LayoutParams(0, WRAP, 1f))
         }
-        activeComposerInput = composer
-        composerRow.addView(composer, LinearLayout.LayoutParams(0, WRAP, 1f))
         val sendButton = FrameLayout(this).apply {
             background = skySendButtonBackground()
-            contentDescription = "Отправить сообщение"
-            isEnabled = !loading && !voiceRecording
+            contentDescription = if (previewFile != null) "Отправить голосовое сообщение" else "Отправить сообщение"
+            isEnabled = !loading && !voiceRecording && !voicePreviewLoading
             layoutParams = LinearLayout.LayoutParams(dp(46), dp(46)).apply { marginStart = dp(9) }
             addView(ImageView(this@MainActivity).apply {
                 setImageResource(R.drawable.ic_sky_send_dove)
@@ -1422,19 +1527,132 @@ class MainActivity : Activity() {
                 contentDescription = "Голубь SKY · Отправить"
             }, FrameLayout.LayoutParams(dp(31), dp(31), Gravity.CENTER))
             setOnClickListener {
-                if (!loading && !voiceRecording) sendCloudMessage(conversation, composer.text.toString())
+                if (loading || voiceRecording || voicePreviewLoading) return@setOnClickListener
+                if (pendingVoicePreviewFile != null &&
+                    pendingVoicePreviewConversationId == conversation.id) {
+                    sendPendingVoicePreview(conversation)
+                } else {
+                    activeComposerInput?.let { sendCloudMessage(conversation, it.text.toString()) }
+                }
             }
         }
+        activeComposerSendButton = sendButton
         composerRow.addView(sendButton)
         return composerRow
     }
 
-    private fun toggleVoiceRecording(conversation: SkyNativeConversation) {
-        if (voiceRecording) {
-            if (voiceRecordingConversationId == conversation.id) finishVoiceRecording(conversation)
-            else cancelVoiceRecording()
+    private fun voicePreviewComposerView(
+        previewFile: java.io.File,
+        inputBackground: GradientDrawable,
+    ): View {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(8), dp(8), dp(8))
+            background = inputBackground
+            minimumHeight = dp(48)
+        }
+        val discard = TextView(this).apply {
+            text = "×"
+            textSize = 24f
+            gravity = Gravity.CENTER
+            setTextColor(c.muted)
+            contentDescription = "Удалить записанное голосовое сообщение"
+            isEnabled = !loading && !voicePreviewLoading
+            setOnClickListener {
+                if (loading || voicePreviewLoading) return@setOnClickListener
+                if (pendingVoicePreviewFile == previewFile) {
+                    pendingVoicePreviewFile = null
+                    pendingVoicePreviewConversationId = null
+                    pendingVoicePreviewDurationMs = 0L
+                    pendingVoicePreviewSamples = emptyList()
+                    previewFile.delete()
+                    render()
+                }
+            }
+            layoutParams = LinearLayout.LayoutParams(dp(30), dp(42)).apply { marginEnd = dp(5) }
+        }
+        container.addView(discard)
+        val waveform = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            weightSum = 32f
+            layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f)
+        }
+        val samples = pendingVoicePreviewSamples
+        repeat(32) { index ->
+            val sampleIndex = if (samples.isEmpty()) 0 else
+                ((index.toFloat() / 31f) * (samples.size - 1)).toInt()
+            val level = samples.getOrNull(sampleIndex)?.coerceIn(0, 100) ?: 18
+            val height = dp(5 + (level * 0.27f).toInt())
+            val bar = View(this).apply {
+                background = rounded(c.accent, 4)
+                alpha = 0.48f + (level / 100f) * 0.52f
+            }
+            waveform.addView(bar, LinearLayout.LayoutParams(0, height, 1f).apply {
+                marginStart = dp(1)
+                marginEnd = dp(1)
+            })
+        }
+        container.addView(waveform)
+        val seconds = (pendingVoicePreviewDurationMs.coerceAtLeast(0L) / 1_000L)
+        val duration = txt(
+            String.format(Locale.ROOT, "%02d:%02d", seconds / 60L, seconds % 60L),
+            11f, c.muted, true,
+        ).apply {
+            typeface = Typeface.MONOSPACE
+            gravity = Gravity.CENTER
+            setPadding(dp(7), 0, dp(2), 0)
+        }
+        container.addView(duration)
+        return container
+    }
+
+    private fun sendPendingVoicePreview(conversation: SkyNativeConversation) {
+        if (loading || voicePreviewLoading) return
+        val file = pendingVoicePreviewFile ?: return
+        if (pendingVoicePreviewConversationId != conversation.id || !file.exists()) {
+            conversationLoadError = "Запись голосового сообщения больше недоступна."
+            render()
             return
         }
+        val duration = pendingVoicePreviewDurationMs
+        voicePreviewLoading = true
+        activeComposerSendButton?.isEnabled = false
+        worker.execute {
+            var bytes: ByteArray? = null
+            try {
+                bytes = file.readBytes()
+                if (bytes.isEmpty() || bytes.size > MAX_VOICE_RECORD_BYTES) {
+                    throw IllegalArgumentException("voice_message_invalid_size")
+                }
+                val audioForSend = bytes.copyOf()
+                runOnUiThread {
+                    voicePreviewLoading = false
+                    if (isFinishing || isDestroyed || selectedConversation?.id != conversation.id ||
+                        pendingVoicePreviewFile != file) {
+                        audioForSend.fill(0)
+                        return@runOnUiThread
+                    }
+                    sendCloudMessage(conversation, "", audioForSend, duration, file)
+                }
+            } catch (_: Exception) {
+                runOnUiThread {
+                    voicePreviewLoading = false
+                    if (!isFinishing && !isDestroyed && selectedConversation?.id == conversation.id) {
+                        conversationLoadError = "Не удалось прочитать запись. Попробуй отправить ещё раз или переснять голосовое."
+                        render()
+                    }
+                }
+            } finally {
+                bytes?.fill(0)
+            }
+        }
+    }
+
+    private fun beginVoiceRecordingHold(conversation: SkyNativeConversation) {
+        if (voiceRecording || loading || pendingVoicePreviewFile != null ||
+            selectedConversation?.id != conversation.id) return
         if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             pendingVoiceConversationId = conversation.id
             requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), VOICE_RECORD_PERMISSION_REQUEST)
@@ -1472,8 +1690,14 @@ class MainActivity : Activity() {
             voiceRecordingStartedAt = SystemClock.elapsedRealtime()
             voiceRecordingConversationId = conversation.id
             voiceRecording = true
-            render()
-            Toast.makeText(this, "Запись началась. Нажми микрофон ещё раз, чтобы отправить.", Toast.LENGTH_SHORT).show()
+            voiceRecordingWaveformSamples.clear()
+            activeComposerInput?.isEnabled = false
+            activeComposerSendButton?.isEnabled = false
+            voiceMicButtonView?.contentDescription = "Отпусти, чтобы остановить запись"
+            voiceMicButtonView?.background = rounded(c.accent, 23)
+            voiceMicIconView?.setColorFilter(Color.WHITE)
+            voiceMicTimerView?.visibility = View.VISIBLE
+            startVoiceRecordingUiUpdates(recorder)
         } catch (_: Exception) {
             try { recorder?.release() } catch (_: Exception) { }
             file.delete()
@@ -1492,6 +1716,7 @@ class MainActivity : Activity() {
         val file = voiceRecordingFile
         val elapsed = (SystemClock.elapsedRealtime() - voiceRecordingStartedAt)
             .coerceIn(0L, MAX_VOICE_RECORD_DURATION_MS.toLong())
+        stopVoiceRecordingUiUpdates()
         voiceRecording = false
         voiceRecorder = null
         voiceRecordingFile = null
@@ -1499,46 +1724,26 @@ class MainActivity : Activity() {
         // At the automatic size/duration limit Android may already have stopped the recorder.
         try { recorder?.stop() } catch (_: Exception) { }
         try { recorder?.release() } catch (_: Exception) { }
-        render()
         if (file == null || !file.exists() || file.length() !in 256L..MAX_VOICE_RECORD_BYTES.toLong()) {
             file?.delete()
+            voiceRecordingWaveformSamples.clear()
+            resetVoiceRecordingVisuals()
             Toast.makeText(this, "Голосовое сообщение получилось слишком коротким или длинным.", Toast.LENGTH_LONG).show()
+            render()
             return
         }
-        worker.execute {
-            var bytes: ByteArray? = null
-            try {
-                bytes = file.readBytes()
-                if (bytes.size > MAX_VOICE_RECORD_BYTES) throw IllegalArgumentException("voice_message_too_large")
-                val audioForSend = bytes.copyOf()
-                val safeDuration = elapsed.coerceAtLeast(1_000L)
-                runOnUiThread {
-                    file.delete()
-                    if (isFinishing || isDestroyed) {
-                        audioForSend.fill(0)
-                        return@runOnUiThread
-                    }
-                    if (selectedConversation?.id != conversation.id) {
-                        audioForSend.fill(0)
-                        Toast.makeText(this, "Переписка закрыта. Голосовое сообщение не отправлено.", Toast.LENGTH_LONG).show()
-                    } else {
-                        sendCloudMessage(conversation, "", audioForSend, safeDuration)
-                    }
-                }
-            } catch (_: Exception) {
-                runOnUiThread {
-                    file.delete()
-                    if (!isFinishing && !isDestroyed) {
-                        Toast.makeText(this, "Не удалось подготовить голосовое сообщение.", Toast.LENGTH_LONG).show()
-                    }
-                }
-            } finally {
-                bytes?.fill(0)
-            }
-        }
+        pendingVoicePreviewFile?.delete()
+        pendingVoicePreviewFile = file
+        pendingVoicePreviewConversationId = conversation.id
+        pendingVoicePreviewDurationMs = elapsed.coerceAtLeast(1_000L)
+        pendingVoicePreviewSamples = voiceRecordingWaveformSamples.toList()
+        voiceRecordingWaveformSamples.clear()
+        resetVoiceRecordingVisuals()
+        render()
     }
 
     private fun cancelVoiceRecording() {
+        stopVoiceRecordingUiUpdates()
         val recorder = voiceRecorder
         val file = voiceRecordingFile
         voiceRecorder = null
@@ -1548,6 +1753,65 @@ class MainActivity : Activity() {
         try { recorder?.stop() } catch (_: Exception) { }
         try { recorder?.release() } catch (_: Exception) { }
         file?.delete()
+        pendingVoicePreviewFile?.delete()
+        pendingVoicePreviewFile = null
+        pendingVoicePreviewConversationId = null
+        pendingVoicePreviewDurationMs = 0L
+        pendingVoicePreviewSamples = emptyList()
+        voiceRecordingWaveformSamples.clear()
+        voicePreviewLoading = false
+        resetVoiceRecordingVisuals()
+    }
+
+    private fun startVoiceRecordingUiUpdates(recorder: MediaRecorder) {
+        stopVoiceRecordingUiUpdates()
+        val task = object : Runnable {
+            override fun run() {
+                if (!voiceRecording || voiceRecorder !== recorder) return
+                val elapsed = (SystemClock.elapsedRealtime() - voiceRecordingStartedAt).coerceAtLeast(0L)
+                val totalSeconds = elapsed / 1_000L
+                voiceMicTimerView?.text = String.format(
+                    Locale.ROOT, "%02d:%02d", totalSeconds / 60L, totalSeconds % 60L,
+                )
+                val amplitude = try { recorder.maxAmplitude.coerceAtLeast(0) } catch (_: Exception) { 0 }
+                val level = (amplitude / 32_767f).coerceIn(0f, 1f)
+                if (voiceRecordingWaveformSamples.size >= 120) {
+                    voiceRecordingWaveformSamples.removeAt(0)
+                }
+                voiceRecordingWaveformSamples.add((level * 100f).toInt())
+                val scale = 1f + level * 0.68f
+                voiceMicRingView?.apply {
+                    scaleX = scale
+                    scaleY = scale
+                    alpha = 0.22f + level * 0.78f
+                }
+                mainHandler.postDelayed(this, 100L)
+            }
+        }
+        voiceRecordingUiTask = task
+        mainHandler.post(task)
+    }
+
+    private fun stopVoiceRecordingUiUpdates() {
+        voiceRecordingUiTask?.let(mainHandler::removeCallbacks)
+        voiceRecordingUiTask = null
+    }
+
+    private fun resetVoiceRecordingVisuals() {
+        voiceMicButtonView?.background = rounded(c.soft, 23)
+        voiceMicButtonView?.contentDescription = "Удерживай, чтобы записать голосовое сообщение"
+        voiceMicIconView?.setColorFilter(c.accent)
+        voiceMicRingView?.apply {
+            scaleX = 1f
+            scaleY = 1f
+            alpha = 0f
+        }
+        voiceMicTimerView?.apply {
+            text = "00:00"
+            visibility = View.GONE
+        }
+        activeComposerInput?.isEnabled = !loading
+        activeComposerSendButton?.isEnabled = !loading
     }
 
     private fun parseVoiceMessage(value: String?): VoiceMessagePayload? {
