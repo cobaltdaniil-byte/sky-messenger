@@ -2707,3 +2707,13 @@
 - VDS build/restart completed; live workflow confirmed `STATIC_CACHE_POLICY_OK`, `TURN_AUTHENTICATED_RELAY_TEST=passed`, and `DEPLOYMENT_OK https://msg.cobaltinc.ru/`.
 - Full application validation on the preceding functional commit `00b1a0051b683b5bdb9590b7f7bccedb013de48d` — SUCCESS: TypeScript, 411 automated tests, PostgreSQL/SQLite migration checks, PWA build, three-user browser E2E and mobile-width regression.
 - Parallel validation of the release commit failed during fresh npm dependency installation because the registry returned HTTP 404 for `ws@8.23.4`; deployment's own dependency install, production build and public smoke checks all passed. This is recorded as a package-registry/validation issue, not as an application test failure.
+
+
+## 2026-12-19 — Подгрузка старых сообщений и голосовой предпросмотр
+
+- В веб-истории добавлена постраничная подгрузка предыдущих сообщений: при достижении верха запрашивается следующая страница до 100 записей через существующий `before` cursor API.
+- Старые страницы объединяются с текущей историей без дубликатов, обновлённые receipt-поля заменяют старые значения. После вставки предыдущих сообщений позиция прокрутки компенсирует увеличившуюся высоту списка.
+- Исправлено ограничение flex/grid-контейнера истории: выделена самостоятельная ограниченная по высоте область вертикальной прокрутки с поддержкой touch scroll.
+- Добавлены unit/static/browser regression checks для загрузки страниц, сохранения позиции чтения, физической прокрутки и уже реализованного голосового сценария (остановка → inline waveform preview → отдельная отправка).
+- Изменения только в web/PWA-клиенте и документации. Backend API, PostgreSQL, аккаунты/переписки, VDS, Android и production deploy не затрагивались.
+- VDS Node validation: pending на момент этого commit.

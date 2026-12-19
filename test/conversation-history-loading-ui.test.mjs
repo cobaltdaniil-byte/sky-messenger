@@ -43,3 +43,37 @@ test("verified group members show a badge in the roster and beside every message
   assert.ok(styles.includes(".message-author .verified-badge"));
   assert.ok(styles.includes(".message-author-name"));
 });
+
+
+test("conversation history loads older pages at the top without moving the reader", async () => {
+  const source = await readFile(new URL("../src/client/main.ts", import.meta.url), "utf8");
+  const styles = await readFile(new URL("../src/client/styles.css", import.meta.url), "utf8");
+  const api = await readFile(new URL("../src/client/messaging-api.ts", import.meta.url), "utf8");
+
+  assert.match(source, /messageHistory\?\.addEventListener\("scroll"/);
+  assert.match(source, /shouldLoadOlderConversationMessages\(/);
+  assert.match(source, /messagingApi\.messages\(\s*conversationId,\s*cursor,\s*CONVERSATION_HISTORY_PAGE_SIZE\s*\)/);
+  assert.match(source, /mergeConversationMessagePages\(cloudMessageHistoryRows, olderRows\)/);
+  assert.match(source, /restoreMessageScrollTopAfterPrepend\(/);
+  assert.match(source, /resetCloudMessageHistory\(null\)/);
+  assert.match(api, /async messages\(conversationId: string, before\?: number, limit = 100\)/);
+  assert.match(styles, /\.conversation-preview\s*\{[^}]*height: 100%/s);
+  assert.match(styles, /#message-history\s*\{[^}]*flex: 1 1 0%[^}]*height: 0;[^}]*overflow-y: auto;/s);
+});
+
+test("web voice recording stops into an inline waveform preview instead of sending automatically", async () => {
+  const source = await readFile(new URL("../src/client/main.ts", import.meta.url), "utf8");
+  assert.ok(source.includes('id="mls-voice-preview"'));
+  assert.ok(source.includes('id="mls-voice-preview-time"'));
+  assert.ok(source.includes('id="mls-voice-preview-waveform"'));
+  assert.match(source, /function renderVoicePreviewUi\(\): void[\s\S]*?mlsVoicePreviewWaveform\.append\(bar\)/);
+  assert.match(source, /if \(pendingVoicePreview && pendingVoicePreview\.conversationId === activeConversationId\)[\s\S]*?sendCloudVoiceMessage\(preview\.blob/);
+
+  const stopStart = source.indexOf('recorder.addEventListener("stop", () => {');
+  const stopEnd = source.indexOf('}, { once: true });', stopStart);
+  assert.ok(stopStart >= 0 && stopEnd > stopStart, "voice recorder stop handler must exist");
+  const stopHandler = source.slice(stopStart, stopEnd);
+  assert.match(stopHandler, /pendingVoicePreview\s*=/);
+  assert.match(stopHandler, /renderVoicePreviewUi\(\)/);
+  assert.doesNotMatch(stopHandler, /sendCloudVoiceMessage\(/);
+});

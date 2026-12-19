@@ -1075,6 +1075,7 @@ input::placeholder { color: #a4b5c1; }
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  height: 100%;
   padding: 0;
   overflow: hidden;
   border: 0;
@@ -1193,15 +1194,19 @@ input::placeholder { color: #a4b5c1; }
 }
 #message-history {
   display: grid;
-  flex: 1 1 auto;
+  flex: 1 1 0%;
   align-content: end;
   align-items: end;
   gap: 9px;
   min-height: 0;
-  max-height: none;
+  height: 0;
+  max-height: 100%;
   padding: 22px clamp(14px, 3vw, 34px);
   overflow-x: hidden;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  scrollbar-gutter: stable;
   background:
     radial-gradient(circle at 12% 10%, rgba(229, 244, 252, .42), transparent 34%),
     #f7fbfe;

@@ -63,6 +63,12 @@ import { canEnableMlsMessageSend, canInitializeCreatorOnlyMlsGroup, canQueuePend
 import { mlsHistoryBackupApi } from "./mls-history-backup-api.js";
 import { createIndexedDbMlsHistoryArchiveStore } from "./mls-history-archive-store.js";
 import { countUnreadMessages } from "./unread-chat-count.js";
+import {
+  CONVERSATION_HISTORY_PAGE_SIZE,
+  mergeConversationMessagePages,
+  restoreMessageScrollTopAfterPrepend,
+  shouldLoadOlderConversationMessages,
+} from "./conversation-history.js";
 import { renderQrCodeSvg } from "./qr-code.js";
 import { mlsStateVault } from "./mls-vault.js";
 import { decodeMlsInboxRecord } from "./mls-inbox-record.js";
@@ -450,7 +456,7 @@ app.innerHTML = `
                     </div>
                   </form>
                 </section>
-                <div id="message-history" class="message-history"></div>
+                <div id="message-history" class="message-history" tabindex="0" aria-label="История переписки" aria-busy="false"></div>
                 <section class="mls-setup-panel" id="mls-setup-panel" hidden aria-label="Защищённое подключение устройств">
                   <h4>Защита переписки</h4>
                   <p class="empty-state" id="mls-setup-status">Проверяем состояние MLS…</p>
@@ -8438,6 +8444,7 @@ function closeConversation(): void {
   if (groupMembersPanel) groupMembersPanel.hidden = true;
   groupMembersRequestSequence += 1;
   activeConversationId = null;
+  resetCloudMessageHistory(null);
   activeConversation = null;
   pendingActiveMlsSyncConversationId = null;
   activeInvitationRole = null;
@@ -8566,6 +8573,22 @@ mlsMessageInput?.addEventListener("input", () => {
 
 let cloudMessageCryptoConfig: CloudMessageCryptoConfig | null = null;
 let cloudMessageActionInFlight = false;
+let cloudMessageHistoryConversationId: string | null = null;
+let cloudMessageHistoryRows: StoredMessage[] = [];
+let cloudMessageHistoryHasMore = false;
+let cloudMessageHistoryLoadInFlight = false;
+let cloudMessageHistoryRequestSequence = 0;
+let oldestCloudMessageCreatedAt: number | null = null;
+
+function resetCloudMessageHistory(conversationId: string | null): void {
+  cloudMessageHistoryRequestSequence += 1;
+  cloudMessageHistoryConversationId = conversationId;
+  cloudMessageHistoryRows = [];
+  cloudMessageHistoryHasMore = false;
+  cloudMessageHistoryLoadInFlight = false;
+  oldestCloudMessageCreatedAt = null;
+  messageHistory?.setAttribute("aria-busy", "false");
+}
 
 function triggerMlsMessageSend(event: Event): void {
   event.preventDefault();
@@ -9046,10 +9069,8 @@ function cloudMessageDisplayRows(rows: StoredMessage[], conversationId: string):
   return { messages, authors };
 }
 
-async function refreshCloudMessages(conversationId: string): Promise<void> {
-  const rows = await messagingApi.messages(conversationId);
-  if (activeConversationId !== conversationId || !activeConversation) return;
-  const { messages, authors } = cloudMessageDisplayRows(rows, conversationId);
+function renderCloudMessageHistory(conversationId: string): void {
+  const { messages, authors } = cloudMessageDisplayRows(cloudMessageHistoryRows, conversationId);
   const archived = restoredHistoryMessages.get(conversationId) ?? [];
   const display = mergeMlsConversationMessages(messages, archived);
   try {
@@ -9061,6 +9082,25 @@ async function refreshCloudMessages(conversationId: string): Promise<void> {
       message.authenticatedData.fill(0);
     }
   }
+}
+
+async function refreshCloudMessages(conversationId: string): Promise<void> {
+  const rows = await messagingApi.messages(
+    conversationId,
+    undefined,
+    CONVERSATION_HISTORY_PAGE_SIZE,
+  );
+  if (activeConversationId !== conversationId || !activeConversation) return;
+  if (cloudMessageHistoryConversationId !== conversationId) {
+    resetCloudMessageHistory(conversationId);
+  }
+  const firstCloudPage = cloudMessageHistoryRows.length === 0;
+  cloudMessageHistoryRows = mergeConversationMessagePages(cloudMessageHistoryRows, rows);
+  if (firstCloudPage) {
+    cloudMessageHistoryHasMore = rows.length >= CONVERSATION_HISTORY_PAGE_SIZE;
+  }
+  oldestCloudMessageCreatedAt = cloudMessageHistoryRows[0]?.created_at ?? null;
+  renderCloudMessageHistory(conversationId);
   try {
     await messagingApi.markRead(conversationId);
   } catch {
@@ -9068,6 +9108,91 @@ async function refreshCloudMessages(conversationId: string): Promise<void> {
   }
   void refreshUnreadConversationBadges();
 }
+
+async function loadOlderCloudMessages(): Promise<void> {
+  const conversationId = activeConversationId;
+  const history = messageHistory;
+  const cursor = oldestCloudMessageCreatedAt;
+  const requestSequence = cloudMessageHistoryRequestSequence;
+  if (
+    !conversationId ||
+    !history ||
+    history.clientHeight <= 0 ||
+    history.scrollHeight <= history.clientHeight + 1 ||
+    cloudMessageHistoryConversationId !== conversationId ||
+    cursor === null ||
+    !shouldLoadOlderConversationMessages(
+      history.scrollTop,
+      cloudMessageHistoryHasMore,
+      cloudMessageHistoryLoadInFlight,
+    )
+  ) {
+    return;
+  }
+
+  cloudMessageHistoryLoadInFlight = true;
+  history.setAttribute("aria-busy", "true");
+  const previousScrollTop = history.scrollTop;
+  const previousScrollHeight = history.scrollHeight;
+
+  try {
+    const olderRows = await messagingApi.messages(
+      conversationId,
+      cursor,
+      CONVERSATION_HISTORY_PAGE_SIZE,
+    );
+    if (
+      activeConversationId !== conversationId ||
+      cloudMessageHistoryConversationId !== conversationId ||
+      cloudMessageHistoryRequestSequence !== requestSequence
+    ) {
+      return;
+    }
+
+    const previousCount = cloudMessageHistoryRows.length;
+    cloudMessageHistoryRows = mergeConversationMessagePages(cloudMessageHistoryRows, olderRows);
+    const addedCount = cloudMessageHistoryRows.length - previousCount;
+    if (olderRows.length < CONVERSATION_HISTORY_PAGE_SIZE || addedCount <= 0) {
+      cloudMessageHistoryHasMore = false;
+    }
+    oldestCloudMessageCreatedAt = cloudMessageHistoryRows[0]?.created_at ?? null;
+
+    renderCloudMessageHistory(conversationId);
+    history.scrollTop = restoreMessageScrollTopAfterPrepend(
+      previousScrollTop,
+      previousScrollHeight,
+      history.scrollHeight,
+    );
+  } catch (error) {
+    if (
+      activeConversationId === conversationId &&
+      cloudMessageHistoryRequestSequence === requestSequence
+    ) {
+      setMlsMessageStatus(
+        "Не удалось загрузить предыдущие сообщения: " + publicError(error),
+        "error",
+      );
+    }
+  } finally {
+    if (cloudMessageHistoryRequestSequence === requestSequence) {
+      cloudMessageHistoryLoadInFlight = false;
+      history.setAttribute("aria-busy", "false");
+    }
+  }
+}
+
+messageHistory?.addEventListener("scroll", () => {
+  const history = messageHistory;
+  if (!history || history.clientHeight <= 0 ||
+      history.scrollHeight <= history.clientHeight + 1) return;
+  if (shouldLoadOlderConversationMessages(
+    history.scrollTop,
+    cloudMessageHistoryHasMore,
+    cloudMessageHistoryLoadInFlight,
+  )) {
+    void loadOlderCloudMessages();
+  }
+}, { passive: true });
 
 async function sendCloudMessageFromComposer(): Promise<void> {
   const conversationId = activeConversationId;
@@ -9127,6 +9252,7 @@ async function openConversation(conversation: ConversationEntry): Promise<void> 
   setMainSearchOpen(false);
   if (!conversationPreview || !messageHistory || !conversationTitle) return;
   if (activeConversationId !== conversation.conversation_uuid) {
+    resetCloudMessageHistory(conversation.conversation_uuid);
     pendingActiveMlsSyncConversationId = null;
     if (mlsMessageInput) mlsMessageInput.value = "";
     setMlsMessageStatus("");
@@ -9676,6 +9802,7 @@ async function logoutFromCurrentAccount(): Promise<void> {
   if (adminNavButton) adminNavButton.hidden = true;
   recoveryProofAllowsLocalDrafts = false;
   activeConversationId = null;
+  resetCloudMessageHistory(null);
   activeConversation = null;
   activeMlsRenderedFingerprint = "";
   activeMlsOutboundMessageIds = [];

@@ -246,6 +246,34 @@ try {
         preview.hidden = activeMode !== "open-chat";
       }, mode);
 
+      if (mode === "open-chat") {
+        const scrollReport = await page.evaluate(() => {
+          const history = document.querySelector("#message-history");
+          if (!(history instanceof HTMLElement)) throw new Error("Message history container is missing.");
+          history.replaceChildren();
+          for (let index = 0; index < 64; index += 1) {
+            const item = document.createElement("div");
+            item.textContent = "Проверка прокрутки истории " + (index + 1);
+            item.style.height = "52px";
+            item.style.minHeight = "52px";
+            item.style.boxSizing = "border-box";
+            history.append(item);
+          }
+          const overflowY = getComputedStyle(history).overflowY;
+          const clientHeight = history.clientHeight;
+          const scrollHeight = history.scrollHeight;
+          history.scrollTop = 0;
+          history.scrollTop = 160;
+          return { overflowY, clientHeight, scrollHeight, scrollTop: history.scrollTop };
+        });
+        assert.equal(scrollReport.overflowY, "auto",
+          `message history must be a vertical scroll region at ${width}px: ${JSON.stringify(scrollReport)}`);
+        assert.ok(scrollReport.clientHeight > 0 && scrollReport.scrollHeight > scrollReport.clientHeight,
+          `message history must have a bounded height and overflow content at ${width}px: ${JSON.stringify(scrollReport)}`);
+        assert.ok(scrollReport.scrollTop >= 120,
+          `message history must respond to vertical scrolling at ${width}px: ${JSON.stringify(scrollReport)}`);
+      }
+
       const report = await page.evaluate((activeMode) => {
         const width = window.innerWidth;
         const name = activeMode === "open-chat" ? "chats" : activeMode;
