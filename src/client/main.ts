@@ -9132,8 +9132,6 @@ async function loadOlderCloudMessages(): Promise<void> {
 
   cloudMessageHistoryLoadInFlight = true;
   history.setAttribute("aria-busy", "true");
-  const previousScrollTop = history.scrollTop;
-  const previousScrollHeight = history.scrollHeight;
 
   try {
     const olderRows = await messagingApi.messages(
@@ -9149,6 +9147,8 @@ async function loadOlderCloudMessages(): Promise<void> {
       return;
     }
 
+    const previousScrollTop = history.scrollTop;
+    const previousScrollHeight = history.scrollHeight;
     const previousCount = cloudMessageHistoryRows.length;
     cloudMessageHistoryRows = mergeConversationMessagePages(cloudMessageHistoryRows, olderRows);
     const addedCount = cloudMessageHistoryRows.length - previousCount;

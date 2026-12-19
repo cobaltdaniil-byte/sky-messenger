@@ -52,7 +52,7 @@ test("conversation history loads older pages at the top without moving the reade
 
   assert.match(source, /messageHistory\?\.addEventListener\("scroll"/);
   assert.match(source, /shouldLoadOlderConversationMessages\(/);
-  assert.match(source, /messagingApi\.messages\(\s*conversationId,\s*cursor,\s*CONVERSATION_HISTORY_PAGE_SIZE\s*\)/);
+  assert.match(source, /messagingApi\.messages\(\s*conversationId,\s*cursor,\s*CONVERSATION_HISTORY_PAGE_SIZE,?\s*\)/);
   assert.match(source, /mergeConversationMessagePages\(cloudMessageHistoryRows, olderRows\)/);
   assert.match(source, /restoreMessageScrollTopAfterPrepend\(/);
   assert.match(source, /resetCloudMessageHistory\(null\)/);
