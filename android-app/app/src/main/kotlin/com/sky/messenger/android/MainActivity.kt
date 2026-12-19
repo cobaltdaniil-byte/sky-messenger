@@ -1781,7 +1781,7 @@ class MainActivity : Activity() {
                 )
                 val amplitude = try { recorder.maxAmplitude.coerceAtLeast(0) } catch (_: Exception) { 0 }
                 val level = (amplitude / 32_767f).coerceIn(0f, 1f)
-                if (voiceRecordingWaveformSamples.size >= 120) {
+                if (voiceRecordingWaveformSamples.size >= 1_200) {
                     voiceRecordingWaveformSamples.removeAt(0)
                 }
                 voiceRecordingWaveformSamples.add((level * 100f).toInt())
