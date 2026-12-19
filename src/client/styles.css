@@ -9369,6 +9369,7 @@ html::-webkit-scrollbar, body::-webkit-scrollbar, body *::-webkit-scrollbar { di
   grid-column: 1;
   align-items: center;
   gap: 12px;
+  width: 100%;
   min-width: 0;
   min-height: 46px;
   padding: 6px 13px;
@@ -9390,7 +9391,7 @@ html::-webkit-scrollbar, body::-webkit-scrollbar, body *::-webkit-scrollbar { di
   flex: 1 1 auto;
   align-items: center;
   justify-content: space-between;
-  gap: 2px;
+  gap: 1px;
   min-width: 0;
   height: 38px;
   overflow: hidden;
@@ -9398,8 +9399,8 @@ html::-webkit-scrollbar, body::-webkit-scrollbar, body *::-webkit-scrollbar { di
 .mls-voice-preview-bar {
   display: block;
   flex: 1 1 0;
-  min-width: 2px;
-  max-width: 4px;
+  min-width: 1px;
+  max-width: 3px;
   border-radius: 99px;
   background: linear-gradient(180deg, #58bafa, #147fc9);
   transform-origin: center;
