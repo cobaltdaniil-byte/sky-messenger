@@ -136,21 +136,30 @@ def admin_exists() -> bool:
 
 
 def password_hash(password: str) -> str:
+    # PBKDF2 avoids OpenSSL scrypt memory ceilings in constrained systemd containers.
     salt = secrets.token_bytes(16)
-    digest = hashlib.scrypt(
-        password.encode("utf-8"),
-        salt=salt,
-        n=32768,
-        r=8,
-        p=1,
-        dklen=32,
-        maxmem=128 * 1024 * 1024,
+    iterations = 600_000
+    digest = hashlib.pbkdf2_hmac(
+        "sha256", password.encode("utf-8"), salt, iterations, dklen=32
     )
-    return "scrypt$32768$8$1$" + salt.hex() + "$" + digest.hex()
+    return "pbkdf2_sha256$" + str(iterations) + "$" + salt.hex() + "$" + digest.hex()
 
 
 def verify_password(password: str, stored: str) -> bool:
     try:
+        parts = stored.split("$")
+        if len(parts) == 4 and parts[0] == "pbkdf2_sha256":
+            iterations = int(parts[1])
+            if iterations < 100_000 or iterations > 2_000_000:
+                return False
+            salt = bytes.fromhex(parts[2])
+            expected = bytes.fromhex(parts[3])
+            actual = hashlib.pbkdf2_hmac(
+                "sha256", password.encode("utf-8"), salt, iterations, dklen=len(expected)
+            )
+            return hmac.compare_digest(actual, expected)
+
+        # Keep compatibility with any previously written scrypt hashes.
         algorithm, n, r, p, salt_hex, digest_hex = stored.split("$", 5)
         if algorithm != "scrypt":
             return False
@@ -166,7 +175,6 @@ def verify_password(password: str, stored: str) -> bool:
         return hmac.compare_digest(digest.hex(), digest_hex)
     except Exception:
         return False
-
 
 def request_ip(request: Request) -> str:
     # Nginx overwrites X-Real-IP with the actual peer address. Do not trust
