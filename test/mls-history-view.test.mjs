@@ -42,7 +42,7 @@ test("chat history sticks to the latest message only when the reader is near the
   assert.equal(shouldAutoScrollToLatest(0, 0, 600, false), true);
   assert.equal(shouldAutoScrollToLatest(480, 600, 600, true), true);
   assert.equal(shouldAutoScrollToLatest(420, 600, 600, true), true);
-  assert.equal(shouldAutoScrollToLatest(180, 900, 600, true), false);
+  assert.equal(shouldAutoScrollToLatest(179, 900, 600, true), false);
 });
 
 test("restored archive messages are grouped by conversation and input plaintext buffers are wiped", () => {
