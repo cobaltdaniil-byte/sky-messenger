@@ -67,8 +67,10 @@ jobs:
           ls -la /opt/avito-panel/.venv/bin 2>/dev/null | head -n 20 || true
           echo "=== SYSTEMD UNITS ==="
           ls -l /etc/systemd/system/avito-panel.service /etc/systemd/system/avito-parser.service /etc/sudoers.d/avito-panel 2>/dev/null || true
+          echo "=== PANEL SERVICE RESTART CONFIRMATION ==="
+          systemctl show avito-panel.service -p ActiveState -p MainPID -p ActiveEnterTimestamp -p MemoryCurrent -p MemoryMax --no-pager
           echo "=== PANEL JOURNAL (RECENT REQUESTS AND TRACEBACKS) ==="
-          journalctl -u avito-panel.service -n 160 --no-pager -o short-iso 2>/dev/null | sed -E 's/((password|token|cookie|authorization)[=: ]+)[^ ,;]+/\\1[REDACTED]/Ig' || true
+          journalctl -u avito-panel.service --since "5 minutes ago" -n 100 --no-pager -o short-iso 2>/dev/null | sed -E 's/((password|token|cookie|authorization)[=: ]+)[^ ,;]+/\\1[REDACTED]/Ig' || true
           echo "=== DEPLOYED AUTH IMPLEMENTATION ==="
           grep -n -A12 -B2 'def password_hash\|def verify_password\|async def setup' /opt/avito-panel/app.py 2>/dev/null | sed -E 's/(password_hash|confirm).*/\\1 = [REDACTED]/' || true
           echo "=== ADMIN DATABASE STATE (NO CREDENTIALS) ==="
