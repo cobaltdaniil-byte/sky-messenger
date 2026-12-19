@@ -61,12 +61,18 @@ test("conversation history loads older pages at the top without moving the reade
   assert.match(styles, /#message-history\s*\{[^}]*flex: 1 1 0%[^}]*height: 0;[^}]*overflow-y: auto;/s);
 });
 
-test("web voice recording stops into an inline waveform preview instead of sending automatically", async () => {
+test("web voice recording stops into a seekable preview instead of sending automatically", async () => {
   const source = await readFile(new URL("../src/client/main.ts", import.meta.url), "utf8");
+  const historyView = await readFile(new URL("../src/client/mls-history-view.ts", import.meta.url), "utf8");
+  const player = await readFile(new URL("../src/client/voice-audio-player.ts", import.meta.url), "utf8");
   assert.ok(source.includes('id="mls-voice-preview"'));
-  assert.ok(source.includes('id="mls-voice-preview-time"'));
-  assert.ok(source.includes('id="mls-voice-preview-waveform"'));
-  assert.match(source, /function renderVoicePreviewUi\(\): void[\s\S]*?mlsVoicePreviewWaveform\.append\(bar\)/);
+  assert.ok(source.includes('source: preview.objectUrl'));
+  assert.match(source, /function renderVoicePreviewUi\(\): void[\s\S]*?createVoiceAudioPlayer\(/);
+  assert.ok(historyView.includes("createVoiceAudioPlayer({"));
+  assert.match(player, /seek\.type = "range"/);
+  assert.match(player, /seek\.addEventListener\("input"/);
+  assert.match(player, /audio\.currentTime = voiceAudioSeekTime\(progress, duration\)/);
+  assert.match(player, /aria-valuetext/);
   assert.match(source, /if \(pendingVoicePreview && pendingVoicePreview\.conversationId === activeConversationId\)[\s\S]*?sendCloudVoiceMessage\(preview\.blob/);
 
   const stopStart = source.indexOf('recorder.addEventListener("stop", () => {');
