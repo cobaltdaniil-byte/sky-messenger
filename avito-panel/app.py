@@ -32,6 +32,7 @@ PARSER_DB = PARSER_DIR / "database.db"
 PANEL_DB = Path(os.environ.get("AVITO_PANEL_DB", "/var/lib/avito-panel/panel.sqlite3"))
 SETUP_EXPIRES_AT = int(os.environ.get("AVITO_SETUP_EXPIRES_AT", "0"))
 COOKIE_NAME = "avito_session"
+COOKIE_SECURE = os.environ.get("AVITO_COOKIE_SECURE", "true").lower() != "false"
 SESSION_SECONDS = 12 * 60 * 60
 WORKER_UNIT = "avito-parser.service"
 
@@ -220,7 +221,7 @@ def create_session(response: Response, username: str) -> dict:
         token,
         max_age=SESSION_SECONDS,
         httponly=True,
-        secure=True,
+        secure=COOKIE_SECURE,
         samesite="strict",
         path="/",
     )
@@ -565,7 +566,7 @@ async def logout(request: Request, response: Response):
     session = require_auth(request, csrf_required=True)
     with db_connect() as db:
         db.execute("DELETE FROM sessions WHERE token_hash=?", (session["token_hash"],))
-    response.delete_cookie(COOKIE_NAME, path="/", secure=True, httponly=True, samesite="strict")
+    response.delete_cookie(COOKIE_NAME, path="/", secure=COOKIE_SECURE, httponly=True, samesite="strict")
     return {"ok": True}
 
 
