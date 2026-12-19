@@ -464,7 +464,11 @@ app.innerHTML = `
                 <p class="form-message" id="mls-message-status" role="alert" aria-live="assertive"></p>
                 <form class="mls-message-form" id="mls-message-form" hidden>
                   <label class="visually-hidden" for="mls-message-input">Сообщение</label>
-                  <textarea id="mls-message-input" rows="1" maxlength="12000" placeholder="Напиши сообщение…" required></textarea>
+                  <textarea id="mls-message-input" rows="1" maxlength="12000" placeholder="Напиши сообщение…"></textarea>
+                  <div class="mls-voice-preview" id="mls-voice-preview" hidden aria-label="Предпросмотр голосового сообщения">
+                    <span class="mls-voice-preview-time" id="mls-voice-preview-time">00:00</span>
+                    <div class="mls-voice-preview-waveform" id="mls-voice-preview-waveform" aria-hidden="true"></div>
+                  </div>
                   <div class="mls-message-actions">
                     <button class="mls-voice-action" id="mls-voice-record" type="button"
                       aria-label="Записать голосовое сообщение" title="Нажми, чтобы начать запись">
@@ -473,6 +477,7 @@ app.innerHTML = `
                         <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3M9 21h6"></path>
                       </svg>
                       <span class="mls-voice-stop-icon" aria-hidden="true">■</span>
+                      <span class="mls-voice-delete-icon" aria-hidden="true">×</span>
                     </button>
                     <button class="install-button mls-send-button" id="mls-message-send" type="submit" aria-label="Отправить сообщение">
                       <img class="mls-send-dove" src="/sky-send-dove-v17.svg?rev=18" alt="" aria-hidden="true" />
