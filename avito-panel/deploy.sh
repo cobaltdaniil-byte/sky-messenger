@@ -72,8 +72,8 @@ python3 -m venv "$PANEL_ROOT/.venv"
 chown -R root:avito "$PANEL_ROOT"
 find "$PANEL_ROOT" -type d -exec chmod 0750 {} \;
 find "$PANEL_ROOT" -type f -exec chmod 0640 {} \;
-chmod 0750 "$PANEL_ROOT/.venv/bin/python" "$PANEL_ROOT/.venv/bin/uvicorn" 2>/dev/null || true
-chmod 0750 "$PANEL_ROOT/.venv/bin/"* 2>/dev/null || true
+# Keep the system Python interpreter permissions unchanged; only the uvicorn launcher is executable by the panel group.
+chmod 0750 "$PANEL_ROOT/.venv/bin/uvicorn"
 
 log "Create the safe initial parser configuration if this is a fresh installation."
 if [[ ! -s "$PARSER_ROOT/config.toml" ]]; then
