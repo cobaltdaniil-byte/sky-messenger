@@ -24,6 +24,33 @@ class SkyVoiceMessageFormatTest {
     }
 
     @Test
+    fun createsBrowserCompatibleVoiceMarkerAndRoundTrips() {
+        val marker = SkyVoiceMessageFormat.create(
+            mediaId = validMediaId,
+            contentType = "audio/webm",
+            durationMs = 12_500L,
+            sizeBytes = 12_048,
+        )
+
+        assertTrue(marker.startsWith(SkyVoiceMessageFormat.PREFIX))
+        val parsed = SkyVoiceMessageFormat.parse(marker)
+        assertEquals(validMediaId, parsed?.mediaId)
+        assertEquals("audio/webm", parsed?.contentType)
+        assertEquals(12_500L, parsed?.durationMs)
+        assertEquals(12_048, parsed?.sizeBytes)
+    }
+
+    @Test
+    fun createRejectsUnsupportedVoiceMetadata() {
+        assertThrows(IllegalArgumentException::class.java) {
+            SkyVoiceMessageFormat.create(validMediaId, "video/webm", 1_000L, 100)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            SkyVoiceMessageFormat.create(validMediaId, "audio/webm", 999L, 100)
+        }
+    }
+
+    @Test
     fun acceptsOtherSupportedBrowserAudioTypes() {
         val marker = """SKY_VOICE_V1:{"version":1,"mediaId":"$validMediaId","contentType":"audio/ogg","durationMs":1000,"sizeBytes":1}"""
 
