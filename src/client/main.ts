@@ -7580,7 +7580,6 @@ function updateMlsComposerAvailability(joined: boolean): void {
     mlsVoiceRecordButton.disabled = !canCompose || cloudMessageActionInFlight ||
       Boolean(activeVoiceRecorder);
   }
-  if (mlsVoiceStopButton) mlsVoiceStopButton.disabled = !canCompose || cloudMessageActionInFlight;
 }
 
 function groupAuthorFingerprint(authorsByDeliveryId?: ReadonlyMap<string, MlsMessageAuthor>): string {
@@ -8586,23 +8585,84 @@ let voiceRecordingStartedAt = 0;
 let voiceRecordingConversationId: string | null = null;
 let voiceRecordingCancelled = false;
 let voiceRecordingLimitTimer: number | null = null;
+let voiceRecordingUiFrame: number | null = null;
 let voiceRecordingRequestId = 0;
+let voiceMeterContext: AudioContext | null = null;
+let voiceMeterSource: MediaStreamAudioSourceNode | null = null;
+let voiceMeterAnalyser: AnalyserNode | null = null;
 
 function clearVoiceRecordingTimer(): void {
   if (voiceRecordingLimitTimer !== null) window.clearTimeout(voiceRecordingLimitTimer);
   voiceRecordingLimitTimer = null;
 }
 
+function stopVoiceMeter(): void {
+  if (voiceRecordingUiFrame !== null) window.cancelAnimationFrame(voiceRecordingUiFrame);
+  voiceRecordingUiFrame = null;
+  try { voiceMeterSource?.disconnect(); } catch { /* already disconnected */ }
+  voiceMeterSource = null;
+  voiceMeterAnalyser = null;
+  const context = voiceMeterContext;
+  voiceMeterContext = null;
+  if (context && context.state !== "closed") void context.close().catch(() => undefined);
+}
+
+function formatVoiceRecordingClock(elapsedMs: number): string {
+  const totalSeconds = Math.max(0, Math.floor(elapsedMs / 1000));
+  return String(Math.floor(totalSeconds / 60)).padStart(2, "0") + ":" +
+    String(totalSeconds % 60).padStart(2, "0");
+}
+
+function updateVoiceRecordingUi(): void {
+  const recorder = activeVoiceRecorder;
+  if (!recorder || recorder.state === "inactive") {
+    voiceRecordingUiFrame = null;
+    return;
+  }
+  const elapsedLabel = formatVoiceRecordingClock(Date.now() - voiceRecordingStartedAt);
+  if (mlsVoiceRecordButton) {
+    mlsVoiceRecordButton.classList.add("is-recording");
+    mlsVoiceRecordButton.setAttribute("aria-pressed", "true");
+    mlsVoiceRecordButton.setAttribute("aria-label", "Остановить и отправить голосовое сообщение");
+    mlsVoiceRecordButton.title = "Нажми ещё раз, чтобы остановить и отправить";
+  }
+  if (mlsVoiceStatus) {
+    mlsVoiceStatus.hidden = false;
+    mlsVoiceStatus.textContent = elapsedLabel + " · Нажми ещё раз, чтобы отправить";
+  }
+  let level = 0;
+  if (voiceMeterAnalyser) {
+    const samples = new Uint8Array(voiceMeterAnalyser.fftSize);
+    voiceMeterAnalyser.getByteTimeDomainData(samples);
+    let sum = 0;
+    for (const sample of samples) {
+      const normalized = (sample - 128) / 128;
+      sum += normalized * normalized;
+    }
+    const rms = Math.sqrt(sum / samples.length);
+    level = Math.max(0, Math.min(1, (rms - 0.008) / 0.18));
+  }
+  if (mlsVoiceRecordButton) {
+    mlsVoiceRecordButton.style.setProperty("--voice-ring-scale", (1 + level * 0.62).toFixed(3));
+    mlsVoiceRecordButton.style.setProperty("--voice-ring-opacity", (0.28 + level * 0.72).toFixed(3));
+  }
+  voiceRecordingUiFrame = window.requestAnimationFrame(updateVoiceRecordingUi);
+}
+
 function resetVoiceRecordingUi(): void {
-  if (mlsVoiceRecordButton) mlsVoiceRecordButton.hidden = false;
-  if (mlsVoiceStopButton) mlsVoiceStopButton.hidden = true;
-  if (mlsVoiceCancelButton) mlsVoiceCancelButton.hidden = true;
+  stopVoiceMeter();
+  if (mlsVoiceRecordButton) {
+    mlsVoiceRecordButton.classList.remove("is-recording");
+    mlsVoiceRecordButton.setAttribute("aria-pressed", "false");
+    mlsVoiceRecordButton.setAttribute("aria-label", "Записать голосовое сообщение");
+    mlsVoiceRecordButton.title = "Нажми, чтобы начать запись";
+    mlsVoiceRecordButton.style.setProperty("--voice-ring-scale", "1");
+    mlsVoiceRecordButton.style.setProperty("--voice-ring-opacity", "0");
+    mlsVoiceRecordButton.disabled = !activeConversation || cloudMessageActionInFlight;
+  }
   if (mlsVoiceStatus) {
     mlsVoiceStatus.hidden = true;
     mlsVoiceStatus.textContent = "";
-  }
-  if (mlsVoiceRecordButton) {
-    mlsVoiceRecordButton.disabled = !activeConversation || cloudMessageActionInFlight;
   }
   if (mlsMessageSend) mlsMessageSend.disabled = !activeConversation || cloudMessageActionInFlight;
 }
@@ -8616,6 +8676,7 @@ function cancelVoiceRecording(): void {
     recorder.stop();
     return;
   }
+  stopVoiceMeter();
   activeVoiceStream?.getTracks().forEach((track) => track.stop());
   activeVoiceStream = null;
   activeVoiceRecorder = null;
@@ -8685,7 +8746,8 @@ async function sendCloudVoiceMessage(blob: Blob, durationMs: number, conversatio
     if (conversation) {
       conversation.latest_message_at = Date.now();
       loadedConversations.sort((left, right) =>
-        (right.latest_message_at ?? right.created_at) - (left.latest_message_at ?? left.created_at),
+        (right.latest_message_at ?? right.created_at) -
+        (left.latest_message_at ?? left.created_at),
       );
       renderConversations(loadedConversations);
     }
@@ -8723,6 +8785,23 @@ async function startVoiceRecording(): Promise<void> {
     voiceRecordingStartedAt = Date.now();
     voiceRecordingConversationId = requestedConversationId;
     voiceRecordingCancelled = false;
+
+    try {
+      const context = new AudioContext();
+      const source = context.createMediaStreamSource(stream);
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 512;
+      analyser.smoothingTimeConstant = 0.72;
+      source.connect(analyser);
+      voiceMeterContext = context;
+      voiceMeterSource = source;
+      voiceMeterAnalyser = analyser;
+      if (context.state === "suspended") void context.resume().catch(() => undefined);
+    } catch {
+      // Audio capture and recording remain available if the live meter is unsupported.
+      stopVoiceMeter();
+    }
+
     recorder.addEventListener("dataavailable", (event) => {
       if (event.data.size > 0) activeVoiceChunks.push(event.data);
     });
@@ -8734,6 +8813,7 @@ async function startVoiceRecording(): Promise<void> {
       const duration = Math.max(0, Date.now() - voiceRecordingStartedAt);
       const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
       activeVoiceChunks = [];
+      stopVoiceMeter();
       activeVoiceStream?.getTracks().forEach((track) => track.stop());
       activeVoiceStream = null;
       activeVoiceRecorder = null;
@@ -8754,13 +8834,7 @@ async function startVoiceRecording(): Promise<void> {
       setMlsMessageStatus("Не удалось записать голосовое сообщение.", "error");
     }, { once: true });
     recorder.start(250);
-    if (mlsVoiceRecordButton) mlsVoiceRecordButton.hidden = true;
-    if (mlsVoiceStopButton) mlsVoiceStopButton.hidden = false;
-    if (mlsVoiceCancelButton) mlsVoiceCancelButton.hidden = false;
-    if (mlsVoiceStatus) {
-      mlsVoiceStatus.hidden = false;
-      mlsVoiceStatus.textContent = "Идёт запись. Нажми ■, чтобы отправить.";
-    }
+    updateVoiceRecordingUi();
     voiceRecordingLimitTimer = window.setTimeout(() => {
       if (activeVoiceRecorder === recorder && recorder.state !== "inactive") recorder.stop();
     }, 120_000);
@@ -8773,11 +8847,11 @@ async function startVoiceRecording(): Promise<void> {
   }
 }
 
-mlsVoiceRecordButton?.addEventListener("click", () => void startVoiceRecording());
-mlsVoiceStopButton?.addEventListener("click", () => {
-  if (activeVoiceRecorder && activeVoiceRecorder.state !== "inactive") activeVoiceRecorder.stop();
+mlsVoiceRecordButton?.addEventListener("click", () => {
+  const recorder = activeVoiceRecorder;
+  if (recorder && recorder.state !== "inactive") recorder.stop();
+  else void startVoiceRecording();
 });
-mlsVoiceCancelButton?.addEventListener("click", cancelVoiceRecording);
 
 function cloudMessageDisplayRows(rows: StoredMessage[], conversationId: string): {
   messages: MlsConversationDisplayMessage[];
