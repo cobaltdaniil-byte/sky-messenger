@@ -121,6 +121,9 @@ jobs:
           grep -q 'id="realty-category"' <<< "$PAGE"
           grep -q 'id="realty-region"' <<< "$PAGE"
           grep -q 'id="realty-deal"' <<< "$PAGE"
+          grep -q 'value="sterlitamak"' <<< "$PAGE"
+          grep -q 'value="salavat"' <<< "$PAGE"
+          grep -q 'value="ishimbay"' <<< "$PAGE"
           curl --noproxy '*' -4 --silent --show-error --fail --max-time 15 "$DOMAIN/static/style.css" -o "$RUNNER_TEMP/avito-style.css"
           curl --noproxy '*' -4 --silent --show-error --fail --max-time 15 "$DOMAIN/static/app.js" -o "$RUNNER_TEMP/avito-app.js"
           grep -Fq '.realty-builder' "$RUNNER_TEMP/avito-style.css"
@@ -132,6 +135,7 @@ jobs:
           [[ "$AUTH_CODE" == "401" ]]
           echo "PUBLIC_PANEL_HTML_OK"
           echo "REALTY_SEARCH_FIELDS_OK"
+          echo "BASHKORTOSTAN_CITIES_OK"
           echo "REALTY_SEARCH_GENERATOR_OK"
           echo "REALTY_SEARCH_STYLING_OK"
           echo "FIRST_ADMIN_SETUP_OPEN"
