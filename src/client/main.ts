@@ -8733,7 +8733,7 @@ function updateVoiceRecordingUi(): void {
   const sampleTime = performance.now();
   if (sampleTime - voiceMeterLastSampleAt >= 90) {
     voiceRecordingSamples.push(Math.round(level * 100));
-    if (voiceRecordingSamples.length > 72) voiceRecordingSamples.shift();
+    if (voiceRecordingSamples.length > 1_200) voiceRecordingSamples.shift();
     voiceMeterLastSampleAt = sampleTime;
   }
   voiceRecordingUiFrame = window.requestAnimationFrame(updateVoiceRecordingUi);
