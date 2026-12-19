@@ -1,0 +1,80 @@
+name: Inspect Avito installation progress
+
+on:
+  push:
+    branches:
+      - infra/avito-ssl-2026-12-19
+    paths:
+      - ".github/workflows/inspect-avito-install.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: avito-install-inspection
+  cancel-in-progress: false
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Install SSH tooling
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          VPS_HOST="${VPS_HOST:-240073.msk.web.highserver.ru}"
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          [[ -n "${VPS_ROOT_PASSWORD:-}" ]] || exit 1
+          echo "VPS_HOST=$VPS_HOST" >> "$GITHUB_ENV"
+          echo "VPS_SSH_PORT=$VPS_SSH_PORT" >> "$GITHUB_ENV"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+
+      - name: Verify the pinned SSH host key
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+        run: |
+          set -euo pipefail
+          VPS_HOST="${VPS_HOST:-240073.msk.web.highserver.ru}"
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$RUNNER_TEMP/vps_known_hosts"
+          ACTUAL_FP="$(ssh-keygen -lf "$RUNNER_TEMP/vps_known_hosts" -E sha256 | awk '{print $2}' | sort -u)"
+          [[ "$ACTUAL_FP" == "SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8" ]]
+
+      - name: Read current package and service state
+        shell: bash
+        env:
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          SSHPASS: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          sshpass -e ssh -p "$VPS_SSH_PORT" -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" -o PreferredAuthentications=password -o PubkeyAuthentication=no -o PasswordAuthentication=yes -o ConnectTimeout=10 -o LogLevel=ERROR root@"$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          echo "=== INSTALL PROCESS ==="
+          ps -eo pid,etime,stat,cmd | grep -E '[d]eploy.sh|[a]pt-get|[d]pkg|[d]ocker pull|[d]ocker.io' | head -n 25 || true
+          echo "=== PACKAGE LOCKS ==="
+          fuser /var/lib/dpkg/lock /var/lib/dpkg/lock-frontend /var/lib/apt/lists/lock 2>/dev/null || true
+          echo "=== DOCKER ==="
+          command -v docker || true
+          systemctl is-active docker || true
+          if command -v docker >/dev/null 2>&1; then docker info --format 'server={{.ServerVersion}}' 2>&1 || true; docker image inspect ghcr.io/duff89/parser_avito:3.2.24 --format '{{.Id}}' 2>&1 || true; fi
+          echo "=== AVITO SERVICES ==="
+          systemctl is-active avito-panel.service || true
+          systemctl is-active avito-parser.service || true
+          echo "=== PANEL HEALTH ==="
+          curl --noproxy '*' --silent --show-error --max-time 4 http://127.0.0.1:8001/api/health || true
+          echo "=== DISK AND MEMORY ==="
+          df -h / | sed -n '1,2p'
+          free -h | sed -n '1,2p'
+          echo "=== MESSENGER HEALTH ==="
+          curl --silent --show-error --fail --max-time 10 https://msg.cobaltinc.ru/health >/dev/null
+          echo "MSG_HTTPS_HEALTH_OK"
+          REMOTE
