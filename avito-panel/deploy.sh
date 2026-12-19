@@ -75,6 +75,16 @@ find "$PANEL_ROOT" -type f -exec chmod 0640 {} \;
 # Keep the system Python interpreter permissions unchanged; only the uvicorn launcher is executable by the panel group.
 chmod 0750 "$PANEL_ROOT/.venv/bin/uvicorn"
 
+log "Smoke-test password hashing and verification on the VDS runtime."
+PYTHONPATH="$PANEL_ROOT" AVITO_PANEL_DB="$(mktemp -u /tmp/avito-auth-smoke.XXXXXX).sqlite3" AVITO_PARSER_DIR="$PARSER_ROOT" "$PANEL_ROOT/.venv/bin/python" - <<'PY'
+from app import password_hash, verify_password
+sample = "AvitoPanelSmokeTest123456"
+stored = password_hash(sample)
+assert verify_password(sample, stored), "scrypt verification failed"
+assert not verify_password(sample + "x", stored), "scrypt accepted an incorrect password"
+print("AUTH_SCRYPT_ROUNDTRIP_OK")
+PY
+
 log "Create the safe initial parser configuration if this is a fresh installation."
 if [[ ! -s "$PARSER_ROOT/config.toml" ]]; then
   cat > "$PARSER_ROOT/config.toml" <<'TOML'
