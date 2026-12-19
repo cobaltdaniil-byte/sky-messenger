@@ -216,7 +216,7 @@ jobs:
 
           PROBE_TOKEN="avito-acme-probe-$(date +%s)"
           printf '%s' "$PROBE_TOKEN" > "$WEBROOT/.well-known/acme-challenge/probe"
-          SERVED="$(curl --silent --show-error --fail --max-time 10 --resolve "$DOMAIN:80:127.0.0.1" "http://$DOMAIN/.well-known/acme-challenge/probe")"
+          SERVED="$(curl --noproxy '*' --silent --show-error --fail --max-time 10 --resolve "$DOMAIN:80:127.0.0.1" "http://$DOMAIN/.well-known/acme-challenge/probe")"
           [[ "$SERVED" == "$PROBE_TOKEN" ]] || { echo "HTTP-01 challenge webroot test failed."; exit 1; }
           rm -f "$WEBROOT/.well-known/acme-challenge/probe"
 
