@@ -12,4 +12,8 @@ test("PWA CSP permits WebAssembly without enabling general JavaScript eval", asy
   assert.doesNotMatch(policy, /(?:^|;)\s*script-src[^;]*'unsafe-eval'/u);
   assert.match(policy, /(?:^|;)\s*object-src\s+'none'(?:\s|;|$)/u);
   assert.match(policy, /(?:^|;)\s*default-src\s+'self'(?:\s|;|$)/u);
+  assert.match(policy, /(?:^|;)\s*media-src\s+'self'\s+blob:(?:\s|;|$)/u,
+    "the local voice-note preview uses a blob URL and must be allowed as media");
+  assert.doesNotMatch(policy, /(?:^|;)\s*media-src[^;]*data:/u,
+    "media CSP must not be broadened to data URLs");
 });
