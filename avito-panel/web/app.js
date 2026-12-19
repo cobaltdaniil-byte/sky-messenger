@@ -278,7 +278,7 @@ function addRealtySearch() {
   }
 
   const urlsField = $("#config-form").elements.namedItem("urls");
-  const urls = urlsField.value.split(/\\r?\\n/).map(value => value.trim()).filter(Boolean);
+  const urls = urlsField.value.split(/\r?\n/).map(value => value.trim()).filter(Boolean);
   const searchUrl = "https://www.avito.ru/" + region + "/" + category + "/" + deal;
 
   if (urls.includes(searchUrl)) {
@@ -291,7 +291,7 @@ function addRealtySearch() {
   }
 
   urls.push(searchUrl);
-  urlsField.value = urls.join("\\n");
+  urlsField.value = urls.join("\n");
   urlsField.dispatchEvent(new Event("input", { bubbles: true }));
   urlsField.focus();
   toast("Поиск добавлен: " + searchUrl);
