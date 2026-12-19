@@ -165,6 +165,20 @@ function bytesEqual(left: Uint8Array, right: Uint8Array): boolean {
 }
 
 
+const MESSAGE_SCROLL_BOTTOM_THRESHOLD_PX = 120;
+
+/** Keep the latest message pinned only when the reader is already near the bottom. */
+export function shouldAutoScrollToLatest(
+  scrollTop: number,
+  scrollHeight: number,
+  clientHeight: number,
+  hasExistingMessages: boolean,
+): boolean {
+  if (!hasExistingMessages) return true;
+  const distanceFromBottom = Math.max(0, scrollHeight - clientHeight - scrollTop);
+  return distanceFromBottom <= MESSAGE_SCROLL_BOTTOM_THRESHOLD_PX;
+}
+
 /** Renders a chat-style timeline with date separators and compact message metadata. */
 export function renderMlsConversationMessages(
   container: HTMLElement,
@@ -175,6 +189,13 @@ export function renderMlsConversationMessages(
   } = {},
 ): void {
   const showAuthorLabels = options.showAuthorLabels ?? true;
+  const previousScrollTop = container.scrollTop;
+  const followLatest = shouldAutoScrollToLatest(
+    previousScrollTop,
+    container.scrollHeight,
+    container.clientHeight,
+    container.childElementCount > 0,
+  );
   container.replaceChildren();
   if (messages.length === 0) {
     const empty = document.createElement("p");
@@ -367,5 +388,8 @@ export function renderMlsConversationMessages(
     }
     container.append(item);
   }
-  container.scrollTop = container.scrollHeight;
+  const maxScrollTop = Math.max(0, container.scrollHeight - container.clientHeight);
+  container.scrollTop = followLatest
+    ? container.scrollHeight
+    : Math.min(previousScrollTop, maxScrollTop);
 }
