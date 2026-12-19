@@ -1,7 +1,7 @@
 // Web-chat UX: encrypted voice notes, unread-message totals and desktop notifications.
 import "./styles.css";
 import { applySkyLanguage, getSavedSkyLanguage, saveSkyLanguage, translateSkyText, type SkyLanguage } from "./localization.js";
-// [deploy-vds] Publish SKY branding, premium navigation icons, full-bleed avatar and Chats reset.
+// [deploy-vds] Publish validated chat history pagination, stable scroll anchoring and voice preview.
 import { WebRtcCallController, type CallHistoryEntry } from "./calls.js";
 
 type SkyTheme = "light" | "dark" | "ocean" | "amethyst" | "sunset" | "graphite";
