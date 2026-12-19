@@ -1,0 +1,314 @@
+name: Provision Avito subdomain HTTPS
+
+on:
+  push:
+    branches:
+      - infra/avito-ssl-2026-12-19
+    paths:
+      - ".github/workflows/provision-avito-ssl.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: avito-subdomain-ssl
+  cancel-in-progress: false
+
+jobs:
+  provision:
+    name: Configure isolated Nginx vhost and Let's Encrypt certificate
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Verify public DNS before touching the VDS
+        shell: bash
+        run: |
+          set -euo pipefail
+          DOMAIN="avito.cobaltinc.ru"
+          EXPECTED_IP="194.147.114.241"
+          RESOLVED=0
+          for resolver in 1.1.1.1 8.8.8.8; do
+            ANSWERS="$(dig +time=5 +tries=1 @"$resolver" +short "$DOMAIN" A | awk -F. 'NF == 4 {print}' | sort -u || true)"
+            echo "DNS A answers from $resolver: ${ANSWERS:-none}"
+            if grep -Fxq "$EXPECTED_IP" <<< "$ANSWERS"; then
+              RESOLVED=1
+            fi
+          done
+          if [[ "$RESOLVED" != "1" ]]; then
+            echo "::error::Public DNS does not yet resolve $DOMAIN to the VDS address $EXPECTED_IP. No server changes were made."
+            exit 1
+          fi
+          echo "AVITO_PUBLIC_DNS_OK"
+
+      - name: Validate VDS credentials and install SSH client
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          VPS_HOST="${VPS_HOST:-240073.msk.web.highserver.ru}"
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          if [[ -z "${VPS_ROOT_PASSWORD:-}" ]]; then
+            echo "::error::VPS_ROOT_PASSWORD is missing; no server changes were made."
+            exit 1
+          fi
+          [[ "$VPS_HOST" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "::error::Invalid VPS_HOST."; exit 1; }
+          [[ "$VPS_SSH_PORT" =~ ^[0-9]+$ ]] && (( VPS_SSH_PORT >= 1 && VPS_SSH_PORT <= 65535 )) || {
+            echo "::error::Invalid VPS_SSH_PORT."
+            exit 1
+          }
+          echo "VPS_HOST=$VPS_HOST" >> "$GITHUB_ENV"
+          echo "VPS_SSH_PORT=$VPS_SSH_PORT" >> "$GITHUB_ENV"
+          for source in /etc/apt/sources.list.d/* /etc/apt/sources.list; do
+            [[ -f "$source" ]] || continue
+            if sudo grep -q "packages.microsoft.com" "$source"; then
+              sudo mv "$source" "$source.disabled"
+            fi
+          done
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass dnsutils
+
+      - name: Verify the pinned VDS SSH host identity
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+        run: |
+          set -euo pipefail
+          VPS_HOST="${VPS_HOST:-240073.msk.web.highserver.ru}"
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          KEY_FILE="$RUNNER_TEMP/vps_known_hosts"
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$KEY_FILE"
+          test -s "$KEY_FILE"
+          ACTUAL_FP="$(ssh-keygen -lf "$KEY_FILE" -E sha256 | awk '{print $2}' | sort -u)"
+          EXPECTED_FP="SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8"
+          if [[ "$ACTUAL_FP" != "$EXPECTED_FP" ]]; then
+            echo "::error::VDS SSH fingerprint changed; refusing to send credentials."
+            exit 1
+          fi
+          echo "VDS SSH host identity verified."
+
+      - name: Preflight Nginx and protect the existing messenger
+        shell: bash
+        env:
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          SSHPASS: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          sshpass -e ssh \
+            -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o PasswordAuthentication=yes \
+            -o ConnectTimeout=10 \
+            -o LogLevel=ERROR \
+            root@"$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          DOMAIN="avito.cobaltinc.ru"
+          echo "=== VDS identity ==="
+          hostname
+          echo "=== Nginx state ==="
+          systemctl is-active nginx
+          nginx -t
+          test -d /etc/nginx/sites-available
+          test -d /etc/nginx/sites-enabled
+          echo "=== Existing messenger health ==="
+          curl --silent --show-error --fail --max-time 20 https://msg.cobaltinc.ru/health >/dev/null
+          echo "MSG_HTTPS_HEALTH_OK"
+          echo "=== Existing Avito host collision check ==="
+          if nginx -T 2>/dev/null | grep -Eq 'server_name[[:space:]][^;]*avito[.]cobaltinc[.]ru'; then
+            echo "An Nginx server block already claims avito.cobaltinc.ru; refusing to overwrite it."
+            exit 1
+          fi
+          if [[ -e /etc/nginx/sites-available/avito.cobaltinc.ru || -e /etc/nginx/sites-enabled/avito.cobaltinc.ru ]]; then
+            echo "An Avito Nginx site file already exists; refusing to overwrite it."
+            exit 1
+          fi
+          echo "VDS_PREFLIGHT_OK"
+          REMOTE
+
+      - name: Install Certbot and configure isolated HTTP challenge site
+        shell: bash
+        env:
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          SSHPASS: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          sshpass -e ssh \
+            -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o PasswordAuthentication=yes \
+            -o ConnectTimeout=10 \
+            -o LogLevel=ERROR \
+            root@"$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          DOMAIN="avito.cobaltinc.ru"
+          SITE_AVAILABLE="/etc/nginx/sites-available/$DOMAIN"
+          SITE_ENABLED="/etc/nginx/sites-enabled/$DOMAIN"
+          WEBROOT="/var/www/letsencrypt"
+          PANEL_ROOT="/var/www/avito-panel"
+          CONFIG_CREATED=0
+          cleanup_on_error() {
+            status=$?
+            if [[ "$status" -ne 0 && "$CONFIG_CREATED" -eq 1 ]]; then
+              rm -f "$SITE_ENABLED" "$SITE_AVAILABLE"
+              nginx -t && systemctl reload nginx || true
+              echo "Rolled back only the newly created Avito Nginx site."
+            fi
+            exit "$status"
+          }
+          trap cleanup_on_error EXIT
+
+          apt-get update -qq
+          apt-get install -y -qq certbot
+          install -d -o root -g root -m 0755 "$WEBROOT/.well-known/acme-challenge" "$PANEL_ROOT"
+
+          cat > "$PANEL_ROOT/index.html" <<'HTML'
+          <!doctype html>
+          <html lang="ru">
+          <head>
+            <meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <meta name="theme-color" content="#172337">
+            <title>Avito Monitor</title>
+            <style>
+              *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#101827;color:#eef4ff;font:16px system-ui,-apple-system,Segoe UI,sans-serif}
+              main{width:min(92vw,560px);padding:36px;border:1px solid #2e405b;border-radius:22px;background:#172337;box-shadow:0 24px 80px #0005}
+              .mark{color:#62c6ff;font-size:13px;font-weight:700;letter-spacing:.14em}h1{margin:16px 0 8px;font-size:32px}p{color:#b5c5d8;line-height:1.6}.status{display:inline-flex;align-items:center;gap:8px;margin-top:18px;padding:8px 12px;border:1px solid #315d50;border-radius:999px;color:#8ce0b8;font-size:13px}.dot{width:8px;height:8px;border-radius:50%;background:#48d597}
+            </style>
+          </head>
+          <body><main><div class="mark">AVITO MONITOR</div><h1>Панель мониторинга</h1><p>Защищённое соединение настроено. Следующий этап — установка парсера и подключение полноценной панели управления.</p><div class="status"><span class="dot"></span> HTTPS работает</div></main></body>
+          </html>
+          HTML
+
+          cat > "$SITE_AVAILABLE" <<'NGINX'
+          server {
+              listen 80;
+              server_name avito.cobaltinc.ru;
+
+              location ^~ /.well-known/acme-challenge/ {
+                  root /var/www/letsencrypt;
+                  default_type "text/plain";
+                  try_files $uri =404;
+              }
+
+              location / {
+                  root /var/www/avito-panel;
+                  index index.html;
+                  try_files $uri $uri/ =404;
+              }
+          }
+          NGINX
+          ln -s "$SITE_AVAILABLE" "$SITE_ENABLED"
+          CONFIG_CREATED=1
+          nginx -t
+          systemctl reload nginx
+
+          PROBE_TOKEN="avito-acme-probe-$(date +%s)"
+          printf '%s' "$PROBE_TOKEN" > "$WEBROOT/.well-known/acme-challenge/probe"
+          SERVED="$(curl --silent --show-error --fail --max-time 10 --resolve "$DOMAIN:80:127.0.0.1" "http://$DOMAIN/.well-known/acme-challenge/probe")"
+          [[ "$SERVED" == "$PROBE_TOKEN" ]] || { echo "HTTP-01 challenge webroot test failed."; exit 1; }
+          rm -f "$WEBROOT/.well-known/acme-challenge/probe"
+
+          certbot certonly \
+            --webroot \
+            --webroot-path "$WEBROOT" \
+            --domain "$DOMAIN" \
+            --non-interactive \
+            --agree-tos \
+            --register-unsafely-without-email \
+            --keep-until-expiring
+          test -s "/etc/letsencrypt/live/$DOMAIN/fullchain.pem"
+          test -s "/etc/letsencrypt/live/$DOMAIN/privkey.pem"
+
+          cat > "$SITE_AVAILABLE" <<'NGINX'
+          server {
+              listen 80;
+              server_name avito.cobaltinc.ru;
+
+              location ^~ /.well-known/acme-challenge/ {
+                  root /var/www/letsencrypt;
+                  default_type "text/plain";
+                  try_files $uri =404;
+              }
+
+              location / {
+                  return 301 https://$host$request_uri;
+              }
+          }
+
+          server {
+              listen 443 ssl;
+              server_name avito.cobaltinc.ru;
+
+              ssl_certificate /etc/letsencrypt/live/avito.cobaltinc.ru/fullchain.pem;
+              ssl_certificate_key /etc/letsencrypt/live/avito.cobaltinc.ru/privkey.pem;
+              ssl_protocols TLSv1.2 TLSv1.3;
+              ssl_session_cache shared:AVITO_SSL:10m;
+              ssl_session_timeout 1d;
+
+              root /var/www/avito-panel;
+              index index.html;
+
+              location / {
+                  try_files $uri $uri/ =404;
+              }
+          }
+          NGINX
+
+          nginx -t
+          systemctl reload nginx
+
+          install -d -o root -g root -m 0755 /etc/letsencrypt/renewal-hooks/deploy
+          cat > /etc/letsencrypt/renewal-hooks/deploy/reload-nginx-avito <<'HOOK'
+          #!/bin/sh
+          set -eu
+          nginx -t
+          systemctl reload nginx
+          HOOK
+          chmod 0755 /etc/letsencrypt/renewal-hooks/deploy/reload-nginx-avito
+          systemctl enable --now certbot.timer
+
+          timeout 20 openssl s_client \
+            -connect 127.0.0.1:443 \
+            -servername "$DOMAIN" \
+            -verify_hostname "$DOMAIN" \
+            -verify_return_error \
+            -brief </dev/null
+          curl --silent --show-error --fail --max-time 15 --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/" >/dev/null
+          curl --silent --show-error --fail --max-time 20 https://msg.cobaltinc.ru/health >/dev/null
+          echo "AVITO_CERTIFICATE_INSTALLED"
+          echo "AVITO_HTTPS_VHOST_READY"
+          echo "CERTBOT_TIMER_ENABLED"
+          echo "MSG_HTTPS_HEALTH_OK_AFTER_CHANGE"
+          CONFIG_CREATED=0
+          trap - EXIT
+          REMOTE
+
+      - name: Verify public HTTPS and confirm messenger remains healthy
+        shell: bash
+        run: |
+          set -euo pipefail
+          DOMAIN="avito.cobaltinc.ru"
+          HTTP_CODE="$(curl --silent --show-error --max-time 20 -o /dev/null -w '%{http_code}' "http://$DOMAIN/")"
+          LOCATION="$(curl --silent --show-error --max-time 20 -I "http://$DOMAIN/" | awk 'tolower($1) == "location:" {gsub("\r",""); print $2}' | tail -n 1)"
+          echo "HTTP status: $HTTP_CODE"
+          echo "HTTP redirect: ${LOCATION:-missing}"
+          [[ "$HTTP_CODE" == "301" || "$HTTP_CODE" == "308" ]]
+          [[ "$LOCATION" == "https://$DOMAIN/" || "$LOCATION" == "https://$DOMAIN" ]]
+          timeout 20 openssl s_client -connect "$DOMAIN:443" -servername "$DOMAIN" -verify_hostname "$DOMAIN" -verify_return_error -brief </dev/null
+          PAGE="$(curl --silent --show-error --fail --max-time 20 "https://$DOMAIN/")"
+          grep -q "AVITO MONITOR" <<< "$PAGE"
+          curl --silent --show-error --fail --max-time 20 https://msg.cobaltinc.ru/health >/dev/null
+          echo "AVITO_PUBLIC_HTTPS_OK"
+          echo "MSG_HTTPS_HEALTH_OK_AFTER_CHANGE"
