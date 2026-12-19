@@ -197,6 +197,8 @@ jobs:
               location ^~ /.well-known/acme-challenge/ {
                   root /var/www/letsencrypt;
                   default_type "text/plain";
+                  add_header X-Avito-Challenge "avito-vhost" always;
+                  add_header X-Avito-Request-File "$request_filename" always;
                   try_files $uri =404;
               }
 
@@ -210,11 +212,17 @@ jobs:
           CONFIG_CREATED=1
           nginx -t
           systemctl reload nginx
+          echo "=== LOADED AVITO NGINX CONFIG ==="
+          nginx -T 2>/dev/null | grep -nE 'configuration file /etc/nginx/conf.d/avito[.]cobaltinc[.]ru[.]conf|server_name avito[.]cobaltinc[.]ru|X-Avito-Challenge' || true
 
           PROBE_TOKEN="avito-acme-probe-$(date +%s)"
           printf '%s' "$PROBE_TOKEN" > "$WEBROOT/.well-known/acme-challenge/probe"
-          SERVED="$(curl --noproxy '*' --silent --show-error --fail --max-time 10 --resolve "$DOMAIN:80:127.0.0.1" "http://$DOMAIN/.well-known/acme-challenge/probe")"
-          [[ "$SERVED" == "$PROBE_TOKEN" ]] || { echo "HTTP-01 challenge webroot test failed."; exit 1; }
+          HTTP_CODE="$(curl --noproxy '*' --silent --show-error --max-time 10 --resolve "$DOMAIN:80:127.0.0.1" -D /tmp/avito-probe-headers -o /tmp/avito-probe-body -w '%{http_code}' "http://$DOMAIN/.well-known/acme-challenge/probe")"
+          echo "Local ACME HTTP status: $HTTP_CODE"
+          cat /tmp/avito-probe-headers
+          echo "Local ACME body: $(cat /tmp/avito-probe-body)"
+          SERVED="$(cat /tmp/avito-probe-body)"
+          [[ "$HTTP_CODE" == "200" && "$SERVED" == "$PROBE_TOKEN" ]] || { echo "HTTP-01 challenge webroot test failed."; exit 1; }
           rm -f "$WEBROOT/.well-known/acme-challenge/probe"
 
           certbot certonly \
@@ -236,6 +244,8 @@ jobs:
               location ^~ /.well-known/acme-challenge/ {
                   root /var/www/letsencrypt;
                   default_type "text/plain";
+                  add_header X-Avito-Challenge "avito-vhost" always;
+                  add_header X-Avito-Request-File "$request_filename" always;
                   try_files $uri =404;
               }
 
