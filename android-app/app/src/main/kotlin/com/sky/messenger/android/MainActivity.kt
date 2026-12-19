@@ -1279,7 +1279,7 @@ class MainActivity : Activity() {
                         voicePreviewLoading = false
                         voicePreviewFile.delete()
                     }
-                    messageDraft = ""
+                    if (voiceAudio == null) messageDraft = ""
                     cloudMessages = visibleMessages
                     observedMessageIdsByConversation.getOrPut(conversation.id) { mutableSetOf() }.add(sent.messageId)
                     latestMessageAtByConversation[conversation.id] = maxOf(
