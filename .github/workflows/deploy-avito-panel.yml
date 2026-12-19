@@ -31,7 +31,15 @@ jobs:
           cd avito-panel
           python3 -m venv "$RUNNER_TEMP/panel-venv"
           "$RUNNER_TEMP/panel-venv/bin/python" -m pip install -r requirements.txt
-          "$RUNNER_TEMP/panel-venv/bin/python" -m py_compile app.py
+          mkdir -p "$RUNNER_TEMP/avito-auth-smoke"
+          AVITO_PANEL_DB="$RUNNER_TEMP/avito-auth-smoke/panel.sqlite3" AVITO_PARSER_DIR="$RUNNER_TEMP/avito-auth-smoke/parser" "$RUNNER_TEMP/panel-venv/bin/python" - <<'PY'
+          from app import password_hash, verify_password
+          sample = "AvitoPanelSmokeTest123456"
+          stored = password_hash(sample)
+          assert verify_password(sample, stored), "scrypt verification failed"
+          assert not verify_password(sample + "x", stored), "scrypt accepted an incorrect password"
+          print("AUTH_SCRYPT_ROUNDTRIP_OK")
+          PY
           node --check web/app.js
           echo "PANEL_SOURCE_VALID"
 
@@ -96,7 +104,7 @@ jobs:
           DOMAIN="avito.cobaltinc.ru"
           curl --noproxy '*' -4 --silent --show-error --fail --max-time 20 "https://$DOMAIN/api/health" | grep -q '"status":"ok"'
           STATE="$(curl --noproxy '*' -4 --silent --show-error --fail --max-time 20 "https://$DOMAIN/api/state")"
-          grep -q '"setup_open":true' <<< "$STATE"
+          python3 -c 'import json,sys; s=json.loads(sys.argv[1]); assert (s.get("admin_exists") is False and s.get("setup_open") is True) or (s.get("admin_exists") is True and s.get("setup_open") is False), "invalid first-run/admin state"' "$STATE"
           CODE="$(curl --noproxy '*' -4 --silent --show-error --max-time 20 -o /dev/null -w '%{http_code}' "https://$DOMAIN/api/config")"
           [[ "$CODE" == "401" ]]
           curl --silent --show-error --fail --max-time 20 https://msg.cobaltinc.ru/health >/dev/null
