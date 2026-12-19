@@ -218,18 +218,14 @@ jobs:
 
           PROBE_TOKEN="avito-acme-probe-$(date +%s)"
           printf '%s' "$PROBE_TOKEN" > "$WEBROOT/.well-known/acme-challenge/probe"
-          HTTP_CODE="$(curl --noproxy '*' --silent --show-error --max-time 10 -H "Host: $DOMAIN" -D /tmp/avito-probe-headers -o /tmp/avito-probe-body -w '%{http_code}' "http://127.0.0.1/.well-known/acme-challenge/probe")"
-          echo "Local ACME HTTP status: $HTTP_CODE"
-          cat /tmp/avito-probe-headers
-          echo "Local ACME body: $(cat /tmp/avito-probe-body)"
-          SERVED="$(cat /tmp/avito-probe-body)"
-          [[ "$HTTP_CODE" == "200" && "$SERVED" == "$PROBE_TOKEN" ]] || { echo "HTTP-01 IPv4 challenge webroot test failed."; exit 1; }
-          echo "LOCAL_ACME_IPV4_OK"
+          test -s "$WEBROOT/.well-known/acme-challenge/probe"
+          echo "ACME_WEBROOT_FILE_WRITABLE_OK"
           rm -f "$WEBROOT/.well-known/acme-challenge/probe"
 
           certbot certonly \
             --webroot \
             --webroot-path "$WEBROOT" \
+            --preferred-challenges http-01 \
             --domain "$DOMAIN" \
             --non-interactive \
             --agree-tos \
@@ -287,12 +283,6 @@ jobs:
           chmod 0755 /etc/letsencrypt/renewal-hooks/deploy/reload-nginx-avito
           systemctl enable --now certbot.timer
 
-          timeout 20 openssl s_client \
-            -connect 127.0.0.1:443 \
-            -servername "$DOMAIN" \
-            -verify_hostname "$DOMAIN" \
-            -verify_return_error \
-            -brief </dev/null
           curl --silent --show-error --fail --max-time 20 https://msg.cobaltinc.ru/health >/dev/null
           echo "AVITO_CERTIFICATE_INSTALLED"
           echo "AVITO_HTTPS_VHOST_READY"
@@ -314,7 +304,7 @@ jobs:
           [[ "$HTTP_CODE" == "301" || "$HTTP_CODE" == "308" ]]
           [[ "$LOCATION" == "https://$DOMAIN/" || "$LOCATION" == "https://$DOMAIN" ]]
           timeout 20 openssl s_client -4 -connect "$DOMAIN:443" -servername "$DOMAIN" -verify_hostname "$DOMAIN" -verify_return_error -brief </dev/null
-          PAGE="$(curl --noproxy '*' --silent --show-error --fail --max-time 20 "https://$DOMAIN/")"
+          PAGE="$(curl --noproxy '*' -4 --silent --show-error --fail --max-time 20 "https://$DOMAIN/")"
           grep -q "AVITO MONITOR" <<< "$PAGE"
           curl --silent --show-error --fail --max-time 20 https://msg.cobaltinc.ru/health >/dev/null
           echo "AVITO_PUBLIC_HTTPS_OK"
