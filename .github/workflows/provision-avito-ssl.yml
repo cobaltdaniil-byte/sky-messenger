@@ -29,7 +29,9 @@ jobs:
           RESOLVED=0
           for resolver in 1.1.1.1 8.8.8.8; do
             ANSWERS="$(dig +time=5 +tries=1 @"$resolver" +short "$DOMAIN" A | awk -F. 'NF == 4 {print}' | sort -u || true)"
+            AAAA="$(dig +time=5 +tries=1 @"$resolver" +short "$DOMAIN" AAAA | sort -u || true)"
             echo "DNS A answers from $resolver: ${ANSWERS:-none}"
+            echo "DNS AAAA answers from $resolver: ${AAAA:-none}"
             if grep -Fxq "$EXPECTED_IP" <<< "$ANSWERS"; then
               RESOLVED=1
             fi
@@ -192,6 +194,7 @@ jobs:
           cat > "$SITE_CONFIG" <<'NGINX'
           server {
               listen 80;
+              listen [::]:80;
               server_name avito.cobaltinc.ru;
 
               location ^~ /.well-known/acme-challenge/ {
@@ -217,12 +220,15 @@ jobs:
 
           PROBE_TOKEN="avito-acme-probe-$(date +%s)"
           printf '%s' "$PROBE_TOKEN" > "$WEBROOT/.well-known/acme-challenge/probe"
-          HTTP_CODE="$(curl --noproxy '*' --silent --show-error --max-time 10 --resolve "$DOMAIN:80:127.0.0.1" -D /tmp/avito-probe-headers -o /tmp/avito-probe-body -w '%{http_code}' "http://$DOMAIN/.well-known/acme-challenge/probe")"
+          HTTP_CODE="$(curl --noproxy '*' -4 --silent --show-error --max-time 10 --resolve "$DOMAIN:80:127.0.0.1" -D /tmp/avito-probe-headers -o /tmp/avito-probe-body -w '%{http_code}' "http://$DOMAIN/.well-known/acme-challenge/probe")"
           echo "Local ACME HTTP status: $HTTP_CODE"
           cat /tmp/avito-probe-headers
           echo "Local ACME body: $(cat /tmp/avito-probe-body)"
           SERVED="$(cat /tmp/avito-probe-body)"
-          [[ "$HTTP_CODE" == "200" && "$SERVED" == "$PROBE_TOKEN" ]] || { echo "HTTP-01 challenge webroot test failed."; exit 1; }
+          [[ "$HTTP_CODE" == "200" && "$SERVED" == "$PROBE_TOKEN" ]] || { echo "HTTP-01 IPv4 challenge webroot test failed."; exit 1; }
+          SERVED_V6="$(curl --noproxy '*' -6 --silent --show-error --fail --max-time 10 --resolve "$DOMAIN:80:[::1]" "http://$DOMAIN/.well-known/acme-challenge/probe")"
+          [[ "$SERVED_V6" == "$PROBE_TOKEN" ]] || { echo "HTTP-01 IPv6 challenge webroot test failed."; exit 1; }
+          echo "LOCAL_ACME_IPV4_AND_IPV6_OK"
           rm -f "$WEBROOT/.well-known/acme-challenge/probe"
 
           certbot certonly \
@@ -239,6 +245,7 @@ jobs:
           cat > "$SITE_CONFIG" <<'NGINX'
           server {
               listen 80;
+              listen [::]:80;
               server_name avito.cobaltinc.ru;
 
               location ^~ /.well-known/acme-challenge/ {
@@ -256,6 +263,7 @@ jobs:
 
           server {
               listen 443 ssl;
+              listen [::]:443 ssl;
               server_name avito.cobaltinc.ru;
 
               ssl_certificate /etc/letsencrypt/live/avito.cobaltinc.ru/fullchain.pem;
@@ -292,7 +300,8 @@ jobs:
             -verify_hostname "$DOMAIN" \
             -verify_return_error \
             -brief </dev/null
-          curl --noproxy '*' --silent --show-error --fail --max-time 15 --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/" >/dev/null
+          curl --noproxy '*' -4 --silent --show-error --fail --max-time 15 --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/" >/dev/null
+          curl --noproxy '*' -6 --silent --show-error --fail --max-time 15 --resolve "$DOMAIN:443:[::1]" "https://$DOMAIN/" >/dev/null
           curl --silent --show-error --fail --max-time 20 https://msg.cobaltinc.ru/health >/dev/null
           echo "AVITO_CERTIFICATE_INSTALLED"
           echo "AVITO_HTTPS_VHOST_READY"
@@ -307,13 +316,13 @@ jobs:
         run: |
           set -euo pipefail
           DOMAIN="avito.cobaltinc.ru"
-          HTTP_CODE="$(curl --noproxy '*' --silent --show-error --max-time 20 -o /dev/null -w '%{http_code}' "http://$DOMAIN/")"
-          LOCATION="$(curl --noproxy '*' --silent --show-error --max-time 20 -I "http://$DOMAIN/" | awk 'tolower($1) == "location:" {gsub("\r",""); print $2}' | tail -n 1)"
+          HTTP_CODE="$(curl --noproxy '*' -4 --silent --show-error --max-time 20 -o /dev/null -w '%{http_code}' "http://$DOMAIN/")"
+          LOCATION="$(curl --noproxy '*' -4 --silent --show-error --max-time 20 -I "http://$DOMAIN/" | awk 'tolower($1) == "location:" {gsub("\r",""); print $2}' | tail -n 1)"
           echo "HTTP status: $HTTP_CODE"
           echo "HTTP redirect: ${LOCATION:-missing}"
           [[ "$HTTP_CODE" == "301" || "$HTTP_CODE" == "308" ]]
           [[ "$LOCATION" == "https://$DOMAIN/" || "$LOCATION" == "https://$DOMAIN" ]]
-          timeout 20 openssl s_client -connect "$DOMAIN:443" -servername "$DOMAIN" -verify_hostname "$DOMAIN" -verify_return_error -brief </dev/null
+          timeout 20 openssl s_client -4 -connect "$DOMAIN:443" -servername "$DOMAIN" -verify_hostname "$DOMAIN" -verify_return_error -brief </dev/null
           PAGE="$(curl --noproxy '*' --silent --show-error --fail --max-time 20 "https://$DOMAIN/")"
           grep -q "AVITO MONITOR" <<< "$PAGE"
           curl --silent --show-error --fail --max-time 20 https://msg.cobaltinc.ru/health >/dev/null
