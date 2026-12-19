@@ -361,11 +361,17 @@ def save_config(payload: ConfigPayload) -> None:
 
 
 def run_systemctl(action: str) -> tuple[int, str]:
-    if action not in {"start", "stop", "restart", "is-active"}:
+    commands = {
+        "start": ["enable", "--now", WORKER_UNIT],
+        "stop": ["disable", "--now", WORKER_UNIT],
+        "restart": ["restart", WORKER_UNIT],
+        "is-active": ["is-active", WORKER_UNIT],
+    }
+    if action not in commands:
         raise ValueError("Unsupported service action")
     try:
         result = subprocess.run(
-            ["sudo", "-n", "/usr/bin/systemctl", action, WORKER_UNIT],
+            ["sudo", "-n", "/usr/bin/systemctl", *commands[action]],
             capture_output=True,
             text=True,
             timeout=20,
