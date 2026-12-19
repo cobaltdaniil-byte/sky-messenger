@@ -348,17 +348,20 @@ class SkyNativeMessagingRepository(context: Context) {
         conversationId: String,
         clientMessageId: String,
         envelope: JSONObject,
+        voiceMedia: JSONObject? = null,
     ): SkyNativeCloudMessageSendResult {
         require(UUID_PATTERN.matches(conversationId)) { "invalid_conversation_id" }
         require(clientMessageId.matches(CLIENT_MESSAGE_ID_PATTERN)) { "invalid_client_message_id" }
         require(envelope.optInt("version", -1) == 1)
         require(envelope.optString("algorithm") == SkyCloudMessageCrypto.ALGORITHM)
         require(envelope.optString("wrappedKey").length == 512)
+        val requestBody = JSONObject()
+            .put("clientMessageId", clientMessageId)
+            .put("envelope", envelope)
+        if (voiceMedia != null) requestBody.put("media", voiceMedia)
         val root = post(
             "/api/v1/conversations/" + conversationId + "/messages",
-            JSONObject()
-                .put("clientMessageId", clientMessageId)
-                .put("envelope", envelope),
+            requestBody,
         )
         return SkyNativeCloudMessageSendResult(
             messageId = requiredString(root, "messageId"),
