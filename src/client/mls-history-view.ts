@@ -365,7 +365,7 @@ export function renderMlsConversationMessages(
       label.textContent = "Голосовое сообщение";
       const player = createVoiceAudioPlayer({
         source: message.voiceMediaUrl,
-        durationMs: message.voiceDurationMs,
+        durationMs: message.voiceDurationMs ?? 0,
       });
       voice.append(label, player);
       item.append(voice, meta);
