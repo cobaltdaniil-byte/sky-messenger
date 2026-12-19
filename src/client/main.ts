@@ -1,5 +1,6 @@
 // Web-chat UX: encrypted voice notes, unread-message totals and desktop notifications.
 import "./styles.css";
+import { createVoiceAudioPlayer } from "./voice-audio-player.js";
 import { applySkyLanguage, getSavedSkyLanguage, saveSkyLanguage, translateSkyText, type SkyLanguage } from "./localization.js";
 // [deploy-vds] Publish validated chat history pagination, stable scroll anchoring and voice preview.
 import { WebRtcCallController, type CallHistoryEntry } from "./calls.js";
@@ -471,10 +472,7 @@ app.innerHTML = `
                 <form class="mls-message-form" id="mls-message-form" hidden>
                   <label class="visually-hidden" for="mls-message-input">Сообщение</label>
                   <textarea id="mls-message-input" rows="1" maxlength="12000" placeholder="Напиши сообщение…"></textarea>
-                  <div class="mls-voice-preview" id="mls-voice-preview" hidden aria-label="Предпросмотр голосового сообщения">
-                    <span class="mls-voice-preview-time" id="mls-voice-preview-time">00:00</span>
-                    <div class="mls-voice-preview-waveform" id="mls-voice-preview-waveform" aria-hidden="true"></div>
-                  </div>
+                  <div class="mls-voice-preview" id="mls-voice-preview" hidden aria-label="Предпросмотр голосового сообщения"></div>
                   <div class="mls-message-actions">
                     <button class="mls-voice-action" id="mls-voice-record" type="button"
                       aria-label="Записать голосовое сообщение" title="Нажми, чтобы начать запись">
@@ -4313,8 +4311,6 @@ const mlsMessageStatus = document.querySelector<HTMLElement>("#mls-message-statu
 const mlsVoiceRecordButton = document.querySelector<HTMLButtonElement>("#mls-voice-record");
 const mlsVoiceStatus = document.querySelector<HTMLElement>("#mls-voice-status");
 const mlsVoicePreview = document.querySelector<HTMLElement>("#mls-voice-preview");
-const mlsVoicePreviewTime = document.querySelector<HTMLElement>("#mls-voice-preview-time");
-const mlsVoicePreviewWaveform = document.querySelector<HTMLElement>("#mls-voice-preview-waveform");
 
 function bindEnterToSubmit(
   input: HTMLTextAreaElement | null,
@@ -8632,6 +8628,7 @@ let voiceMeterLastSampleAt = 0;
 let voiceRecordingSamples: number[] = [];
 type VoiceRecordingPreview = {
   blob: Blob;
+  objectUrl: string;
   durationMs: number;
   conversationId: string;
   samples: number[];
@@ -8691,29 +8688,26 @@ function renderVoicePreviewUi(): void {
       hasPreview ? "Отправить голосовое сообщение" : "Отправить сообщение",
     );
   }
-  if (!preview) return;
-  if (mlsVoicePreviewTime) {
-    mlsVoicePreviewTime.textContent = formatVoiceRecordingClock(preview.durationMs);
-  }
-  if (mlsVoicePreviewWaveform) {
-    mlsVoicePreviewWaveform.replaceChildren();
-    const samples = preview.samples;
-    const barCount = 52;
-    for (let index = 0; index < barCount; index += 1) {
-      const sampleIndex = samples.length === 0 ? 0 :
-        Math.min(samples.length - 1, Math.floor((index / Math.max(1, barCount - 1)) * samples.length));
-      const level = Math.max(8, Math.min(100, samples[sampleIndex] ?? 12));
-      const bar = document.createElement("span");
-      bar.className = "mls-voice-preview-bar";
-      bar.style.height = (5 + level * 0.28).toFixed(1) + "px";
-      bar.style.opacity = String(0.42 + level * 0.0058);
-      mlsVoicePreviewWaveform.append(bar);
+  if (mlsVoicePreview) {
+    mlsVoicePreview.replaceChildren();
+    if (preview) {
+      mlsVoicePreview.append(createVoiceAudioPlayer({
+        source: preview.objectUrl,
+        durationMs: preview.durationMs,
+        samples: preview.samples,
+      }));
     }
   }
 }
 
-function discardVoicePreview(): void {
+function clearPendingVoicePreview(): void {
+  const preview = pendingVoicePreview;
   pendingVoicePreview = null;
+  if (preview?.objectUrl) URL.revokeObjectURL(preview.objectUrl);
+}
+
+function discardVoicePreview(): void {
+  clearPendingVoicePreview();
   voiceRecordingSamples = [];
   renderVoicePreviewUi();
   setMlsMessageStatus("Запись удалена.");
@@ -8781,7 +8775,7 @@ function resetVoiceRecordingUi(): void {
 }
 
 function cancelVoiceRecording(): void {
-  pendingVoicePreview = null;
+  clearPendingVoicePreview();
   voiceRecordingSamples = [];
   voiceRecordingRequestId += 1;
   voiceRecordingStarting = false;
@@ -8853,7 +8847,7 @@ async function sendCloudVoiceMessage(blob: Blob, durationMs: number, conversatio
       envelope: mediaEnvelope,
     });
     if (pendingVoicePreview?.blob === blob) {
-      pendingVoicePreview = null;
+      clearPendingVoicePreview();
       voiceRecordingSamples = [];
       renderVoicePreviewUi();
     }
@@ -8971,6 +8965,7 @@ async function startVoiceRecording(): Promise<void> {
       }
       pendingVoicePreview = {
         blob,
+        objectUrl: URL.createObjectURL(blob),
         durationMs: Math.max(1_000, Math.min(120_000, duration)),
         conversationId,
         samples: voiceRecordingSamples.slice(),
