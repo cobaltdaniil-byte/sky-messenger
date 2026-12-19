@@ -4,6 +4,7 @@ import { encodeMlsInboxRecord } from "../.test-build/src/client/mls-inbox-record
 import {
   decodeMlsHistoryArchiveMessages,
   mergeMlsConversationMessages,
+  shouldAutoScrollToLatest,
   wipeMlsHistoryArchiveMap,
 } from "../.test-build/src/client/mls-history-view.js";
 
@@ -36,6 +37,13 @@ function archiveRecord({
     }, messageKind === "applicationMessage" ? encoder.encode(text) : null, new Uint8Array([1, 2])),
   };
 }
+
+test("chat history sticks to the latest message only when the reader is near the bottom", () => {
+  assert.equal(shouldAutoScrollToLatest(0, 0, 600, false), true);
+  assert.equal(shouldAutoScrollToLatest(480, 600, 600, true), true);
+  assert.equal(shouldAutoScrollToLatest(420, 600, 600, true), true);
+  assert.equal(shouldAutoScrollToLatest(180, 900, 600, true), false);
+});
 
 test("restored archive messages are grouped by conversation and input plaintext buffers are wiped", () => {
   const first = archiveRecord({ text: "первое" });
