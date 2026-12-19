@@ -36,9 +36,10 @@ jobs:
           from app import password_hash, verify_password
           sample = "AvitoPanelSmokeTest123456"
           stored = password_hash(sample)
-          assert verify_password(sample, stored), "scrypt verification failed"
-          assert not verify_password(sample + "x", stored), "scrypt accepted an incorrect password"
-          print("AUTH_SCRYPT_ROUNDTRIP_OK")
+          assert stored.startswith("pbkdf2_sha256$"), "unexpected password hash format"
+          assert verify_password(sample, stored), "PBKDF2 verification failed"
+          assert not verify_password(sample + "x", stored), "PBKDF2 accepted an incorrect password"
+          print("AUTH_PBKDF2_ROUNDTRIP_OK")
           PY
           node --check web/app.js
           echo "PANEL_SOURCE_VALID"
