@@ -152,8 +152,67 @@
           </div>
           <form id="config-form" class="settings-grid">
             <article class="panel-card wide-card">
-              <div class="panel-head"><div><h3>Источники поиска</h3><p class="muted">Можно добавить несколько ссылок на поисковую выдачу. Фильтры ниже применяются ко всем ссылкам.</p></div><span class="panel-symbol">01</span></div>
-              <label>Ссылки на Avito <span class="label-hint">Одна ссылка на строку · до 100 ссылок</span>
+              <div class="panel-head"><div><h3>Конструктор поиска недвижимости</h3><p class="muted">Выбери объект, город или регион и тип сделки. Каждое сочетание добавляется отдельной ссылкой в список ниже.</p></div><span class="panel-symbol">01</span></div>
+              <div class="realty-builder">
+                <div class="field-grid three">
+                  <label>Тип недвижимости
+                    <select id="realty-category">
+                      <option value="kvartiry">Квартиры</option>
+                      <option value="komnaty">Комнаты</option>
+                      <option value="doma_dachi_kottedzhi">Дома, дачи, коттеджи</option>
+                      <option value="zemelnye_uchastki">Земельные участки</option>
+                      <option value="kommercheskaya_nedvizhimost">Коммерческая недвижимость</option>
+                      <option value="garazhi_i_mashinomesta">Гаражи и машиноместа</option>
+                    </select>
+                  </label>
+                  <label>Регион или город
+                    <select id="realty-region">
+                      <option value="rossiya">Вся Россия</option>
+                      <option value="moskva" selected>Москва</option>
+                      <option value="sankt-peterburg">Санкт-Петербург</option>
+                      <option value="moskovskaya_oblast">Московская область</option>
+                      <option value="leningradskaya_oblast">Ленинградская область</option>
+                      <option value="kazan">Казань</option>
+                      <option value="ekaterinburg">Екатеринбург</option>
+                      <option value="novosibirsk">Новосибирск</option>
+                      <option value="krasnodar">Краснодар</option>
+                      <option value="rostov-na-donu">Ростов-на-Дону</option>
+                      <option value="nizhniy_novgorod">Нижний Новгород</option>
+                      <option value="samara">Самара</option>
+                      <option value="chelyabinsk">Челябинск</option>
+                      <option value="ufa">Уфа</option>
+                      <option value="perm">Пермь</option>
+                      <option value="krasnoyarsk">Красноярск</option>
+                      <option value="voronezh">Воронеж</option>
+                      <option value="omsk">Омск</option>
+                      <option value="tyumen">Тюмень</option>
+                      <option value="irkutsk">Иркутск</option>
+                      <option value="vladivostok">Владивосток</option>
+                      <option value="volgograd">Волгоград</option>
+                      <option value="sochi">Сочи</option>
+                      <option value="__custom__">Другой город или регион…</option>
+                    </select>
+                  </label>
+                  <label>Тип объявления
+                    <select id="realty-deal">
+                      <option value="prodam">Продажа</option>
+                      <option value="sdam">Аренда — сдаю</option>
+                    </select>
+                  </label>
+                </div>
+                <div id="realty-custom-region-wrap" class="custom-region-wrap hidden">
+                  <label for="realty-custom-region">Код города или региона в Авито
+                    <input id="realty-custom-region" type="text" maxlength="80" autocomplete="off" placeholder="Например, kaliningrad или altayskiy_kray">
+                    <span class="label-hint">Используй часть адреса Avito после avito.ru/ — только латинские буквы, цифры, дефис или подчёркивание.</span>
+                  </label>
+                </div>
+                <div class="builder-actions">
+                  <button id="add-realty-search-btn" class="btn btn-primary" type="button">＋ Добавить поиск в список</button>
+                  <span class="label-hint">Можно добавить несколько объектов, регионов и типов сделок.</span>
+                </div>
+              </div>
+              <div class="sources-divider"></div>
+              <label>Ссылки на Avito <span class="label-hint">Одна ссылка на строку · до 100 ссылок. Здесь появятся созданные поиски, можно также вставить свою ссылку.</span>
                 <textarea name="urls" rows="5" placeholder="https://www.avito.ru/moskva/..."></textarea>
               </label>
               <div class="field-grid three">
@@ -175,8 +234,9 @@
                 <label>Цена от, ₽<input name="min_price" type="number" min="0" value="0"></label>
                 <label>Цена до, ₽<input name="max_price" type="number" min="0" value="999999999"></label>
               </div>
-              <label>Регион или адрес
-                <input name="geo" type="text" maxlength="128" placeholder="Например, Москва">
+              <label>Дополнительное уточнение адреса
+                <input name="geo" type="text" maxlength="128" placeholder="Например, Центральный район или улица Ленина">
+                <span class="label-hint">Не выбор города: это дополнительная проверка текста в адресе объявления. Основной город или регион выбирается в конструкторе поиска выше.</span>
               </label>
               <label>Максимальный возраст объявления, часов
                 <input name="max_age_hours" type="number" min="0" max="8760" value="0">
