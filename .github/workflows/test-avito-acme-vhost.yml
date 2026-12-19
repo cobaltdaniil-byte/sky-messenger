@@ -116,10 +116,18 @@ jobs:
           echo "=== ACTIVE NGINX CONFIG TEST ==="
           nginx -t
           systemctl reload nginx
-          echo "=== ROUTE SELECTION ==="
+          echo "=== LISTENING SOCKETS ==="
+          ss -ltnp | grep -E '(:80[[:space:]]|:443[[:space:]])' || true
+          echo "=== LOADED AVITO TEST CONFIG ==="
+          nginx -T 2>/dev/null | awk '/# configuration file \/etc\/nginx\/conf.d\/zz-avito-route-test[.]conf:/{show=1} show{print} show && /^}/{exit}'
+          echo "=== ROUTE SELECTION VIA --resolve ==="
           curl --noproxy '*' --silent --show-error --max-time 10 --resolve "$DOMAIN:80:127.0.0.1" -i "http://$DOMAIN/"
-          echo "=== CHALLENGE FILE RESPONSE ==="
+          echo "=== ROUTE SELECTION VIA EXPLICIT HOST HEADER ==="
+          curl --noproxy '*' --silent --show-error --max-time 10 -H "Host: $DOMAIN" -i "http://127.0.0.1/"
+          echo "=== CHALLENGE FILE VIA --resolve ==="
           curl --noproxy '*' --silent --show-error --max-time 10 --resolve "$DOMAIN:80:127.0.0.1" -i "http://$DOMAIN/.well-known/acme-challenge/route-probe"
+          echo "=== CHALLENGE FILE VIA EXPLICIT HOST HEADER ==="
+          curl --noproxy '*' --silent --show-error --max-time 10 -H "Host: $DOMAIN" -i "http://127.0.0.1/.well-known/acme-challenge/route-probe"
           echo "=== EXPECTED CHALLENGE FILE PATH ==="
           test -f "/var/www/letsencrypt/.well-known/acme-challenge/route-probe"
           echo "=== EXISTING MESSENGER HEALTH ==="
