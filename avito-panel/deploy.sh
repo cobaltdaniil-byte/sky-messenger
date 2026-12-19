@@ -57,6 +57,23 @@ touch "$PARSER_ROOT/database.db"
 chown avito:avito "$PARSER_ROOT/database.db"
 chmod 0640 "$PARSER_ROOT/database.db"
 
+log "Verify SQLite can create its journal in the mounted parser data directory."
+SQLITE_SMOKE_DIR="$(mktemp -d "$PARSER_ROOT/.sqlite-write-smoke.XXXXXX")"
+chown avito:avito "$SQLITE_SMOKE_DIR"
+chmod 0750 "$SQLITE_SMOKE_DIR"
+if ! docker run --rm --init \
+  --user="${AVITO_UID}:${AVITO_GID}" \
+  --workdir=/app/storage \
+  --entrypoint=python \
+  --mount "type=bind,src=${SQLITE_SMOKE_DIR},dst=/app/storage" \
+  ghcr.io/duff89/parser_avito:3.2.24 \
+  -c 'import sqlite3; db=sqlite3.connect("database.db"); db.execute("CREATE TABLE write_probe (value INTEGER)"); db.execute("INSERT INTO write_probe VALUES (1)"); db.commit(); db.close(); print("SQLITE_WRITE_DIRECTORY_OK")'; then
+  rm -rf "$SQLITE_SMOKE_DIR"
+  echo "SQLite write probe failed inside the DUF89 image." >&2
+  exit 1
+fi
+rm -rf "$SQLITE_SMOKE_DIR"
+
 log "Install the web panel files."
 install -o root -g avito -m 0640 "$RELEASE_DIR/app.py" "$PANEL_ROOT/app.py"
 install -o root -g avito -m 0640 "$RELEASE_DIR/requirements.txt" "$PANEL_ROOT/requirements.txt"
@@ -157,7 +174,8 @@ ENV
 chown root:root /etc/default/avito-parser
 chmod 0600 /etc/default/avito-parser
 
-log "Install the systemd worker. It is not started until the administrator presses Start."
+PARSER_PREVIOUS_STATE="$(systemctl show -p ActiveState --value avito-parser.service 2>/dev/null || true)"
+log "Install the systemd worker while preserving its previous start/stop state."
 cat > /etc/systemd/system/avito-parser.service <<'UNIT'
 [Unit]
 Description=DUF89 Avito Parser 3.2.24
@@ -170,7 +188,10 @@ Type=simple
 EnvironmentFile=/etc/default/avito-parser
 WorkingDirectory=/opt/avito-parser
 ExecStartPre=-/usr/bin/docker rm -f avito-parser
-ExecStart=/usr/bin/docker run --rm --init --name avito-parser --user=${AVITO_UID}:${AVITO_GID} --memory=900m --cpus=1 --pids-limit=128 --security-opt=no-new-privileges --mount type=bind,src=/opt/avito-parser/config.toml,dst=/app/config.toml,readonly --mount type=bind,src=/opt/avito-parser/storage,dst=/app/storage --mount type=bind,src=/opt/avito-parser/result,dst=/app/result --mount type=bind,src=/opt/avito-parser/logs,dst=/app/logs --mount type=bind,src=/opt/avito-parser/database.db,dst=/app/database.db ghcr.io/duff89/parser_avito:3.2.24
+# The parser uses relative paths (config.toml, database.db, result/, logs/, storage/).
+# Mount its complete writable data root at a writable working directory so SQLite
+# can create database.db-journal next to database.db while the process stays non-root.
+ExecStart=/usr/bin/docker run --rm --init --name avito-parser --user=${AVITO_UID}:${AVITO_GID} --memory=900m --cpus=1 --pids-limit=128 --security-opt=no-new-privileges --workdir=/app/storage --entrypoint=python --mount type=bind,src=/opt/avito-parser,dst=/app/storage --mount type=bind,src=/opt/avito-parser/config.toml,dst=/app/storage/config.toml,readonly ghcr.io/duff89/parser_avito:3.2.24 /app/parser_cls.py
 ExecStop=/usr/bin/docker stop --time 20 avito-parser
 Restart=always
 RestartSec=15
@@ -219,6 +240,28 @@ WantedBy=multi-user.target
 UNIT
 
 systemctl daemon-reload
+if [[ "$PARSER_PREVIOUS_STATE" == "active" || "$PARSER_PREVIOUS_STATE" == "activating" ]]; then
+  log "Restart the previously running parser with the writable SQLite data directory."
+  systemctl restart avito-parser.service
+  sleep 5
+  PARSER_STATE="$(systemctl show -p ActiveState --value avito-parser.service 2>/dev/null || true)"
+  if [[ "$PARSER_STATE" != "active" ]]; then
+    systemctl status avito-parser.service --no-pager || true
+    journalctl -u avito-parser.service -n 100 --no-pager || true
+    docker logs --tail 100 avito-parser 2>&1 || true
+    echo "Parser did not remain active after the SQLite permissions fix." >&2
+    exit 1
+  fi
+  if docker logs --tail 120 avito-parser 2>&1 | grep -Fq "attempt to write a readonly database"; then
+    docker logs --tail 120 avito-parser 2>&1 || true
+    echo "SQLite readonly error is still present after restart." >&2
+    exit 1
+  fi
+  echo "PARSER_ACTIVE_SQLITE_WRITABLE_OK"
+else
+  log "Parser was stopped before deployment; leave it stopped."
+  echo "PARSER_LEFT_STOPPED"
+fi
 systemctl enable avito-panel.service
 systemctl restart avito-panel.service
 
