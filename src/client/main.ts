@@ -467,17 +467,19 @@ app.innerHTML = `
                   <textarea id="mls-message-input" rows="1" maxlength="12000" placeholder="Напиши сообщение…" required></textarea>
                   <div class="mls-message-actions">
                     <button class="mls-voice-action" id="mls-voice-record" type="button"
-                      aria-label="Записать голосовое сообщение" title="Записать голосовое сообщение">●</button>
-                    <button class="mls-voice-action" id="mls-voice-stop" type="button"
-                      aria-label="Остановить запись и отправить" title="Остановить и отправить" hidden>■</button>
-                    <button class="mls-voice-action is-cancel" id="mls-voice-cancel" type="button"
-                      aria-label="Отменить запись" title="Отменить запись" hidden>×</button>
+                      aria-label="Записать голосовое сообщение" title="Нажми, чтобы начать запись">
+                      <svg class="mls-voice-mic-icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <rect x="9" y="2.5" width="6" height="12" rx="3"></rect>
+                        <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3M9 21h6"></path>
+                      </svg>
+                      <span class="mls-voice-stop-icon" aria-hidden="true">■</span>
+                    </button>
                     <button class="install-button mls-send-button" id="mls-message-send" type="submit" aria-label="Отправить сообщение">
                       <img class="mls-send-dove" src="/sky-send-dove-v17.svg?rev=18" alt="" aria-hidden="true" />
                       <span class="visually-hidden">Отправить</span>
                     </button>
                   </div>
-                  <p class="mls-voice-status" id="mls-voice-status" role="status" aria-live="polite" hidden></p>
+                  <p class="mls-voice-status" id="mls-voice-status" role="status" aria-live="off" hidden></p>
                 </form>
                   <p class="privacy-note conversation-privacy-note">Сообщения передаются по защищённому соединению и хранятся на сервере в зашифрованном виде.</p>
                 </section>
@@ -4298,8 +4300,6 @@ const mlsMessageInput = document.querySelector<HTMLTextAreaElement>("#mls-messag
 const mlsMessageSend = document.querySelector<HTMLButtonElement>("#mls-message-send");
 const mlsMessageStatus = document.querySelector<HTMLElement>("#mls-message-status");
 const mlsVoiceRecordButton = document.querySelector<HTMLButtonElement>("#mls-voice-record");
-const mlsVoiceStopButton = document.querySelector<HTMLButtonElement>("#mls-voice-stop");
-const mlsVoiceCancelButton = document.querySelector<HTMLButtonElement>("#mls-voice-cancel");
 const mlsVoiceStatus = document.querySelector<HTMLElement>("#mls-voice-status");
 
 function bindEnterToSubmit(
