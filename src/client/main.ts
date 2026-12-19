@@ -7577,8 +7577,7 @@ function updateMlsComposerAvailability(joined: boolean): void {
   }
   if (mlsMessageSend) mlsMessageSend.disabled = !canCompose || cloudMessageActionInFlight;
   if (mlsVoiceRecordButton) {
-    mlsVoiceRecordButton.disabled = !canCompose || cloudMessageActionInFlight ||
-      Boolean(activeVoiceRecorder);
+    mlsVoiceRecordButton.disabled = !canCompose || cloudMessageActionInFlight;
   }
 }
 
@@ -8587,6 +8586,7 @@ let voiceRecordingCancelled = false;
 let voiceRecordingLimitTimer: number | null = null;
 let voiceRecordingUiFrame: number | null = null;
 let voiceRecordingRequestId = 0;
+let voiceRecordingStarting = false;
 let voiceMeterContext: AudioContext | null = null;
 let voiceMeterSource: MediaStreamAudioSourceNode | null = null;
 let voiceMeterAnalyser: AnalyserNode | null = null;
@@ -8669,6 +8669,7 @@ function resetVoiceRecordingUi(): void {
 
 function cancelVoiceRecording(): void {
   voiceRecordingRequestId += 1;
+  voiceRecordingStarting = false;
   voiceRecordingCancelled = true;
   clearVoiceRecordingTimer();
   const recorder = activeVoiceRecorder;
@@ -8759,9 +8760,16 @@ async function sendCloudVoiceMessage(blob: Blob, durationMs: number, conversatio
 }
 
 async function startVoiceRecording(): Promise<void> {
-  if (!activeConversationId || cloudMessageActionInFlight || activeVoiceRecorder) return;
+  if (!activeConversationId || cloudMessageActionInFlight ||
+      activeVoiceRecorder || voiceRecordingStarting) return;
   const requestedConversationId = activeConversationId;
   const requestId = ++voiceRecordingRequestId;
+  voiceRecordingStarting = true;
+  if (mlsVoiceRecordButton) mlsVoiceRecordButton.disabled = true;
+  if (mlsVoiceStatus) {
+    mlsVoiceStatus.hidden = false;
+    mlsVoiceStatus.textContent = "Подключаем микрофон…";
+  }
   if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia ||
       typeof MediaRecorder === "undefined") {
     setMlsMessageStatus("Запись голосовых доступна только в поддерживаемом браузере по HTTPS.", "error");
@@ -8774,8 +8782,11 @@ async function startVoiceRecording(): Promise<void> {
     });
     if (requestId !== voiceRecordingRequestId || activeConversationId !== requestedConversationId) {
       stream.getTracks().forEach((track) => track.stop());
+      voiceRecordingStarting = false;
+      resetVoiceRecordingUi();
       return;
     }
+    voiceRecordingStarting = false;
     const supportedTypes = ["audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/mp4"];
     const mimeType = supportedTypes.find((type) => MediaRecorder.isTypeSupported(type));
     const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
@@ -8839,6 +8850,7 @@ async function startVoiceRecording(): Promise<void> {
       if (activeVoiceRecorder === recorder && recorder.state !== "inactive") recorder.stop();
     }, 120_000);
   } catch (error) {
+    voiceRecordingStarting = false;
     stream?.getTracks().forEach((track) => track.stop());
     activeVoiceStream = null;
     activeVoiceRecorder = null;
