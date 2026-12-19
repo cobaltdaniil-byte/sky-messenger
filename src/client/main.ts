@@ -8704,6 +8704,7 @@ function updateVoiceRecordingUi(): void {
   }
   const elapsedLabel = formatVoiceRecordingClock(Date.now() - voiceRecordingStartedAt);
   if (mlsVoiceRecordButton) {
+    mlsVoiceRecordButton.disabled = !activeConversation || cloudMessageActionInFlight;
     mlsVoiceRecordButton.classList.add("is-recording");
     mlsVoiceRecordButton.setAttribute("aria-pressed", "true");
     mlsVoiceRecordButton.setAttribute("aria-label", "Остановить запись голосового сообщения");
