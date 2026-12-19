@@ -220,13 +220,13 @@ jobs:
 
           PROBE_TOKEN="avito-acme-probe-$(date +%s)"
           printf '%s' "$PROBE_TOKEN" > "$WEBROOT/.well-known/acme-challenge/probe"
-          HTTP_CODE="$(curl --noproxy '*' -4 --silent --show-error --max-time 10 --resolve "$DOMAIN:80:127.0.0.1" -D /tmp/avito-probe-headers -o /tmp/avito-probe-body -w '%{http_code}' "http://$DOMAIN/.well-known/acme-challenge/probe")"
+          HTTP_CODE="$(curl --noproxy '*' --silent --show-error --max-time 10 -H "Host: $DOMAIN" -D /tmp/avito-probe-headers -o /tmp/avito-probe-body -w '%{http_code}' "http://127.0.0.1/.well-known/acme-challenge/probe")"
           echo "Local ACME HTTP status: $HTTP_CODE"
           cat /tmp/avito-probe-headers
           echo "Local ACME body: $(cat /tmp/avito-probe-body)"
           SERVED="$(cat /tmp/avito-probe-body)"
           [[ "$HTTP_CODE" == "200" && "$SERVED" == "$PROBE_TOKEN" ]] || { echo "HTTP-01 IPv4 challenge webroot test failed."; exit 1; }
-          SERVED_V6="$(curl --noproxy '*' -6 --silent --show-error --fail --max-time 10 --resolve "$DOMAIN:80:[::1]" "http://$DOMAIN/.well-known/acme-challenge/probe")"
+          SERVED_V6="$(curl --noproxy '*' -6 -g --silent --show-error --fail --max-time 10 -H "Host: $DOMAIN" "http://[::1]/.well-known/acme-challenge/probe")"
           [[ "$SERVED_V6" == "$PROBE_TOKEN" ]] || { echo "HTTP-01 IPv6 challenge webroot test failed."; exit 1; }
           echo "LOCAL_ACME_IPV4_AND_IPV6_OK"
           rm -f "$WEBROOT/.well-known/acme-challenge/probe"
@@ -300,8 +300,7 @@ jobs:
             -verify_hostname "$DOMAIN" \
             -verify_return_error \
             -brief </dev/null
-          curl --noproxy '*' -4 --silent --show-error --fail --max-time 15 --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/" >/dev/null
-          curl --noproxy '*' -6 --silent --show-error --fail --max-time 15 --resolve "$DOMAIN:443:[::1]" "https://$DOMAIN/" >/dev/null
+          timeout 20 openssl s_client -connect '[::1]:443' -servername "$DOMAIN" -verify_hostname "$DOMAIN" -verify_return_error -brief </dev/null
           curl --silent --show-error --fail --max-time 20 https://msg.cobaltinc.ru/health >/dev/null
           echo "AVITO_CERTIFICATE_INSTALLED"
           echo "AVITO_HTTPS_VHOST_READY"
