@@ -8661,7 +8661,13 @@ function renderVoicePreviewUi(): void {
     mlsVoiceStatus.hidden = true;
     if (hasPreview) mlsVoiceStatus.textContent = "";
   }
-  if (mlsMessageSend) mlsMessageSend.disabled = !activeConversation || cloudMessageActionInFlight;
+  if (mlsMessageSend) {
+    mlsMessageSend.disabled = !activeConversation || cloudMessageActionInFlight;
+    mlsMessageSend.setAttribute(
+      "aria-label",
+      hasPreview ? "Отправить голосовое сообщение" : "Отправить сообщение",
+    );
+  }
   if (!preview) return;
   if (mlsVoicePreviewTime) {
     mlsVoicePreviewTime.textContent = formatVoiceRecordingClock(preview.durationMs);
