@@ -194,13 +194,13 @@ jobs:
           cat > "$SITE_CONFIG" <<'NGINX'
           server {
               listen 80;
-              listen [::]:80;
               server_name avito.cobaltinc.ru;
 
               location ^~ /.well-known/acme-challenge/ {
-                  alias /var/www/letsencrypt/.well-known/acme-challenge/;
+                  root /var/www/letsencrypt;
                   default_type "text/plain";
                   add_header X-Avito-Challenge "avito-vhost" always;
+                  try_files $uri =404;
               }
 
               location / {
@@ -224,9 +224,7 @@ jobs:
           echo "Local ACME body: $(cat /tmp/avito-probe-body)"
           SERVED="$(cat /tmp/avito-probe-body)"
           [[ "$HTTP_CODE" == "200" && "$SERVED" == "$PROBE_TOKEN" ]] || { echo "HTTP-01 IPv4 challenge webroot test failed."; exit 1; }
-          SERVED_V6="$(curl --noproxy '*' -6 -g --silent --show-error --fail --max-time 10 -H "Host: $DOMAIN" "http://[::1]/.well-known/acme-challenge/probe")"
-          [[ "$SERVED_V6" == "$PROBE_TOKEN" ]] || { echo "HTTP-01 IPv6 challenge webroot test failed."; exit 1; }
-          echo "LOCAL_ACME_IPV4_AND_IPV6_OK"
+          echo "LOCAL_ACME_IPV4_OK"
           rm -f "$WEBROOT/.well-known/acme-challenge/probe"
 
           certbot certonly \
@@ -243,13 +241,13 @@ jobs:
           cat > "$SITE_CONFIG" <<'NGINX'
           server {
               listen 80;
-              listen [::]:80;
               server_name avito.cobaltinc.ru;
 
               location ^~ /.well-known/acme-challenge/ {
-                  alias /var/www/letsencrypt/.well-known/acme-challenge/;
+                  root /var/www/letsencrypt;
                   default_type "text/plain";
                   add_header X-Avito-Challenge "avito-vhost" always;
+                  try_files $uri =404;
               }
 
               location / {
@@ -259,7 +257,6 @@ jobs:
 
           server {
               listen 443 ssl;
-              listen [::]:443 ssl;
               server_name avito.cobaltinc.ru;
 
               ssl_certificate /etc/letsencrypt/live/avito.cobaltinc.ru/fullchain.pem;
@@ -296,7 +293,6 @@ jobs:
             -verify_hostname "$DOMAIN" \
             -verify_return_error \
             -brief </dev/null
-          timeout 20 openssl s_client -connect '[::1]:443' -servername "$DOMAIN" -verify_hostname "$DOMAIN" -verify_return_error -brief </dev/null
           curl --silent --show-error --fail --max-time 20 https://msg.cobaltinc.ru/health >/dev/null
           echo "AVITO_CERTIFICATE_INSTALLED"
           echo "AVITO_HTTPS_VHOST_READY"
