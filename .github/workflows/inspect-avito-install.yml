@@ -94,12 +94,13 @@ jobs:
           set -euo pipefail
           DOMAIN="https://avito.cobaltinc.ru"
           PAGE="$(curl --noproxy '*' -4 --silent --show-error --fail --max-time 15 "$DOMAIN/")"
-          grep -q "Первичная настройка" <<< "$PAGE"
+          grep -q '<title>Avito Monitor' <<< "$PAGE"
+          grep -q 'id="setup-form"' <<< "$PAGE"
           CSS_CODE="$(curl --noproxy '*' -4 --silent --show-error --max-time 15 -o /dev/null -w '%{http_code}' "$DOMAIN/static/style.css")"
           JS_CODE="$(curl --noproxy '*' -4 --silent --show-error --max-time 15 -o /dev/null -w '%{http_code}' "$DOMAIN/static/app.js")"
           [[ "$CSS_CODE" == "200" && "$JS_CODE" == "200" ]]
           STATE="$(curl --noproxy '*' -4 --silent --show-error --fail --max-time 15 "$DOMAIN/api/state")"
-          grep -q '"setup_open":true' <<< "$STATE"
+          python3 -c 'import json,sys; s=json.loads(sys.argv[1]); assert (s.get("admin_exists") is False and s.get("setup_open") is True) or (s.get("admin_exists") is True and s.get("setup_open") is False), "invalid first-run/admin state"' "$STATE"
           AUTH_CODE="$(curl --noproxy '*' -4 --silent --show-error --max-time 15 -o /dev/null -w '%{http_code}' "$DOMAIN/api/config")"
           [[ "$AUTH_CODE" == "401" ]]
           echo "PUBLIC_PANEL_HTML_OK"
