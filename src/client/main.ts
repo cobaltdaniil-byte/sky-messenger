@@ -4306,6 +4306,9 @@ const mlsMessageSend = document.querySelector<HTMLButtonElement>("#mls-message-s
 const mlsMessageStatus = document.querySelector<HTMLElement>("#mls-message-status");
 const mlsVoiceRecordButton = document.querySelector<HTMLButtonElement>("#mls-voice-record");
 const mlsVoiceStatus = document.querySelector<HTMLElement>("#mls-voice-status");
+const mlsVoicePreview = document.querySelector<HTMLElement>("#mls-voice-preview");
+const mlsVoicePreviewTime = document.querySelector<HTMLElement>("#mls-voice-preview-time");
+const mlsVoicePreviewWaveform = document.querySelector<HTMLElement>("#mls-voice-preview-waveform");
 
 function bindEnterToSubmit(
   input: HTMLTextAreaElement | null,
@@ -7584,6 +7587,7 @@ function updateMlsComposerAvailability(joined: boolean): void {
   if (mlsVoiceRecordButton) {
     mlsVoiceRecordButton.disabled = !canCompose || cloudMessageActionInFlight;
   }
+  renderVoicePreviewUi();
 }
 
 function groupAuthorFingerprint(authorsByDeliveryId?: ReadonlyMap<string, MlsMessageAuthor>): string {
@@ -8566,6 +8570,12 @@ let cloudMessageActionInFlight = false;
 function triggerMlsMessageSend(event: Event): void {
   event.preventDefault();
   if (cloudMessageActionInFlight) return;
+  if (pendingVoicePreview && pendingVoicePreview.conversationId === activeConversationId) {
+    const preview = pendingVoicePreview;
+    void sendCloudVoiceMessage(preview.blob, preview.durationMs, preview.conversationId)
+      .catch((error) => setMlsMessageStatus("Не удалось отправить голосовое: " + publicError(error), "error"));
+    return;
+  }
   cloudMessageActionInFlight = true;
   if (mlsMessageSend) mlsMessageSend.disabled = true;
   setMlsMessageStatus("Отправляем сообщение…");
@@ -8595,6 +8605,15 @@ let voiceRecordingStarting = false;
 let voiceMeterContext: AudioContext | null = null;
 let voiceMeterSource: MediaStreamAudioSourceNode | null = null;
 let voiceMeterAnalyser: AnalyserNode | null = null;
+let voiceMeterLastSampleAt = 0;
+let voiceRecordingSamples: number[] = [];
+type VoiceRecordingPreview = {
+  blob: Blob;
+  durationMs: number;
+  conversationId: string;
+  samples: number[];
+};
+let pendingVoicePreview: VoiceRecordingPreview | null = null;
 
 function clearVoiceRecordingTimer(): void {
   if (voiceRecordingLimitTimer !== null) window.clearTimeout(voiceRecordingLimitTimer);
@@ -8618,6 +8637,59 @@ function formatVoiceRecordingClock(elapsedMs: number): string {
     String(totalSeconds % 60).padStart(2, "0");
 }
 
+function renderVoicePreviewUi(): void {
+  const preview = pendingVoicePreview?.conversationId === activeConversationId
+    ? pendingVoicePreview : null;
+  const hasPreview = Boolean(preview);
+  if (mlsMessageInput) mlsMessageInput.hidden = hasPreview;
+  if (mlsVoicePreview) mlsVoicePreview.hidden = !hasPreview;
+  if (mlsVoiceRecordButton) {
+    mlsVoiceRecordButton.classList.toggle("is-preview", hasPreview);
+    if (hasPreview) {
+      mlsVoiceRecordButton.setAttribute("aria-pressed", "false");
+      mlsVoiceRecordButton.setAttribute("aria-label", "Удалить записанное голосовое сообщение");
+      mlsVoiceRecordButton.title = "Удалить запись";
+      mlsVoiceRecordButton.style.setProperty("--voice-ring-scale", "1");
+      mlsVoiceRecordButton.style.setProperty("--voice-ring-opacity", "0");
+    } else {
+      mlsVoiceRecordButton.setAttribute("aria-label", "Записать голосовое сообщение");
+      mlsVoiceRecordButton.title = "Нажми, чтобы начать запись";
+    }
+    mlsVoiceRecordButton.disabled = !activeConversation || cloudMessageActionInFlight;
+  }
+  if (mlsVoiceStatus) {
+    mlsVoiceStatus.hidden = true;
+    if (hasPreview) mlsVoiceStatus.textContent = "";
+  }
+  if (mlsMessageSend) mlsMessageSend.disabled = !activeConversation || cloudMessageActionInFlight;
+  if (!preview) return;
+  if (mlsVoicePreviewTime) {
+    mlsVoicePreviewTime.textContent = formatVoiceRecordingClock(preview.durationMs);
+  }
+  if (mlsVoicePreviewWaveform) {
+    mlsVoicePreviewWaveform.replaceChildren();
+    const samples = preview.samples;
+    const barCount = 52;
+    for (let index = 0; index < barCount; index += 1) {
+      const sampleIndex = samples.length === 0 ? 0 :
+        Math.min(samples.length - 1, Math.floor((index / Math.max(1, barCount - 1)) * samples.length));
+      const level = Math.max(8, Math.min(100, samples[sampleIndex] ?? 12));
+      const bar = document.createElement("span");
+      bar.className = "mls-voice-preview-bar";
+      bar.style.height = (5 + level * 0.28).toFixed(1) + "px";
+      bar.style.opacity = String(0.42 + level * 0.0058);
+      mlsVoicePreviewWaveform.append(bar);
+    }
+  }
+}
+
+function discardVoicePreview(): void {
+  pendingVoicePreview = null;
+  voiceRecordingSamples = [];
+  renderVoicePreviewUi();
+  setMlsMessageStatus("Запись удалена.");
+}
+
 function updateVoiceRecordingUi(): void {
   const recorder = activeVoiceRecorder;
   if (!recorder || recorder.state === "inactive") {
@@ -8628,12 +8700,12 @@ function updateVoiceRecordingUi(): void {
   if (mlsVoiceRecordButton) {
     mlsVoiceRecordButton.classList.add("is-recording");
     mlsVoiceRecordButton.setAttribute("aria-pressed", "true");
-    mlsVoiceRecordButton.setAttribute("aria-label", "Остановить и отправить голосовое сообщение");
-    mlsVoiceRecordButton.title = "Нажми ещё раз, чтобы остановить и отправить";
+    mlsVoiceRecordButton.setAttribute("aria-label", "Остановить запись голосового сообщения");
+    mlsVoiceRecordButton.title = "Нажми ещё раз, чтобы остановить";
   }
   if (mlsVoiceStatus) {
     mlsVoiceStatus.hidden = false;
-    mlsVoiceStatus.textContent = elapsedLabel + " · Нажми ещё раз, чтобы отправить";
+    mlsVoiceStatus.textContent = elapsedLabel + " · Нажми ещё раз, чтобы остановить";
   }
   let level = 0;
   if (voiceMeterAnalyser) {
@@ -8650,6 +8722,12 @@ function updateVoiceRecordingUi(): void {
   if (mlsVoiceRecordButton) {
     mlsVoiceRecordButton.style.setProperty("--voice-ring-scale", (1 + level * 0.62).toFixed(3));
     mlsVoiceRecordButton.style.setProperty("--voice-ring-opacity", (0.28 + level * 0.72).toFixed(3));
+  }
+  const sampleTime = performance.now();
+  if (sampleTime - voiceMeterLastSampleAt >= 90) {
+    voiceRecordingSamples.push(Math.round(level * 100));
+    if (voiceRecordingSamples.length > 72) voiceRecordingSamples.shift();
+    voiceMeterLastSampleAt = sampleTime;
   }
   voiceRecordingUiFrame = window.requestAnimationFrame(updateVoiceRecordingUi);
 }
@@ -8669,10 +8747,12 @@ function resetVoiceRecordingUi(): void {
     mlsVoiceStatus.hidden = true;
     mlsVoiceStatus.textContent = "";
   }
-  if (mlsMessageSend) mlsMessageSend.disabled = !activeConversation || cloudMessageActionInFlight;
+  renderVoicePreviewUi();
 }
 
 function cancelVoiceRecording(): void {
+  pendingVoicePreview = null;
+  voiceRecordingSamples = [];
   voiceRecordingRequestId += 1;
   voiceRecordingStarting = false;
   voiceRecordingCancelled = true;
@@ -8742,6 +8822,11 @@ async function sendCloudVoiceMessage(blob: Blob, durationMs: number, conversatio
       mediaId, contentType: voiceType, durationMs: boundedDuration, sizeBytes,
       envelope: mediaEnvelope,
     });
+    if (pendingVoicePreview?.blob === blob) {
+      pendingVoicePreview = null;
+      voiceRecordingSamples = [];
+      renderVoicePreviewUi();
+    }
     if (activeConversationId === conversationId) {
       await refreshCloudMessages(conversationId);
       setMlsMessageStatus("Голосовое сообщение отправлено.");
@@ -8761,6 +8846,7 @@ async function sendCloudVoiceMessage(blob: Blob, durationMs: number, conversatio
     cloudMessageActionInFlight = false;
     if (mlsMessageSend) mlsMessageSend.disabled = !activeConversation;
     if (mlsVoiceRecordButton) mlsVoiceRecordButton.disabled = !activeConversation;
+    renderVoicePreviewUi();
   }
 }
 
@@ -8777,6 +8863,8 @@ async function startVoiceRecording(): Promise<void> {
   }
   if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia ||
       typeof MediaRecorder === "undefined") {
+    voiceRecordingStarting = false;
+    resetVoiceRecordingUi();
     setMlsMessageStatus("Запись голосовых доступна только в поддерживаемом браузере по HTTPS.", "error");
     return;
   }
@@ -8798,6 +8886,8 @@ async function startVoiceRecording(): Promise<void> {
     activeVoiceStream = stream;
     activeVoiceRecorder = recorder;
     activeVoiceChunks = [];
+    voiceRecordingSamples = [];
+    voiceMeterLastSampleAt = 0;
     voiceRecordingStartedAt = Date.now();
     voiceRecordingConversationId = requestedConversationId;
     voiceRecordingCancelled = false;
@@ -8835,14 +8925,29 @@ async function startVoiceRecording(): Promise<void> {
       activeVoiceRecorder = null;
       voiceRecordingConversationId = null;
       resetVoiceRecordingUi();
-      if (cancelled) return;
+      if (cancelled) {
+        voiceRecordingSamples = [];
+        return;
+      }
       if (!conversationId || conversationId !== activeConversationId) {
+        voiceRecordingSamples = [];
         setMlsMessageStatus("Запись отменена: переписка уже изменилась.", "error");
         return;
       }
-      void sendCloudVoiceMessage(blob, duration, conversationId).catch((error) => {
-        setMlsMessageStatus("Не удалось отправить голосовое: " + publicError(error), "error");
-      });
+      if (duration < 1_000 || blob.size < 256 || blob.size > 6 * 1024 * 1024) {
+        voiceRecordingSamples = [];
+        setMlsMessageStatus("Запись слишком короткая или превышает допустимый размер.", "error");
+        return;
+      }
+      pendingVoicePreview = {
+        blob,
+        durationMs: Math.max(1_000, Math.min(120_000, duration)),
+        conversationId,
+        samples: voiceRecordingSamples.slice(),
+      };
+      voiceRecordingSamples = [];
+      renderVoicePreviewUi();
+      setMlsMessageStatus("Голосовое готово. Нажми кнопку отправки.");
     }, { once: true });
     recorder.addEventListener("error", () => {
       voiceRecordingCancelled = true;
@@ -8865,6 +8970,10 @@ async function startVoiceRecording(): Promise<void> {
 }
 
 mlsVoiceRecordButton?.addEventListener("click", () => {
+  if (pendingVoicePreview) {
+    discardVoicePreview();
+    return;
+  }
   const recorder = activeVoiceRecorder;
   if (recorder && recorder.state !== "inactive") recorder.stop();
   else void startVoiceRecording();
