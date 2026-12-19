@@ -296,8 +296,7 @@ systemctl reload nginx
 log "Verify public panel, first-run setup state, TLS, and the unchanged messenger."
 curl --noproxy '*' --silent --show-error --fail --max-time 20 https://"$DOMAIN"/api/health
 STATE="$(curl --noproxy '*' --silent --show-error --fail --max-time 20 https://"$DOMAIN"/api/state)"
-echo "$STATE" | grep -q '"admin_exists":false'
-echo "$STATE" | grep -q '"setup_open":true'
+python3 -c 'import json,sys; s=json.loads(sys.argv[1]); assert (s.get("admin_exists") is False and s.get("setup_open") is True) or (s.get("admin_exists") is True and s.get("setup_open") is False), "invalid first-run/admin state"' "$STATE"
 HTTP_CODE="$(curl --noproxy '*' --silent --show-error --max-time 20 -o /dev/null -w '%{http_code}' https://"$DOMAIN"/api/config)"
 [[ "$HTTP_CODE" == "401" ]] || { echo "Panel config is not protected (expected 401, got $HTTP_CODE)." >&2; exit 1; }
 curl --silent --show-error --fail --max-time 20 https://msg.cobaltinc.ru/health >/dev/null
