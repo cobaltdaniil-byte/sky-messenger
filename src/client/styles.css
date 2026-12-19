@@ -9805,3 +9805,17 @@ html::-webkit-scrollbar, body::-webkit-scrollbar, body *::-webkit-scrollbar { di
     grid-template-columns: 32px minmax(0, 1fr) 72px;
   }
 }
+
+
+/* Keep the media element loadable while visually hiding its native controls. */
+.sky-voice-audio { position: relative; }
+.sky-voice-audio-source {
+  display: block !important;
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  overflow: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  clip-path: inset(50%) !important;
+}
