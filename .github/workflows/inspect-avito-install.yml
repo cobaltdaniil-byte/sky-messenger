@@ -58,8 +58,17 @@ jobs:
           VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
           sshpass -e ssh -p "$VPS_SSH_PORT" -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" -o PreferredAuthentications=password -o PubkeyAuthentication=no -o PasswordAuthentication=yes -o ConnectTimeout=10 -o LogLevel=ERROR root@"$VPS_HOST" 'bash -s' <<'REMOTE'
           set -euo pipefail
+          echo "=== PROCESS TREE ==="
+          ps -eo pid,ppid,etime,stat,%cpu,%mem,cmd --forest | head -n 60
           echo "=== INSTALL PROCESS ==="
-          ps -eo pid,etime,stat,cmd | grep -E '[d]eploy.sh|[a]pt-get|[d]pkg|[d]ocker pull|[d]ocker.io' | head -n 25 || true
+          ps -eo pid,etime,stat,cmd | grep -E '[d]eploy.sh|[a]pt-get|[d]pkg|[d]ocker pull|[d]ocker.io|[p]ip install|[u]vicorn' | head -n 35 || true
+          echo "=== PANEL FILES ==="
+          ls -la /opt/avito-panel 2>/dev/null || true
+          ls -la /opt/avito-panel/.venv/bin 2>/dev/null | head -n 20 || true
+          echo "=== SYSTEMD UNITS ==="
+          ls -l /etc/systemd/system/avito-panel.service /etc/systemd/system/avito-parser.service /etc/sudoers.d/avito-panel 2>/dev/null || true
+          echo "=== PANEL JOURNAL ==="
+          journalctl -u avito-panel.service -n 25 --no-pager 2>/dev/null || true
           echo "=== PACKAGE LOCKS ==="
           fuser /var/lib/dpkg/lock /var/lib/dpkg/lock-frontend /var/lib/apt/lists/lock 2>/dev/null || true
           echo "=== DOCKER ==="
