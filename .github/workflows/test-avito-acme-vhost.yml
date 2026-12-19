@@ -1,0 +1,128 @@
+name: Test isolated Avito Nginx HTTP routing
+
+on:
+  push:
+    branches:
+      - infra/avito-ssl-2026-12-19
+    paths:
+      - ".github/workflows/test-avito-acme-vhost.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: avito-nginx-temporary-test
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Install SSH client
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          VPS_HOST="${VPS_HOST:-240073.msk.web.highserver.ru}"
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          [[ -n "${VPS_ROOT_PASSWORD:-}" ]] || exit 1
+          [[ "$VPS_HOST" =~ ^[A-Za-z0-9.-]+$ ]] || exit 1
+          [[ "$VPS_SSH_PORT" =~ ^[0-9]+$ ]] && (( VPS_SSH_PORT >= 1 && VPS_SSH_PORT <= 65535 )) || exit 1
+          echo "VPS_HOST=$VPS_HOST" >> "$GITHUB_ENV"
+          echo "VPS_SSH_PORT=$VPS_SSH_PORT" >> "$GITHUB_ENV"
+          for source in /etc/apt/sources.list.d/* /etc/apt/sources.list; do
+            [[ -f "$source" ]] || continue
+            if sudo grep -q "packages.microsoft.com" "$source"; then sudo mv "$source" "$source.disabled"; fi
+          done
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+
+      - name: Verify the pinned VDS host key
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+        run: |
+          set -euo pipefail
+          VPS_HOST="${VPS_HOST:-240073.msk.web.highserver.ru}"
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$RUNNER_TEMP/vps_known_hosts"
+          test -s "$RUNNER_TEMP/vps_known_hosts"
+          ACTUAL_FP="$(ssh-keygen -lf "$RUNNER_TEMP/vps_known_hosts" -E sha256 | awk '{print $2}' | sort -u)"
+          EXPECTED_FP="SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8"
+          [[ "$ACTUAL_FP" == "$EXPECTED_FP" ]] || { echo "::error::VDS SSH fingerprint changed"; exit 1; }
+
+      - name: Temporarily test Avito-only HTTP vhost and restore it
+        shell: bash
+        env:
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          SSHPASS: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          sshpass -e ssh \
+            -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o PasswordAuthentication=yes \
+            -o ConnectTimeout=10 \
+            -o LogLevel=ERROR \
+            root@"$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          DOMAIN="avito.cobaltinc.ru"
+          TEST_FILE="/etc/nginx/conf.d/zz-avito-route-test.conf"
+          ACME_DIR="/var/www/letsencrypt/.well-known/acme-challenge"
+          mkdir -p "$ACME_DIR"
+          printf 'route-probe-ok' > "$ACME_DIR/route-probe"
+          cleanup() {
+            rm -f "$TEST_FILE" "$ACME_DIR/route-probe"
+            nginx -t && systemctl reload nginx || true
+          }
+          trap cleanup EXIT
+
+          if [[ -e "$TEST_FILE" ]]; then
+            echo "Temporary diagnostic file already exists; refusing to overwrite it."
+            exit 1
+          fi
+
+          cat > "$TEST_FILE" <<'NGINX'
+          server {
+              listen 80;
+              server_name avito.cobaltinc.ru;
+
+              location ^~ /.well-known/acme-challenge/ {
+                  root /var/www/letsencrypt;
+                  default_type "text/plain";
+                  add_header X-Avito-Diagnostic "challenge-location" always;
+                  try_files $uri =404;
+              }
+
+              location / {
+                  default_type "text/plain";
+                  add_header X-Avito-Diagnostic "avito-vhost" always;
+                  return 200 "AVITO_VHOST_SELECTED server=$server_name root=$document_root uri=$uri file=$request_filename";
+              }
+          }
+          NGINX
+
+          echo "=== FILE CHECK ==="
+          stat -c '%A %a %U:%G %n' "$ACME_DIR/route-probe"
+          echo "=== ACTIVE NGINX CONFIG TEST ==="
+          nginx -t
+          systemctl reload nginx
+          echo "=== ROUTE SELECTION ==="
+          curl --noproxy '*' --silent --show-error --max-time 10 --resolve "$DOMAIN:80:127.0.0.1" -i "http://$DOMAIN/"
+          echo "=== CHALLENGE FILE RESPONSE ==="
+          curl --noproxy '*' --silent --show-error --max-time 10 --resolve "$DOMAIN:80:127.0.0.1" -i "http://$DOMAIN/.well-known/acme-challenge/route-probe"
+          echo "=== EXPECTED CHALLENGE FILE PATH ==="
+          test -f "/var/www/letsencrypt/.well-known/acme-challenge/route-probe"
+          echo "=== EXISTING MESSENGER HEALTH ==="
+          curl --silent --show-error --fail --max-time 15 https://msg.cobaltinc.ru/health >/dev/null
+          echo "MSG_HTTPS_HEALTH_OK"
+          REMOTE
