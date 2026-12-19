@@ -26,7 +26,18 @@ export function voiceAudioSeekTime(progress: number, duration: number): number {
   return (boundedProgress / SEEK_STEPS) * duration;
 }
 
-/** Builds the same seekable voice player for both the composer preview and chat history. */
+export function voiceAudioProgressFromPointer(
+  clientX: number,
+  trackLeft: number,
+  trackWidth: number,
+): number {
+  if (!Number.isFinite(clientX) || !Number.isFinite(trackLeft) ||
+      !Number.isFinite(trackWidth) || trackWidth <= 0) return 0;
+  const fraction = Math.max(0, Math.min(1, (clientX - trackLeft) / trackWidth));
+  return Math.round(fraction * SEEK_STEPS);
+}
+
+/** Builds the same custom, pointer-seekable player for composer previews and chat history. */
 export function createVoiceAudioPlayer(options: VoiceAudioPlayerOptions): HTMLDivElement {
   const root = document.createElement("div");
   root.className = "sky-voice-audio";
@@ -40,12 +51,19 @@ export function createVoiceAudioPlayer(options: VoiceAudioPlayerOptions): HTMLDi
 
   const track = document.createElement("div");
   track.className = "sky-voice-track";
+  track.setAttribute("role", "slider");
+  track.setAttribute("tabindex", "0");
+  track.setAttribute("aria-label", "Перемотка голосового сообщения");
+  track.setAttribute("aria-valuemin", "0");
+  track.setAttribute("aria-valuemax", String(SEEK_STEPS));
+  track.setAttribute("aria-valuenow", "0");
+  track.setAttribute("aria-valuetext", "00:00 из 00:00");
 
   const bars = document.createElement("div");
   bars.className = "sky-voice-waveform-bars";
   bars.setAttribute("aria-hidden", "true");
   const sourceSamples = options.samples ?? [];
-  const barCount = Math.max(32, Math.min(48, sourceSamples.length || 40));
+  const barCount = Math.max(36, Math.min(48, sourceSamples.length || 42));
   for (let index = 0; index < barCount; index += 1) {
     const sampleIndex = sourceSamples.length === 0
       ? -1
@@ -54,7 +72,7 @@ export function createVoiceAudioPlayer(options: VoiceAudioPlayerOptions): HTMLDi
         Math.floor((index / Math.max(1, barCount - 1)) * sourceSamples.length),
       );
     const level = sampleIndex < 0
-      ? 18 + Math.round(Math.abs(Math.sin(index * 0.73)) * 30)
+      ? 16 + Math.round(Math.abs(Math.sin(index * 0.73)) * 34)
       : Math.max(8, Math.min(100, sourceSamples[sampleIndex] ?? 12));
     const bar = document.createElement("span");
     bar.className = "sky-voice-waveform-bar";
@@ -62,17 +80,10 @@ export function createVoiceAudioPlayer(options: VoiceAudioPlayerOptions): HTMLDi
     bars.append(bar);
   }
 
-  const seek = document.createElement("input");
-  seek.className = "sky-voice-seek";
-  seek.type = "range";
-  seek.min = "0";
-  seek.max = String(SEEK_STEPS);
-  seek.step = "1";
-  seek.value = "0";
-  seek.setAttribute("aria-label", "Перемотка голосового сообщения");
-  seek.setAttribute("aria-valuetext", "00:00");
-
-  track.append(bars, seek);
+  const playhead = document.createElement("span");
+  playhead.className = "sky-voice-playhead";
+  playhead.setAttribute("aria-hidden", "true");
+  track.append(bars, playhead);
 
   const time = document.createElement("span");
   time.className = "sky-voice-time";
@@ -88,33 +99,45 @@ export function createVoiceAudioPlayer(options: VoiceAudioPlayerOptions): HTMLDi
   total.textContent = formatVoiceAudioTime((options.durationMs ?? 0) / 1000);
   time.append(current, separator, total);
 
+  const error = document.createElement("span");
+  error.className = "sky-voice-error";
+  error.setAttribute("role", "status");
+  error.hidden = true;
+
   const audio = document.createElement("audio");
   audio.className = "sky-voice-audio-source";
-  audio.preload = "metadata";
-  audio.hidden = true;
+  audio.preload = "auto";
   audio.src = options.source;
   audio.setAttribute("aria-hidden", "true");
 
   let pendingSeek: number | null = null;
+  let activePointerId: number | null = null;
   const knownDuration = Math.max(0, (options.durationMs ?? 0) / 1000);
   const getDuration = (): number => Number.isFinite(audio.duration) && audio.duration > 0
     ? audio.duration
     : knownDuration;
 
-  const updateUi = (): void => {
+  const renderProgress = (progress: number, currentTime: number): void => {
     const duration = getDuration();
-    const progress = voiceAudioProgress(audio.currentTime, duration);
-    const currentLabel = formatVoiceAudioTime(audio.currentTime);
+    const currentLabel = formatVoiceAudioTime(currentTime);
     const totalLabel = formatVoiceAudioTime(duration);
-    seek.value = String(progress);
-    seek.setAttribute("aria-valuetext", currentLabel + " из " + totalLabel);
+    const boundedProgress = Math.max(0, Math.min(SEEK_STEPS, progress));
+    const percent = (boundedProgress / SEEK_STEPS) * 100;
+    track.setAttribute("aria-valuenow", String(boundedProgress));
+    track.setAttribute("aria-valuetext", currentLabel + " из " + totalLabel);
     current.textContent = currentLabel;
     total.textContent = totalLabel;
-    const playedBars = Math.round((progress / SEEK_STEPS) * bars.childElementCount);
+    playhead.style.left = percent + "%";
+    const playedBars = Math.round((boundedProgress / SEEK_STEPS) * bars.childElementCount);
     Array.from(bars.children).forEach((bar, index) => {
       bar.classList.toggle("is-played", index < playedBars);
     });
-    root.style.setProperty("--voice-progress", String(progress / 10) + "%");
+    root.style.setProperty("--voice-progress", percent + "%");
+  };
+
+  const updateUi = (): void => {
+    const audioProgress = voiceAudioProgress(audio.currentTime, getDuration());
+    renderProgress(pendingSeek ?? audioProgress, audio.currentTime);
     playButton.textContent = audio.paused ? "▶" : "Ⅱ";
     playButton.setAttribute(
       "aria-label",
@@ -125,39 +148,116 @@ export function createVoiceAudioPlayer(options: VoiceAudioPlayerOptions): HTMLDi
   };
 
   const applySeek = (progress: number): void => {
+    const boundedProgress = Math.max(0, Math.min(SEEK_STEPS, progress));
     const duration = getDuration();
     if (duration <= 0) return;
     if (audio.readyState < HTMLMediaElement.HAVE_METADATA) {
-      pendingSeek = progress;
+      pendingSeek = boundedProgress;
+      renderProgress(boundedProgress, voiceAudioSeekTime(boundedProgress, duration));
       return;
     }
     try {
-      audio.currentTime = voiceAudioSeekTime(progress, duration);
+      audio.currentTime = voiceAudioSeekTime(boundedProgress, duration);
       pendingSeek = null;
       updateUi();
     } catch {
-      pendingSeek = progress;
+      pendingSeek = boundedProgress;
+      renderProgress(boundedProgress, voiceAudioSeekTime(boundedProgress, duration));
     }
   };
 
+  const seekFromPointer = (clientX: number): void => {
+    const bounds = track.getBoundingClientRect();
+    applySeek(voiceAudioProgressFromPointer(clientX, bounds.left, bounds.width));
+  };
+
   playButton.addEventListener("click", () => {
+    error.hidden = true;
     if (audio.paused) {
       if (audio.ended) audio.currentTime = 0;
       void audio.play().catch(() => {
-        playButton.setAttribute("aria-label", "Не удалось воспроизвести. Нажми, чтобы повторить.");
+        error.textContent = "Не удалось воспроизвести запись. Попробуй записать голосовое ещё раз.";
+        error.hidden = false;
       });
     } else {
       audio.pause();
     }
   });
 
-  seek.addEventListener("input", () => applySeek(Number(seek.value)));
-
-  audio.addEventListener("loadedmetadata", () => {
-    if (pendingSeek !== null) applySeek(pendingSeek);
-    updateUi();
+  track.addEventListener("pointerdown", (event: PointerEvent) => {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    event.preventDefault();
+    activePointerId = event.pointerId;
+    try { track.setPointerCapture(event.pointerId); } catch { /* capture is optional */ }
+    seekFromPointer(event.clientX);
   });
-  audio.addEventListener("durationchange", updateUi);
+  track.addEventListener("pointermove", (event: PointerEvent) => {
+    if (activePointerId !== event.pointerId) return;
+    event.preventDefault();
+    seekFromPointer(event.clientX);
+  });
+  const finishPointerSeek = (event: PointerEvent): void => {
+    if (activePointerId !== event.pointerId) return;
+    seekFromPointer(event.clientX);
+    activePointerId = null;
+    try {
+      if (track.hasPointerCapture(event.pointerId)) track.releasePointerCapture(event.pointerId);
+    } catch {
+      // Pointer capture may already have been released by the browser.
+    }
+  };
+  track.addEventListener("pointerup", finishPointerSeek);
+  track.addEventListener("pointercancel", (event: PointerEvent) => {
+    if (activePointerId === event.pointerId) activePointerId = null;
+  });
+
+  track.addEventListener("keydown", (event: KeyboardEvent) => {
+    const currentProgress = pendingSeek ??
+      voiceAudioProgress(audio.currentTime, getDuration());
+    let nextProgress = currentProgress;
+    switch (event.key) {
+      case "ArrowLeft":
+      case "ArrowDown":
+        nextProgress -= 50;
+        break;
+      case "ArrowRight":
+      case "ArrowUp":
+        nextProgress += 50;
+        break;
+      case "PageDown":
+        nextProgress -= 100;
+        break;
+      case "PageUp":
+        nextProgress += 100;
+        break;
+      case "Home":
+        nextProgress = 0;
+        break;
+      case "End":
+        nextProgress = SEEK_STEPS;
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+    applySeek(nextProgress);
+  });
+
+  const applyPendingSeek = (): void => {
+    if (pendingSeek === null || audio.readyState < HTMLMediaElement.HAVE_METADATA) return;
+    const value = pendingSeek;
+    try {
+      audio.currentTime = voiceAudioSeekTime(value, getDuration());
+      pendingSeek = null;
+    } catch {
+      // A browser may not expose seekable ranges until it has buffered media data.
+    }
+    updateUi();
+  };
+
+  audio.addEventListener("loadedmetadata", applyPendingSeek);
+  audio.addEventListener("durationchange", applyPendingSeek);
+  audio.addEventListener("canplay", applyPendingSeek);
   audio.addEventListener("timeupdate", updateUi);
   audio.addEventListener("play", () => {
     document.querySelectorAll<HTMLAudioElement>("audio.sky-voice-audio-source").forEach((other) => {
@@ -168,12 +268,18 @@ export function createVoiceAudioPlayer(options: VoiceAudioPlayerOptions): HTMLDi
   audio.addEventListener("pause", updateUi);
   audio.addEventListener("ended", updateUi);
   audio.addEventListener("error", () => {
+    const errorCode = audio.error?.code;
+    error.textContent = errorCode === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED
+      ? "Формат этой записи не поддерживается браузером."
+      : errorCode === MediaError.MEDIA_ERR_DECODE
+        ? "Не удалось прочитать аудиозапись."
+        : "Не удалось загрузить аудиозапись.";
+    error.hidden = false;
     root.classList.add("is-error");
-    playButton.setAttribute("aria-label", "Не удалось загрузить голосовое сообщение");
-    playButton.title = "Не удалось загрузить аудио";
   });
 
-  root.append(playButton, track, time, audio);
+  root.append(playButton, track, time, error, audio);
+  audio.load();
   updateUi();
   return root;
 }
