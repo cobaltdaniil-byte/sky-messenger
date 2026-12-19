@@ -4,6 +4,7 @@ import {
   formatVoiceAudioTime,
   voiceAudioProgress,
   voiceAudioSeekTime,
+  voiceAudioProgressFromPointer,
 } from "../.test-build/src/client/voice-audio-player.js";
 
 test("voice player formats current and total time without negative or non-finite values", () => {
@@ -31,4 +32,15 @@ test("voice player maps a dragged seek position back to audio time", () => {
   assert.equal(voiceAudioSeekTime(-20, 60), 0);
   assert.equal(voiceAudioSeekTime(1_500, 60), 60);
   assert.equal(voiceAudioSeekTime(500, Number.NaN), 0);
+});
+
+
+test("voice player maps pointer taps and drags to the correct visible track position", () => {
+  assert.equal(voiceAudioProgressFromPointer(100, 100, 200), 0);
+  assert.equal(voiceAudioProgressFromPointer(150, 100, 200), 250);
+  assert.equal(voiceAudioProgressFromPointer(200, 100, 200), 500);
+  assert.equal(voiceAudioProgressFromPointer(300, 100, 200), 1_000);
+  assert.equal(voiceAudioProgressFromPointer(50, 100, 200), 0);
+  assert.equal(voiceAudioProgressFromPointer(350, 100, 200), 1_000);
+  assert.equal(voiceAudioProgressFromPointer(100, 100, 0), 0);
 });
