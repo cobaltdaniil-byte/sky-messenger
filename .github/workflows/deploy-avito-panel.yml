@@ -1,0 +1,117 @@
+name: Deploy Avito Monitor and DUF89 parser
+
+on:
+  push:
+    branches:
+      - infra/avito-ssl-2026-12-19
+    paths:
+      - "avito-panel/**"
+      - ".github/workflows/deploy-avito-panel.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: avito-panel-deployment
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: infra/avito-ssl-2026-12-19
+
+      - name: Validate panel source
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd avito-panel
+          python3 -m venv "$RUNNER_TEMP/panel-venv"
+          "$RUNNER_TEMP/panel-venv/bin/python" -m pip install -r requirements.txt
+          "$RUNNER_TEMP/panel-venv/bin/python" -m py_compile app.py
+          node --check web/app.js
+          echo "PANEL_SOURCE_VALID"
+
+      - name: Prepare SSH tooling
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          VPS_HOST="${VPS_HOST:-240073.msk.web.highserver.ru}"
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          [[ -n "${VPS_ROOT_PASSWORD:-}" ]] || exit 1
+          [[ "$VPS_HOST" =~ ^[A-Za-z0-9.-]+$ ]] || exit 1
+          [[ "$VPS_SSH_PORT" =~ ^[0-9]+$ ]] && (( VPS_SSH_PORT >= 1 && VPS_SSH_PORT <= 65535 )) || exit 1
+          echo "VPS_HOST=$VPS_HOST" >> "$GITHUB_ENV"
+          echo "VPS_SSH_PORT=$VPS_SSH_PORT" >> "$GITHUB_ENV"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+
+      - name: Verify the pinned VDS host key
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+        run: |
+          set -euo pipefail
+          VPS_HOST="${VPS_HOST:-240073.msk.web.highserver.ru}"
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$RUNNER_TEMP/vps_known_hosts"
+          test -s "$RUNNER_TEMP/vps_known_hosts"
+          ACTUAL_FP="$(ssh-keygen -lf "$RUNNER_TEMP/vps_known_hosts" -E sha256 | awk '{print $2}' | sort -u)"
+          EXPECTED_FP="SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8"
+          [[ "$ACTUAL_FP" == "$EXPECTED_FP" ]] || { echo "::error::VDS SSH fingerprint changed"; exit 1; }
+
+      - name: Upload the panel release
+        shell: bash
+        env:
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          SSHPASS: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          tar -C avito-panel -czf "$RUNNER_TEMP/avito-panel.tgz" .
+          sshpass -e ssh -p "$VPS_SSH_PORT" -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" -o PreferredAuthentications=password -o PubkeyAuthentication=no -o PasswordAuthentication=yes -o ConnectTimeout=10 -o LogLevel=ERROR root@"$VPS_HOST" 'rm -rf /tmp/avito-panel-deploy && mkdir -p /tmp/avito-panel-deploy && tar -xzf - -C /tmp/avito-panel-deploy' < "$RUNNER_TEMP/avito-panel.tgz"
+
+      - name: Install runtime and web panel
+        shell: bash
+        env:
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          SSHPASS: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          sshpass -e ssh -p "$VPS_SSH_PORT" -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" -o PreferredAuthentications=password -o PubkeyAuthentication=no -o PasswordAuthentication=yes -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=30 -o LogLevel=ERROR root@"$VPS_HOST" 'bash /tmp/avito-panel-deploy/deploy.sh /tmp/avito-panel-deploy'
+
+      - name: Verify public panel and SKY health
+        shell: bash
+        run: |
+          set -euo pipefail
+          DOMAIN="avito.cobaltinc.ru"
+          curl --noproxy '*' -4 --silent --show-error --fail --max-time 20 "https://$DOMAIN/api/health" | grep -q '"status":"ok"'
+          STATE="$(curl --noproxy '*' -4 --silent --show-error --fail --max-time 20 "https://$DOMAIN/api/state")"
+          grep -q '"setup_open":true' <<< "$STATE"
+          CODE="$(curl --noproxy '*' -4 --silent --show-error --max-time 20 -o /dev/null -w '%{http_code}' "https://$DOMAIN/api/config")"
+          [[ "$CODE" == "401" ]]
+          curl --silent --show-error --fail --max-time 20 https://msg.cobaltinc.ru/health >/dev/null
+          echo "AVITO_PANEL_HTTPS_OK"
+          echo "AVITO_FIRST_ADMIN_SETUP_READY"
+          echo "AVITO_AUTH_REQUIRED"
+          echo "MSG_HTTPS_HEALTH_OK_AFTER_PANEL_DEPLOY"
+
+      - name: Remove temporary upload
+        if: always()
+        shell: bash
+        env:
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          SSHPASS: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set +e
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          sshpass -e ssh -p "$VPS_SSH_PORT" -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" -o PreferredAuthentications=password -o PubkeyAuthentication=no -o PasswordAuthentication=yes -o ConnectTimeout=10 -o LogLevel=ERROR root@"$VPS_HOST" 'rm -rf /tmp/avito-panel-deploy' || true
