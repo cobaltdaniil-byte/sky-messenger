@@ -9672,3 +9672,136 @@ html::-webkit-scrollbar, body::-webkit-scrollbar, body *::-webkit-scrollbar { di
     grid-template-columns: 32px minmax(0, 1fr) 68px;
   }
 }
+
+
+/* Replaces the browser-native range input with an actual visible, draggable waveform. */
+.sky-voice-audio {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) 76px;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-width: 0;
+}
+.sky-voice-track {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 42px;
+  min-width: 0;
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  cursor: pointer;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.sky-voice-track:focus-visible {
+  outline: 2px solid #2699df;
+  outline-offset: 3px;
+  border-radius: 5px;
+}
+.sky-voice-waveform-bars {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  pointer-events: none;
+}
+.sky-voice-waveform-bar {
+  display: block;
+  flex: 1 1 0;
+  min-width: 1px;
+  max-width: 4px;
+  border-radius: 99px;
+  background: #9dbdd3;
+  box-shadow: none;
+  transition: background-color .08s linear;
+}
+.sky-voice-waveform-bar.is-played { background: #168bd3; }
+.sky-voice-playhead {
+  position: absolute;
+  z-index: 2;
+  top: 50%;
+  left: 0;
+  display: block;
+  width: 12px;
+  height: 12px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: #087fca;
+  box-shadow: 0 1px 5px rgba(0, 66, 111, .36);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.sky-voice-time {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 3px;
+  min-width: 0;
+  color: #68869a;
+  font-size: .68rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.sky-voice-time-current { color: #287eae; }
+.sky-voice-time-separator { opacity: .58; }
+.sky-voice-audio-source {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  overflow: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  clip-path: inset(50%) !important;
+}
+.sky-voice-error {
+  grid-column: 2 / -1;
+  color: #b94d5e;
+  font-size: .68rem;
+  line-height: 1.25;
+}
+.sky-voice-error[hidden] { display: none !important; }
+.sky-voice-audio.is-error .sky-voice-play { background: #8d5360; }
+.mls-voice-preview {
+  min-height: 56px;
+  padding: 7px 10px;
+}
+.mls-voice-preview .sky-voice-audio {
+  grid-template-columns: 34px minmax(0, 1fr) 76px;
+}
+:root[data-theme]:not([data-theme="light"]) .sky-voice-play {
+  color: #f7fbff;
+  background: linear-gradient(145deg, #3199d9, #1268a8);
+}
+:root[data-theme]:not([data-theme="light"]) .sky-voice-waveform-bar { background: #527b98; }
+:root[data-theme]:not([data-theme="light"]) .sky-voice-waveform-bar.is-played { background: #51b9f1; }
+:root[data-theme]:not([data-theme="light"]) .sky-voice-playhead {
+  border-color: #132d45;
+  background: #51b9f1;
+}
+:root[data-theme]:not([data-theme="light"]) .sky-voice-time { color: #a7c4d9; }
+:root[data-theme]:not([data-theme="light"]) .sky-voice-time-current { color: #8bd1ff; }
+:root[data-theme]:not([data-theme="light"]) .sky-voice-error { color: #f2a4b0; }
+@media (max-width: 440px) {
+  .sky-voice-audio {
+    grid-template-columns: 32px minmax(0, 1fr) 72px;
+    gap: 6px;
+  }
+  .sky-voice-play { width: 31px; height: 31px; font-size: 14px; }
+  .sky-voice-track { height: 40px; }
+  .sky-voice-time { font-size: .64rem; }
+  .mls-voice-preview .sky-voice-audio {
+    grid-template-columns: 32px minmax(0, 1fr) 72px;
+  }
+}
