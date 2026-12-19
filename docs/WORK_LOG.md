@@ -2716,4 +2716,4 @@
 - Исправлено ограничение flex/grid-контейнера истории: выделена самостоятельная ограниченная по высоте область вертикальной прокрутки с поддержкой touch scroll.
 - Добавлены unit/static/browser regression checks для загрузки страниц, сохранения позиции чтения, физической прокрутки и уже реализованного голосового сценария (остановка → inline waveform preview → отдельная отправка).
 - Изменения только в web/PWA-клиенте и документации. Backend API, PostgreSQL, аккаунты/переписки, VDS, Android и production deploy не затрагивались.
-- VDS Node validation: pending на момент этого commit.
+- VDS Node backend validation: успешно, run [#50464798078](https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/50464798078), проверенный commit `fdf7ea4379b1e9419eebedca0485d82538658a0f`. Все 424 unit-теста прошли; прошли PostgreSQL-проверки, локальный PWA E2E, трёхпользовательский Chromium E2E и браузерная проверка прокрутки на мобильных ширинах. Production schema apply был пропущен; production deploy не запускался.
