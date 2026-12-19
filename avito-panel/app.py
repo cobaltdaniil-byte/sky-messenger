@@ -144,6 +144,7 @@ def password_hash(password: str) -> str:
         r=8,
         p=1,
         dklen=32,
+        maxmem=128 * 1024 * 1024,
     )
     return "scrypt$32768$8$1$" + salt.hex() + "$" + digest.hex()
 
@@ -160,6 +161,7 @@ def verify_password(password: str, stored: str) -> bool:
             r=int(r),
             p=int(p),
             dklen=len(bytes.fromhex(digest_hex)),
+            maxmem=128 * 1024 * 1024,
         )
         return hmac.compare_digest(digest.hex(), digest_hex)
     except Exception:
