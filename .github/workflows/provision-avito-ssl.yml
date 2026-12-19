@@ -115,8 +115,7 @@ jobs:
           echo "=== Nginx state ==="
           systemctl is-active nginx
           nginx -t
-          test -d /etc/nginx/sites-available
-          test -d /etc/nginx/sites-enabled
+          test -d /etc/nginx/conf.d
           echo "=== Existing messenger health ==="
           curl --silent --show-error --fail --max-time 20 https://msg.cobaltinc.ru/health >/dev/null
           echo "MSG_HTTPS_HEALTH_OK"
@@ -125,8 +124,8 @@ jobs:
             echo "An Nginx server block already claims avito.cobaltinc.ru; refusing to overwrite it."
             exit 1
           fi
-          if [[ -e /etc/nginx/sites-available/avito.cobaltinc.ru || -e /etc/nginx/sites-enabled/avito.cobaltinc.ru ]]; then
-            echo "An Avito Nginx site file already exists; refusing to overwrite it."
+          if [[ -e /etc/nginx/conf.d/avito.cobaltinc.ru.conf ]]; then
+            echo "An Avito Nginx config already exists in the active conf.d include; refusing to overwrite it."
             exit 1
           fi
           echo "VDS_PREFLIGHT_OK"
@@ -153,15 +152,14 @@ jobs:
           set -euo pipefail
           export DEBIAN_FRONTEND=noninteractive
           DOMAIN="avito.cobaltinc.ru"
-          SITE_AVAILABLE="/etc/nginx/sites-available/$DOMAIN"
-          SITE_ENABLED="/etc/nginx/sites-enabled/$DOMAIN"
+          SITE_CONFIG="/etc/nginx/conf.d/$DOMAIN.conf"
           WEBROOT="/var/www/letsencrypt"
           PANEL_ROOT="/var/www/avito-panel"
           CONFIG_CREATED=0
           cleanup_on_error() {
             status=$?
             if [[ "$status" -ne 0 && "$CONFIG_CREATED" -eq 1 ]]; then
-              rm -f "$SITE_ENABLED" "$SITE_AVAILABLE"
+              rm -f "$SITE_CONFIG"
               nginx -t && systemctl reload nginx || true
               echo "Rolled back only the newly created Avito Nginx site."
             fi
@@ -191,7 +189,7 @@ jobs:
           </html>
           HTML
 
-          cat > "$SITE_AVAILABLE" <<'NGINX'
+          cat > "$SITE_CONFIG" <<'NGINX'
           server {
               listen 80;
               server_name avito.cobaltinc.ru;
@@ -209,7 +207,6 @@ jobs:
               }
           }
           NGINX
-          ln -s "$SITE_AVAILABLE" "$SITE_ENABLED"
           CONFIG_CREATED=1
           nginx -t
           systemctl reload nginx
@@ -231,7 +228,7 @@ jobs:
           test -s "/etc/letsencrypt/live/$DOMAIN/fullchain.pem"
           test -s "/etc/letsencrypt/live/$DOMAIN/privkey.pem"
 
-          cat > "$SITE_AVAILABLE" <<'NGINX'
+          cat > "$SITE_CONFIG" <<'NGINX'
           server {
               listen 80;
               server_name avito.cobaltinc.ru;
@@ -285,7 +282,7 @@ jobs:
             -verify_hostname "$DOMAIN" \
             -verify_return_error \
             -brief </dev/null
-          curl --silent --show-error --fail --max-time 15 --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/" >/dev/null
+          curl --noproxy '*' --silent --show-error --fail --max-time 15 --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/" >/dev/null
           curl --silent --show-error --fail --max-time 20 https://msg.cobaltinc.ru/health >/dev/null
           echo "AVITO_CERTIFICATE_INSTALLED"
           echo "AVITO_HTTPS_VHOST_READY"
@@ -300,14 +297,14 @@ jobs:
         run: |
           set -euo pipefail
           DOMAIN="avito.cobaltinc.ru"
-          HTTP_CODE="$(curl --silent --show-error --max-time 20 -o /dev/null -w '%{http_code}' "http://$DOMAIN/")"
-          LOCATION="$(curl --silent --show-error --max-time 20 -I "http://$DOMAIN/" | awk 'tolower($1) == "location:" {gsub("\r",""); print $2}' | tail -n 1)"
+          HTTP_CODE="$(curl --noproxy '*' --silent --show-error --max-time 20 -o /dev/null -w '%{http_code}' "http://$DOMAIN/")"
+          LOCATION="$(curl --noproxy '*' --silent --show-error --max-time 20 -I "http://$DOMAIN/" | awk 'tolower($1) == "location:" {gsub("\r",""); print $2}' | tail -n 1)"
           echo "HTTP status: $HTTP_CODE"
           echo "HTTP redirect: ${LOCATION:-missing}"
           [[ "$HTTP_CODE" == "301" || "$HTTP_CODE" == "308" ]]
           [[ "$LOCATION" == "https://$DOMAIN/" || "$LOCATION" == "https://$DOMAIN" ]]
           timeout 20 openssl s_client -connect "$DOMAIN:443" -servername "$DOMAIN" -verify_hostname "$DOMAIN" -verify_return_error -brief </dev/null
-          PAGE="$(curl --silent --show-error --fail --max-time 20 "https://$DOMAIN/")"
+          PAGE="$(curl --noproxy '*' --silent --show-error --fail --max-time 20 "https://$DOMAIN/")"
           grep -q "AVITO MONITOR" <<< "$PAGE"
           curl --silent --show-error --fail --max-time 20 https://msg.cobaltinc.ru/health >/dev/null
           echo "AVITO_PUBLIC_HTTPS_OK"
