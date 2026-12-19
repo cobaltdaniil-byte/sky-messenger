@@ -2,7 +2,7 @@
 import "./styles.css";
 import { createVoiceAudioPlayer } from "./voice-audio-player.js";
 import { applySkyLanguage, getSavedSkyLanguage, saveSkyLanguage, translateSkyText, type SkyLanguage } from "./localization.js";
-// [deploy-vds] Publish custom seekable voice waveform and working recording preview.
+// [deploy-vds] Allow secure local blob playback for voice recording previews.
 import { WebRtcCallController, type CallHistoryEntry } from "./calls.js";
 
 type SkyTheme = "light" | "dark" | "ocean" | "amethyst" | "sunset" | "graphite";
