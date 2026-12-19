@@ -1442,7 +1442,7 @@ class MainActivity : Activity() {
                 }
                 alpha = if (voiceRecording) 0.65f else 0f
             }
-            mic.addView(meterRing, FrameLayout.LayoutParams(dp(42), dp(42), Gravity.CENTER))
+            mic.addView(meterRing, FrameLayout.LayoutParams(dp(54), dp(54), Gravity.CENTER))
             val micIcon = ImageView(this).apply {
                 setImageResource(R.drawable.ic_action_microphone)
                 setColorFilter(if (voiceRecording) Color.WHITE else c.accent)
@@ -1729,7 +1729,8 @@ class MainActivity : Activity() {
         // At the automatic size/duration limit Android may already have stopped the recorder.
         try { recorder?.stop() } catch (_: Exception) { }
         try { recorder?.release() } catch (_: Exception) { }
-        if (file == null || !file.exists() || file.length() !in 256L..MAX_VOICE_RECORD_BYTES.toLong()) {
+        if (elapsed < 1_000L || file == null || !file.exists() ||
+            file.length() !in 256L..MAX_VOICE_RECORD_BYTES.toLong()) {
             file?.delete()
             voiceRecordingWaveformSamples.clear()
             resetVoiceRecordingVisuals()
