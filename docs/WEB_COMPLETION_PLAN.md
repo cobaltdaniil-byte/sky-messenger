@@ -190,3 +190,5 @@ UX:
 - Формат голосовых, API медиа, серверная логика, база данных, Android native и VDS не менялись.
 
 - Итоговая проверка: [VDS Node backend validation #50464798078](https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/50464798078) завершилась успешно на commit `fdf7ea4379b1e9419eebedca0485d82538658a0f`: 424/424 unit-теста, PostgreSQL, локальный и трёхпользовательский Chromium E2E, мобильный scroll-layout test. Production deploy не выполнялся.
+
+- **Production публикация 19 декабря 2026 г.**: VDS deploy workflow `50466818334` — SUCCESS; публичный адрес `https://msg.cobaltinc.ru/`. Создан проверенный backup `pre-migration-20261219T084441Z-84134088.dump` (972834 bytes). После миграций: 41 migration, 58 triggers, 5 accounts. Node/PWA deploy и внешний TURN relay test завершились успешно (`TURN_AUTHENTICATED_RELAY_TEST=passed`, `DEPLOYMENT_OK`).  

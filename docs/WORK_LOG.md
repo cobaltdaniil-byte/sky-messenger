@@ -2717,3 +2717,13 @@
 - Добавлены unit/static/browser regression checks для загрузки страниц, сохранения позиции чтения, физической прокрутки и уже реализованного голосового сценария (остановка → inline waveform preview → отдельная отправка).
 - Изменения только в web/PWA-клиенте и документации. Backend API, PostgreSQL, аккаунты/переписки, VDS, Android и production deploy не затрагивались.
 - VDS Node backend validation: успешно, run [#50464798078](https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/50464798078), проверенный commit `fdf7ea4379b1e9419eebedca0485d82538658a0f`. Все 424 unit-теста прошли; прошли PostgreSQL-проверки, локальный PWA E2E, трёхпользовательский Chromium E2E и браузерная проверка прокрутки на мобильных ширинах. Production schema apply был пропущен; production deploy не запускался.
+
+
+## 2026-12-19 — Публикация исправления истории переписки на VDS
+
+- Production deploy workflow [#50466818334](https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/50466818334) завершился SUCCESS на исходном кодовом commit `84134088e7e56f858aa7d85f80936ca2f80cf0a1`.
+- Перед миграциями создан и проверен полный защищённый PostgreSQL backup: `/var/backups/sky-messenger/pre-migration-20261219T084441Z-84134088.dump`, размер 972834 bytes; `pg_restore --list` прошёл успешно.
+- После двух идемпотентных запусков мигратора: `MIGRATIONS=41`, `SECURITY_TRIGGERS=58`, `ACCOUNTS=5`. Workflow подтвердил, что данные существующих пользователей не импортировались заново и не перезаписывались.
+- PWA построена и Node.js сервис перезапущен. HTTPS health, status API и главная страница проверены; `STATIC_CACHE_POLICY_OK`, `TURN_AUTHENTICATED_RELAY_TEST=passed`, `DEPLOYMENT_OK https://msg.cobaltinc.ru/`.
+- На VDS опубликованы постраничная загрузка предыдущих сообщений, стабилизация позиции прокрутки при вставке старых страниц и существующий inline preview голосовых. Технология voice media/API и серверные endpoints не менялись.
+- Изменения остались только в web/PWA ветке `feature/web-bots-2026-12-17`; merge в main не выполнялся, Android native source не редактировался. Deploy marker commit `84134088e7e56f858aa7d85f80936ca2f80cf0a1`.
