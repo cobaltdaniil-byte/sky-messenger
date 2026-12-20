@@ -160,7 +160,7 @@ jobs:
           grep -q 'Подходит под ГОС' /tmp/cobalt-product.js
           grep -q 'gov-eligibility-card-note' /tmp/cobalt-luxury.css
           grep -q 'Number.isInteger(rooms) && rooms === 1' /tmp/cobalt-product.js
-          echo "GOV_SUITABILITY_BADGE_CHECK=ok (one-room apartment sale, year built > 2000)"
+          echo "GOV_SUITABILITY_BADGE_CHECK=ok (one-room apartment sales only, year built > 2000)"
 
           echo "Verifying catalogue privacy before external integration checks..."
           WEB_GATE_STATUS="$(curl --silent --output /dev/null --write-out '%{http_code}' 'http://127.0.0.1:8010/web/listings?limit=1')"
