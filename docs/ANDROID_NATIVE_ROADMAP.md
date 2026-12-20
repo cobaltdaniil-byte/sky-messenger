@@ -175,3 +175,11 @@ The account screen now uses the existing authenticated self-profile/avatar endpo
 - Release CI now retrieves the persistent signing identity from the verified VDS signing directory and checks certificate fingerprint `A948F626852518EA0371D0C77B9B4257E9D5A37B349627D4AE4B7BA7A9A6A187`. It must fail closed if that exact key is unavailable or mismatched; never create a new key.
 - Native release version is set to `2.0.5 (1005)` to supersede the previously reported installed build `1004`.
 - Stage 23 remains incomplete until the exact-source signed APK build succeeds, its package/certificate/version checks pass, and an install-over-existing-app test confirms account, chats, files and existing local data remain available.
+
+
+## Дополнительная контрольная точка — 20 декабря 2026 г. (исправления плеера и статусов)
+
+- Предыдущая нативная контрольная сборка: SKY Messenger **2.1.4 / Build 1019** (commit `37c92a834d009eb82b8ac2bb88df8519e7249758`). Следующая корректирующая версия — **2.1.5 / Build 1020**.
+- По сообщению владельца уменьшен размер круглой Play/Pause-кнопки и самих пиктограмм в голосовом сообщении. В нативной истории двойная галочка прочтения теперь выделяется акцентным синим цветом отдельно от серого времени; статус чтения берётся из существующего `read_count`.
+- По отдельному запросу владельца исправляется браузерный seek: Blob URL голосового сообщения теперь привязан к неизменяемому `deliveryId`, переживает повторную отрисовку истории и отзывается только после удаления сообщения из видимой истории или закрытия страницы. Добавлен регрессионный тест стабильности/очистки URL.
+- Изменения не требуют новых серверных маршрутов, миграций, изменения базы, VDS, DNS, production или подписи приложения. APK 2.1.5 считается готовым только после успешной нативной CI-сборки и проверки подписи; физическая проверка на Samsung остаётся отдельным обязательным шагом.

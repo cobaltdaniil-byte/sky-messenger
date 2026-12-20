@@ -52,7 +52,7 @@ internal class SkyVoicePlayPauseButton(context: Context) : View(context) {
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val desired = (48f * density).toInt()
+        val desired = (38f * density).toInt()
         setMeasuredDimension(
             resolveSize(desired, widthMeasureSpec),
             resolveSize(desired, heightMeasureSpec),
@@ -76,9 +76,9 @@ internal class SkyVoicePlayPauseButton(context: Context) : View(context) {
                 canvas.drawCircle(centerX + index * gap, centerY, dotRadius, glyphPaint)
             }
         } else if (playing) {
-            val barWidth = unit * 0.105f
-            val gap = unit * 0.105f
-            val barHeight = unit * 0.34f
+            val barWidth = unit * 0.075f
+            val gap = unit * 0.065f
+            val barHeight = unit * 0.25f
             val totalWidth = barWidth * 2f + gap
             val left = centerX - totalWidth / 2f
             val corner = barWidth / 2f
@@ -93,9 +93,9 @@ internal class SkyVoicePlayPauseButton(context: Context) : View(context) {
             )
         } else {
             // The triangle's centroid, not its bounding box, is placed at the circle center.
-            val left = centerX - unit * 0.22f
-            val tip = centerX + unit * 0.44f
-            val halfHeight = unit * 0.34f
+            val left = centerX - unit * 0.16f
+            val tip = centerX + unit * 0.32f
+            val halfHeight = unit * 0.25f
             path.reset()
             path.moveTo(left, centerY - halfHeight)
             path.lineTo(tip, centerY)

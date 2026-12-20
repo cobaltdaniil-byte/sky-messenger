@@ -26,7 +26,7 @@ export interface VoiceMessagePayload {
 const VOICE_MESSAGE_PREFIXES = ["SKYVOICE2|", "SKYVOICE1|"] as const;
 const MAX_VOICE_AUDIO_BYTES = 320 * 1024;
 const MAX_VOICE_AUDIO_BASE64_CHARS = 437_000;
-const voiceAudioObjectUrls = new Set<string>();
+const voiceAudioObjectUrls = new Map<string, string>();
 
 /** Parse the shared WebM/Opus message payload; v1 remains readable for older clients. */
 export function parseVoiceMessagePayload(value: string): VoiceMessagePayload | null {
@@ -46,12 +46,26 @@ export function parseVoiceMessagePayload(value: string): VoiceMessagePayload | n
   return { durationMs, encodedAudio };
 }
 
-function revokeVoiceAudioObjectUrls(): void {
-  for (const url of voiceAudioObjectUrls) URL.revokeObjectURL(url);
+export function revokeVoiceAudioObjectUrls(): void {
+  for (const url of voiceAudioObjectUrls.values()) URL.revokeObjectURL(url);
   voiceAudioObjectUrls.clear();
 }
 
-function createVoiceAudioSource(payload: VoiceMessagePayload): string | null {
+/** Keep media sources alive while their immutable message IDs remain in the visible timeline. */
+export function retainVoiceAudioObjectUrls(deliveryIds: ReadonlySet<string>): void {
+  for (const [deliveryId, url] of voiceAudioObjectUrls) {
+    if (deliveryIds.has(deliveryId)) continue;
+    URL.revokeObjectURL(url);
+    voiceAudioObjectUrls.delete(deliveryId);
+  }
+}
+
+export function createVoiceAudioSource(
+  payload: VoiceMessagePayload,
+  deliveryId: string,
+): string | null {
+  const existing = voiceAudioObjectUrls.get(deliveryId);
+  if (existing) return existing;
   try {
     const binary = atob(payload.encodedAudio);
     if (binary.length === 0 || binary.length > MAX_VOICE_AUDIO_BYTES) return null;
@@ -63,7 +77,7 @@ function createVoiceAudioSource(payload: VoiceMessagePayload): string | null {
     copy.fill(0);
     bytes.fill(0);
     const url = URL.createObjectURL(blob);
-    voiceAudioObjectUrls.add(url);
+    voiceAudioObjectUrls.set(deliveryId, url);
     return url;
   } catch {
     return null;
@@ -234,9 +248,10 @@ export function renderMlsConversationMessages(
   } = {},
 ): void {
   const showAuthorLabels = options.showAuthorLabels ?? true;
-  revokeVoiceAudioObjectUrls();
+  const retainedVoiceAudioDeliveryIds = new Set<string>();
   container.replaceChildren();
   if (messages.length === 0) {
+    retainVoiceAudioObjectUrls(retainedVoiceAudioDeliveryIds);
     const empty = document.createElement("p");
     empty.className = "empty-state conversation-empty-state";
     empty.textContent = "Здесь пока нет сообщений. Напиши первым.";
@@ -402,8 +417,9 @@ export function renderMlsConversationMessages(
     if (voicePayload) {
       const body = document.createElement("div");
       body.className = "message-body voice-message-body";
-      const source = createVoiceAudioSource(voicePayload);
+      const source = createVoiceAudioSource(voicePayload, message.deliveryId);
       if (source) {
+        retainedVoiceAudioDeliveryIds.add(message.deliveryId);
         const player = document.createElement("audio");
         player.className = "voice-message-player";
         player.controls = true;
@@ -432,5 +448,6 @@ export function renderMlsConversationMessages(
     }
     container.append(item);
   }
+  retainVoiceAudioObjectUrls(retainedVoiceAudioDeliveryIds);
   container.scrollTop = container.scrollHeight;
 }

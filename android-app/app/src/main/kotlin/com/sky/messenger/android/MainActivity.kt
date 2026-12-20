@@ -1394,7 +1394,22 @@ class MainActivity : Activity() {
             }
             val time = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(message.createdAt))
             val receipt = if (own && message.readCount > 0) "  ✓✓" else if (own && message.deliveredCount > 0) "  ✓" else ""
-            bubble.addView(txt(time + receipt, 10f, c.muted, false).apply { gravity = Gravity.END })
+            val metaText = time + receipt
+            val metaView = txt(metaText, 10f, c.muted, false).apply { gravity = Gravity.END }
+            if (own && message.readCount > 0) {
+                val checkStart = metaText.indexOf("✓")
+                if (checkStart >= 0) {
+                    val highlighted = SpannableString(metaText)
+                    highlighted.setSpan(
+                        ForegroundColorSpan(c.accent),
+                        checkStart,
+                        highlighted.length,
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                    )
+                    metaView.text = highlighted
+                }
+            }
+            bubble.addView(metaView)
             val gravity = if (own) Gravity.END else Gravity.START
             bubbleFrame.addView(bubble, FrameLayout.LayoutParams(WRAP, WRAP, gravity).apply {
                 marginStart = dp(8)
@@ -1891,8 +1906,8 @@ class MainActivity : Activity() {
     private fun createVoicePlaybackControls(payload: VoiceMessagePayload): VoicePlaybackControls {
         val button = SkyVoicePlayPauseButton(this).apply {
             setAccentColor(c.accent)
-            layoutParams = LinearLayout.LayoutParams(dp(46), dp(46)).apply {
-                marginEnd = dp(10)
+            layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply {
+                marginEnd = dp(8)
             }
         }
         val waveform = SkyVoiceWaveformView(this).apply {

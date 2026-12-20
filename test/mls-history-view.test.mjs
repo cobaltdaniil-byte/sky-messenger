@@ -6,6 +6,9 @@ import {
   mergeMlsConversationMessages,
   wipeMlsHistoryArchiveMap,
   parseVoiceMessagePayload,
+  createVoiceAudioSource,
+  retainVoiceAudioObjectUrls,
+  revokeVoiceAudioObjectUrls,
 } from "../.test-build/src/client/mls-history-view.js";
 
 const groupRecordId = "sky-group-record";
@@ -149,4 +152,31 @@ test("rejects malformed, oversized and over-three-minute voice payloads", () => 
   assert.equal(parseVoiceMessagePayload("SKYVOICE2|499|" + audio), null);
   assert.equal(parseVoiceMessagePayload("SKYVOICE2|180000|***="), null);
   assert.equal(parseVoiceMessagePayload("SKYVOICE2|180000|" + "A".repeat(437004)), null);
+});
+
+
+test("voice audio Blob URLs stay valid across chat rerenders and are pruned only after a message leaves history", () => {
+  const deliveryId = "923e4567-e89b-42d3-a456-426614174009";
+  const encodedAudio = Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x01, 0x02, 0x03]).toString("base64");
+  const payload = { durationMs: 6000, encodedAudio };
+
+  revokeVoiceAudioObjectUrls();
+  try {
+    const firstUrl = createVoiceAudioSource(payload, deliveryId);
+    assert.ok(firstUrl);
+    assert.equal(createVoiceAudioSource(payload, deliveryId), firstUrl);
+
+    // A rerender with the same delivery ID must retain the exact same source.
+    retainVoiceAudioObjectUrls(new Set([deliveryId]));
+    assert.equal(createVoiceAudioSource(payload, deliveryId), firstUrl);
+
+    // Once the message leaves the rendered history, its URL is revoked and a later
+    // render gets a new source rather than reusing a revoked Blob URL.
+    retainVoiceAudioObjectUrls(new Set());
+    const replacementUrl = createVoiceAudioSource(payload, deliveryId);
+    assert.ok(replacementUrl);
+    assert.notEqual(replacementUrl, firstUrl);
+  } finally {
+    revokeVoiceAudioObjectUrls();
+  }
 });
