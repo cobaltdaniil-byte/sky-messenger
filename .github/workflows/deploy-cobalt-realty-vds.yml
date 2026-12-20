@@ -85,3 +85,55 @@ jobs:
                 -o ConnectTimeout=10 \
                 -o LogLevel=ERROR \
                 "root@$VPS_HOST" 'bash -s'
+
+      - name: Enable the one-time administrator registration page
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -Eeuo pipefail
+          VPS_HOST="${VPS_HOST:-240073.msk.web.highserver.ru}"
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e ssh -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o PasswordAuthentication=yes \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            "root@$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          ENV_FILE=/etc/cobalt-realty-api.env
+          test -f "$ENV_FILE"
+          TMP_FILE="$(mktemp)"
+          grep -v '^COBALT_TEMP_ADMIN_REGISTRATION=' "$ENV_FILE" > "$TMP_FILE" || true
+          printf '%s\\n' 'COBALT_TEMP_ADMIN_REGISTRATION=true' >> "$TMP_FILE"
+          install -o root -g root -m 0600 "$TMP_FILE" "$ENV_FILE"
+          rm -f "$TMP_FILE"
+          systemctl restart cobalt-realty-api.service
+          ready=0
+          for attempt in $(seq 1 30); do
+            if curl --silent --show-error --fail http://127.0.0.1:8010/health/ready >/dev/null; then
+              ready=1
+              break
+            fi
+            sleep 2
+          done
+          test "$ready" -eq 1
+          curl --silent --show-error --fail http://127.0.0.1:8010/admin/register >/dev/null
+          echo "Temporary single-use administrator registration is enabled."
+          REMOTE
+
+      - name: Check temporary registration page over HTTPS
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          STATUS="$(curl --noproxy '*' --silent --show-error --max-time 20 \
+            -o "$RUNNER_TEMP/admin-register.html" -w '%{http_code}' \
+            https://avito.cobaltinc.ru/admin/register)"
+          test "$STATUS" = "200"
+          grep -q "Регистрация администратора" "$RUNNER_TEMP/admin-register.html" || true
+          echo "HTTPS temporary registration page returns HTTP $STATUS."
