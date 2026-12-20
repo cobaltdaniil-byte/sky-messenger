@@ -140,8 +140,10 @@ export function createVoiceAudioPlayer(options: VoiceAudioPlayerOptions): HTMLDi
 
   const audio = document.createElement("audio");
   audio.className = "sky-voice-audio-source";
-  audio.preload = "auto";
+  const isPreparedRecording = options.source.startsWith("blob:");
+  audio.preload = isPreparedRecording ? "auto" : "metadata";
   audio.src = options.source;
+  audio.setAttribute("playsinline", "");
   audio.setAttribute("aria-hidden", "true");
 
   let pendingSeek: number | null = null;
@@ -331,11 +333,16 @@ export function createVoiceAudioPlayer(options: VoiceAudioPlayerOptions): HTMLDi
   });
   audio.addEventListener("error", () => {
     const errorCode = audio.error?.code;
-    error.textContent = errorCode === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED
-      ? "Формат этой записи не поддерживается браузером."
-      : errorCode === MediaError.MEDIA_ERR_DECODE
-        ? "Не удалось прочитать аудиозапись."
-        : "Не удалось загрузить аудиозапись.";
+    error.textContent = isPreparedRecording
+      ? errorCode === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED
+        ? "Формат подготовленной записи не поддерживается браузером. Перезапиши голосовое сообщение."
+        : "Не удалось загрузить подготовленную запись. Повтори запись голосового сообщения."
+      : errorCode === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED
+        ? "Формат голосового сообщения не поддерживается браузером."
+        : errorCode === MediaError.MEDIA_ERR_DECODE
+          ? "Не удалось прочитать голосовое сообщение."
+          : "Не удалось загрузить голосовое сообщение. Проверь соединение и повтори попытку.";
+    error.title = "MediaError: " + String(errorCode ?? "unknown");
     error.hidden = false;
     root.classList.add("is-error");
   });

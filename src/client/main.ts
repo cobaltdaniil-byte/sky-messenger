@@ -56,7 +56,7 @@ import { mountRecoveryEnrollmentPrompt, mountRecoverySetup } from "./recovery-se
 import { messagingApi, retryGroupRosterLookup, type ContactEntry, type ContactProfile, type ConversationEntry, type StoredMessage, type CloudMessageCryptoConfig } from "./messaging-api.js";
 import { encryptCloudMessage } from "../cloud-message-crypto.js";
 import { encryptCloudMedia } from "../cloud-media-crypto.js";
-import { createVoiceMessageMarker, parseVoiceMessageMarker } from "../voice-message-format.js";
+import { createVoiceMessageMarker, parseVoiceMessageMarker, resolveVoiceAudioContentType } from "../voice-message-format.js";
 import { mountStoriesUI } from "./stories-ui.js";
 import { createMlsGroupManager, loadMlsConversationGroup, type MlsGroupManager } from "./mls-group-manager.js";
 import { createMlsTransportApi, type MlsMessageReceiptSummary, type MlsTransportApi } from "./mls-transport-api.js";
@@ -8937,13 +8937,13 @@ async function startVoiceRecording(): Promise<void> {
     recorder.addEventListener("dataavailable", (event) => {
       if (event.data.size > 0) activeVoiceChunks.push(event.data);
     });
-    recorder.addEventListener("stop", () => {
+    recorder.addEventListener("stop", async () => {
       clearVoiceRecordingTimer();
       const chunks = activeVoiceChunks;
       const conversationId = voiceRecordingConversationId;
       const cancelled = voiceRecordingCancelled;
       const duration = Math.max(0, Date.now() - voiceRecordingStartedAt);
-      const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
+      const rawBlob = new Blob(chunks);
       activeVoiceChunks = [];
       stopVoiceMeter();
       activeVoiceStream?.getTracks().forEach((track) => track.stop());
@@ -8960,11 +8960,31 @@ async function startVoiceRecording(): Promise<void> {
         setMlsMessageStatus("Запись отменена: переписка уже изменилась.", "error");
         return;
       }
-      if (duration < 1_000 || blob.size < 256 || blob.size > 6 * 1024 * 1024) {
+      if (duration < 1_000 || rawBlob.size < 256 || rawBlob.size > 6 * 1024 * 1024) {
         voiceRecordingSamples = [];
         setMlsMessageStatus("Запись слишком короткая или превышает допустимый размер.", "error");
         return;
       }
+      let audioHeader: Uint8Array;
+      try {
+        audioHeader = new Uint8Array(await rawBlob.slice(0, 32).arrayBuffer());
+      } catch {
+        voiceRecordingSamples = [];
+        setMlsMessageStatus("Не удалось прочитать подготовленную запись. Повтори запись голосового.", "error");
+        return;
+      }
+      const contentType = resolveVoiceAudioContentType(
+        recorder.mimeType,
+        chunks.map((chunk) => chunk.type),
+        audioHeader,
+      );
+      audioHeader.fill(0);
+      if (!contentType) {
+        voiceRecordingSamples = [];
+        setMlsMessageStatus("Браузер создал неподдерживаемый аудиоформат. Обнови браузер и повтори запись.", "error");
+        return;
+      }
+      const blob = new Blob(chunks, { type: contentType });
       pendingVoicePreview = {
         blob,
         objectUrl: URL.createObjectURL(blob),

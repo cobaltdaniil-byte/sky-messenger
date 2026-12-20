@@ -10129,3 +10129,91 @@ html::-webkit-scrollbar, body::-webkit-scrollbar, body *::-webkit-scrollbar { di
     height: 18px;
   }
 }
+
+
+/* Restore the compact, balanced SKY voice player proportions. The custom
+   waveform, draggable playhead and per-frame playback animation remain intact. */
+.message-placeholder.message-bubble.has-voice-message {
+  width: min(100%, 420px);
+  max-width: 420px;
+  min-width: 0;
+  padding: 10px 13px 7px;
+}
+.message-placeholder.message-bubble.has-voice-message > .voice-message-player {
+  grid-template-columns: 36px minmax(0, 1fr) 72px;
+  gap: 8px;
+  min-height: 42px;
+}
+.sky-voice-audio {
+  grid-template-columns: 36px minmax(0, 1fr) 72px;
+  gap: 8px;
+}
+.sky-voice-play {
+  width: 34px;
+  height: 34px;
+  border: 1px solid rgba(255,255,255,.62);
+  box-shadow: 0 3px 9px rgba(8, 111, 178, .2), inset 0 1px 1px rgba(255,255,255,.28);
+}
+.sky-voice-play .sky-voice-icon {
+  width: 18px;
+  height: 18px;
+}
+.sky-voice-play .sky-voice-icon-pause {
+  width: 19px;
+  height: 19px;
+}
+.sky-voice-track {
+  height: 40px;
+  min-height: 40px;
+}
+.sky-voice-waveform-bars {
+  height: 38px;
+  gap: 2px;
+}
+.sky-voice-waveform-bar {
+  max-width: 4px;
+}
+.sky-voice-playhead {
+  width: 11px;
+  height: 11px;
+}
+.sky-voice-time {
+  font-size: .67rem;
+}
+.mls-voice-preview .sky-voice-audio {
+  grid-template-columns: 34px minmax(0, 1fr) 70px;
+}
+:root[data-theme]:not([data-theme="light"]) .sky-voice-play {
+  background: linear-gradient(145deg, #3199d9, #1268a8);
+}
+@media (max-width: 440px) {
+  .message-placeholder.message-bubble.has-voice-message {
+    width: 92%;
+    max-width: 92%;
+    min-width: 0;
+    padding: 9px 10px 6px;
+  }
+  .message-placeholder.message-bubble.has-voice-message > .voice-message-player,
+  .sky-voice-audio {
+    grid-template-columns: 32px minmax(0, 1fr) 66px;
+    gap: 6px;
+  }
+  .sky-voice-play {
+    width: 30px;
+    height: 30px;
+  }
+  .sky-voice-play .sky-voice-icon {
+    width: 16px;
+    height: 16px;
+  }
+  .sky-voice-play .sky-voice-icon-pause {
+    width: 17px;
+    height: 17px;
+  }
+  .sky-voice-track {
+    height: 38px;
+    min-height: 38px;
+  }
+  .sky-voice-waveform-bars { height: 36px; }
+  .sky-voice-time { font-size: .62rem; }
+}

@@ -38,3 +38,42 @@ function isValidVoiceMessageMetadata(value: unknown): value is VoiceMessageMetad
     typeof item.sizeBytes === "number" && Number.isSafeInteger(item.sizeBytes) &&
     item.sizeBytes >= 1 && item.sizeBytes <= 6 * 1024 * 1024;
 }
+
+
+/** Resolve the container actually recorded by MediaRecorder, preferring its file signature. */
+export function resolveVoiceAudioContentType(
+  recorderMimeType: string,
+  chunkMimeTypes: readonly string[],
+  header: Uint8Array,
+): VoiceMessageMetadata["contentType"] | null {
+  const detected = detectVoiceAudioContentType(header);
+  if (detected) return detected;
+
+  for (const candidate of [recorderMimeType, ...chunkMimeTypes]) {
+    const normalized = typeof candidate === "string"
+      ? candidate.split(";")[0]?.trim().toLowerCase() ?? ""
+      : "";
+    if (CONTENT_TYPES.has(normalized)) {
+      return normalized as VoiceMessageMetadata["contentType"];
+    }
+  }
+  return null;
+}
+
+export function detectVoiceAudioContentType(
+  bytes: Uint8Array,
+): VoiceMessageMetadata["contentType"] | null {
+  if (bytes.length >= 4 &&
+      bytes[0] === 0x1a && bytes[1] === 0x45 &&
+      bytes[2] === 0xdf && bytes[3] === 0xa3) return "audio/webm";
+  if (bytes.length >= 4 &&
+      bytes[0] === 0x4f && bytes[1] === 0x67 &&
+      bytes[2] === 0x67 && bytes[3] === 0x53) return "audio/ogg";
+  if (bytes.length >= 12 &&
+      bytes[4] === 0x66 && bytes[5] === 0x74 &&
+      bytes[6] === 0x79 && bytes[7] === 0x70) return "audio/mp4";
+  if (bytes.length >= 3 &&
+      ((bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) ||
+       (bytes[0] === 0xff && (bytes[1]! & 0xe0) === 0xe0))) return "audio/mpeg";
+  return null;
+}
