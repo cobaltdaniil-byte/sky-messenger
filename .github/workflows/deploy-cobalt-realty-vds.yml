@@ -154,6 +154,19 @@ jobs:
           echo "Restoring seller classifications from saved Metrapi data (no external API calls)..."
           "$APP_DIR/.venv/bin/python" "$APP_DIR/deploy/backfill_metrapi_seller_types.py"
 
+          echo "Verifying catalogue privacy before external integration checks..."
+          WEB_GATE_STATUS="$(curl --silent --output /dev/null --write-out '%{http_code}' 'http://127.0.0.1:8010/web/listings?limit=1')"
+          API_GATE_STATUS="$(curl --silent --output /dev/null --write-out '%{http_code}' 'http://127.0.0.1:8010/api/v1/listings?limit=1')"
+          WEB_DETAIL_GATE_STATUS="$(curl --silent --output /dev/null --write-out '%{http_code}' 'http://127.0.0.1:8010/web/listings/00000000-0000-0000-0000-000000000001')"
+          API_DETAIL_GATE_STATUS="$(curl --silent --output /dev/null --write-out '%{http_code}' 'http://127.0.0.1:8010/api/v1/listings/00000000-0000-0000-0000-000000000001')"
+          FACETS_GATE_STATUS="$(curl --silent --output /dev/null --write-out '%{http_code}' 'http://127.0.0.1:8010/api/v1/metrapi/facets')"
+          test "$WEB_GATE_STATUS" = "401"
+          test "$API_GATE_STATUS" = "401"
+          test "$WEB_DETAIL_GATE_STATUS" = "401"
+          test "$API_DETAIL_GATE_STATUS" = "401"
+          test "$FACETS_GATE_STATUS" = "401"
+          echo "LOCAL_CATALOG_PRIVACY_CHECK=web:$WEB_GATE_STATUS api:$API_GATE_STATUS web_detail:$WEB_DETAIL_GATE_STATUS api_detail:$API_DETAIL_GATE_STATUS facets:$FACETS_GATE_STATUS"
+
           echo "Checking the stored Metrapi API key without exposing it..."
           "$APP_DIR/.venv/bin/python" - <<'PY'
           from app.database import SessionLocal
@@ -225,6 +238,13 @@ jobs:
           echo "=== API READY ==="
           curl --noproxy '*' --fail --silent --show-error --max-time 20 https://avito.cobaltinc.ru/health/ready
           echo
+          WEB_GATE_STATUS="$(curl --noproxy '*' --silent --show-error --max-time 20 -o /dev/null -w '%{http_code}' 'https://avito.cobaltinc.ru/web/listings?limit=1')"
+          API_GATE_STATUS="$(curl --noproxy '*' --silent --show-error --max-time 20 -o /dev/null -w '%{http_code}' 'https://avito.cobaltinc.ru/api/v1/listings?limit=1')"
+          FACETS_GATE_STATUS="$(curl --noproxy '*' --silent --show-error --max-time 20 -o /dev/null -w '%{http_code}' 'https://avito.cobaltinc.ru/api/v1/metrapi/facets')"
+          test "$WEB_GATE_STATUS" = "401"
+          test "$API_GATE_STATUS" = "401"
+          test "$FACETS_GATE_STATUS" = "401"
+          echo "PUBLIC_CATALOG_PRIVACY_CHECK=web:$WEB_GATE_STATUS api:$API_GATE_STATUS facets:$FACETS_GATE_STATUS"
           ADMIN_STATUS="$(curl --noproxy '*' --silent --show-error --max-time 20 \
             -o "$RUNNER_TEMP/admin-login.html" -w '%{http_code}' https://avito.cobaltinc.ru/admin/login)"
           USER_STATUS="$(curl --noproxy '*' --silent --show-error --max-time 20 \
