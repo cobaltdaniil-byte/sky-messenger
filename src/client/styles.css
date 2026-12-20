@@ -10039,3 +10039,44 @@ html::-webkit-scrollbar, body::-webkit-scrollbar, body *::-webkit-scrollbar { di
   .sky-voice-waveform-bars { height: 40px; }
   .sky-voice-time { font-size: .64rem; }
 }
+
+
+/* Perfectly center the preview's discard cross; draw it with equal strokes
+   rather than a font glyph whose baseline can appear visually too low. */
+#mls-message-form.has-voice-preview .mls-voice-action.is-preview {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  line-height: 0;
+}
+#mls-message-form.has-voice-preview .mls-voice-action.is-preview .mls-voice-delete-icon {
+  position: relative;
+  display: block;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  padding: 0;
+  font-size: 0;
+  line-height: 0;
+}
+#mls-message-form.has-voice-preview .mls-voice-action.is-preview .mls-voice-delete-icon::before,
+#mls-message-form.has-voice-preview .mls-voice-action.is-preview .mls-voice-delete-icon::after {
+  position: absolute;
+  top: 8px;
+  left: 1px;
+  display: block;
+  width: 16px;
+  height: 2px;
+  border-radius: 2px;
+  background: currentColor;
+  content: "";
+}
+#mls-message-form.has-voice-preview .mls-voice-action.is-preview .mls-voice-delete-icon::before {
+  transform: rotate(45deg);
+}
+#mls-message-form.has-voice-preview .mls-voice-action.is-preview .mls-voice-delete-icon::after {
+  transform: rotate(-45deg);
+}
+.sky-voice-playhead {
+  will-change: left;
+}
