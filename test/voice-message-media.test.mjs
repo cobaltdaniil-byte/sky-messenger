@@ -207,6 +207,8 @@ async function makeSendFixture() {
       const call = { query, values: [] };
       calls.push(call);
       const statement = {
+        get query() { return call.query; },
+        get values() { return call.values; },
         bind(...values) {
           call.values = values;
           return statement;
