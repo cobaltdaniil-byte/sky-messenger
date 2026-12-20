@@ -157,6 +157,25 @@ export function createVoiceAudioPlayer(options: VoiceAudioPlayerOptions): HTMLDi
     root.classList.toggle("is-playing", !audio.paused);
   };
 
+  // timeupdate is intentionally retained as a fallback, but it fires only a few
+  // times per second. Animate the playhead from the media clock on each frame.
+  let playbackAnimationFrame: number | null = null;
+  const stopPlaybackAnimation = (): void => {
+    if (playbackAnimationFrame === null) return;
+    window.cancelAnimationFrame(playbackAnimationFrame);
+    playbackAnimationFrame = null;
+  };
+  const animatePlaybackProgress = (): void => {
+    playbackAnimationFrame = null;
+    if (audio.paused || audio.ended) return;
+    updateUi();
+    playbackAnimationFrame = window.requestAnimationFrame(animatePlaybackProgress);
+  };
+  const startPlaybackAnimation = (): void => {
+    if (playbackAnimationFrame !== null || audio.paused || audio.ended) return;
+    playbackAnimationFrame = window.requestAnimationFrame(animatePlaybackProgress);
+  };
+
   const applySeek = (progress: number): void => {
     const boundedProgress = Math.max(0, Math.min(SEEK_STEPS, progress));
     const duration = getDuration();
@@ -274,9 +293,16 @@ export function createVoiceAudioPlayer(options: VoiceAudioPlayerOptions): HTMLDi
       if (other !== audio) other.pause();
     });
     updateUi();
+    startPlaybackAnimation();
   });
-  audio.addEventListener("pause", updateUi);
-  audio.addEventListener("ended", updateUi);
+  audio.addEventListener("pause", () => {
+    stopPlaybackAnimation();
+    updateUi();
+  });
+  audio.addEventListener("ended", () => {
+    stopPlaybackAnimation();
+    updateUi();
+  });
   audio.addEventListener("error", () => {
     const errorCode = audio.error?.code;
     error.textContent = errorCode === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED
