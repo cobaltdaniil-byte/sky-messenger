@@ -175,12 +175,18 @@ jobs:
             -o /dev/null -w '%{http_code}' https://avito.cobaltinc.ru/admin/register)"
           ADMIN_PANEL_GUEST_STATUS="$(curl --noproxy '*' --silent --show-error --max-time 20 \
             -o /dev/null -w '%{http_code}' https://avito.cobaltinc.ru/admin)"
+          PUBLIC_REGISTER_STATUS="$(curl --noproxy '*' --silent --show-error --max-time 20 \
+            -o /dev/null -w '%{http_code}' https://avito.cobaltinc.ru/register)"
+          LUXURY_CSS_STATUS="$(curl --noproxy '*' --silent --show-error --max-time 20 \
+            -o /dev/null -w '%{http_code}' 'https://avito.cobaltinc.ru/static/luxury.css?v=1')"
           test "$ADMIN_STATUS" = "200"
           test "$USER_STATUS" = "200"
           test "$REGISTER_STATUS" = "404"
           test "$ADMIN_PANEL_GUEST_STATUS" = "303"
+          test "$PUBLIC_REGISTER_STATUS" = "200"
+          test "$LUXURY_CSS_STATUS" = "200"
           grep -q "Вход администратора" "$RUNNER_TEMP/admin-login.html" || true
-          echo "Admin login=$ADMIN_STATUS; user login=$USER_STATUS; temporary signup=$REGISTER_STATUS; protected admin route=$ADMIN_PANEL_GUEST_STATUS."
+          echo "Admin login=$ADMIN_STATUS; user login=$USER_STATUS; public register=$PUBLIC_REGISTER_STATUS; premium CSS=$LUXURY_CSS_STATUS; temporary admin signup=$REGISTER_STATUS; protected admin route=$ADMIN_PANEL_GUEST_STATUS."
           echo "=== STRICT TLS VERIFICATION ==="
           echo | openssl s_client -connect avito.cobaltinc.ru:443 \
             -servername avito.cobaltinc.ru -verify_return_error 2>&1 \
