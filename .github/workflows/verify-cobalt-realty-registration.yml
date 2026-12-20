@@ -1,0 +1,35 @@
+name: Verify Cobalt Realty admin registration HTTPS
+
+on:
+  push:
+    branches:
+      - infra/avito-ssl-2026-12-19
+    paths:
+      - ".github/workflows/verify-cobalt-realty-registration.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify the public registration page and full TLS chain
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          echo "=== DNS ==="
+          getent ahostsv4 avito.cobaltinc.ru | awk '{print $1}' | sort -u
+          echo "=== STRICT HTTPS REQUEST ==="
+          STATUS="$(curl --noproxy '*' --fail --silent --show-error --max-time 20 \
+            -o "$RUNNER_TEMP/admin-register.html" -w '%{http_code}' \
+            https://avito.cobaltinc.ru/admin/register)"
+          test "$STATUS" = "200"
+          grep -q "Регистрация администратора" "$RUNNER_TEMP/admin-register.html"
+          echo "Admin registration page returns HTTP $STATUS with certificate verification enabled."
+          echo "=== TLS CHAIN ==="
+          echo | openssl s_client -connect avito.cobaltinc.ru:443 \
+            -servername avito.cobaltinc.ru -verify_return_error </dev/null 2>&1 \
+            | grep -E 'Verification: OK|Verify return code: 0'
