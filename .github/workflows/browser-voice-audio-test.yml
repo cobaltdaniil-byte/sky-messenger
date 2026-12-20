@@ -1,0 +1,39 @@
+name: Browser voice audio regression
+
+on:
+  push:
+    branches:
+      - native/android-kotlin-foundation-2026-12-14
+    paths:
+      - "src/client/mls-history-view.ts"
+      - "test/mls-history-view.test.mjs"
+      - ".github/workflows/browser-voice-audio-test.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: browser-voice-audio-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: TypeScript and voice seek regression tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Install dependencies
+        run: npm install --ignore-scripts
+      - name: Typecheck application
+        run: npm run typecheck
+      - name: Compile Node regression test sources
+        run: npx tsc -p tsconfig.test-build.json
+      - name: Run browser voice history tests
+        run: node --test test/mls-history-view.test.mjs
