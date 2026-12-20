@@ -1,0 +1,42 @@
+name: Test Cobalt Realty Radar pilot
+
+on:
+  push:
+    branches:
+      - pilot/sterlitamak-realty-2026-12-20
+    paths:
+      - "realty-radar/**"
+      - ".github/workflows/test-realty-radar-pilot.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: realty-radar-pilot-tests
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: pilot/sterlitamak-realty-2026-12-20
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate fixture JSON
+        run: python -m json.tool realty-radar/tests/fixtures/sterlitamak_seed.json >/dev/null
+      - name: Run duplicate matching tests
+        working-directory: realty-radar
+        env:
+          PYTHONPATH: src
+        run: python -m unittest discover -s tests -v
+      - name: Check SQL migration draft exists
+        run: |
+          test -s realty-radar/schema/postgres.sql
+          grep -q "CREATE TABLE IF NOT EXISTS price_observation" realty-radar/schema/postgres.sql
+          grep -q "CREATE TABLE IF NOT EXISTS source_listing" realty-radar/schema/postgres.sql
+          echo "POSTGRES_SCHEMA_DRAFT_OK"
