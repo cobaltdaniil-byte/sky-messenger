@@ -1264,8 +1264,54 @@ input::placeholder { color: #a4b5c1; }
 .mls-message-actions {
   grid-column: 2;
   grid-row: 1;
+  display: flex;
+  align-items: center;
   align-self: end;
+  gap: 7px;
   padding-bottom: 1px;
+}
+.mls-voice-button {
+  display: inline-grid;
+  place-items: center;
+  width: 46px;
+  min-width: 46px;
+  height: 46px;
+  padding: 0;
+  border: 1px solid #dfeaf2;
+  border-radius: 15px;
+  background: #f7fbfe;
+  color: #438bb0;
+  cursor: pointer;
+  transition: background .16s ease, border-color .16s ease, color .16s ease, transform .16s ease;
+}
+.mls-voice-button svg {
+  width: 21px;
+  height: 21px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.mls-voice-button:hover:not(:disabled) {
+  border-color: #9acfee;
+  background: #eff8fd;
+}
+.mls-voice-button.is-recording {
+  border-color: #d84c55;
+  background: #d84c55;
+  color: #fff;
+  box-shadow: 0 0 0 4px rgba(216, 76, 85, .13);
+}
+.mls-voice-button:disabled {
+  cursor: not-allowed;
+  opacity: .48;
+}
+.mls-voice-time {
+  color: #7893a4;
+  font-size: .68rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .mls-message-actions .install-button {
   min-height: 46px;
@@ -7099,4 +7145,23 @@ body.admin-portal .pwa-install-panel { display: none !important; }
     grid-column: 1 / -1;
     grid-row: 2;
   }
+}
+
+
+:root[data-theme="dark"] .mls-voice-button {
+  border-color: #30495d;
+  background: #1b2e3c;
+  color: #9ccbe4;
+}
+:root[data-theme="dark"] .mls-voice-button:hover:not(:disabled) {
+  border-color: #4a7892;
+  background: #223b4e;
+}
+:root[data-theme="dark"] .mls-voice-button.is-recording {
+  border-color: #e45c65;
+  background: #d84c55;
+  color: #fff;
+}
+:root[data-theme="dark"] .mls-voice-time {
+  color: #9cb3c3;
 }
