@@ -52,7 +52,34 @@ export function createVoiceAudioPlayer(options: VoiceAudioPlayerOptions): HTMLDi
   const playButton = document.createElement("button");
   playButton.className = "sky-voice-play";
   playButton.type = "button";
-  playButton.textContent = "▶";
+  const playIcon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  playIcon.classList.add("sky-voice-icon", "sky-voice-icon-play");
+  playIcon.setAttribute("viewBox", "0 0 24 24");
+  playIcon.setAttribute("aria-hidden", "true");
+  playIcon.setAttribute("focusable", "false");
+  const playShape = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  playShape.setAttribute("d", "M8 5.8a1.2 1.2 0 0 1 1.82-1.03l10.1 6.05a1.38 1.38 0 0 1 0 2.36l-10.1 6.05A1.2 1.2 0 0 1 8 18.2V5.8Z");
+  playIcon.append(playShape);
+
+  const pauseIcon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  pauseIcon.classList.add("sky-voice-icon", "sky-voice-icon-pause");
+  pauseIcon.setAttribute("viewBox", "0 0 24 24");
+  pauseIcon.setAttribute("aria-hidden", "true");
+  pauseIcon.setAttribute("focusable", "false");
+  const pauseBarLeft = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+  pauseBarLeft.setAttribute("x", "5.5");
+  pauseBarLeft.setAttribute("y", "4.5");
+  pauseBarLeft.setAttribute("width", "4.8");
+  pauseBarLeft.setAttribute("height", "15");
+  pauseBarLeft.setAttribute("rx", "1.5");
+  const pauseBarRight = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+  pauseBarRight.setAttribute("x", "13.7");
+  pauseBarRight.setAttribute("y", "4.5");
+  pauseBarRight.setAttribute("width", "4.8");
+  pauseBarRight.setAttribute("height", "15");
+  pauseBarRight.setAttribute("rx", "1.5");
+  pauseIcon.append(pauseBarLeft, pauseBarRight);
+  playButton.append(playIcon, pauseIcon);
   playButton.setAttribute("aria-label", "Воспроизвести голосовое сообщение");
   playButton.title = "Воспроизвести";
 
@@ -148,7 +175,6 @@ export function createVoiceAudioPlayer(options: VoiceAudioPlayerOptions): HTMLDi
   const updateUi = (): void => {
     const audioProgress = voiceAudioProgress(audio.currentTime, getDuration());
     renderProgress(pendingSeek ?? audioProgress, audio.currentTime);
-    playButton.textContent = audio.paused ? "▶" : "Ⅱ";
     playButton.setAttribute(
       "aria-label",
       audio.paused ? "Воспроизвести голосовое сообщение" : "Приостановить голосовое сообщение",
