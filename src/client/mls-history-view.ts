@@ -26,7 +26,20 @@ export interface VoiceMessagePayload {
 const VOICE_MESSAGE_PREFIXES = ["SKYVOICE2|", "SKYVOICE1|"] as const;
 const MAX_VOICE_AUDIO_BYTES = 320 * 1024;
 const MAX_VOICE_AUDIO_BASE64_CHARS = 437_000;
+const VOICE_WAV_SAMPLE_RATE = 16_000;
+const MAX_VOICE_WAV_BYTES = 5_792_044;
 const voiceAudioObjectUrls = new Map<string, string>();
+const seekableVoiceAudioObjectUrls = new Map<string, string>();
+const voiceAudioPreparationPromises = new Map<string, Promise<string | null>>();
+
+interface VoiceAudioBufferLike {
+  readonly length: number;
+  readonly numberOfChannels: number;
+  readonly sampleRate: number;
+  getChannelData(channel: number): Float32Array;
+}
+
+type VoiceAudioDecoder = (encodedAudio: ArrayBuffer) => Promise<VoiceAudioBufferLike>;
 
 /** Parse the shared WebM/Opus message payload; v1 remains readable for older clients. */
 export function parseVoiceMessagePayload(value: string): VoiceMessagePayload | null {
@@ -48,15 +61,26 @@ export function parseVoiceMessagePayload(value: string): VoiceMessagePayload | n
 
 export function revokeVoiceAudioObjectUrls(): void {
   for (const url of voiceAudioObjectUrls.values()) URL.revokeObjectURL(url);
+  for (const url of seekableVoiceAudioObjectUrls.values()) URL.revokeObjectURL(url);
   voiceAudioObjectUrls.clear();
+  seekableVoiceAudioObjectUrls.clear();
+  voiceAudioPreparationPromises.clear();
 }
 
-/** Keep media sources alive while their immutable message IDs remain in the visible timeline. */
+/** Keep original and seek-ready media URLs only while their messages remain visible. */
 export function retainVoiceAudioObjectUrls(deliveryIds: ReadonlySet<string>): void {
   for (const [deliveryId, url] of voiceAudioObjectUrls) {
     if (deliveryIds.has(deliveryId)) continue;
     URL.revokeObjectURL(url);
     voiceAudioObjectUrls.delete(deliveryId);
+  }
+  for (const [deliveryId, url] of seekableVoiceAudioObjectUrls) {
+    if (deliveryIds.has(deliveryId)) continue;
+    URL.revokeObjectURL(url);
+    seekableVoiceAudioObjectUrls.delete(deliveryId);
+  }
+  for (const deliveryId of voiceAudioPreparationPromises.keys()) {
+    if (!deliveryIds.has(deliveryId)) voiceAudioPreparationPromises.delete(deliveryId);
   }
 }
 
@@ -72,8 +96,7 @@ export function createVoiceAudioSource(
     const bytes = new Uint8Array(binary.length);
     for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
     const copy = bytes.slice();
-    const audioBuffer = copy.buffer as ArrayBuffer;
-    const blob = new Blob([audioBuffer], { type: "audio/webm" });
+    const blob = new Blob([copy.buffer as ArrayBuffer], { type: "audio/webm;codecs=opus" });
     copy.fill(0);
     bytes.fill(0);
     const url = URL.createObjectURL(blob);
@@ -82,6 +105,149 @@ export function createVoiceAudioSource(
   } catch {
     return null;
   }
+}
+
+/**
+ * Converts a decoded WebM/Opus buffer to mono PCM WAV. Unlike some MediaRecorder
+ * WebM streams, WAV has a fixed sample table and remains seekable in browser audio
+ * controls even when the original WebM has no Cues/index.
+ */
+export function encodeVoiceAudioBufferAsWav(audio: VoiceAudioBufferLike): Blob {
+  const sourceRate = audio.sampleRate;
+  const sourceLength = audio.length;
+  const channelCount = audio.numberOfChannels;
+  if (!Number.isSafeInteger(sourceLength) || sourceLength < 1 ||
+      !Number.isFinite(sourceRate) || sourceRate < 8_000 || sourceRate > 192_000 ||
+      !Number.isSafeInteger(channelCount) || channelCount < 1 || channelCount > 8) {
+    throw new Error("invalid_voice_audio_buffer");
+  }
+
+  const durationSeconds = sourceLength / sourceRate;
+  if (!Number.isFinite(durationSeconds) || durationSeconds < 0.1 || durationSeconds > 181) {
+    throw new Error("invalid_voice_audio_duration");
+  }
+
+  const sampleCount = Math.ceil(sourceLength * VOICE_WAV_SAMPLE_RATE / sourceRate);
+  const dataBytes = sampleCount * 2;
+  const totalBytes = 44 + dataBytes;
+  if (!Number.isSafeInteger(totalBytes) || totalBytes > MAX_VOICE_WAV_BYTES) {
+    throw new Error("voice_audio_wav_too_large");
+  }
+
+  const wav = new Uint8Array(totalBytes);
+  const view = new DataView(wav.buffer);
+  const writeAscii = (offset: number, value: string): void => {
+    for (let index = 0; index < value.length; index += 1) {
+      wav[offset + index] = value.charCodeAt(index);
+    }
+  };
+
+  writeAscii(0, "RIFF");
+  view.setUint32(4, totalBytes - 8, true);
+  writeAscii(8, "WAVE");
+  writeAscii(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, VOICE_WAV_SAMPLE_RATE, true);
+  view.setUint32(28, VOICE_WAV_SAMPLE_RATE * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeAscii(36, "data");
+  view.setUint32(40, dataBytes, true);
+
+  const channels = Array.from({ length: channelCount }, (_, index) => audio.getChannelData(index));
+  if (channels.some((channel) => channel.length !== sourceLength)) {
+    throw new Error("invalid_voice_audio_channel");
+  }
+
+  for (let frame = 0; frame < sampleCount; frame += 1) {
+    const position = Math.min(sourceLength - 1, frame * sourceRate / VOICE_WAV_SAMPLE_RATE);
+    const first = Math.floor(position);
+    const second = Math.min(sourceLength - 1, first + 1);
+    const fraction = position - first;
+    let sample = 0;
+    for (const channel of channels) {
+      const left = channel[first] ?? 0;
+      const right = channel[second] ?? left;
+      sample += left + (right - left) * fraction;
+    }
+    sample /= channelCount;
+    const clipped = Math.max(-1, Math.min(1, sample));
+    const pcm = clipped < 0 ? Math.round(clipped * 32_768) : Math.round(clipped * 32_767);
+    view.setInt16(44 + frame * 2, pcm, true);
+  }
+
+  return new Blob([wav], { type: "audio/wav" });
+}
+
+async function decodeVoiceAudio(encodedAudio: ArrayBuffer): Promise<VoiceAudioBufferLike> {
+  const AudioContextConstructor = typeof window !== "undefined"
+    ? window.AudioContext ??
+      (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+    : undefined;
+  if (!AudioContextConstructor) throw new Error("voice_audio_decoder_unavailable");
+
+  const context = new AudioContextConstructor();
+  try {
+    return await context.decodeAudioData(encodedAudio.slice(0));
+  } finally {
+    await context.close().catch(() => undefined);
+  }
+}
+
+/** Build and cache an indexed WAV only when a user first tries to seek the WebM. */
+export function createSeekableVoiceAudioSource(
+  payload: VoiceMessagePayload,
+  deliveryId: string,
+  decoder: VoiceAudioDecoder = decodeVoiceAudio,
+): Promise<string | null> {
+  const existing = seekableVoiceAudioObjectUrls.get(deliveryId);
+  if (existing) return Promise.resolve(existing);
+  const pending = voiceAudioPreparationPromises.get(deliveryId);
+  if (pending) return pending;
+
+  let preparation!: Promise<string | null>;
+  preparation = Promise.resolve().then(async () => {
+    let sourceBytes: Uint8Array | null = null;
+    let decoded: VoiceAudioBufferLike | null = null;
+    try {
+      const binary = atob(payload.encodedAudio);
+      if (binary.length === 0 || binary.length > MAX_VOICE_AUDIO_BYTES) return null;
+      sourceBytes = new Uint8Array(binary.length);
+      for (let index = 0; index < binary.length; index += 1) {
+        sourceBytes[index] = binary.charCodeAt(index);
+      }
+      decoded = await decoder(sourceBytes.buffer.slice(0) as ArrayBuffer);
+      const wav = encodeVoiceAudioBufferAsWav(decoded);
+      const url = URL.createObjectURL(wav);
+      if (voiceAudioPreparationPromises.get(deliveryId) !== preparation) {
+        URL.revokeObjectURL(url);
+        return null;
+      }
+      seekableVoiceAudioObjectUrls.set(deliveryId, url);
+      return url;
+    } catch {
+      return null;
+    } finally {
+      sourceBytes?.fill(0);
+      if (decoded) {
+        for (let channel = 0; channel < decoded.numberOfChannels; channel += 1) {
+          try { decoded.getChannelData(channel).fill(0); } catch { /* browser-owned buffers may be immutable */ }
+        }
+      }
+      if (voiceAudioPreparationPromises.get(deliveryId) === preparation) {
+        voiceAudioPreparationPromises.delete(deliveryId);
+      }
+    }
+  });
+
+  voiceAudioPreparationPromises.set(deliveryId, preparation);
+  return preparation;
+}
+
+function getSeekableVoiceAudioSource(deliveryId: string): string | null {
+  return seekableVoiceAudioObjectUrls.get(deliveryId) ?? null;
 }
 
 function formatVoiceDuration(durationMs: number): string {
@@ -424,11 +590,73 @@ export function renderMlsConversationMessages(
         player.className = "voice-message-player";
         player.controls = true;
         player.preload = "metadata";
-        player.src = source;
+        const cachedSeekableSource = getSeekableVoiceAudioSource(message.deliveryId);
+        let seekable = Boolean(cachedSeekableSource);
+        let preparingSeekable = false;
+        let pendingSeekTime = 0;
+        let resumeAfterPreparation = false;
+        player.src = cachedSeekableSource ?? source;
         player.setAttribute("aria-label", "Голосовое сообщение");
+
         const duration = document.createElement("span");
         duration.className = "voice-message-duration";
         duration.textContent = formatVoiceDuration(voicePayload.durationMs);
+
+        const showPreparationError = (): void => {
+          preparingSeekable = false;
+          duration.textContent = "Не удалось подготовить запись для перемотки.";
+        };
+
+        const prepareSeekablePlayback = (targetTime: number, resumePlayback: boolean): void => {
+          pendingSeekTime = Math.max(0, Number.isFinite(targetTime) ? targetTime : 0);
+          resumeAfterPreparation = resumeAfterPreparation || resumePlayback;
+          if (seekable || preparingSeekable) return;
+          preparingSeekable = true;
+          duration.textContent = "Подготовка перемотки…";
+          player.pause();
+          void createSeekableVoiceAudioSource(voicePayload, message.deliveryId).then((seekableSource) => {
+            if (!player.isConnected) return;
+            if (!seekableSource) {
+              showPreparationError();
+              return;
+            }
+            seekable = true;
+            const restorePosition = (): void => {
+              if (!player.isConnected) return;
+              const maximum = Number.isFinite(player.duration)
+                ? Math.max(0, player.duration - 0.05)
+                : pendingSeekTime;
+              try { player.currentTime = Math.min(pendingSeekTime, maximum); } catch { /* metadata may still be settling */ }
+              duration.textContent = formatVoiceDuration(voicePayload.durationMs);
+              const shouldResume = resumeAfterPreparation;
+              resumeAfterPreparation = false;
+              preparingSeekable = false;
+              if (shouldResume) void player.play().catch(() => undefined);
+            };
+            player.addEventListener("loadedmetadata", restorePosition, { once: true });
+            player.src = seekableSource;
+            player.load();
+          }).catch(showPreparationError);
+        };
+
+        // MediaRecorder WebM commonly has no Cues table. Playback from the start
+        // works, but the browser cannot jump to later clusters; upgrade to an
+        // indexed WAV on the first seek and then restore the requested position.
+        player.addEventListener("seeking", () => {
+          if (seekable || preparingSeekable) {
+            if (preparingSeekable) pendingSeekTime = Math.max(0, player.currentTime || pendingSeekTime);
+            return;
+          }
+          prepareSeekablePlayback(player.currentTime, !player.paused && !player.ended);
+        });
+        player.addEventListener("error", () => {
+          if (seekable) {
+            duration.textContent = "Не удалось загрузить подготовленную аудиозапись.";
+            return;
+          }
+          prepareSeekablePlayback(player.currentTime, !player.paused && !player.ended);
+        });
+
         body.append(player, duration);
       } else {
         body.textContent = "Не удалось открыть голосовое сообщение.";

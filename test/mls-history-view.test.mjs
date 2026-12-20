@@ -7,6 +7,7 @@ import {
   wipeMlsHistoryArchiveMap,
   parseVoiceMessagePayload,
   createVoiceAudioSource,
+  createSeekableVoiceAudioSource,
   retainVoiceAudioObjectUrls,
   revokeVoiceAudioObjectUrls,
 } from "../.test-build/src/client/mls-history-view.js";
@@ -155,7 +156,7 @@ test("rejects malformed, oversized and over-three-minute voice payloads", () => 
 });
 
 
-test("voice audio Blob URLs stay valid across chat rerenders and are pruned only after a message leaves history", () => {
+test("voice audio Blob URLs stay valid across rerenders and are pruned after a message leaves history", () => {
   const deliveryId = "923e4567-e89b-42d3-a456-426614174009";
   const encodedAudio = Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x01, 0x02, 0x03]).toString("base64");
   const payload = { durationMs: 6000, encodedAudio };
@@ -166,17 +167,74 @@ test("voice audio Blob URLs stay valid across chat rerenders and are pruned only
     assert.ok(firstUrl);
     assert.equal(createVoiceAudioSource(payload, deliveryId), firstUrl);
 
-    // A rerender with the same delivery ID must retain the exact same source.
     retainVoiceAudioObjectUrls(new Set([deliveryId]));
     assert.equal(createVoiceAudioSource(payload, deliveryId), firstUrl);
 
-    // Once the message leaves the rendered history, its URL is revoked and a later
-    // render gets a new source rather than reusing a revoked Blob URL.
     retainVoiceAudioObjectUrls(new Set());
     const replacementUrl = createVoiceAudioSource(payload, deliveryId);
     assert.ok(replacementUrl);
     assert.notEqual(replacementUrl, firstUrl);
   } finally {
     revokeVoiceAudioObjectUrls();
+  }
+});
+
+test("seek preparation converts WebM audio into a browser-seekable PCM WAV and caches it", async () => {
+  const deliveryId = "a2345678-e89b-42d3-a456-426614174010";
+  const payload = {
+    durationMs: 1000,
+    encodedAudio: Buffer.from([0x1a, 0x45, 0xdf, 0xa3]).toString("base64"),
+  };
+  const originalCreateObjectURL = URL.createObjectURL;
+  const originalRevokeObjectURL = URL.revokeObjectURL;
+  const createdBlobs = [];
+  const revokedUrls = [];
+  let decodeCount = 0;
+  URL.createObjectURL = (blob) => {
+    createdBlobs.push(blob);
+    return "blob:sky-seekable-" + String(createdBlobs.length);
+  };
+  URL.revokeObjectURL = (url) => revokedUrls.push(url);
+
+  const audioData = Float32Array.from([0, 0.5, -0.5, 1]);
+  const decodedAudio = {
+    length: audioData.length,
+    numberOfChannels: 1,
+    sampleRate: 8000,
+    getChannelData: () => audioData,
+  };
+  const decoder = async () => {
+    decodeCount += 1;
+    return decodedAudio;
+  };
+
+  try {
+    retainVoiceAudioObjectUrls(new Set([deliveryId]));
+    const firstUrl = await createSeekableVoiceAudioSource(payload, deliveryId, decoder);
+    assert.equal(firstUrl, "blob:sky-seekable-1");
+    assert.equal(decodeCount, 1);
+    assert.equal(createdBlobs[0].type, "audio/wav");
+
+    const bytes = new DataView(await createdBlobs[0].arrayBuffer());
+    assert.equal(String.fromCharCode(...new Uint8Array(bytes.buffer, 0, 4)), "RIFF");
+    assert.equal(String.fromCharCode(...new Uint8Array(bytes.buffer, 8, 4)), "WAVE");
+    assert.equal(bytes.getUint16(22, true), 1);
+    assert.equal(bytes.getUint32(24, true), 16000);
+    assert.equal(bytes.getUint16(34, true), 16);
+    assert.equal(bytes.getUint32(40, true), 16);
+    assert.equal(bytes.byteLength, 60);
+
+    assert.equal(
+      await createSeekableVoiceAudioSource(payload, deliveryId, decoder),
+      firstUrl,
+    );
+    assert.equal(decodeCount, 1);
+
+    retainVoiceAudioObjectUrls(new Set());
+    assert.deepEqual(revokedUrls, [firstUrl]);
+  } finally {
+    revokeVoiceAudioObjectUrls();
+    URL.createObjectURL = originalCreateObjectURL;
+    URL.revokeObjectURL = originalRevokeObjectURL;
   }
 });
