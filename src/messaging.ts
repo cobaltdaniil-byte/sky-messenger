@@ -83,7 +83,9 @@ function resolveSingleByteRange(value: string | null, size: number): {
   end: number;
 } | "invalid" | null {
   if (!value) return null;
-  const match = /^bytes=(\\d*)-(\\d*)$/u.exec(value.trim());
+  const rangeValue = value.trim();
+  if (!rangeValue.startsWith("bytes=")) return "invalid";
+  const match = /^bytes=([0-9]*)-([0-9]*)$/u.exec(rangeValue);
   if (!match || (!match[1] && !match[2])) return "invalid";
   let start: number;
   let end: number;
@@ -1975,13 +1977,15 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     return json({ conversations: rows.results, groupFeaturesAvailable });
   }
 
-  const voiceMediaMatch = path.match(
-    /^conversations\\/([0-9a-f-]+)\\/messages\\/([A-Za-z0-9_-]{16,80})\\/media$/i,
-  );
-  if (voiceMediaMatch && validUuid(voiceMediaMatch[1]) &&
-      /^[A-Za-z0-9_-]{16,80}$/u.test(voiceMediaMatch[2] ?? "")) {
-    const conversationId = voiceMediaMatch[1]!.toLowerCase();
-    const clientMessageId = voiceMediaMatch[2]!;
+  const voiceMediaSegments = path.split("/");
+  if (voiceMediaSegments.length === 5 &&
+      voiceMediaSegments[0] === "conversations" &&
+      voiceMediaSegments[2] === "messages" &&
+      voiceMediaSegments[4] === "media" &&
+      validUuid(voiceMediaSegments[1]) &&
+      /^[A-Za-z0-9_-]{16,80}$/u.test(voiceMediaSegments[3] ?? "")) {
+    const conversationId = voiceMediaSegments[1]!.toLowerCase();
+    const clientMessageId = voiceMediaSegments[3]!;
     if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
     if (!(await member(env, conversationId, account.accountUuid))) {
       return json({ error: "conversation_not_found" }, 404);
