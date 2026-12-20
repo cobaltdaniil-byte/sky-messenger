@@ -85,18 +85,18 @@ jobs:
             'if [ "$(id -u)" -eq 0 ]; then awk -F= "\$1 == \"SITE_BOOTSTRAP_TOKEN\" {print \$2; exit}" /etc/cobalt-realty-api.env; else sudo -n awk -F= "\$1 == \"SITE_BOOTSTRAP_TOKEN\" {print \$2; exit}" /etc/cobalt-realty-api.env; fi')"
           test -n "$token"
           cat > "$RUNNER_TEMP/cobalt-admin-public.pem" <<'PEM'
------BEGIN PUBLIC KEY-----
-MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA6tDfVf4Eht90dFfkDb2a
-u14RCShM0uGmCLtBMnwI8veAVxMCYLpHGtrGxrY2Lq99Z1BGOXgMcR7KpLK1rAO8
-bN823caM2b/ZMp8IJXQ/fthG31DDaKMgGNoQ0NihgWMgfOsHAghvQj9H8torpdnP
-bHRHKPQLMjngZG+gBTCCC78UBXjqGT8zKdIFPw0MtJ1mON/iGHR93xpXVCAP2M3F
-D9jCayzczOi0EmegIrqvkP56TLe1s6T6NVl4cKd8pAUOpR/mQ0PYo9l9hZTPGPP8
-voDxwFFX2ClpxdDY0eeeI/9cWHfbcKMSu2UyS3yCOksZAluCcaU3ZYHbXfcjuy7N
-G52nq0zJVVxC23FhAqpG9tvgZqqERZRMx0syUEyLPQRp61xrLhS38/b0VxpFz90D
-cvTCxtkqaaZM8hUlvm6hJiCZUO4e++360Dpdz1jThq76yP/HN3jHsOfVAbt6jDc3
-S/399a2iFeIMAqEhBZh8LQo4R91u7DeFvCSeU0P+tQFnAgMBAAE=
------END PUBLIC KEY-----
-PEM
+          -----BEGIN PUBLIC KEY-----
+          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA6tDfVf4Eht90dFfkDb2a
+          u14RCShM0uGmCLtBMnwI8veAVxMCYLpHGtrGxrY2Lq99Z1BGOXgMcR7KpLK1rAO8
+          bN823caM2b/ZMp8IJXQ/fthG31DDaKMgGNoQ0NihgWMgfOsHAghvQj9H8torpdnP
+          bHRHKPQLMjngZG+gBTCCC78UBXjqGT8zKdIFPw0MtJ1mON/iGHR93xpXVCAP2M3F
+          D9jCayzczOi0EmegIrqvkP56TLe1s6T6NVl4cKd8pAUOpR/mQ0PYo9l9hZTPGPP8
+          voDxwFFX2ClpxdDY0eeeI/9cWHfbcKMSu2UyS3yCOksZAluCcaU3ZYHbXfcjuy7N
+          G52nq0zJVVxC23FhAqpG9tvgZqqERZRMx0syUEyLPQRp61xrLhS38/b0VxpFz90D
+          cvTCxtkqaaZM8hUlvm6hJiCZUO4e++360Dpdz1jThq76yP/HN3jHsOfVAbt6jDc3
+          S/399a2iFeIMAqEhBZh8LQo4R91u7DeFvCSeU0P+tQFnAgMBAAE=
+          -----END PUBLIC KEY-----
+          PEM
           ciphertext="$(printf '%s' "$token" | openssl pkeyutl -encrypt -pubin \
             -inkey "$RUNNER_TEMP/cobalt-admin-public.pem" \
             -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 | base64 -w0)"
