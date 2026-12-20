@@ -1,0 +1,164 @@
+name: Uninstall Avito Monitor from VDS
+
+on:
+  push:
+    branches:
+      - infra/avito-ssl-2026-12-19
+    paths:
+      - ".github/workflows/remove-avito-monitor-vds.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: avito-monitor-vds-removal
+  cancel-in-progress: false
+
+jobs:
+  uninstall:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Install SSH tooling
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          VPS_HOST="${VPS_HOST:-240073.msk.web.highserver.ru}"
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          [[ -n "${VPS_ROOT_PASSWORD:-}" ]]
+          [[ "$VPS_HOST" =~ ^[A-Za-z0-9.-]+$ ]]
+          [[ "$VPS_SSH_PORT" =~ ^[0-9]+$ ]]
+          echo "VPS_HOST=$VPS_HOST" >> "$GITHUB_ENV"
+          echo "VPS_SSH_PORT=$VPS_SSH_PORT" >> "$GITHUB_ENV"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+
+      - name: Verify the pinned VDS host key
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+        run: |
+          set -euo pipefail
+          VPS_HOST="${VPS_HOST:-240073.msk.web.highserver.ru}"
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$RUNNER_TEMP/vps_known_hosts"
+          ACTUAL_FP="$(ssh-keygen -lf "$RUNNER_TEMP/vps_known_hosts" -E sha256 | awk '{print $2}' | sort -u)"
+          [[ "$ACTUAL_FP" == "SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8" ]]
+
+      - name: Stop and quarantine Avito Monitor
+        shell: bash
+        env:
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          SSHPASS: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          sshpass -e ssh -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o PasswordAuthentication=yes \
+            -o ConnectTimeout=10 \
+            -o ServerAliveInterval=15 \
+            -o ServerAliveCountMax=10 \
+            -o LogLevel=ERROR \
+            root@"$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+
+          TS="$(date -u +%Y%m%dT%H%M%SZ)"
+          BACKUP="/var/backups/avito-monitor-removed/$TS"
+          install -d -m 0700 "$BACKUP"
+
+          echo "=== STOP AND DISABLE SERVICES ==="
+          systemctl disable --now avito-parser.service 2>/dev/null || true
+          systemctl disable --now avito-panel.service 2>/dev/null || true
+          if docker container inspect avito-parser >/dev/null 2>&1; then
+            docker stop avito-parser >/dev/null 2>&1 || true
+            docker container rm avito-parser >/dev/null
+            echo "DUF89_CONTAINER_REMOVED"
+          else
+            echo "DUF89_CONTAINER_ALREADY_ABSENT"
+          fi
+
+          echo "=== MOVE APPLICATION DATA AND CONFIGURATION TO PRIVATE BACKUP ==="
+          move_to_backup() {
+            local source="$1"
+            local target="$2"
+            if [[ -e "$source" || -L "$source" ]]; then
+              install -d -m 0700 "$(dirname "$BACKUP/$target")"
+              mv "$source" "$BACKUP/$target"
+              echo "BACKED_UP=$source"
+            fi
+          }
+
+          move_to_backup /opt/avito-parser opt/avito-parser
+          move_to_backup /opt/avito-panel opt/avito-panel
+          move_to_backup /var/lib/avito-panel var/lib/avito-panel
+          move_to_backup /etc/default/avito-parser etc/default/avito-parser
+          move_to_backup /etc/default/avito-panel etc/default/avito-panel
+          move_to_backup /etc/systemd/system/avito-parser.service etc/systemd/system/avito-parser.service
+          move_to_backup /etc/systemd/system/avito-panel.service etc/systemd/system/avito-panel.service
+          move_to_backup /etc/sudoers.d/avito-panel etc/sudoers.d/avito-panel
+          move_to_backup /etc/nginx/conf.d/avito.cobaltinc.ru.conf etc/nginx/conf.d/avito.cobaltinc.ru.conf
+
+          systemctl daemon-reload
+          systemctl reset-failed avito-parser.service avito-panel.service 2>/dev/null || true
+          visudo -c >/dev/null
+
+          echo "=== RELOAD NGINX WITHOUT THE AVITO VHOST ==="
+          nginx -t
+          systemctl reload nginx
+
+          echo "=== REMOVE UNUSED PARSER IMAGE IF IT HAS NO OTHER CONTAINERS ==="
+          IMAGE="ghcr.io/duff89/parser_avito:3.2.24"
+          if docker image inspect "$IMAGE" >/dev/null 2>&1; then
+            OTHER_CONTAINERS="$(docker ps -a --filter "ancestor=$IMAGE" --format '{{.Names}}' || true)"
+            if [[ -z "$OTHER_CONTAINERS" ]]; then
+              docker image rm "$IMAGE" >/dev/null || echo "DUF89_IMAGE_RETAINED"
+            else
+              echo "DUF89_IMAGE_RETAINED_IN_USE=$OTHER_CONTAINERS"
+            fi
+          else
+            echo "DUF89_IMAGE_ALREADY_ABSENT"
+          fi
+
+          echo "=== VERIFY ==="
+          [[ ! -e /opt/avito-parser ]]
+          [[ ! -e /opt/avito-panel ]]
+          [[ ! -e /var/lib/avito-panel ]]
+          [[ ! -e /etc/systemd/system/avito-parser.service ]]
+          [[ ! -e /etc/systemd/system/avito-panel.service ]]
+          [[ ! -e /etc/nginx/conf.d/avito.cobaltinc.ru.conf ]]
+          if grep -Rqs 'server_name[[:space:]]\+avito\.cobaltinc\.ru' /etc/nginx/conf.d /etc/nginx/sites-enabled 2>/dev/null; then
+            echo "AVITO_NGINX_VHOST_STILL_PRESENT" >&2
+            exit 1
+          fi
+          PARSER_STATE="$(systemctl is-active avito-parser.service 2>/dev/null || true)"
+          PANEL_STATE="$(systemctl is-active avito-panel.service 2>/dev/null || true)"
+          [[ "$PARSER_STATE" != "active" && "$PARSER_STATE" != "activating" ]]
+          [[ "$PANEL_STATE" != "active" && "$PANEL_STATE" != "activating" ]]
+          curl --silent --show-error --fail --max-time 15 https://msg.cobaltinc.ru/health >/dev/null
+
+          chmod -R go-rwx "$BACKUP"
+          echo "AVITO_BACKUP_PATH=$BACKUP"
+          echo "AVITO_PARSER_SERVICE=$PARSER_STATE"
+          echo "AVITO_PANEL_SERVICE=$PANEL_STATE"
+          echo "AVITO_APP_DIRECTORIES_MOVED"
+          echo "AVITO_NGINX_VHOST_REMOVED"
+          echo "SKY_MESSENGER_HEALTH_OK"
+          echo "AVITO_MONITOR_UNINSTALLED"
+          REMOTE
+
+      - name: Report completion
+        shell: bash
+        run: |
+          echo "Avito Monitor and DUF89 parser have been stopped and removed from active VDS paths."
+          echo "Application data and settings are retained in a private backup on the VDS."
+          echo "Sky Messenger health was checked after removal."
