@@ -1,0 +1,58 @@
+[
+  {
+    "source": "cian",
+    "external_id": "336957448",
+    "city": "Стерлитамак",
+    "category": "apartment",
+    "deal": "sale",
+    "address": "улица Артёма, 133",
+    "rooms": 3,
+    "area_sqm": 70.1,
+    "floor": 4,
+    "floors_total": 9,
+    "building_year": 1994,
+    "price_rub": 6120000
+  },
+  {
+    "source": "yandex_realty",
+    "external_id": "4026769573120548389",
+    "city": "Стерлитамак",
+    "category": "apartment",
+    "deal": "sale",
+    "address": "ул. Артема, 133",
+    "rooms": 3,
+    "area_sqm": 70.1,
+    "floor": 4,
+    "floors_total": 9,
+    "building_year": 1994,
+    "price_rub": 5820000
+  },
+  {
+    "source": "cian",
+    "external_id": "334110415",
+    "city": "Стерлитамак",
+    "category": "apartment",
+    "deal": "sale",
+    "address": "проспект Октября, 9А",
+    "rooms": 2,
+    "area_sqm": 50.6,
+    "floor": 9,
+    "floors_total": 12,
+    "building_year": 1987,
+    "price_rub": 5000000
+  },
+  {
+    "source": "yandex_realty",
+    "external_id": "5532209944251535234",
+    "city": "Стерлитамак",
+    "category": "apartment",
+    "deal": "sale",
+    "address": "Октября, 9А",
+    "rooms": 2,
+    "area_sqm": 50.6,
+    "floor": 9,
+    "floors_total": 12,
+    "building_year": 1987,
+    "price_rub": 5000000
+  }
+]
