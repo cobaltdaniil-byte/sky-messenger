@@ -108,6 +108,42 @@ jobs:
           echo "=== MESSENGER HEALTH ==="
           curl --silent --show-error --fail --max-time 10 https://msg.cobaltinc.ru/health >/dev/null
           echo "MSG_HTTPS_HEALTH_OK"
+          echo "=== STERLITAMAK SOURCE AVAILABILITY: ONE PAGE REQUEST PER SITE ==="
+          probe_public_page() {
+            local label="$1" url="$2" body meta rc status effective content_type bytes title classification
+            body="$(mktemp)"
+            if meta="$(curl --noproxy '*' --silent --show-error --location --max-redirs 4 \
+              --connect-timeout 8 --max-time 22 --max-filesize 4000000 \
+              -A 'CobaltRealtyRadar-Pilot/0.1 (single public-page availability check)' \
+              -H 'Accept: text/html,application/xhtml+xml' \
+              -o "$body" -w '%{http_code}|%{url_effective}|%{content_type}|%{size_download}' "$url" 2>/dev/null)"; then
+              rc=0
+            else
+              rc=$?
+              meta=""
+            fi
+            IFS='|' read -r status effective content_type bytes <<< "$meta"
+            title="$(grep -oi -m1 '<title[^>]*>[^<]*</title>' "$body" 2>/dev/null | sed -E 's/<[^>]+>//g' | head -c 120 || true)"
+            classification="HTML_OR_CONTENT"
+            if grep -Eiq 'captcha|robot check|unusual traffic|доступ ограничен|проверка браузера|access denied' "$body" 2>/dev/null; then
+              classification="CHALLENGE_OR_ACCESS_DENIED"
+            elif [[ "$rc" -ne 0 ]]; then
+              classification="CURL_ERROR_$rc"
+            elif [[ "${status:-000}" == "000" ]]; then
+              classification="NO_HTTP_RESPONSE"
+            elif [[ "${status:-000}" -ge 400 ]]; then
+              classification="HTTP_ERROR"
+            fi
+            printf '%s|http=%s|bytes=%s|type=%s|class=%s|title=%s|url=%s\n' \
+              "$label" "${status:-000}" "${bytes:-0}" "${content_type:-unknown}" \
+              "$classification" "${title:-no-title}" "${effective:-$url}"
+            rm -f "$body"
+          }
+          probe_public_page "CIAN_SALE_SEARCH" "https://ufa.cian.ru/kupit-kvartiru-bashkortostan-sterlitamak/"
+          probe_public_page "YANDEX_REALTY_SALE_SEARCH" "https://realty.yandex.ru/sterlitamak/kupit/kvartira/"
+          probe_public_page "DOMCLICK_PUBLIC_AGENT_DIRECTORY" "https://agencies.domclick.ru/agencies/respublika-bashkortostan-gorod-sterlitamak"
+          echo "AVITO_NOT_REPROBED: prior parser logs already show HTTP 429; no extra request sent."
+          echo "NO_LOGIN_NO_COOKIES_NO_PROXY_ROTATION_NO_BYPASS"
           REMOTE
 
       - name: Verify the public panel page and assets
