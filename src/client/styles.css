@@ -9819,3 +9819,223 @@ html::-webkit-scrollbar, body::-webkit-scrollbar, body *::-webkit-scrollbar { di
   pointer-events: none !important;
   clip-path: inset(50%) !important;
 }
+
+
+/* Voice composer: keep routine send/delivery notices out of the layout.
+   Errors remain visible as plain text; the live region stays screen-reader accessible. */
+#mls-message-status:empty { display: none !important; }
+#mls-message-status:not(.show-error) {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+  background: transparent !important;
+}
+#mls-message-status.show-error {
+  display: block !important;
+  position: relative !important;
+  width: auto !important;
+  height: auto !important;
+  margin: 0 12px 5px !important;
+  padding: 0 !important;
+  overflow: visible !important;
+  clip: auto !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  color: #ff9a9a !important;
+  background: transparent !important;
+  font-size: .76rem;
+  line-height: 1.4;
+  white-space: normal !important;
+}
+
+/* Preview controls sit in one clean row: waveform, discard and send. */
+#mls-message-form.has-voice-preview {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 9px;
+  padding: 10px 13px;
+}
+#mls-message-form.has-voice-preview .mls-voice-preview {
+  display: flex;
+  grid-column: 1;
+  grid-row: 1;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  min-height: 50px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+#mls-message-form.has-voice-preview .mls-message-actions {
+  grid-column: 2;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+}
+#mls-message-form.has-voice-preview .mls-voice-action {
+  flex: 0 0 44px;
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  min-height: 44px;
+  border-radius: 50%;
+  box-shadow: 0 3px 10px rgba(17, 74, 112, .14);
+}
+#mls-message-form.has-voice-preview .mls-voice-action.is-preview {
+  color: #e27d8b;
+  border-color: rgba(209, 98, 119, .28);
+  background: linear-gradient(145deg, #fff5f6, #f8e6e9);
+}
+#mls-message-form.has-voice-preview .mls-send-button {
+  flex: 0 0 44px;
+  width: 44px;
+  min-width: 44px;
+  max-width: 44px;
+  height: 44px;
+  min-height: 44px;
+  max-height: 44px;
+}
+
+/* Sent voice notes use one bubble only. The waveform spans the same fixed
+   message width for short and long recordings; duration never sizes the bubble. */
+.message-placeholder.message-bubble.has-voice-message {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: stretch;
+  justify-self: start;
+  width: min(76%, 560px);
+  max-width: min(76%, 560px);
+  min-width: 280px;
+  gap: 4px;
+  padding: 12px 15px 8px;
+}
+.message-placeholder.message-bubble.has-voice-message.is-mine {
+  justify-self: end;
+}
+.message-placeholder.message-bubble.has-voice-message > .voice-message-player {
+  display: grid;
+  grid-column: 1;
+  grid-template-columns: 42px minmax(0, 1fr) 78px;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  min-height: 48px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.message-placeholder.message-bubble.has-voice-message > .message-meta-row {
+  grid-column: 1;
+  grid-row: auto;
+  justify-self: end;
+  align-self: center;
+  margin: 0;
+}
+.sky-voice-audio {
+  grid-template-columns: 42px minmax(0, 1fr) 78px;
+  gap: 10px;
+}
+.sky-voice-play {
+  width: 40px;
+  height: 40px;
+  border: 1px solid rgba(255,255,255,.62);
+  box-shadow: 0 4px 11px rgba(8, 111, 178, .24), inset 0 1px 1px rgba(255,255,255,.28);
+  font-size: 16px;
+}
+.sky-voice-track {
+  height: 46px;
+  min-height: 46px;
+}
+.sky-voice-waveform-bars {
+  gap: 2px;
+  align-items: center;
+  justify-content: space-between;
+  height: 44px;
+}
+.sky-voice-waveform-bar {
+  flex: 1 1 0;
+  min-width: 2px;
+  max-width: 5px;
+  border-radius: 99px;
+  background: linear-gradient(180deg, #81c9ef, #4a9bcc);
+  opacity: .88;
+}
+.sky-voice-waveform-bar.is-played {
+  background: linear-gradient(180deg, #45bafa, #0879c9);
+  opacity: 1;
+}
+.sky-voice-playhead {
+  width: 13px;
+  height: 13px;
+  border-width: 2px;
+  background: #0c8bda;
+  box-shadow: 0 1px 6px rgba(0, 70, 120, .4);
+}
+.sky-voice-time {
+  gap: 3px;
+  font-size: .7rem;
+  letter-spacing: 0;
+}
+:root[data-theme]:not([data-theme="light"]) .sky-voice-waveform-bar {
+  background: linear-gradient(180deg, #7cabc9, #426d8d);
+}
+:root[data-theme]:not([data-theme="light"]) .sky-voice-waveform-bar.is-played {
+  background: linear-gradient(180deg, #8bdcff, #3c9fdb);
+}
+:root[data-theme]:not([data-theme="light"]) #mls-message-form.has-voice-preview .mls-voice-preview {
+  background: transparent;
+}
+@media (max-width: 760px) {
+  .message-placeholder.message-bubble.has-voice-message {
+    width: 92%;
+    max-width: 92%;
+    min-width: 0;
+    padding: 10px 12px 8px;
+  }
+}
+@media (max-width: 440px) {
+  #mls-message-form.has-voice-preview {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 7px;
+    padding: 8px 9px max(9px, env(safe-area-inset-bottom));
+  }
+  #mls-message-form.has-voice-preview .mls-message-actions { gap: 7px; }
+  #mls-message-form.has-voice-preview .mls-voice-action,
+  #mls-message-form.has-voice-preview .mls-send-button {
+    width: 40px;
+    min-width: 40px;
+    max-width: 40px;
+    height: 40px;
+    min-height: 40px;
+    max-height: 40px;
+  }
+  .message-placeholder.message-bubble.has-voice-message > .voice-message-player,
+  .sky-voice-audio {
+    grid-template-columns: 38px minmax(0, 1fr) 72px;
+    gap: 7px;
+  }
+  .sky-voice-play { width: 36px; height: 36px; }
+  .sky-voice-track { height: 42px; min-height: 42px; }
+  .sky-voice-waveform-bars { height: 40px; }
+  .sky-voice-time { font-size: .64rem; }
+}
