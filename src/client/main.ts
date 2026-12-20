@@ -2,7 +2,7 @@
 import "./styles.css";
 import { createVoiceAudioPlayer } from "./voice-audio-player.js";
 import { applySkyLanguage, getSavedSkyLanguage, saveSkyLanguage, translateSkyText, type SkyLanguage } from "./localization.js";
-// [deploy-vds] Center the voice delete control and smoothly animate playback progress.
+// [deploy-vds] Publish explicit SVG play/pause button states for voice playback.
 import { WebRtcCallController, type CallHistoryEntry } from "./calls.js";
 
 type SkyTheme = "light" | "dark" | "ocean" | "amethyst" | "sunset" | "graphite";
