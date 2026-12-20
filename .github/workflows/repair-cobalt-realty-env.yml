@@ -1,0 +1,139 @@
+name: Repair Cobalt Realty environment and restore admin signup
+
+on:
+  push:
+    branches:
+      - infra/avito-ssl-2026-12-19
+    paths:
+      - ".github/workflows/repair-cobalt-realty-env.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cobalt-realty-env-recovery
+  cancel-in-progress: false
+
+jobs:
+  recover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Install SSH password client
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+
+      - name: Verify the existing pinned VDS connection
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -Eeuo pipefail
+          VPS_HOST="${VPS_HOST:-240073.msk.web.highserver.ru}"
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          test -n "${VPS_ROOT_PASSWORD:-}"
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$RUNNER_TEMP/vps_known_hosts"
+          ACTUAL_FP="$(ssh-keygen -lf "$RUNNER_TEMP/vps_known_hosts" -E sha256 | awk '{print $2}' | sort -u)"
+          test "$ACTUAL_FP" = "SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8"
+          echo "Pinned VDS host fingerprint verified."
+
+      - name: Restore root-only environment file and restart services
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -Eeuo pipefail
+          VPS_HOST="${VPS_HOST:-240073.msk.web.highserver.ru}"
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e ssh -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o PasswordAuthentication=yes \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            "root@$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          python3 - <<'PY'
+          import os
+          import tempfile
+          from pathlib import Path
+
+          path = Path("/etc/cobalt-realty-api.env")
+          raw = path.read_text(encoding="utf-8")
+          # Repair the previous escaped-newline write while preserving every value.
+          raw = raw.replace("\\n", "\n")
+          lines = [line for line in raw.splitlines() if line.strip()]
+          required = {
+              "DATABASE_URL", "APP_ENCRYPTION_KEY", "SITE_BOOTSTRAP_TOKEN",
+              "API_WRITE_KEY", "API_ADMIN_KEY",
+          }
+          values = {}
+          for line in lines:
+              if "=" not in line or line.lstrip().startswith("#"):
+                  continue
+              key, _, value = line.partition("=")
+              values[key.strip()] = value.strip()
+          missing = sorted(required - values.keys())
+          if missing:
+              raise SystemExit("Required environment keys are missing: " + ", ".join(missing))
+          if not values["DATABASE_URL"].startswith("postgresql+psycopg://"):
+              raise SystemExit("DATABASE_URL is not a configured PostgreSQL URL")
+          if not values["APP_ENCRYPTION_KEY"] or not values["SITE_BOOTSTRAP_TOKEN"]:
+              raise SystemExit("Persistent encryption/bootstrap values are empty")
+          # Keep the registration window open until the first account is created.
+          lines = [line for line in lines if not line.startswith("COBALT_TEMP_ADMIN_REGISTRATION=")]
+          lines.append("COBALT_TEMP_ADMIN_REGISTRATION=true")
+          fd, temp_name = tempfile.mkstemp(prefix=".cobalt-realty-env-repair-", dir=str(path.parent))
+          try:
+              with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                  handle.write(chr(10).join(lines) + chr(10))
+                  handle.flush()
+                  os.fsync(handle.fileno())
+              os.chown(temp_name, 0, 0)
+              os.chmod(temp_name, 0o600)
+              os.replace(temp_name, path)
+          finally:
+              if os.path.exists(temp_name):
+                  os.unlink(temp_name)
+          print("Environment format repaired; persistent secrets and database URL preserved.")
+          PY
+
+          systemctl restart cobalt-realty-api.service
+          ready=0
+          for attempt in $(seq 1 30); do
+            if curl --silent --show-error --fail http://127.0.0.1:8010/health/ready >/dev/null; then
+              ready=1
+              break
+            fi
+            sleep 2
+          done
+          if [[ "$ready" -ne 1 ]]; then
+            systemctl --no-pager --full status cobalt-realty-api.service || true
+            journalctl -u cobalt-realty-api.service -n 100 --no-pager || true
+            exit 1
+          fi
+          systemctl restart cobalt-realty-worker.service
+          curl --silent --show-error --fail http://127.0.0.1:8010/admin/register >/dev/null
+          echo "API is ready and the temporary admin registration route is open."
+          REMOTE
+
+      - name: Verify temporary admin registration over public HTTPS
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          STATUS="$(curl --noproxy '*' --silent --show-error --max-time 20 \
+            -o "$RUNNER_TEMP/admin-register.html" -w '%{http_code}' \
+            https://avito.cobaltinc.ru/admin/register)"
+          test "$STATUS" = "200"
+          grep -q "Регистрация администратора" "$RUNNER_TEMP/admin-register.html"
+          echo "Public HTTPS admin registration page verified."
