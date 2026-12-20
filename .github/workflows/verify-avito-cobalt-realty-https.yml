@@ -1,0 +1,51 @@
+name: Verify Avito Cobalt Realty HTTPS from outside
+
+on:
+  push:
+    branches:
+      - infra/avito-ssl-2026-12-19
+    paths:
+      - ".github/workflows/verify-avito-cobalt-realty-https.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify public DNS, TLS and application
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          DOMAIN="avito.cobaltinc.ru"
+
+          echo "=== PUBLIC DNS ==="
+          getent ahostsv4 "$DOMAIN" | awk '{print $1}' | sort -u
+
+          echo "=== HTTPS HEALTH ==="
+          curl --noproxy '*' --fail --silent --show-error --max-time 20 \
+            -D "$RUNNER_TEMP/health.headers" \
+            "https://$DOMAIN/health/ready" \
+            -o "$RUNNER_TEMP/health.body"
+          cat "$RUNNER_TEMP/health.body"
+          echo
+
+          echo "=== PUBLIC HOMEPAGE ==="
+          HOME_CODE="$(curl --noproxy '*' --silent --show-error --max-time 20 \
+            -o "$RUNNER_TEMP/home.html" -w '%{http_code}' "https://$DOMAIN/")"
+          echo "Homepage HTTP status: $HOME_CODE"
+          if [[ "$HOME_CODE" != "200" ]]; then
+            echo "::error::Homepage did not return HTTP 200."
+            exit 1
+          fi
+          grep -Eo '<title>[^<]+' "$RUNNER_TEMP/home.html" | head -n 1 || true
+
+          echo "=== PUBLIC CERTIFICATE VERIFICATION ==="
+          openssl s_client -connect "$DOMAIN:443" -servername "$DOMAIN" \
+            -verify_return_error </dev/null 2>&1 \
+            | grep -E 'Verification: OK|Verify return code: 0'
+
+          echo "EXTERNAL_HTTPS_CHECK_OK"
