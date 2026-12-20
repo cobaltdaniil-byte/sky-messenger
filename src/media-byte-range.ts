@@ -22,12 +22,12 @@ export function parseHttpByteRange(
     return { kind: "invalid" };
   }
 
-  const match = /^bytes=(\\d*)-(\\d*)$/iu.exec(header.trim());
+  const match = /^bytes=(\d*)-(\d*)$/iu.exec(header.trim());
   if (!match || (match[1] === "" && match[2] === "")) return { kind: "invalid" };
 
   const parsePosition = (value: string): number | null => {
     if (value === "") return null;
-    if (!/^\\d+$/u.test(value)) return Number.NaN;
+    if (!/^\d+$/u.test(value)) return Number.NaN;
     const parsed = Number(value);
     return Number.isSafeInteger(parsed) ? parsed : Number.NaN;
   };
