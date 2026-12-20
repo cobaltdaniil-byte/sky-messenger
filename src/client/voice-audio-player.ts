@@ -37,6 +37,13 @@ export function voiceAudioProgressFromPointer(
   return Math.round(fraction * SEEK_STEPS);
 }
 
+export function voiceAudioWaveformHeight(sample: number): number {
+  const safeSample = Number.isFinite(sample) ? Math.max(0, Math.min(100, sample)) : 0;
+  const amplitude = Math.sqrt(safeSample / 100);
+  const level = 14 + amplitude * 82;
+  return 6 + level * 0.28;
+}
+
 /** Builds the same custom, pointer-seekable player for composer previews and chat history. */
 export function createVoiceAudioPlayer(options: VoiceAudioPlayerOptions): HTMLDivElement {
   const root = document.createElement("div");
@@ -63,7 +70,7 @@ export function createVoiceAudioPlayer(options: VoiceAudioPlayerOptions): HTMLDi
   bars.className = "sky-voice-waveform-bars";
   bars.setAttribute("aria-hidden", "true");
   const sourceSamples = options.samples ?? [];
-  const barCount = Math.max(36, Math.min(48, sourceSamples.length || 42));
+  const barCount = 56;
   for (let index = 0; index < barCount; index += 1) {
     const sampleIndex = sourceSamples.length === 0
       ? -1
@@ -71,12 +78,12 @@ export function createVoiceAudioPlayer(options: VoiceAudioPlayerOptions): HTMLDi
         sourceSamples.length - 1,
         Math.floor((index / Math.max(1, barCount - 1)) * sourceSamples.length),
       );
-    const level = sampleIndex < 0
+    const sample = sampleIndex < 0
       ? 16 + Math.round(Math.abs(Math.sin(index * 0.73)) * 34)
-      : Math.max(8, Math.min(100, sourceSamples[sampleIndex] ?? 12));
+      : sourceSamples[sampleIndex] ?? 12;
     const bar = document.createElement("span");
     bar.className = "sky-voice-waveform-bar";
-    bar.style.height = (5 + level * 0.25).toFixed(1) + "px";
+    bar.style.height = voiceAudioWaveformHeight(sample).toFixed(1) + "px";
     bars.append(bar);
   }
 
