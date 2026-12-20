@@ -10082,7 +10082,7 @@ html::-webkit-scrollbar, body::-webkit-scrollbar, body *::-webkit-scrollbar { di
 }
 
 
-/* Clear, consistent play/pause symbols in the circular voice control. */
+/* Center the play/pause glyphs precisely in the circular voice control. */
 .sky-voice-play {
   display: grid;
   place-items: center;
