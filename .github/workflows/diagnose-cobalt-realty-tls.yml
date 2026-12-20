@@ -1,0 +1,32 @@
+name: Diagnose Cobalt Realty public TLS
+
+on:
+  push:
+    branches:
+      - infra/avito-ssl-2026-12-19
+    paths:
+      - ".github/workflows/diagnose-cobalt-realty-tls.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Inspect public DNS and presented certificate
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          echo "=== DNS ==="
+          getent ahostsv4 avito.cobaltinc.ru | awk '{print $1}' | sort -u
+          echo "=== PRESENTED CERTIFICATE ==="
+          timeout 15 openssl s_client -connect avito.cobaltinc.ru:443 \
+            -servername avito.cobaltinc.ru -showcerts </dev/null 2>/dev/null \
+            | openssl x509 -noout -subject -issuer -dates -ext subjectAltName
+          echo "=== HTTPS RESPONSE (certificate check disabled for diagnosis only) ==="
+          curl --noproxy '*' -k --silent --show-error --max-time 20 \
+            -o "$RUNNER_TEMP/response.html" -w 'HTTP %{http_code} remote=%{remote_ip}\n' \
+            https://avito.cobaltinc.ru/admin/register
