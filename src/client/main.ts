@@ -2,7 +2,7 @@
 import "./styles.css";
 import { createVoiceAudioPlayer } from "./voice-audio-player.js";
 import { applySkyLanguage, getSavedSkyLanguage, saveSkyLanguage, translateSkyText, type SkyLanguage } from "./localization.js";
-// [deploy-vds] Retry apt package locks and publish compact full-width voice notes.
+// [deploy-vds] Center the voice delete control and smoothly animate playback progress.
 import { WebRtcCallController, type CallHistoryEntry } from "./calls.js";
 
 type SkyTheme = "light" | "dark" | "ocean" | "amethyst" | "sunset" | "graphite";
