@@ -9050,7 +9050,7 @@ function cloudMessageDisplayRows(rows: StoredMessage[], conversationId: string):
       direction: Number(row.sender_is_self) === 1 ? "outbound" : "inbound",
       createdAt: Number(row.created_at),
       // Voice marker JSON is protocol metadata, never a user-visible text message.
-      message: encoder.encode(voice ? "" : body),
+      message: encoder.encode(voiceDisplay ? "" : body),
       authenticatedData: new Uint8Array(0),
       senderLeafIndex: 0,
       archived: isLegacy,
