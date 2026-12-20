@@ -10,6 +10,7 @@ import {
   decryptCloudMedia,
   isCloudMediaEnvelope,
 } from "./cloud-media-crypto.js";
+import { parseHttpByteRange } from "./media-byte-range.js";
 import { parseVoiceMessageMarker } from "./voice-message-format.js";
 import { keyedDigest, randomToken, sha256Base64Url } from "./auth/encoding.js";
 import { publishLiveEvent } from "./live-events.js";
@@ -2046,11 +2047,41 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     }
     const responseBytes = bytes.slice();
     bytes.fill(0);
-    return new Response(responseBytes.buffer as ArrayBuffer, {
-      status: 200,
+
+    // Media elements request byte ranges when the user seeks along a voice note.
+    // Returning 200 for a Range request makes some browsers reject the seek and
+    // surface a misleading "unsupported format" error even though playback works.
+    const totalBytes = responseBytes.byteLength;
+    const byteRange = parseHttpByteRange(request.headers.get("Range"), totalBytes);
+    if (byteRange.kind === "invalid") {
+      responseBytes.fill(0);
+      return new Response(null, {
+        status: 416,
+        headers: {
+          "Accept-Ranges": "bytes",
+          "Content-Range": `bytes */${totalBytes}`,
+          "Content-Length": "0",
+          "Cache-Control": "private, no-store, max-age=0",
+          "Referrer-Policy": "no-referrer",
+        },
+      });
+    }
+
+    const isPartial = byteRange.kind === "partial";
+    const outputBytes = isPartial
+      ? responseBytes.slice(byteRange.start, byteRange.end + 1)
+      : responseBytes;
+    if (isPartial) responseBytes.fill(0);
+
+    return new Response(outputBytes.buffer as ArrayBuffer, {
+      status: isPartial ? 206 : 200,
       headers: {
         "Content-Type": row.media_content_type,
-        "Content-Length": String(responseBytes.byteLength),
+        "Content-Length": String(outputBytes.byteLength),
+        "Accept-Ranges": "bytes",
+        ...(isPartial
+          ? { "Content-Range": `bytes ${byteRange.start}-${byteRange.end}/${totalBytes}` }
+          : {}),
         "Cache-Control": "private, no-store, max-age=0",
         "X-Content-Type-Options": "nosniff",
         "Content-Disposition": "inline",
