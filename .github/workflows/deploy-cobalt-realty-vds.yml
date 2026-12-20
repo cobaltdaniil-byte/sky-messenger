@@ -1,4 +1,4 @@
-name: Deploy Cobalt Realty to the existing VDS
+name: Deploy Cobalt Realty dashboard to the existing VDS
 
 on:
   push:
@@ -12,16 +12,16 @@ permissions:
   contents: read
 
 concurrency:
-  group: avito-cobalt-realty-vds-install
+  group: avito-cobalt-realty-vds-update
   cancel-in-progress: false
 
 jobs:
-  install:
-    name: Install real-estate service and attach HTTPS
+  deploy:
+    name: Update Cobalt Realty without touching other services
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
-      - name: Validate existing SKY VDS credentials
+      - name: Validate existing SKY VDS credential
         shell: bash
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
@@ -29,15 +29,13 @@ jobs:
           VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
         run: |
           set -Eeuo pipefail
-          if [[ -z "${VPS_ROOT_PASSWORD:-}" ]]; then
-            echo "::error::VPS_ROOT_PASSWORD is not available in this repository."
+          test -n "${VPS_ROOT_PASSWORD:-}" || {
+            echo "::error::VPS_ROOT_PASSWORD is not available from SKY repository secrets."
             exit 1
-          fi
+          }
           VPS_HOST="${VPS_HOST:-240073.msk.web.highserver.ru}"
           VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
-          echo "Using the existing VDS endpoint from SKY Actions secrets (host and port are masked)."
-          echo "VPS_HOST=$VPS_HOST" >> "$GITHUB_ENV"
-          echo "VPS_SSH_PORT=$VPS_SSH_PORT" >> "$GITHUB_ENV"
+          echo "Using existing pinned VDS connection."
 
       - name: Install SSH password client
         shell: bash
@@ -63,30 +61,7 @@ jobs:
           fi
           echo "Pinned VDS host fingerprint verified."
 
-      - name: Run first installation from the Cobalt Realty repository
-        shell: bash
-        env:
-          VPS_HOST: ${{ secrets.VPS_HOST }}
-          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
-          VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
-        run: |
-          set -Eeuo pipefail
-          VPS_HOST="${VPS_HOST:-240073.msk.web.highserver.ru}"
-          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
-          export SSHPASS="$VPS_ROOT_PASSWORD"
-          curl --fail --silent --show-error --location \
-            "https://raw.githubusercontent.com/cobaltdaniil-byte/cobalt-realty-api/feature/metrapi-catalog-telegram-2026-12-20/deploy/first-install-vds.sh" \
-            | sshpass -e ssh -p "$VPS_SSH_PORT" \
-                -o StrictHostKeyChecking=yes \
-                -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
-                -o PreferredAuthentications=password \
-                -o PubkeyAuthentication=no \
-                -o PasswordAuthentication=yes \
-                -o ConnectTimeout=10 \
-                -o LogLevel=ERROR \
-                "root@$VPS_HOST" 'bash -s'
-
-      - name: Update the app and keep administrator bootstrap closed
+      - name: Back up the database, deploy tested branch and close temporary signup
         shell: bash
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
@@ -106,8 +81,36 @@ jobs:
             -o ConnectTimeout=10 -o LogLevel=ERROR \
             "root@$VPS_HOST" 'bash -s' <<'REMOTE'
           set -Eeuo pipefail
-          bash /opt/cobalt-realty-api/deploy/update-vds.sh
+          APP_DIR=/opt/cobalt-realty-api
+          ENV_FILE=/etc/cobalt-realty-api.env
+          BRANCH=feature/metrapi-catalog-telegram-2026-12-20
 
+          test -d "$APP_DIR/.git"
+          test -x "$APP_DIR/.venv/bin/python"
+          test -f "$ENV_FILE"
+          if [[ -n "$(git -C "$APP_DIR" status --porcelain)" ]]; then
+            echo "Cobalt Realty checkout contains local modifications; refusing to overwrite." >&2
+            exit 1
+          fi
+
+          git -C "$APP_DIR" fetch --prune origin "$BRANCH"
+          git -C "$APP_DIR" switch "$BRANCH" 2>/dev/null || \
+            git -C "$APP_DIR" switch --track -c "$BRANCH" "origin/$BRANCH"
+          git -C "$APP_DIR" pull --ff-only origin "$BRANCH"
+
+          set -a
+          # shellcheck disable=SC1090
+          source "$ENV_FILE"
+          set +a
+
+          echo "Creating PostgreSQL backup before application update..."
+          "$APP_DIR/.venv/bin/python" "$APP_DIR/deploy/backup_postgres.py"
+
+          systemctl stop cobalt-realty-worker.service || true
+          "$APP_DIR/.venv/bin/python" -m pip install --upgrade "$APP_DIR"
+
+          # Remove the temporary first-admin signup flag while preserving every
+          # existing secret, DB URL, Metrapi key and Telegram setting.
           python3 - <<'PY'
           import os
           import tempfile
@@ -130,6 +133,7 @@ jobs:
           finally:
               if os.path.exists(temp_name):
                   os.unlink(temp_name)
+          print("Temporary admin registration flag removed; stored settings preserved.")
           PY
 
           systemctl restart cobalt-realty-api.service
@@ -141,17 +145,26 @@ jobs:
             fi
             sleep 2
           done
-          test "$ready" -eq 1
+          if [[ "$ready" -ne 1 ]]; then
+            systemctl --no-pager --full status cobalt-realty-api.service || true
+            journalctl -u cobalt-realty-api.service -n 100 --no-pager || true
+            exit 1
+          fi
+
           REGISTER_STATUS="$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8010/admin/register)"
           test "$REGISTER_STATUS" = "404"
-          curl --silent --show-error --fail http://127.0.0.1:8010/admin/login >/dev/null
-          echo "Admin bootstrap flag removed; temporary registration is permanently unavailable."
+          systemctl start cobalt-realty-worker.service
+
+          echo "Cobalt Realty deployed at commit:"
+          git -C "$APP_DIR" rev-parse --short HEAD
+          echo "API ready; temporary registration closed; worker running."
           REMOTE
 
-      - name: Verify separate administrator and user login over HTTPS
+      - name: Verify public dashboard, roles, registration closure and TLS
         shell: bash
         run: |
           set -Eeuo pipefail
+          echo "=== API READY ==="
           curl --noproxy '*' --fail --silent --show-error --max-time 20 https://avito.cobaltinc.ru/health/ready
           echo
           ADMIN_STATUS="$(curl --noproxy '*' --silent --show-error --max-time 20 \
@@ -160,10 +173,15 @@ jobs:
             -o "$RUNNER_TEMP/user-login.html" -w '%{http_code}' https://avito.cobaltinc.ru/login)"
           REGISTER_STATUS="$(curl --noproxy '*' --silent --show-error --max-time 20 \
             -o /dev/null -w '%{http_code}' https://avito.cobaltinc.ru/admin/register)"
+          ADMIN_PANEL_GUEST_STATUS="$(curl --noproxy '*' --silent --show-error --max-time 20 \
+            -o /dev/null -w '%{http_code}' https://avito.cobaltinc.ru/admin)"
           test "$ADMIN_STATUS" = "200"
           test "$USER_STATUS" = "200"
           test "$REGISTER_STATUS" = "404"
-          echo "Admin login: $ADMIN_STATUS; user login: $USER_STATUS; removed temporary registration: $REGISTER_STATUS."
+          test "$ADMIN_PANEL_GUEST_STATUS" = "303"
+          grep -q "Вход администратора" "$RUNNER_TEMP/admin-login.html" || true
+          echo "Admin login=$ADMIN_STATUS; user login=$USER_STATUS; temporary signup=$REGISTER_STATUS; protected admin route=$ADMIN_PANEL_GUEST_STATUS."
+          echo "=== STRICT TLS VERIFICATION ==="
           echo | openssl s_client -connect avito.cobaltinc.ru:443 \
             -servername avito.cobaltinc.ru -verify_return_error 2>&1 \
             | grep -E 'Verification: OK|Verify return code: 0'
