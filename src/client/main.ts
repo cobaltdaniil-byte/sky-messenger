@@ -8937,64 +8937,67 @@ async function startVoiceRecording(): Promise<void> {
     recorder.addEventListener("dataavailable", (event) => {
       if (event.data.size > 0) activeVoiceChunks.push(event.data);
     });
-    recorder.addEventListener("stop", async () => {
-      clearVoiceRecordingTimer();
-      const chunks = activeVoiceChunks;
-      const conversationId = voiceRecordingConversationId;
-      const cancelled = voiceRecordingCancelled;
-      const duration = Math.max(0, Date.now() - voiceRecordingStartedAt);
-      const rawBlob = new Blob(chunks);
-      activeVoiceChunks = [];
-      stopVoiceMeter();
-      activeVoiceStream?.getTracks().forEach((track) => track.stop());
-      activeVoiceStream = null;
-      activeVoiceRecorder = null;
-      voiceRecordingConversationId = null;
-      resetVoiceRecordingUi();
-      if (cancelled) {
+    recorder.addEventListener("stop", () => {
+      void (async () => {
+        clearVoiceRecordingTimer();
+        const chunks = activeVoiceChunks;
+        const conversationId = voiceRecordingConversationId;
+        const cancelled = voiceRecordingCancelled;
+        const duration = Math.max(0, Date.now() - voiceRecordingStartedAt);
+        const rawBlob = new Blob(chunks);
+        activeVoiceChunks = [];
+        stopVoiceMeter();
+        activeVoiceStream?.getTracks().forEach((track) => track.stop());
+        activeVoiceStream = null;
+        activeVoiceRecorder = null;
+        voiceRecordingConversationId = null;
+        resetVoiceRecordingUi();
+        if (cancelled) {
+          voiceRecordingSamples = [];
+          return;
+        }
+        if (!conversationId || conversationId !== activeConversationId) {
+          voiceRecordingSamples = [];
+          setMlsMessageStatus("Запись отменена: переписка уже изменилась.", "error");
+          return;
+        }
+        if (duration < 1_000 || rawBlob.size < 256 || rawBlob.size > 6 * 1024 * 1024) {
+          voiceRecordingSamples = [];
+          setMlsMessageStatus("Запись слишком короткая или превышает допустимый размер.", "error");
+          return;
+        }
+        let audioHeader: Uint8Array;
+        try {
+          audioHeader = new Uint8Array(await rawBlob.slice(0, 32).arrayBuffer());
+        } catch {
+          voiceRecordingSamples = [];
+          setMlsMessageStatus("Не удалось прочитать подготовленную запись. Повтори запись голосового.", "error");
+          return;
+        }
+        const contentType = resolveVoiceAudioContentType(
+          recorder.mimeType,
+          chunks.map((chunk) => chunk.type),
+          audioHeader,
+        );
+        audioHeader.fill(0);
+        if (!contentType) {
+          voiceRecordingSamples = [];
+          setMlsMessageStatus("Браузер создал неподдерживаемый аудиоформат. Обнови браузер и повтори запись.", "error");
+          return;
+        }
+        const blob = new Blob(chunks, { type: contentType });
+        pendingVoicePreview = {
+          blob,
+          objectUrl: URL.createObjectURL(blob),
+          durationMs: Math.max(1_000, Math.min(120_000, duration)),
+          conversationId,
+          samples: voiceRecordingSamples.slice(),
+        };
         voiceRecordingSamples = [];
-        return;
-      }
-      if (!conversationId || conversationId !== activeConversationId) {
-        voiceRecordingSamples = [];
-        setMlsMessageStatus("Запись отменена: переписка уже изменилась.", "error");
-        return;
-      }
-      if (duration < 1_000 || rawBlob.size < 256 || rawBlob.size > 6 * 1024 * 1024) {
-        voiceRecordingSamples = [];
-        setMlsMessageStatus("Запись слишком короткая или превышает допустимый размер.", "error");
-        return;
-      }
-      let audioHeader: Uint8Array;
-      try {
-        audioHeader = new Uint8Array(await rawBlob.slice(0, 32).arrayBuffer());
-      } catch {
-        voiceRecordingSamples = [];
-        setMlsMessageStatus("Не удалось прочитать подготовленную запись. Повтори запись голосового.", "error");
-        return;
-      }
-      const contentType = resolveVoiceAudioContentType(
-        recorder.mimeType,
-        chunks.map((chunk) => chunk.type),
-        audioHeader,
-      );
-      audioHeader.fill(0);
-      if (!contentType) {
-        voiceRecordingSamples = [];
-        setMlsMessageStatus("Браузер создал неподдерживаемый аудиоформат. Обнови браузер и повтори запись.", "error");
-        return;
-      }
-      const blob = new Blob(chunks, { type: contentType });
-      pendingVoicePreview = {
-        blob,
-        objectUrl: URL.createObjectURL(blob),
-        durationMs: Math.max(1_000, Math.min(120_000, duration)),
-        conversationId,
-        samples: voiceRecordingSamples.slice(),
-      };
-      voiceRecordingSamples = [];
-      renderVoicePreviewUi();
-      setMlsMessageStatus("Голосовое готово. Нажми кнопку отправки.");
+        renderVoicePreviewUi();
+        setMlsMessageStatus("Голосовое готово. Нажми кнопку отправки.");
+
+      })();
     }, { once: true });
     recorder.addEventListener("error", () => {
       voiceRecordingCancelled = true;

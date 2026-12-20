@@ -17,7 +17,7 @@ test("SKY branding is consistent across the web app and PWA shell", () => {
   assert.ok(html.includes("<title>SKY — мессенджер</title>"));
   assert.ok(html.includes('name="application-name" content="SKY"'));
   assert.ok(html.includes('name="apple-mobile-web-app-title" content="SKY"'));
-  assert.ok(html.includes('href="/favicon.svg"'));
+  assert.ok(html.includes('href="/favicon.svg?rev=20261220-voice-stability"'));
   assert.ok(main.includes("sky-brand-mark.svg"));
   assert.ok(main.includes("admin-sidebar-mark"));
 
