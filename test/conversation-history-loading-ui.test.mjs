@@ -77,7 +77,7 @@ test("web voice recording stops into a seekable preview instead of sending autom
   assert.ok(historyView.includes('"Голосовое сообщение недоступно"'));
   assert.ok(historyView.includes('contentType: message.voiceContentType'));
   assert.match(source, /resolveVoiceMessageDisplayState\(body, row\)/);
-  assert.match(source, /message: encoder\.encode\(voice \? "" : body\)/);
+  assert.match(source, /message: encoder\.encode\(voiceDisplay \? "" : body\)/);
   assert.match(player, /fetch\(options\.source/);
   assert.match(player, /response\.arrayBuffer\(\)/);
   assert.match(player, /audio\.preload = isRemoteVoice \? "none"/);
