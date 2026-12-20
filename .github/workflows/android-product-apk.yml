@@ -30,7 +30,8 @@ concurrency:
 
 jobs:
   build:
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    # Web-only commits must not produce an APK; build only on an explicit request.
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[build-android]')
     name: Build installable SKY Android application
     runs-on: ubuntu-latest
     timeout-minutes: 30
