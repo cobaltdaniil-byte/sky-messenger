@@ -3754,3 +3754,95 @@ assert connection.execute(
     (push_device_id,),
 ).fetchone() == (0,), "Revoking an Android device must delete its FCM registration"
 print("SKY encrypted, device-bound FCM token migration checks passed.")
+
+
+# Native SKY voice attachments keep only authenticated encrypted media envelopes at rest.
+voice_media_sql = (
+    Path(__file__).resolve().parents[1] / "migrations" / "0035_encrypted_message_media.sql"
+).read_text(encoding="utf-8")
+connection.executescript(voice_media_sql)
+
+voice_media_columns = {
+    row[1] for row in connection.execute("PRAGMA table_info(encrypted_message_media)").fetchall()
+}
+assert {
+    "message_uuid", "media_id", "content_type", "duration_ms",
+    "size_bytes", "envelope_json", "created_at",
+} <= voice_media_columns
+assert "plaintext_audio" not in voice_media_columns
+voice_media_id = "623e4567-e89b-42d3-a456-426614174104"
+connection.execute(
+    """
+    INSERT INTO encrypted_message_media (
+        message_uuid, media_id, content_type, duration_ms, size_bytes, envelope_json, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+    """,
+    (
+        "message-one", voice_media_id, "audio/webm", 12_500, 12_048,
+        '{"version":1,"algorithm":"RSA-OAEP-256+A256GCM","keyId":"AAAAAAAAAAAAAAAA","nonce":"AAAAAAAAAAAAAAAA","wrappedKey":"'
+        + "A" * 512 + '","ciphertext":"AAAAAAAAAAAAAAAAAAAAAA"}',
+        challenge_now + 300,
+    ),
+)
+assert connection.execute(
+    "SELECT media_id, content_type, duration_ms, size_bytes FROM encrypted_message_media WHERE message_uuid = ?",
+    ("message-one",),
+).fetchone() == (voice_media_id, "audio/webm", 12_500, 12_048)
+
+try:
+    connection.execute(
+        """
+        INSERT INTO encrypted_message_media (
+            message_uuid, media_id, content_type, duration_ms, size_bytes, envelope_json, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            "missing-message", "723e4567-e89b-42d3-a456-426614174105",
+            "audio/webm", 1000, 100, '{"ciphertext":"opaque"}', challenge_now + 301,
+        ),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("Voice media must reference an existing encrypted message")
+
+try:
+    connection.execute(
+        """
+        INSERT INTO encrypted_message_media (
+            message_uuid, media_id, content_type, duration_ms, size_bytes, envelope_json, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            "message-one", "823e4567-e89b-42d3-a456-426614174106",
+            "video/webm", 1000, 100, '{"ciphertext":"opaque"}', challenge_now + 302,
+        ),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("Voice media content type must be one of the supported audio containers")
+
+try:
+    connection.execute(
+        """
+        INSERT INTO encrypted_message_media (
+            message_uuid, media_id, content_type, duration_ms, size_bytes, envelope_json, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            "message-one", "923e4567-e89b-42d3-a456-426614174107",
+            "audio/webm", 120_001, 100, '{"ciphertext":"opaque"}', challenge_now + 303,
+        ),
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("Voice media duration must be capped at two minutes")
+
+connection.execute("DELETE FROM encrypted_messages WHERE message_uuid = ?", ("message-one",))
+assert connection.execute(
+    "SELECT COUNT(*) FROM encrypted_message_media WHERE message_uuid = ?",
+    ("message-one",),
+).fetchone() == (0,), "Deleting a message must cascade-delete its encrypted media envelope"
+print("SKY encrypted native voice attachment schema checks passed.")
