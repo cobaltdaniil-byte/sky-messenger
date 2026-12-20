@@ -2,7 +2,7 @@
 import "./styles.css";
 import { createVoiceAudioPlayer } from "./voice-audio-player.js";
 import { applySkyLanguage, getSavedSkyLanguage, saveSkyLanguage, translateSkyText, type SkyLanguage } from "./localization.js";
-// [deploy-vds] Publish compact composer and full-width voice note bubbles.
+// [deploy-vds] Retry apt package locks and publish compact full-width voice notes.
 import { WebRtcCallController, type CallHistoryEntry } from "./calls.js";
 
 type SkyTheme = "light" | "dark" | "ocean" | "amethyst" | "sunset" | "graphite";
