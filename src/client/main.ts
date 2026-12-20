@@ -8743,7 +8743,7 @@ function updateVoiceRecordingUi(): void {
       sum += normalized * normalized;
     }
     const rms = Math.sqrt(sum / samples.length);
-    level = Math.max(0, Math.min(1, (rms - 0.008) / 0.18));
+    level = Math.max(0, Math.min(1, (rms - 0.003) / 0.085));
   }
   if (mlsVoiceRecordButton) {
     mlsVoiceRecordButton.style.setProperty("--voice-ring-scale", (1 + level * 0.62).toFixed(3));
