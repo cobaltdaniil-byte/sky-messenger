@@ -258,7 +258,32 @@ printf '%s' "$STATUS_JSON" | node --input-type=module -e '
 # may map the server's own hostname to 127.0.1.1 and override getent's answer.
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq nginx certbot python3-certbot-nginx curl dnsutils coturn
+
+# unattended-upgrades may acquire apt's list lock between update and install.
+# Retry only lock contention; fail immediately for package/network errors.
+APT_INSTALL_LOG="$(mktemp)"
+APT_INSTALL_OK=0
+for attempt in $(seq 1 40); do
+  if apt-get install -y -qq nginx certbot python3-certbot-nginx curl dnsutils coturn >"$APT_INSTALL_LOG" 2>&1; then
+    cat "$APT_INSTALL_LOG"
+    APT_INSTALL_OK=1
+    break
+  fi
+  if grep -Eqi 'Could not get lock|Unable to lock directory|dpkg frontend is locked|is locked by another process' "$APT_INSTALL_LOG"; then
+    printf '[vds] apt package database is busy (attempt %s/40); waiting for the system package task.\n' "$attempt"
+    sleep 3
+    continue
+  fi
+  cat "$APT_INSTALL_LOG" >&2
+  rm -f "$APT_INSTALL_LOG"
+  fail "Could not install required HTTPS and TURN packages."
+done
+if [[ "$APT_INSTALL_OK" != "1" ]]; then
+  cat "$APT_INSTALL_LOG" >&2
+  rm -f "$APT_INSTALL_LOG"
+  fail "Timed out waiting for the system apt package lock."
+fi
+rm -f "$APT_INSTALL_LOG"
 
 # Configure the TURN relay with short-lived HMAC credentials. Media remains DTLS-SRTP encrypted.
 LOCAL_IPV4="$(ip -4 route get 1.1.1.1 | awk '{for (i=1; i<=NF; i++) if ($i == "src") {print $(i+1); exit}}')"
