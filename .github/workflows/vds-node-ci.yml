@@ -175,7 +175,7 @@ jobs:
                   'mls_device_rate_limits',
                   'mls_device_welcome_deliveries',
                   'mls_direct_device_memberships',
-                  'mls_direct_device_pending_invites', 'device_push_tokens'
+                  'mls_direct_device_pending_invites', 'device_push_tokens', 'encrypted_message_media'
                 )
             `);
             assert.equal(required.rowCount, 28, "critical account, MLS, backup, admin, runtime, profile, direct-device, push and voice-media tables must exist");

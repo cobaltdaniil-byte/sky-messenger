@@ -413,3 +413,14 @@ GitHub Actions run `48604769060` завершился успешно. Прогн
 - VDS deployment run [48813267950](https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/48813267950) завершился `success` на commit `8b747a92095a5e1fcd467530d61e92b993b4fed7`. Журнал подтвердил применение `0029_mls_device_key_package_rate_limits.sql`, `schema ready; applied migrations: 29`, `GROUP_LIST_QUERY=OK` и `DEPLOYMENT_OK https://msg.cobaltinc.ru/`.
 - Текущий regression CI run [48813890265](https://github.com/cobaltdaniil-byte/sky-messenger/actions/runs/48813890265) в момент этой записи ещё выполняет установку Chromium. Обновлённые тесты и новый трёхпользовательский group E2E ещё не имеют итогового статуса; не считать подключение третьего участника подтверждённо исправленным, пока этот прогон не завершится.
 - Рабочая ветка `feature/vds-node-migration`, актуальный commit на момент записи `45b869f0fe064481d7dc38a0be7f104bb9d8397a`. В `main` ничего не сливалось; Android APK не собирался.
+
+
+## Совместимые голосовые вложения (20 декабря 2026)
+
+- В VDS-ветку выборочно перенесён совместимый формат голосового сообщения SKY_VOICE_V1, используемый текущим native Android-клиентом.
+- Добавлена отдельная PostgreSQL-таблица encrypted_message_media (миграция 0035). На сервере сохраняется только RSA-OAEP/AES-GCM envelope; исходные аудиобайты не хранятся в открытом виде.
+- Cloud Messages API теперь атомарно принимает зашифрованное вложение и сообщение, проверяет привязанные media id, MIME type, duration, size и сигнатуру контейнера; GET истории возвращает только метаданные.
+- Добавлен авторизованный endpoint медиа с проверкой членства в диалоге и HTTP Range/206 поддержкой. Старые сообщения и текстовые контракты не меняются.
+- Web-клиент умеет показывать native voice attachments, декодировать WebM/Opus и на первом seek создавать индексируемый WAV; добавлена браузерная запись/отправка голосовых в тот же формат, который понимает Android.
+- В VDS CI добавлены криптографические, marker и миграционные проверки; полный Chromium тест seek и итоговая VDS deploy smoke проверка ещё выполняются.
+- Изменения делаются поверх feature/vds-node-migration, без замены её более свежих backend commits. Данные и существующие вложения не удалялись.
