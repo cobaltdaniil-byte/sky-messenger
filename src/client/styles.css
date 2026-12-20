@@ -10080,3 +10080,52 @@ html::-webkit-scrollbar, body::-webkit-scrollbar, body *::-webkit-scrollbar { di
 .sky-voice-playhead {
   will-change: left;
 }
+
+
+/* Clear, consistent play/pause symbols in the circular voice control. */
+.sky-voice-play {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  line-height: 0;
+  text-align: center;
+}
+.sky-voice-play .sky-voice-icon {
+  display: block;
+  width: 19px;
+  height: 19px;
+  fill: currentColor;
+  overflow: visible;
+  pointer-events: none;
+}
+.sky-voice-play .sky-voice-icon-play {
+  transform: translateX(1px);
+}
+.sky-voice-play .sky-voice-icon-pause {
+  display: none;
+  width: 20px;
+  height: 20px;
+}
+.sky-voice-audio.is-playing .sky-voice-play .sky-voice-icon-play {
+  display: none;
+}
+.sky-voice-audio.is-playing .sky-voice-play .sky-voice-icon-pause {
+  display: block;
+}
+.sky-voice-play:active {
+  transform: scale(.94);
+}
+.sky-voice-play:focus-visible {
+  outline: 2px solid #79ccfa;
+  outline-offset: 3px;
+}
+@media (max-width: 440px) {
+  .sky-voice-play .sky-voice-icon {
+    width: 17px;
+    height: 17px;
+  }
+  .sky-voice-play .sky-voice-icon-pause {
+    width: 18px;
+    height: 18px;
+  }
+}
