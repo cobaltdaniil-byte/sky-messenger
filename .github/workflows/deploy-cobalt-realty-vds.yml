@@ -1,4 +1,4 @@
-name: Deploy Cobalt Realty dashboard to the existing VDS
+name: Deploy Cobalt Realty dashboard to the existing VDS — seller and listing display refresh
 
 on:
   push:
