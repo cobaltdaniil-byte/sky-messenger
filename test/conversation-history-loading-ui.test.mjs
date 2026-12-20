@@ -68,6 +68,7 @@ test("web voice recording stops into a seekable preview instead of sending autom
   const source = await readFile(new URL("../src/client/main.ts", import.meta.url), "utf8");
   const historyView = await readFile(new URL("../src/client/mls-history-view.ts", import.meta.url), "utf8");
   const player = await readFile(new URL("../src/client/voice-audio-player.ts", import.meta.url), "utf8");
+  const styles = await readFile(new URL("../src/client/styles.css", import.meta.url), "utf8");
   assert.ok(source.includes('id="mls-voice-preview"'));
   assert.ok(source.includes('source: preview.objectUrl'));
   assert.match(source, /function renderVoicePreviewUi\(\): void[\s\S]*?createVoiceAudioPlayer\(/);
