@@ -1,0 +1,87 @@
+name: Deploy Cobalt Realty to the existing VDS
+
+on:
+  push:
+    branches:
+      - infra/avito-ssl-2026-12-19
+    paths:
+      - ".github/workflows/deploy-cobalt-realty-vds.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: avito-cobalt-realty-vds-install
+  cancel-in-progress: false
+
+jobs:
+  install:
+    name: Install real-estate service and attach HTTPS
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Validate existing SKY VDS credentials
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -Eeuo pipefail
+          if [[ -z "${VPS_ROOT_PASSWORD:-}" ]]; then
+            echo "::error::VPS_ROOT_PASSWORD is not available in this repository."
+            exit 1
+          fi
+          VPS_HOST="${VPS_HOST:-240073.msk.web.highserver.ru}"
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          echo "Using the existing VDS endpoint from SKY Actions secrets (host and port are masked)."
+          echo "VPS_HOST=$VPS_HOST" >> "$GITHUB_ENV"
+          echo "VPS_SSH_PORT=$VPS_SSH_PORT" >> "$GITHUB_ENV"
+
+      - name: Install SSH password client
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+
+      - name: Verify the known VDS host fingerprint
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+        run: |
+          set -Eeuo pipefail
+          VPS_HOST="${VPS_HOST:-240073.msk.web.highserver.ru}"
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$RUNNER_TEMP/vps_known_hosts"
+          ACTUAL_FP="$(ssh-keygen -lf "$RUNNER_TEMP/vps_known_hosts" -E sha256 | awk '{print $2}' | sort -u)"
+          if [[ "$ACTUAL_FP" != "SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8" ]]; then
+            echo "::error::VDS SSH host fingerprint changed. Refusing to connect."
+            exit 1
+          fi
+          echo "Pinned VDS host fingerprint verified."
+
+      - name: Run first installation from the Cobalt Realty repository
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -Eeuo pipefail
+          VPS_HOST="${VPS_HOST:-240073.msk.web.highserver.ru}"
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          curl --fail --silent --show-error --location \
+            "https://raw.githubusercontent.com/cobaltdaniil-byte/cobalt-realty-api/feature/metrapi-catalog-telegram-2026-12-20/deploy/first-install-vds.sh" \
+            | sshpass -e ssh -p "$VPS_SSH_PORT" \
+                -o StrictHostKeyChecking=yes \
+                -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+                -o PreferredAuthentications=password \
+                -o PubkeyAuthentication=no \
+                -o PasswordAuthentication=yes \
+                -o ConnectTimeout=10 \
+                -o LogLevel=ERROR \
+                "root@$VPS_HOST" 'bash -s'
