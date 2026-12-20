@@ -1053,7 +1053,7 @@ class MainActivity : Activity() {
                     before = before,
                     limit = HISTORY_PAGE_SIZE,
                 )
-                val merged = mergeCloudMessages(older, existingMessages)
+                val merged = mergeCloudMessages(existingMessages, older)
                 val nextCursor = older.minOfOrNull { it.createdAt }
                 runOnUiThread {
                     historyLoadingOlder = false
@@ -1143,7 +1143,7 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     refreshingOpenConversation = false
                     if (isFinishing || isDestroyed || selectedConversation?.id != conversation.id) return@runOnUiThread
-                    cloudMessages = if (hadOlderPage) mergeCloudMessages(alreadyLoaded, fresh.messages) else fresh.messages
+                    cloudMessages = if (hadOlderPage) mergeCloudMessages(fresh.messages, alreadyLoaded) else fresh.messages
                     if (!hadOlderPage) {
                         historyCursor = fresh.oldestRemoteMessageAt
                         historyHasMore = fresh.hasMoreRemoteMessages
@@ -1281,7 +1281,7 @@ class MainActivity : Activity() {
                     val latest = newPage.map { message ->
                         if (message.clientMessageId == clientMessageId) message else message
                     }
-                    if (historyHasLoadedOlder) mergeCloudMessages(cloudMessages, latest) else latest
+                    if (historyHasLoadedOlder) mergeCloudMessages(latest, cloudMessages) else latest
                 } ?: mergeCloudMessages(
                     cloudMessages.filterNot { it.clientMessageId == clientMessageId },
                     listOf(sentMessage),
@@ -5760,7 +5760,7 @@ class MainActivity : Activity() {
                             val observed = observedMessageIdsByConversation.getOrPut(activeConversation.id) { mutableSetOf() }
                             observed.addAll(fetched.map { it.id })
                             val merged = if (historyHasLoadedOlder) {
-                                mergeCloudMessages(cloudMessages, fetched)
+                                mergeCloudMessages(fetched, cloudMessages)
                             } else {
                                 mergeCloudMessages(fetched, cloudMessages.filter { it.legacyEncrypted })
                             }
