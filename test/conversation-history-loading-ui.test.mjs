@@ -6,7 +6,10 @@ test("cloud chat composer uses server-encrypted messages without an MLS handshak
   const source = await readFile(new URL("../src/client/main.ts", import.meta.url), "utf8");
   const styles = await readFile(new URL("../src/client/styles.css", import.meta.url), "utf8");
   assert.match(styles, /#mls-setup-panel,\s*#mls-setup-status\s*\{\s*display: none !important;\s*\}/);
-  assert.match(styles, /#mls-message-status:not\(:empty\)\s*\{[\s\S]*?display: block !important;/);
+  assert.ok(source.includes('class="form-message visually-hidden" id="mls-message-status"'),
+    "routine send/delivery status must not render as a white strip");
+  assert.match(styles, /#mls-message-status:not\(\.show-error\)[\s\S]*?clip: rect\(0, 0, 0, 0\) !important;/);
+  assert.match(styles, /#mls-message-status\.show-error\s*\{[\s\S]*?background: transparent !important;/);
   assert.doesNotMatch(styles, /#mls-setup-panel,[\s\S]{0,100}#mls-message-status\s*\{/);
   assert.match(source, /function sendCloudMessageFromComposer\(\): Promise<void>/);
   assert.match(source, /encryptCloudMessage\(/);
@@ -69,6 +72,14 @@ test("web voice recording stops into a seekable preview instead of sending autom
   assert.ok(source.includes('source: preview.objectUrl'));
   assert.match(source, /function renderVoicePreviewUi\(\): void[\s\S]*?createVoiceAudioPlayer\(/);
   assert.ok(historyView.includes("createVoiceAudioPlayer({"));
+  assert.ok(historyView.includes('item.classList.add("has-voice-message")'));
+  assert.ok(historyView.includes('player.classList.add("voice-message-player")'));
+  assert.ok(historyView.includes("item.append(player, meta)"));
+  assert.doesNotMatch(historyView, /voice\.append\(label, player\)/);
+  assert.match(source, /mlsMessageForm\.classList\.toggle\("has-voice-preview", hasPreview\)/);
+  assert.match(styles, /\.message-placeholder\.message-bubble\.has-voice-message\s*\{[\s\S]*?width: min\(76%, 560px\)/);
+  assert.match(styles, /\.message-placeholder\.message-bubble\.has-voice-message\s*>\s*\.voice-message-player\s*\{[\s\S]*?width: 100%/);
+  assert.match(styles, /#mls-message-form\.has-voice-preview\s*\{[\s\S]*?grid-template-columns: minmax\(0, 1fr\) auto/);
   assert.match(player, /track\.setAttribute\("role", "slider"\)/);
   assert.match(player, /track\.addEventListener\("pointerdown"/);
   assert.match(player, /track\.addEventListener\("pointermove"/);
