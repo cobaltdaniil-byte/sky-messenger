@@ -154,6 +154,13 @@ jobs:
           echo "Restoring seller classifications from saved Metrapi data (no external API calls)..."
           "$APP_DIR/.venv/bin/python" "$APP_DIR/deploy/backfill_metrapi_seller_types.py"
 
+          echo "Verifying government-program badge assets..."
+          curl --silent --show-error --fail --max-time 15 'http://127.0.0.1:8010/static/product.js?v=0.3.26' -o /tmp/cobalt-product.js
+          curl --silent --show-error --fail --max-time 15 'http://127.0.0.1:8010/static/luxury.css?v=2' -o /tmp/cobalt-luxury.css
+          grep -q 'Подходит под гос' /tmp/cobalt-product.js
+          grep -q 'gov-eligibility-badge' /tmp/cobalt-luxury.css
+          echo "GOV_SUITABILITY_BADGE_CHECK=ok (apartment sale, year built > 2000)"
+
           echo "Verifying catalogue privacy before external integration checks..."
           WEB_GATE_STATUS="$(curl --silent --output /dev/null --write-out '%{http_code}' 'http://127.0.0.1:8010/web/listings?limit=1')"
           API_GATE_STATUS="$(curl --silent --output /dev/null --write-out '%{http_code}' 'http://127.0.0.1:8010/api/v1/listings?limit=1')"
