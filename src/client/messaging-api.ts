@@ -147,6 +147,10 @@ export interface StoredMessage {
   created_at: number;
   delivered_count: number;
   read_count: number;
+  media_id?: string | null;
+  media_content_type?: string | null;
+  media_duration_ms?: number | string | null;
+  media_size_bytes?: number | string | null;
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -393,10 +397,20 @@ export const messagingApi = {
     conversationId: string,
     clientMessageId: string,
     envelope: CloudMessageEnvelope,
+    media?: {
+      mediaId: string;
+      contentType: string;
+      durationMs: number;
+      sizeBytes: number;
+      envelope: import("../cloud-message-crypto.js").CloudMediaEnvelope;
+    },
   ): Promise<{ messageId: string; createdAt: number }> {
     return request(
       `/api/v1/conversations/${encodeURIComponent(conversationId)}/messages`,
-      { method: "POST", body: JSON.stringify({ clientMessageId, envelope }) },
+      {
+        method: "POST",
+        body: JSON.stringify({ clientMessageId, envelope, ...(media ? { media } : {}) }),
+      },
     );
   },
 };

@@ -35,7 +35,8 @@ import { deviceManagementApi, type ManagedDevice } from "./device-management-api
 import { isOpaqueClientConfigured } from "./opaque-client.js";
 import { mountRecoveryEnrollmentPrompt, mountRecoverySetup } from "./recovery-setup.js";
 import { messagingApi, retryGroupRosterLookup, type ContactEntry, type ContactProfile, type ConversationEntry, type StoredMessage, type CloudMessageCryptoConfig } from "./messaging-api.js";
-import { encryptCloudMessage } from "../cloud-message-crypto.js";
+import { encryptCloudMedia, encryptCloudMessage, type CloudMediaEnvelope } from "../cloud-message-crypto.js";
+import { isSkyVoiceMessageMarker, parseSkyVoiceMessageMarker } from "../voice-message-format.js";
 import { createMlsGroupManager, loadMlsConversationGroup, type MlsGroupManager } from "./mls-group-manager.js";
 import { createMlsTransportApi, type MlsMessageReceiptSummary, type MlsTransportApi } from "./mls-transport-api.js";
 import { canEnableMlsMessageSend, canInitializeCreatorOnlyMlsGroup, canQueuePendingMlsGroupMessage, canUseLocalMlsGroupState, getGroupMlsSendBlockCode, ensureMlsConversationGroup, flushMlsConversationOutbox, prepareMlsConversationInvitation, queueMlsConversationMessage, shouldDiscoverMlsKeyPackages, shouldReconcileMlsGroupsAfterAccountWideChange, shouldRetryMlsGroupKeyPackageDiscovery, shouldWaitForMlsGroupOperationIdle, findPendingDirectDeviceKeyPackage, shouldMarkMlsOutboxDeliveryRecovered, syncMlsConversation, syncMlsConversationInbox } from "./mls-conversation-service.js";
@@ -7199,9 +7200,31 @@ function cloudMessageDisplayRows(rows: StoredMessage[], conversationId: string):
   for (const row of rows) {
     if (row.legacy_encrypted && archivedIds.has(row.client_message_id)) continue;
     const isLegacy = row.legacy_encrypted || row.text === null;
-    const body = isLegacy
+    const rawBody = isLegacy
       ? "Сообщение сохранено в старом формате. Оно не удалено; для просмотра нужна прежняя архивная копия."
       : (row.text ?? "");
+    const voiceMarkerPresent = !isLegacy && isSkyVoiceMessageMarker(rawBody);
+    const voiceMetadata = !isLegacy ? parseSkyVoiceMessageMarker(rawBody) : null;
+    const voiceDuration = Number(row.media_duration_ms);
+    const voiceSize = Number(row.media_size_bytes);
+    const voiceAttachment = voiceMetadata &&
+      typeof row.media_id === "string" &&
+      row.media_id.toLowerCase() === voiceMetadata.mediaId &&
+      row.media_content_type === voiceMetadata.contentType &&
+      Number.isSafeInteger(voiceDuration) && voiceDuration === voiceMetadata.durationMs &&
+      Number.isSafeInteger(voiceSize) && voiceSize === voiceMetadata.sizeBytes
+      ? {
+          conversationId,
+          clientMessageId: row.client_message_id,
+          mediaId: voiceMetadata.mediaId,
+          contentType: voiceMetadata.contentType,
+          durationMs: voiceMetadata.durationMs,
+          sizeBytes: voiceMetadata.sizeBytes,
+        }
+      : undefined;
+    const body = voiceMarkerPresent
+      ? (voiceAttachment ? "" : "Голосовое сообщение недоступно.")
+      : rawBody;
     messages.push({
       deliveryId: row.client_message_id,
       direction: Number(row.sender_is_self) === 1 ? "outbound" : "inbound",
@@ -7210,6 +7233,7 @@ function cloudMessageDisplayRows(rows: StoredMessage[], conversationId: string):
       authenticatedData: new Uint8Array(0),
       senderLeafIndex: 0,
       archived: isLegacy,
+      ...(voiceAttachment ? { voiceAttachment } : {}),
       ...(!isLegacy ? {
         receiptSummary: {
           clientMessageId: row.client_message_id,
