@@ -1,7 +1,10 @@
+import { detectVoiceAudioContentType, type VoiceMessageMetadata } from "../voice-message-format.js";
+
 export interface VoiceAudioPlayerOptions {
   source: string;
   durationMs?: number;
   samples?: readonly number[];
+  contentType?: VoiceMessageMetadata["contentType"];
 }
 
 const SEEK_STEPS = 1_000;
@@ -140,11 +143,89 @@ export function createVoiceAudioPlayer(options: VoiceAudioPlayerOptions): HTMLDi
 
   const audio = document.createElement("audio");
   audio.className = "sky-voice-audio-source";
+  const isRemoteVoice = options.source.startsWith("/api/v1/conversations/");
   const isPreparedRecording = options.source.startsWith("blob:");
-  audio.preload = isPreparedRecording ? "auto" : "metadata";
-  audio.src = options.source;
+  audio.preload = isRemoteVoice ? "none" : isPreparedRecording ? "auto" : "metadata";
+  if (!isRemoteVoice) audio.src = options.source;
   audio.setAttribute("playsinline", "");
   audio.setAttribute("aria-hidden", "true");
+
+  let remoteObjectUrl: string | null = null;
+  let remoteLoadPromise: Promise<void> | null = null;
+  let playbackStartInFlight = false;
+
+  const ensureRemoteVoiceLoaded = async (): Promise<void> => {
+    if (!isRemoteVoice || remoteObjectUrl) return;
+    if (remoteLoadPromise) return remoteLoadPromise;
+
+    const loading = (async () => {
+      const response = await fetch(options.source, {
+        method: "GET",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: { Accept: "audio/webm, audio/ogg, audio/mp4, audio/mpeg" },
+      });
+      if (!response.ok) {
+        throw new Error("Сервер не отдал голосовой файл (HTTP " + response.status + ").");
+      }
+
+      const responseType = (response.headers.get("Content-Type") ?? "")
+        .split(";")[0]?.trim().toLowerCase() ?? "";
+      const contentType = options.contentType ?? responseType;
+      const supportedTypes = ["audio/webm", "audio/ogg", "audio/mp4", "audio/mpeg"];
+      if (!supportedTypes.includes(contentType)) {
+        throw new Error("Сервер вернул не аудиофайл. Тип ответа: " + (responseType || "не указан") + ".");
+      }
+      if (responseType && supportedTypes.includes(responseType) && responseType !== contentType) {
+        throw new Error("Формат файла не совпадает с метаданными голосового сообщения.");
+      }
+
+      const bytes = await response.arrayBuffer();
+      if (bytes.byteLength < 64 || bytes.byteLength > 6 * 1024 * 1024) {
+        throw new Error("Размер загруженного голосового файла некорректен.");
+      }
+      const signature = detectVoiceAudioContentType(
+        new Uint8Array(bytes, 0, Math.min(bytes.byteLength, 32)),
+      );
+      if (!signature) {
+        throw new Error("Загруженный файл не распознан как поддерживаемое аудио.");
+      }
+      if (signature !== contentType) {
+        throw new Error("Содержимое аудиофайла не совпадает с указанным форматом.");
+      }
+
+      const blob = new Blob([bytes], { type: contentType });
+      remoteObjectUrl = URL.createObjectURL(blob);
+      audio.src = remoteObjectUrl;
+
+      await new Promise<void>((resolve, reject) => {
+        let settled = false;
+        const finish = (error?: Error): void => {
+          if (settled) return;
+          settled = true;
+          audio.removeEventListener("canplay", onCanPlay);
+          audio.removeEventListener("error", onLoadError);
+          if (error) reject(error);
+          else resolve();
+        };
+        const onCanPlay = (): void => finish();
+        const onLoadError = (): void => finish(new Error(
+          "Браузер скачал файл, но не смог декодировать аудиодорожку (кодек или контейнер не поддерживается).",
+        ));
+        audio.addEventListener("canplay", onCanPlay, { once: true });
+        audio.addEventListener("error", onLoadError, { once: true });
+        audio.load();
+        if (audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) finish();
+      });
+    })();
+
+    remoteLoadPromise = loading;
+    try {
+      await loading;
+    } finally {
+      if (remoteLoadPromise === loading) remoteLoadPromise = null;
+    }
+  };
 
   let pendingSeek: number | null = null;
   let activePointerId: number | null = null;
@@ -229,16 +310,36 @@ export function createVoiceAudioPlayer(options: VoiceAudioPlayerOptions): HTMLDi
   };
 
   playButton.addEventListener("click", () => {
-    error.hidden = true;
-    if (audio.paused) {
-      if (audio.ended) audio.currentTime = 0;
-      void audio.play().catch(() => {
-        error.textContent = "Не удалось воспроизвести запись. Попробуй записать голосовое ещё раз.";
-        error.hidden = false;
-      });
-    } else {
+    if (!audio.paused) {
       audio.pause();
+      return;
     }
+    if (playbackStartInFlight) return;
+    playbackStartInFlight = true;
+    playButton.disabled = true;
+    error.hidden = true;
+    root.classList.remove("is-error");
+    void (async () => {
+      try {
+        // Fetch the complete authenticated voice file first. This avoids browser
+        // media engines mis-handling encrypted-endpoint byte-range responses.
+        await ensureRemoteVoiceLoaded();
+        if (audio.ended) audio.currentTime = 0;
+        await audio.play();
+      } catch (reason) {
+        const name = reason instanceof DOMException ? reason.name : "";
+        error.textContent = name === "NotAllowedError"
+          ? "Браузер заблокировал запуск аудио. Нажми воспроизведение ещё раз."
+          : reason instanceof Error && reason.message
+            ? reason.message
+            : "Не удалось загрузить голосовое сообщение. Проверь соединение и повтори попытку.";
+        error.hidden = false;
+        root.classList.add("is-error");
+      } finally {
+        playbackStartInFlight = false;
+        playButton.disabled = false;
+      }
+    })();
   });
 
   track.addEventListener("pointerdown", (event: PointerEvent) => {
@@ -333,22 +434,23 @@ export function createVoiceAudioPlayer(options: VoiceAudioPlayerOptions): HTMLDi
   });
   audio.addEventListener("error", () => {
     const errorCode = audio.error?.code;
+    if (isRemoteVoice && !remoteObjectUrl) return;
     error.textContent = isPreparedRecording
       ? errorCode === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED
         ? "Формат подготовленной записи не поддерживается браузером. Перезапиши голосовое сообщение."
         : "Не удалось загрузить подготовленную запись. Повтори запись голосового сообщения."
       : errorCode === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED
-        ? "Формат голосового сообщения не поддерживается браузером."
+        ? "Браузер не поддерживает аудиокодек этой записи."
         : errorCode === MediaError.MEDIA_ERR_DECODE
-          ? "Не удалось прочитать голосовое сообщение."
-          : "Не удалось загрузить голосовое сообщение. Проверь соединение и повтори попытку.";
+          ? "Аудиофайл загружен, но браузер не смог его декодировать."
+          : "Не удалось прочитать загруженный аудиофайл.";
     error.title = "MediaError: " + String(errorCode ?? "unknown");
     error.hidden = false;
     root.classList.add("is-error");
   });
 
   root.append(playButton, track, time, error, audio);
-  audio.load();
+  if (!isRemoteVoice) audio.load();
   updateUi();
   return root;
 }

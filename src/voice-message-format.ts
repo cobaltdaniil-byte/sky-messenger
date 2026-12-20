@@ -77,3 +77,32 @@ export function detectVoiceAudioContentType(
        (bytes[0] === 0xff && (bytes[1]! & 0xe0) === 0xe0))) return "audio/mpeg";
   return null;
 }
+
+
+export interface VoiceMessageMediaRecord {
+  media_id?: string | null;
+  media_content_type?: string | null;
+  media_duration_ms?: number | string | null;
+  media_size_bytes?: number | string | null;
+}
+
+export interface VoiceMessageDisplayState {
+  metadata: VoiceMessageMetadata;
+  mediaAvailable: boolean;
+}
+
+/** Recognizes a voice marker without ever treating its internal JSON as chat text. */
+export function resolveVoiceMessageDisplayState(
+  text: string,
+  media: VoiceMessageMediaRecord,
+): VoiceMessageDisplayState | null {
+  const metadata = parseVoiceMessageMarker(text);
+  if (!metadata) return null;
+  const mediaAvailable =
+    typeof media.media_id === "string" &&
+    media.media_id.toLowerCase() === metadata.mediaId.toLowerCase() &&
+    media.media_content_type === metadata.contentType &&
+    Number(media.media_duration_ms) === metadata.durationMs &&
+    Number(media.media_size_bytes) === metadata.sizeBytes;
+  return { metadata, mediaAvailable };
+}

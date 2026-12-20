@@ -56,7 +56,7 @@ import { mountRecoveryEnrollmentPrompt, mountRecoverySetup } from "./recovery-se
 import { messagingApi, retryGroupRosterLookup, type ContactEntry, type ContactProfile, type ConversationEntry, type StoredMessage, type CloudMessageCryptoConfig } from "./messaging-api.js";
 import { encryptCloudMessage } from "../cloud-message-crypto.js";
 import { encryptCloudMedia } from "../cloud-media-crypto.js";
-import { createVoiceMessageMarker, parseVoiceMessageMarker, resolveVoiceAudioContentType } from "../voice-message-format.js";
+import { createVoiceMessageMarker, parseVoiceMessageMarker, resolveVoiceAudioContentType, resolveVoiceMessageDisplayState } from "../voice-message-format.js";
 import { mountStoriesUI } from "./stories-ui.js";
 import { createMlsGroupManager, loadMlsConversationGroup, type MlsGroupManager } from "./mls-group-manager.js";
 import { createMlsTransportApi, type MlsMessageReceiptSummary, type MlsTransportApi } from "./mls-transport-api.js";
@@ -9044,22 +9044,26 @@ function cloudMessageDisplayRows(rows: StoredMessage[], conversationId: string):
     const body = isLegacy
       ? "Сообщение сохранено в старом формате. Оно не удалено; для просмотра нужна прежняя архивная копия."
       : (row.text ?? "");
-    const voice = !isLegacy ? parseVoiceMessageMarker(body) : null;
-    const validVoice = Boolean(voice && row.media_id === voice.mediaId &&
-      row.media_content_type === voice.contentType &&
-      Number(row.media_duration_ms) === voice.durationMs &&
-      Number(row.media_size_bytes) === voice.sizeBytes);
+    const voiceDisplay = !isLegacy ? resolveVoiceMessageDisplayState(body, row) : null;
+    const voice = voiceDisplay?.metadata ?? null;
     messages.push({
       deliveryId: row.client_message_id,
       direction: Number(row.sender_is_self) === 1 ? "outbound" : "inbound",
       createdAt: Number(row.created_at),
-      message: encoder.encode(body),
+      // Voice marker JSON is protocol metadata, never a user-visible text message.
+      message: encoder.encode(voice ? "" : body),
       authenticatedData: new Uint8Array(0),
       senderLeafIndex: 0,
       archived: isLegacy,
-      ...(validVoice && voice ? {
+      ...(voiceDisplay?.mediaAvailable && voice ? {
         voiceMediaUrl: `/api/v1/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(row.client_message_id)}/media`,
         voiceDurationMs: voice.durationMs,
+        voiceContentType: voice.contentType,
+      } : {}),
+      ...(voiceDisplay && !voiceDisplay.mediaAvailable ? {
+        voiceUnavailable: true,
+        voiceDurationMs: voice.durationMs,
+        voiceContentType: voice.contentType,
       } : {}),
       ...(!isLegacy ? {
         receiptSummary: {

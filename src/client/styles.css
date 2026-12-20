@@ -10217,3 +10217,60 @@ html::-webkit-scrollbar, body::-webkit-scrollbar, body *::-webkit-scrollbar { di
   .sky-voice-waveform-bars { height: 36px; }
   .sky-voice-time { font-size: .62rem; }
 }
+
+
+/* A voice protocol marker without its paired encrypted media remains a voice
+   entry in the timeline; never render its internal JSON as a text message. */
+.message-placeholder.message-bubble.has-voice-message.is-voice-unavailable {
+  width: min(76%, 560px);
+  max-width: 560px;
+  min-width: 0;
+  padding: 10px 13px 7px;
+}
+.voice-message-unavailable {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 38px;
+  color: #74899a;
+}
+.voice-message-unavailable-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 34px;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  color: #fff;
+  background: linear-gradient(145deg, #9aaebe, #71899b);
+  font-size: 19px;
+  font-weight: 700;
+}
+.voice-message-unavailable-label {
+  min-width: 0;
+  font-size: .82rem;
+  font-weight: 650;
+}
+.voice-message-unavailable-duration {
+  margin-left: auto;
+  color: #8a9cab;
+  font-size: .68rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+:root[data-theme]:not([data-theme="light"]) .voice-message-unavailable {
+  color: #a7bac8;
+}
+:root[data-theme]:not([data-theme="light"]) .voice-message-unavailable-icon {
+  background: linear-gradient(145deg, #496b83, #35536a);
+}
+:root[data-theme]:not([data-theme="light"]) .voice-message-unavailable-duration {
+  color: #91a7b8;
+}
+@media (max-width: 440px) {
+  .message-placeholder.message-bubble.has-voice-message.is-voice-unavailable {
+    width: 92%;
+    max-width: 92%;
+    padding: 9px 10px 6px;
+  }
+}

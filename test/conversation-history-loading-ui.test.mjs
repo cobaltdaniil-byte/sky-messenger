@@ -73,6 +73,14 @@ test("web voice recording stops into a seekable preview instead of sending autom
   assert.ok(source.includes('source: preview.objectUrl'));
   assert.match(source, /function renderVoicePreviewUi\(\): void[\s\S]*?createVoiceAudioPlayer\(/);
   assert.ok(historyView.includes("createVoiceAudioPlayer({"));
+  assert.ok(historyView.includes('message.voiceUnavailable'));
+  assert.ok(historyView.includes('"Голосовое сообщение недоступно"'));
+  assert.ok(historyView.includes('contentType: message.voiceContentType'));
+  assert.match(source, /resolveVoiceMessageDisplayState\(body, row\)/);
+  assert.match(source, /message: encoder\.encode\(voice \? "" : body\)/);
+  assert.match(player, /fetch\(options\.source/);
+  assert.match(player, /response\.arrayBuffer\(\)/);
+  assert.match(player, /audio\.preload = isRemoteVoice \? "none"/);
   assert.ok(historyView.includes('item.classList.add("has-voice-message")'));
   assert.ok(historyView.includes('player.classList.add("voice-message-player")'));
   assert.ok(historyView.includes("item.append(player, meta)"));

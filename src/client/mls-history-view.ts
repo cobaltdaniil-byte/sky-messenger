@@ -2,13 +2,15 @@ import { decodeMlsInboxRecord } from "./mls-inbox-record.js";
 import type { MlsHistoryArchiveRecord } from "./mls-history-backup.js";
 import type { MlsStoredApplicationMessage } from "./mls-group-manager.js";
 import type { MlsMessageReceiptSummary } from "./mls-transport-api.js";
-import { createVoiceAudioPlayer } from "./voice-audio-player.js";
+import { createVoiceAudioPlayer, formatVoiceAudioTime } from "./voice-audio-player.js";
 
 export interface MlsConversationDisplayMessage extends MlsStoredApplicationMessage {
   archived: boolean;
   receiptSummary?: MlsMessageReceiptSummary;
   voiceMediaUrl?: string;
   voiceDurationMs?: number;
+  voiceContentType?: "audio/webm" | "audio/ogg" | "audio/mp4" | "audio/mpeg";
+  voiceUnavailable?: boolean;
 }
 
 export interface MlsMessageAuthor {
@@ -362,10 +364,28 @@ export function renderMlsConversationMessages(
       const player = createVoiceAudioPlayer({
         source: message.voiceMediaUrl,
         durationMs: message.voiceDurationMs ?? 0,
+        contentType: message.voiceContentType,
       });
       player.classList.add("voice-message-player");
       player.setAttribute("aria-label", "Голосовое сообщение");
       item.append(player, meta);
+    } else if (message.voiceUnavailable) {
+      item.classList.add("has-voice-message", "is-voice-unavailable");
+      const unavailable = document.createElement("div");
+      unavailable.className = "voice-message-unavailable";
+      unavailable.setAttribute("role", "status");
+      const icon = document.createElement("span");
+      icon.className = "voice-message-unavailable-icon";
+      icon.setAttribute("aria-hidden", "true");
+      icon.textContent = "♫";
+      const label = document.createElement("span");
+      label.className = "voice-message-unavailable-label";
+      label.textContent = "Голосовое сообщение недоступно";
+      const duration = document.createElement("time");
+      duration.className = "voice-message-unavailable-duration";
+      duration.textContent = formatVoiceAudioTime((message.voiceDurationMs ?? 0) / 1000);
+      unavailable.append(icon, label, duration);
+      item.append(unavailable, meta);
     } else {
       const body = document.createElement("p");
       body.className = "message-body";

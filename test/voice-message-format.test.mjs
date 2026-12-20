@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createVoiceMessageMarker, parseVoiceMessageMarker, resolveVoiceAudioContentType } from "../.test-build/src/voice-message-format.js";
+import { createVoiceMessageMarker, parseVoiceMessageMarker, resolveVoiceAudioContentType, resolveVoiceMessageDisplayState } from "../.test-build/src/voice-message-format.js";
 
 const sample = {
   version: 1,
@@ -44,4 +44,43 @@ test("voice recording normalizes browser MIME parameters and safely rejects unkn
     resolveVoiceAudioContentType("", ["application/octet-stream"], new Uint8Array([0, 0, 0, 0])),
     null,
   );
+});
+
+
+test("voice protocol markers never become ordinary text when the media row is missing", () => {
+  const marker = createVoiceMessageMarker({
+    version: 1,
+    mediaId: "6fe608e0-b290-41ad-b02f-cb6a5a4b691c",
+    contentType: "audio/webm",
+    durationMs: 3691,
+    sizeBytes: 12295,
+  });
+  const state = resolveVoiceMessageDisplayState(marker, {});
+  assert.ok(state);
+  assert.equal(state.mediaAvailable, false);
+  assert.equal(state.metadata.durationMs, 3691);
+  assert.equal(state.metadata.mediaId, "6fe608e0-b290-41ad-b02f-cb6a5a4b691c");
+});
+
+test("voice protocol marker pairs only with the exact media metadata in the same message row", () => {
+  const metadata = {
+    version: 1,
+    mediaId: "6fe608e0-b290-41ad-b02f-cb6a5a4b691c",
+    contentType: "audio/webm",
+    durationMs: 3691,
+    sizeBytes: 12295,
+  };
+  const marker = createVoiceMessageMarker(metadata);
+  assert.equal(resolveVoiceMessageDisplayState(marker, {
+    media_id: metadata.mediaId,
+    media_content_type: metadata.contentType,
+    media_duration_ms: metadata.durationMs,
+    media_size_bytes: metadata.sizeBytes,
+  })?.mediaAvailable, true);
+  assert.equal(resolveVoiceMessageDisplayState(marker, {
+    media_id: metadata.mediaId,
+    media_content_type: metadata.contentType,
+    media_duration_ms: metadata.durationMs,
+    media_size_bytes: metadata.sizeBytes + 1,
+  })?.mediaAvailable, false);
 });
