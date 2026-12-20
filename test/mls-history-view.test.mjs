@@ -196,7 +196,8 @@ test("seek preparation converts WebM audio into a browser-seekable PCM WAV and c
   };
   URL.revokeObjectURL = (url) => revokedUrls.push(url);
 
-  const audioData = Float32Array.from([0, 0.5, -0.5, 1]);
+  const audioData = new Float32Array(800);
+  audioData.set([0, 0.5, -0.5, 1]);
   const decodedAudio = {
     length: audioData.length,
     numberOfChannels: 1,
@@ -221,8 +222,9 @@ test("seek preparation converts WebM audio into a browser-seekable PCM WAV and c
     assert.equal(bytes.getUint16(22, true), 1);
     assert.equal(bytes.getUint32(24, true), 16000);
     assert.equal(bytes.getUint16(34, true), 16);
-    assert.equal(bytes.getUint32(40, true), 16);
-    assert.equal(bytes.byteLength, 60);
+    assert.equal(bytes.getUint32(40, true), 3200);
+    assert.equal(bytes.getInt16(46, true), 8192);
+    assert.equal(bytes.byteLength, 3244);
 
     assert.equal(
       await createSeekableVoiceAudioSource(payload, deliveryId, decoder),
