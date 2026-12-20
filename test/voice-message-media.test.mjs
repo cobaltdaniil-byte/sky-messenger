@@ -53,6 +53,8 @@ async function makeFixture({ member = true } = {}) {
       const call = { query, values: [] };
       dbCalls.push(call);
       const statement = {
+        get query() { return call.query; },
+        get values() { return call.values; },
         bind(...values) {
           call.values = values;
           return statement;
