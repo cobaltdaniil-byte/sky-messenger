@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>SKY voice seek browser regression</title></head>
+<body>
+<audio id="voice-player" preload="metadata"></audio>
+<script type="module">
+  import { createSeekableVoiceAudioSourceFromUrl } from "/.test-build/src/client/mls-history-view.js";
+
+  window.runVoiceSeekRegression = async () => {
+    const sourceUrl = "/test/fixtures/voice-seek.webm";
+    const source = await createSeekableVoiceAudioSourceFromUrl(
+      sourceUrl,
+      "browser-webm-seek-fixture",
+    );
+    if (!source) throw new Error("voice_seek_conversion_failed");
+
+    const player = document.querySelector("#voice-player");
+    const metadataLoaded = new Promise((resolve, reject) => {
+      player.addEventListener("loadedmetadata", resolve, { once: true });
+      player.addEventListener("error", () => reject(new Error("seekable_wav_metadata_failed")), { once: true });
+    });
+    player.src = source;
+    await metadataLoaded;
+    const duration = player.duration;
+    const seekFinished = new Promise((resolve, reject) => {
+      player.addEventListener("seeked", resolve, { once: true });
+      player.addEventListener("error", () => reject(new Error("seekable_wav_seek_failed")), { once: true });
+    });
+    player.currentTime = 1;
+    await seekFinished;
+    return { duration, currentTime: player.currentTime, mimeType: "audio/wav" };
+  };
+</script>
+</body>
+</html>

@@ -87,6 +87,8 @@ jobs:
       # for the later PWA build and Chromium E2E/layout checks.
       - name: Install Chromium for mobile layout regression
         run: npx playwright install --with-deps chromium
+      - name: Verify native WebM/Opus voice playback and seeking in Chromium
+        run: node --test test/mls-history-view.browser.test.mjs
       - name: Apply all D1 migrations and PostgreSQL-only schema corrections
         run: npm run db:migrate:postgres
       - name: Verify regular accounts can be manually verified in PostgreSQL
