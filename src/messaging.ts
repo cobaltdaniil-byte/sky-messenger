@@ -2,16 +2,106 @@ import type { Env } from "./env.js";
 import { originIsAllowed, resolveAuthenticatedAccount } from "./auth/handlers.js";
 import { readJsonObject } from "./auth/validation.js";
 import {
+  decryptCloudMedia,
   decryptCloudMessage,
   getCloudMessageKeyId,
+  isCloudMediaEnvelope,
   isCloudMessageEnvelope,
+  MAX_CLOUD_MEDIA_BYTES,
+  type CloudMediaEnvelope,
 } from "./cloud-message-crypto.js";
+import {
+  isSkyVoiceMessageMarker,
+  parseSkyVoiceMessageMarker,
+  type SkyVoiceMessageMetadata,
+} from "./voice-message-format.js";
 import { keyedDigest, randomToken, sha256Base64Url } from "./auth/encoding.js";
 import { publishLiveEvent } from "./live-events.js";
 import { sendMessagePushToAccounts } from "./push.js";
 
 const API = "/api/v1/";
 const MAX_PROFILE_AVATAR_BYTES = 256 * 1024;
+
+const MAX_VOICE_MEDIA_REQUEST_BYTES = 9 * 1024 * 1024;
+
+interface IncomingVoiceMedia {
+  mediaId: string;
+  contentType: SkyVoiceMessageMetadata["contentType"];
+  durationMs: number;
+  sizeBytes: number;
+  envelope: CloudMediaEnvelope;
+}
+
+function parseIncomingVoiceMedia(value: unknown): IncomingVoiceMedia | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const media = value as Record<string, unknown>;
+  if (Object.keys(media).length !== 5 ||
+      typeof media.mediaId !== "string" ||
+      !validUuid(media.mediaId) ||
+      typeof media.contentType !== "string" ||
+      !["audio/webm", "audio/ogg", "audio/mp4", "audio/mpeg"].includes(media.contentType) ||
+      !Number.isSafeInteger(media.durationMs) ||
+      Number(media.durationMs) < 1_000 ||
+      Number(media.durationMs) > 120_000 ||
+      !Number.isSafeInteger(media.sizeBytes) ||
+      Number(media.sizeBytes) < 1 ||
+      Number(media.sizeBytes) > MAX_CLOUD_MEDIA_BYTES ||
+      !isCloudMediaEnvelope(media.envelope)) {
+    return null;
+  }
+  return {
+    mediaId: media.mediaId.toLowerCase(),
+    contentType: media.contentType as IncomingVoiceMedia["contentType"],
+    durationMs: Number(media.durationMs),
+    sizeBytes: Number(media.sizeBytes),
+    envelope: media.envelope,
+  };
+}
+
+function audioContainerMatches(bytes: Uint8Array, contentType: string): boolean {
+  if (bytes.length < 8) return false;
+  switch (contentType) {
+    case "audio/webm":
+      return bytes[0] === 0x1a && bytes[1] === 0x45 &&
+        bytes[2] === 0xdf && bytes[3] === 0xa3;
+    case "audio/ogg":
+      return bytes[0] === 0x4f && bytes[1] === 0x67 &&
+        bytes[2] === 0x67 && bytes[3] === 0x53;
+    case "audio/mp4":
+      return bytes[4] === 0x66 && bytes[5] === 0x74 &&
+        bytes[6] === 0x79 && bytes[7] === 0x70;
+    case "audio/mpeg":
+      return (bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) ||
+        (bytes[0] === 0xff && (bytes[1]! & 0xe0) === 0xe0);
+    default:
+      return false;
+  }
+}
+
+function resolveSingleByteRange(value: string | null, size: number): {
+  start: number;
+  end: number;
+} | "invalid" | null {
+  if (!value) return null;
+  const match = /^bytes=(\\d*)-(\\d*)$/u.exec(value.trim());
+  if (!match || (!match[1] && !match[2])) return "invalid";
+  let start: number;
+  let end: number;
+  if (!match[1]) {
+    const suffixLength = Number(match[2]);
+    if (!Number.isSafeInteger(suffixLength) || suffixLength <= 0) return "invalid";
+    start = Math.max(0, size - suffixLength);
+    end = size - 1;
+  } else {
+    start = Number(match[1]);
+    end = match[2] ? Number(match[2]) : size - 1;
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) ||
+        start < 0 || end < start || start >= size) return "invalid";
+    end = Math.min(end, size - 1);
+  }
+  return { start, end };
+}
+
 
 function decodeProfileAvatar(value: unknown): Uint8Array | null {
   if (typeof value !== "string" ||
@@ -1885,6 +1975,112 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
     return json({ conversations: rows.results, groupFeaturesAvailable });
   }
 
+  const voiceMediaMatch = path.match(
+    /^conversations\\/([0-9a-f-]+)\\/messages\\/([A-Za-z0-9_-]{16,80})\\/media$/i,
+  );
+  if (voiceMediaMatch && validUuid(voiceMediaMatch[1]) &&
+      /^[A-Za-z0-9_-]{16,80}$/u.test(voiceMediaMatch[2] ?? "")) {
+    const conversationId = voiceMediaMatch[1]!.toLowerCase();
+    const clientMessageId = voiceMediaMatch[2]!;
+    if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
+    if (!(await member(env, conversationId, account.accountUuid))) {
+      return json({ error: "conversation_not_found" }, 404);
+    }
+    const media = await env.DB.prepare(`
+      SELECT media.media_id, media.content_type, media.duration_ms, media.size_bytes,
+        media.envelope_json,
+        sender.public_id AS sender_public_id
+      FROM encrypted_message_media media
+      INNER JOIN encrypted_messages message
+        ON message.message_uuid = media.message_uuid
+      INNER JOIN accounts sender ON sender.account_uuid = message.sender_uuid
+      WHERE message.conversation_uuid = ?
+        AND message.client_message_id = ?
+        AND message.deleted_at IS NULL
+      LIMIT 1
+    `).bind(conversationId, clientMessageId).first<{
+      media_id: string;
+      content_type: string;
+      duration_ms: number;
+      size_bytes: number;
+      envelope_json: string;
+      sender_public_id: string;
+    }>();
+    if (!media) return json({ error: "voice_message_media_not_found" }, 404);
+    if (!env.MESSAGE_ENCRYPTION_PUBLIC_KEY || !env.MESSAGE_ENCRYPTION_PRIVATE_KEY) {
+      return json({ error: "message_encryption_unavailable" }, 503);
+    }
+    if (!validUuid(media.media_id) ||
+        !["audio/webm", "audio/ogg", "audio/mp4", "audio/mpeg"].includes(media.content_type) ||
+        !Number.isSafeInteger(Number(media.duration_ms)) ||
+        Number(media.duration_ms) < 1_000 || Number(media.duration_ms) > 120_000 ||
+        !Number.isSafeInteger(Number(media.size_bytes)) ||
+        Number(media.size_bytes) < 1 || Number(media.size_bytes) > MAX_CLOUD_MEDIA_BYTES ||
+        !validId(media.sender_public_id)) {
+      return json({ error: "voice_message_media_invalid" }, 503);
+    }
+    let storedEnvelope: unknown;
+    try {
+      storedEnvelope = JSON.parse(media.envelope_json);
+    } catch {
+      return json({ error: "voice_message_media_invalid" }, 503);
+    }
+    if (!isCloudMediaEnvelope(storedEnvelope)) {
+      return json({ error: "voice_message_media_invalid" }, 503);
+    }
+    const keyId = await getCloudMessageKeyId(env.MESSAGE_ENCRYPTION_PUBLIC_KEY);
+    let bytes: Uint8Array;
+    try {
+      bytes = await decryptCloudMedia(
+        env.MESSAGE_ENCRYPTION_PRIVATE_KEY,
+        keyId,
+        { mediaId: media.media_id, senderPublicId: media.sender_public_id },
+        storedEnvelope,
+        Number(media.size_bytes),
+      );
+    } catch {
+      return json({ error: "voice_message_media_unavailable" }, 503);
+    }
+    if (!audioContainerMatches(bytes, media.content_type)) {
+      bytes.fill(0);
+      return json({ error: "voice_message_media_invalid" }, 503);
+    }
+
+    const range = resolveSingleByteRange(request.headers.get("Range"), bytes.byteLength);
+    if (range === "invalid") {
+      const total = bytes.byteLength;
+      bytes.fill(0);
+      return new Response(null, {
+        status: 416,
+        headers: {
+          "Content-Range": "bytes */" + String(total),
+          "Accept-Ranges": "bytes",
+          "Cache-Control": "no-store",
+          "X-Content-Type-Options": "nosniff",
+          "Cross-Origin-Resource-Policy": "same-origin",
+        },
+      });
+    }
+    const start = range?.start ?? 0;
+    const end = range?.end ?? bytes.byteLength - 1;
+    const output = bytes.slice(start, end + 1);
+    const total = bytes.byteLength;
+    bytes.fill(0);
+    const partial = range !== null;
+    return new Response(output, {
+      status: partial ? 206 : 200,
+      headers: {
+        "Content-Type": media.content_type,
+        "Content-Length": String(output.byteLength),
+        "Accept-Ranges": "bytes",
+        ...(partial ? { "Content-Range": "bytes " + String(start) + "-" + String(end) + "/" + String(total) } : {}),
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+        "Cross-Origin-Resource-Policy": "same-origin",
+      },
+    });
+  }
+
   const deliveredReceiptMatch = path.match(
     /^conversations\/([0-9a-f-]+)\/messages\/([0-9a-f-]+)\/delivered$/i,
   );
@@ -2020,8 +2216,12 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
           ) AS delivered_count,
           (SELECT COUNT(*) FROM message_receipts r
             WHERE r.message_uuid = encrypted_messages.message_uuid AND r.read_at IS NOT NULL
-          ) AS read_count
+          ) AS read_count,
+          media.media_id, media.content_type AS media_content_type,
+          media.duration_ms AS media_duration_ms, media.size_bytes AS media_size_bytes
         FROM encrypted_messages
+        LEFT JOIN encrypted_message_media media
+          ON media.message_uuid = encrypted_messages.message_uuid
         WHERE conversation_uuid = ? AND created_at < ? AND deleted_at IS NULL
         ORDER BY created_at DESC LIMIT ?
       `).bind(account.accountUuid, conversationId, cursor, limit)
@@ -2069,7 +2269,7 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
       if (await isDirectConversationBlocked(env.DB, conversationId, account.accountUuid)) {
         return json({ error: "contact_blocked", message: "Отправка сообщений заблокирована." }, 403);
       }
-      const body = await readJsonObject(request, 128 * 1024);
+      const body = await readJsonObject(request, MAX_VOICE_MEDIA_REQUEST_BYTES);
       if (!body || typeof body.clientMessageId !== "string" ||
         !/^[A-Za-z0-9_-]{16,80}$/.test(body.clientMessageId) ||
         !isCloudMessageEnvelope(body.envelope)) return json({ error: "invalid_encrypted_message" }, 400);
@@ -2077,10 +2277,11 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
         return json({ error: "message_encryption_unavailable" }, 503);
       }
       const keyId = await getCloudMessageKeyId(env.MESSAGE_ENCRYPTION_PUBLIC_KEY);
+      let messageText: string;
       try {
         // Validate the client envelope before storing it. Plaintext is held only
         // in memory; PostgreSQL receives only the encrypted envelope.
-        await decryptCloudMessage(
+        messageText = await decryptCloudMessage(
           env.MESSAGE_ENCRYPTION_PRIVATE_KEY,
           keyId,
           { conversationId, clientMessageId: body.clientMessageId, senderPublicId: account.publicId },
@@ -2089,10 +2290,46 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
       } catch {
         return json({ error: "invalid_encrypted_message" }, 400);
       }
+
+      const hasVoiceMarker = isSkyVoiceMessageMarker(messageText);
+      const voiceMetadata = parseSkyVoiceMessageMarker(messageText);
+      let voiceMedia: IncomingVoiceMedia | null = null;
+      let voiceMediaEnvelopeJson: string | null = null;
+      if (body.media !== undefined) {
+        voiceMedia = parseIncomingVoiceMedia(body.media);
+        if (!voiceMedia || !voiceMetadata ||
+            voiceMedia.mediaId !== voiceMetadata.mediaId ||
+            voiceMedia.contentType !== voiceMetadata.contentType ||
+            voiceMedia.durationMs !== voiceMetadata.durationMs ||
+            voiceMedia.sizeBytes !== voiceMetadata.sizeBytes) {
+          return json({ error: "invalid_voice_message_media" }, 400);
+        }
+        let decryptedMedia: Uint8Array | null = null;
+        try {
+          decryptedMedia = await decryptCloudMedia(
+            env.MESSAGE_ENCRYPTION_PRIVATE_KEY,
+            keyId,
+            { mediaId: voiceMedia.mediaId, senderPublicId: account.publicId },
+            voiceMedia.envelope,
+            voiceMedia.sizeBytes,
+          );
+          if (!audioContainerMatches(decryptedMedia, voiceMedia.contentType)) {
+            return json({ error: "invalid_voice_message_media" }, 400);
+          }
+          voiceMediaEnvelopeJson = JSON.stringify(voiceMedia.envelope);
+        } catch {
+          return json({ error: "invalid_voice_message_media" }, 400);
+        } finally {
+          decryptedMedia?.fill(0);
+        }
+      } else if (hasVoiceMarker || voiceMetadata) {
+        return json({ error: "voice_message_media_required" }, 400);
+      }
+
       const messageId = uuid();
       const now = Date.now();
       try {
-        await env.DB.batch([
+        const statements = [
           env.DB.prepare(`
             INSERT INTO encrypted_messages
               (message_uuid, conversation_uuid, sender_uuid, client_message_id, envelope_json, created_at)
@@ -2104,7 +2341,23 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
             SELECT ?, account_uuid FROM conversation_members
             WHERE conversation_uuid = ? AND account_uuid <> ?
           `).bind(messageId, conversationId, account.accountUuid),
-        ]);
+        ];
+        if (voiceMedia && voiceMediaEnvelopeJson) {
+          statements.push(env.DB.prepare(`
+            INSERT INTO encrypted_message_media
+              (message_uuid, media_id, content_type, duration_ms, size_bytes, envelope_json, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+          `).bind(
+            messageId,
+            voiceMedia.mediaId,
+            voiceMedia.contentType,
+            voiceMedia.durationMs,
+            voiceMedia.sizeBytes,
+            voiceMediaEnvelopeJson,
+            now,
+          ));
+        }
+        await env.DB.batch(statements);
       } catch {
         return json({ error: "duplicate_or_invalid_message" }, 409);
       }
