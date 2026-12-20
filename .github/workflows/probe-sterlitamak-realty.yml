@@ -1,0 +1,108 @@
+name: Probe Sterlitamak real-estate sources
+
+on:
+  push:
+    branches:
+      - pilot/sterlitamak-realty-2026-12-20
+    paths:
+      - ".github/workflows/probe-sterlitamak-realty.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sterlitamak-realty-source-probe
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Prepare SSH tooling
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          VPS_HOST="${VPS_HOST:-240073.msk.web.highserver.ru}"
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          [[ -n "${VPS_ROOT_PASSWORD:-}" ]] || { echo "::error::VPS SSH secret is missing"; exit 1; }
+          [[ "$VPS_HOST" =~ ^[A-Za-z0-9.-]+$ ]]
+          [[ "$VPS_SSH_PORT" =~ ^[0-9]+$ ]]
+          echo "VPS_HOST=$VPS_HOST" >> "$GITHUB_ENV"
+          echo "VPS_SSH_PORT=$VPS_SSH_PORT" >> "$GITHUB_ENV"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+
+      - name: Verify the pinned VDS host key
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+        run: |
+          set -euo pipefail
+          VPS_HOST="${VPS_HOST:-240073.msk.web.highserver.ru}"
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$RUNNER_TEMP/vps_known_hosts"
+          ACTUAL_FP="$(ssh-keygen -lf "$RUNNER_TEMP/vps_known_hosts" -E sha256 | awk '{print $2}' | sort -u)"
+          EXPECTED_FP="SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8"
+          [[ "$ACTUAL_FP" == "$EXPECTED_FP" ]] || { echo "::error::VDS SSH fingerprint changed"; exit 1; }
+
+      - name: Run low-volume public-page checks from the VDS
+        shell: bash
+        env:
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          SSHPASS: ${{ secrets.VPS_ROOT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
+          sshpass -e ssh -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o PasswordAuthentication=yes \
+            -o ConnectTimeout=10 \
+            -o LogLevel=ERROR \
+            root@"$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -u
+          probe() {
+            local label="$1"
+            local url="$2"
+            local body
+            body="$(mktemp)"
+            local meta rc status effective content_type bytes title classification
+            meta="$(curl --noproxy '*' --silent --show-error --location --max-redirs 4 \
+              --connect-timeout 8 --max-time 22 --max-filesize 4000000 \
+              -A 'CobaltRealtyRadar-Pilot/0.1 (single public-page availability check)' \
+              -H 'Accept: text/html,application/xhtml+xml' \
+              -o "$body" -w '%{http_code}|%{url_effective}|%{content_type}|%{size_download}' "$url" 2>/dev/null)"
+            rc=$?
+            IFS='|' read -r status effective content_type bytes <<< "$meta"
+            title="$(grep -oi -m1 '<title[^>]*>[^<]*</title>' "$body" 2>/dev/null | sed -E 's/<[^>]+>//g' | head -c 120 || true)"
+            classification="HTML_OR_CONTENT"
+            if grep -Eiq 'captcha|robot check|unusual traffic|доступ ограничен|проверка браузера|access denied' "$body" 2>/dev/null; then
+              classification="CHALLENGE_OR_ACCESS_DENIED"
+            elif [[ "$rc" -ne 0 ]]; then
+              classification="CURL_ERROR_$rc"
+            elif [[ "${status:-000}" == "000" ]]; then
+              classification="NO_HTTP_RESPONSE"
+            elif [[ "${status:-000}" -ge 400 ]]; then
+              classification="HTTP_ERROR"
+            fi
+            printf '%s|http=%s|bytes=%s|type=%s|class=%s|title=%s|url=%s\n' \
+              "$label" "${status:-000}" "${bytes:-0}" "${content_type:-unknown}" \
+              "$classification" "${title:-no-title}" "${effective:-$url}"
+            rm -f "$body"
+          }
+          echo "=== STERLITAMAK PUBLIC SOURCE PROBE: ONE REQUEST PER PAGE ==="
+          probe "CIAN_SALE_SEARCH" "https://ufa.cian.ru/kupit-kvartiru-bashkortostan-sterlitamak/"
+          probe "YANDEX_REALTY_SALE_SEARCH" "https://realty.yandex.ru/sterlitamak/kupit/kvartira/"
+          probe "DOMCLICK_LOCAL_AGENCY_DIRECTORY" "https://agencies.domclick.ru/agencies/respublika-bashkortostan-gorod-sterlitamak"
+          echo "AVITO_NOT_REPROBED: existing parser logs already show HTTP 429; no extra request sent."
+          echo "NO_LOGIN_NO_COOKIES_NO_PROXY_ROTATION_NO_BYPASS"
+          REMOTE
