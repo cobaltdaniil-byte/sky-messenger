@@ -86,7 +86,7 @@ jobs:
                 -o LogLevel=ERROR \
                 "root@$VPS_HOST" 'bash -s'
 
-      - name: Enable the one-time administrator registration page
+      - name: Update the app and enable one-time administrator registration
         shell: bash
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
@@ -106,13 +106,37 @@ jobs:
             -o ConnectTimeout=10 -o LogLevel=ERROR \
             "root@$VPS_HOST" 'bash -s' <<'REMOTE'
           set -Eeuo pipefail
-          ENV_FILE=/etc/cobalt-realty-api.env
-          test -f "$ENV_FILE"
-          TMP_FILE="$(mktemp)"
-          grep -v '^COBALT_TEMP_ADMIN_REGISTRATION=' "$ENV_FILE" > "$TMP_FILE" || true
-          printf '%s\\n' 'COBALT_TEMP_ADMIN_REGISTRATION=true' >> "$TMP_FILE"
-          install -o root -g root -m 0600 "$TMP_FILE" "$ENV_FILE"
-          rm -f "$TMP_FILE"
+
+          # Pull the exact tested feature branch, create a database backup,
+          # install its dependencies, and restart both app processes safely.
+          bash /opt/cobalt-realty-api/deploy/update-vds.sh
+
+          # Enable the one-time bootstrap window in the root-only env file.
+          python3 - <<'PY'
+          import os
+          import tempfile
+          from pathlib import Path
+
+          path = Path("/etc/cobalt-realty-api.env")
+          lines = [
+              line for line in path.read_text(encoding="utf-8").splitlines()
+              if not line.startswith("COBALT_TEMP_ADMIN_REGISTRATION=")
+          ]
+          lines.append("COBALT_TEMP_ADMIN_REGISTRATION=true")
+          fd, temp_name = tempfile.mkstemp(prefix=".cobalt-realty-env-", dir=str(path.parent))
+          try:
+              with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                  handle.write("\\n".join(lines) + "\\n")
+                  handle.flush()
+                  os.fsync(handle.fileno())
+              os.chown(temp_name, 0, 0)
+              os.chmod(temp_name, 0o600)
+              os.replace(temp_name, path)
+          finally:
+              if os.path.exists(temp_name):
+                  os.unlink(temp_name)
+          PY
+
           systemctl restart cobalt-realty-api.service
           ready=0
           for attempt in $(seq 1 30); do
@@ -135,5 +159,5 @@ jobs:
             -o "$RUNNER_TEMP/admin-register.html" -w '%{http_code}' \
             https://avito.cobaltinc.ru/admin/register)"
           test "$STATUS" = "200"
-          grep -q "Регистрация администратора" "$RUNNER_TEMP/admin-register.html" || true
+          grep -q "Регистрация администратора" "$RUNNER_TEMP/admin-register.html"
           echo "HTTPS temporary registration page returns HTTP $STATUS."
