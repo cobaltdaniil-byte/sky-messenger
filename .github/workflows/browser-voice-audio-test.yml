@@ -7,6 +7,9 @@ on:
     paths:
       - "src/client/mls-history-view.ts"
       - "test/mls-history-view.test.mjs"
+      - "test/mls-history-view.browser.test.mjs"
+      - "test/fixtures/voice-seek.webm"
+      - "test/fixtures/voice-seek-browser.html"
       - ".github/workflows/browser-voice-audio-test.yml"
 
 permissions:
@@ -18,9 +21,9 @@ concurrency:
 
 jobs:
   verify:
-    name: TypeScript and voice seek regression tests
+    name: Build PWA and verify browser voice seeking
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -32,7 +35,11 @@ jobs:
         run: npm install --ignore-scripts
       - name: Typecheck application
         run: npm run typecheck
+      - name: Build production PWA bundle
+        run: npm run build
       - name: Compile Node regression test sources
         run: npx tsc -p tsconfig.test-build.json
-      - name: Run browser voice history tests
-        run: node --test test/mls-history-view.test.mjs
+      - name: Install Chromium for real media decoder/seek test
+        run: npx playwright install --with-deps chromium
+      - name: Run voice history unit and Chromium browser tests
+        run: node --test test/mls-history-view.test.mjs test/mls-history-view.browser.test.mjs
