@@ -5,6 +5,7 @@ import {
   voiceAudioProgress,
   voiceAudioSeekTime,
   voiceAudioProgressFromPointer,
+  voiceAudioWaveformHeight,
 } from "../.test-build/src/client/voice-audio-player.js";
 
 test("voice player formats current and total time without negative or non-finite values", () => {
@@ -43,4 +44,18 @@ test("voice player maps pointer taps and drags to the correct visible track posi
   assert.equal(voiceAudioProgressFromPointer(50, 100, 200), 0);
   assert.equal(voiceAudioProgressFromPointer(350, 100, 200), 1_000);
   assert.equal(voiceAudioProgressFromPointer(100, 100, 0), 0);
+});
+
+
+test("voice waveform bars stay visible and scale smoothly for quiet speech", () => {
+  const silenceHeight = voiceAudioWaveformHeight(0);
+  const quietHeight = voiceAudioWaveformHeight(2);
+  const mediumHeight = voiceAudioWaveformHeight(25);
+  const loudHeight = voiceAudioWaveformHeight(100);
+  assert.ok(silenceHeight >= 9 && silenceHeight <= 11);
+  assert.ok(quietHeight > silenceHeight);
+  assert.ok(mediumHeight > quietHeight);
+  assert.ok(loudHeight > mediumHeight);
+  assert.ok(loudHeight <= 33);
+  assert.equal(voiceAudioWaveformHeight(Number.NaN), silenceHeight);
 });
