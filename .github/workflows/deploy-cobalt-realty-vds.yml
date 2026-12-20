@@ -126,7 +126,7 @@ jobs:
           fd, temp_name = tempfile.mkstemp(prefix=".cobalt-realty-env-", dir=str(path.parent))
           try:
               with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                  handle.write("\\n".join(lines) + "\\n")
+                  handle.write(chr(10).join(lines) + chr(10))
                   handle.flush()
                   os.fsync(handle.fileno())
               os.chown(temp_name, 0, 0)
