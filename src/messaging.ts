@@ -2211,10 +2211,11 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
         );
       }
       const rows = await env.DB.prepare(`
-        SELECT message_uuid, client_message_id, envelope_json, created_at,
+        SELECT encrypted_messages.message_uuid, encrypted_messages.client_message_id,
+          encrypted_messages.envelope_json, encrypted_messages.created_at,
           (SELECT sender.public_id FROM accounts sender
             WHERE sender.account_uuid = encrypted_messages.sender_uuid) AS sender_public_id,
-          CASE WHEN sender_uuid = ? THEN 1 ELSE 0 END AS sender_is_self,
+          CASE WHEN encrypted_messages.sender_uuid = ? THEN 1 ELSE 0 END AS sender_is_self,
           (SELECT COUNT(*) FROM message_receipts r
             WHERE r.message_uuid = encrypted_messages.message_uuid AND r.delivered_at IS NOT NULL
           ) AS delivered_count,
@@ -2226,8 +2227,10 @@ export async function handleMessagingRequest(request: Request, url: URL, env: En
         FROM encrypted_messages
         LEFT JOIN encrypted_message_media media
           ON media.message_uuid = encrypted_messages.message_uuid
-        WHERE conversation_uuid = ? AND created_at < ? AND deleted_at IS NULL
-        ORDER BY created_at DESC LIMIT ?
+        WHERE encrypted_messages.conversation_uuid = ?
+          AND encrypted_messages.created_at < ?
+          AND encrypted_messages.deleted_at IS NULL
+        ORDER BY encrypted_messages.created_at DESC LIMIT ?
       `).bind(account.accountUuid, conversationId, cursor, limit)
         .all<Record<string, unknown>>();
       const keyId = env.MESSAGE_ENCRYPTION_PUBLIC_KEY

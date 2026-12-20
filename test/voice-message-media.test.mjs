@@ -313,3 +313,105 @@ test("POST rejects voice metadata that does not match the encrypted attachment",
   assert.equal((await response.json()).error, "invalid_voice_message_media");
   assert.equal(fixture.statements.length, 0);
 });
+
+
+test("GET messages keeps regular text readable after joining encrypted voice media metadata", async () => {
+  const keys = await crypto.subtle.generateKey({
+    name: "RSA-OAEP",
+    modulusLength: 3072,
+    publicExponent: new Uint8Array([1, 0, 1]),
+    hash: "SHA-256",
+  }, true, ["encrypt", "decrypt"]);
+  const publicKey = base64Url(new Uint8Array(await crypto.subtle.exportKey("spki", keys.publicKey)));
+  const privateKey = base64Url(new Uint8Array(await crypto.subtle.exportKey("pkcs8", keys.privateKey)));
+  const keyId = await getCloudMessageKeyId(publicKey);
+  const envelope = await encryptCloudMessage(
+    publicKey,
+    keyId,
+    {
+      conversationId: CONVERSATION_ID,
+      clientMessageId: CLIENT_MESSAGE_ID,
+      senderPublicId: SENDER_PUBLIC_ID,
+    },
+    "ordinary text still renders beside voice attachments",
+  );
+  const sqlCalls = [];
+  const db = {
+    prepare(query) {
+      const call = { query, values: [] };
+      sqlCalls.push(call);
+      const statement = {
+        get query() { return call.query; },
+        get values() { return call.values; },
+        bind(...values) {
+          call.values = values;
+          return statement;
+        },
+        async first() {
+          if (query.includes("FROM sessions s INNER JOIN accounts a")) {
+            return {
+              account_uuid: "account-recipient",
+              public_id: RECIPIENT_PUBLIC_ID,
+              display_name: "Recipient",
+              role: "user",
+              device_uuid: null,
+            };
+          }
+          if (query.includes("FROM conversation_members")) return { ok: 1 };
+          return null;
+        },
+        async run() {
+          return { success: true, meta: { changes: 0 } };
+        },
+        async all() {
+          if (query.includes("LEFT JOIN encrypted_message_media")) {
+            return { results: [{
+              message_uuid: "message-row-1",
+              client_message_id: CLIENT_MESSAGE_ID,
+              envelope_json: JSON.stringify(envelope),
+              created_at: 1_800_000_000_000,
+              sender_public_id: SENDER_PUBLIC_ID,
+              sender_is_self: 0,
+              delivered_count: 1,
+              read_count: 0,
+              media_id: MEDIA_ID,
+              media_content_type: "audio/webm",
+              media_duration_ms: 2_000,
+              media_size_bytes: WEBM_BYTES.length,
+            }] };
+          }
+          return { results: [] };
+        },
+      };
+      return statement;
+    },
+  };
+  const env = {
+    DB: db,
+    MESSAGE_ENCRYPTION_PUBLIC_KEY: publicKey,
+    MESSAGE_ENCRYPTION_PRIVATE_KEY: privateKey,
+  };
+  const request = new Request(
+    "https://sky-messenger.test/api/v1/conversations/" + CONVERSATION_ID + "/messages?limit=100",
+    {
+      method: "GET",
+      headers: {
+        Origin: "https://sky-messenger.test",
+        Cookie: "__Host-sky_session=" + SESSION,
+      },
+    },
+  );
+  const response = await handleMessagingRequest(request, new URL(request.url), env);
+  assert.equal(response.status, 200);
+  const payload = await response.json();
+  assert.equal(payload.messages.length, 1);
+  assert.equal(payload.messages[0].text, "ordinary text still renders beside voice attachments");
+  assert.equal(payload.messages[0].media_id, MEDIA_ID);
+  assert.equal(payload.messages[0].media_content_type, "audio/webm");
+  const historySql = sqlCalls.find((call) => call.query.includes("LEFT JOIN encrypted_message_media"));
+  assert.ok(historySql);
+  assert.match(historySql.query, /SELECT encrypted_messages\\.message_uuid, encrypted_messages\\.client_message_id/u);
+  assert.match(historySql.query, /encrypted_messages\\.envelope_json, encrypted_messages\\.created_at/u);
+  assert.match(historySql.query, /WHERE encrypted_messages\\.conversation_uuid = \\?/u);
+  assert.match(historySql.query, /ORDER BY encrypted_messages\\.created_at DESC/u);
+});
