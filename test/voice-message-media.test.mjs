@@ -410,8 +410,12 @@ test("GET messages keeps regular text readable after joining encrypted voice med
   assert.equal(payload.messages[0].media_content_type, "audio/webm");
   const historySql = sqlCalls.find((call) => call.query.includes("LEFT JOIN encrypted_message_media"));
   assert.ok(historySql);
-  assert.match(historySql.query, /SELECT encrypted_messages\\.message_uuid, encrypted_messages\\.client_message_id/u);
-  assert.match(historySql.query, /encrypted_messages\\.envelope_json, encrypted_messages\\.created_at/u);
-  assert.match(historySql.query, /WHERE encrypted_messages\\.conversation_uuid = \\?/u);
-  assert.match(historySql.query, /ORDER BY encrypted_messages\\.created_at DESC/u);
+  assert.ok(historySql.query.includes(
+    "SELECT encrypted_messages.message_uuid, encrypted_messages.client_message_id",
+  ));
+  assert.ok(historySql.query.includes(
+    "encrypted_messages.envelope_json, encrypted_messages.created_at",
+  ));
+  assert.ok(historySql.query.includes("WHERE encrypted_messages.conversation_uuid = ?"));
+  assert.ok(historySql.query.includes("ORDER BY encrypted_messages.created_at DESC"));
 });
