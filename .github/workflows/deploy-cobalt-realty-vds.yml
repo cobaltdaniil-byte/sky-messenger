@@ -86,7 +86,7 @@ jobs:
                 -o LogLevel=ERROR \
                 "root@$VPS_HOST" 'bash -s'
 
-      - name: Update the app and enable one-time administrator registration
+      - name: Update the app and keep administrator bootstrap closed
         shell: bash
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
@@ -106,12 +106,8 @@ jobs:
             -o ConnectTimeout=10 -o LogLevel=ERROR \
             "root@$VPS_HOST" 'bash -s' <<'REMOTE'
           set -Eeuo pipefail
-
-          # Pull the exact tested feature branch, create a database backup,
-          # install its dependencies, and restart both app processes safely.
           bash /opt/cobalt-realty-api/deploy/update-vds.sh
 
-          # Enable the one-time bootstrap window in the root-only env file.
           python3 - <<'PY'
           import os
           import tempfile
@@ -122,7 +118,6 @@ jobs:
               line for line in path.read_text(encoding="utf-8").splitlines()
               if not line.startswith("COBALT_TEMP_ADMIN_REGISTRATION=")
           ]
-          lines.append("COBALT_TEMP_ADMIN_REGISTRATION=true")
           fd, temp_name = tempfile.mkstemp(prefix=".cobalt-realty-env-", dir=str(path.parent))
           try:
               with os.fdopen(fd, "w", encoding="utf-8") as handle:
@@ -147,17 +142,28 @@ jobs:
             sleep 2
           done
           test "$ready" -eq 1
-          curl --silent --show-error --fail http://127.0.0.1:8010/admin/register >/dev/null
-          echo "Temporary single-use administrator registration is enabled."
+          REGISTER_STATUS="$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8010/admin/register)"
+          test "$REGISTER_STATUS" = "404"
+          curl --silent --show-error --fail http://127.0.0.1:8010/admin/login >/dev/null
+          echo "Admin bootstrap flag removed; temporary registration is permanently unavailable."
           REMOTE
 
-      - name: Check temporary registration page over HTTPS
+      - name: Verify separate administrator and user login over HTTPS
         shell: bash
         run: |
           set -Eeuo pipefail
-          STATUS="$(curl --noproxy '*' --silent --show-error --max-time 20 \
-            -o "$RUNNER_TEMP/admin-register.html" -w '%{http_code}' \
-            https://avito.cobaltinc.ru/admin/register)"
-          test "$STATUS" = "200"
-          grep -q "Регистрация администратора" "$RUNNER_TEMP/admin-register.html"
-          echo "HTTPS temporary registration page returns HTTP $STATUS."
+          curl --noproxy '*' --fail --silent --show-error --max-time 20 https://avito.cobaltinc.ru/health/ready
+          echo
+          ADMIN_STATUS="$(curl --noproxy '*' --silent --show-error --max-time 20 \
+            -o "$RUNNER_TEMP/admin-login.html" -w '%{http_code}' https://avito.cobaltinc.ru/admin/login)"
+          USER_STATUS="$(curl --noproxy '*' --silent --show-error --max-time 20 \
+            -o "$RUNNER_TEMP/user-login.html" -w '%{http_code}' https://avito.cobaltinc.ru/login)"
+          REGISTER_STATUS="$(curl --noproxy '*' --silent --show-error --max-time 20 \
+            -o /dev/null -w '%{http_code}' https://avito.cobaltinc.ru/admin/register)"
+          test "$ADMIN_STATUS" = "200"
+          test "$USER_STATUS" = "200"
+          test "$REGISTER_STATUS" = "404"
+          echo "Admin login: $ADMIN_STATUS; user login: $USER_STATUS; removed temporary registration: $REGISTER_STATUS."
+          echo | openssl s_client -connect avito.cobaltinc.ru:443 \
+            -servername avito.cobaltinc.ru -verify_return_error 2>&1 \
+            | grep -E 'Verification: OK|Verify return code: 0'
