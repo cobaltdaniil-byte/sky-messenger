@@ -468,7 +468,7 @@ app.innerHTML = `
                   </div>
                   <div class="messenger-list" id="mls-key-package-list" hidden></div>
                 </section>
-                <p class="form-message" id="mls-message-status" role="alert" aria-live="assertive"></p>
+                <p class="form-message visually-hidden" id="mls-message-status" role="alert" aria-live="assertive"></p>
                 <form class="mls-message-form" id="mls-message-form" hidden>
                   <label class="visually-hidden" for="mls-message-input">Сообщение</label>
                   <textarea id="mls-message-input" rows="1" maxlength="12000" placeholder="Напиши сообщение…"></textarea>
@@ -4340,6 +4340,7 @@ function setMlsMessageStatus(
   if (!mlsMessageStatus) return;
   mlsMessageStatus.textContent = message;
   mlsMessageStatus.classList.toggle("is-error", tone === "error");
+  mlsMessageStatus.classList.toggle("show-error", tone === "error");
   if (tone === "error") mlsMessageStatus.title = message;
   else mlsMessageStatus.removeAttribute("title");
 }
@@ -8661,6 +8662,7 @@ function renderVoicePreviewUi(): void {
   const preview = pendingVoicePreview?.conversationId === activeConversationId
     ? pendingVoicePreview : null;
   const hasPreview = Boolean(preview);
+  if (mlsMessageForm) mlsMessageForm.classList.toggle("has-voice-preview", hasPreview);
   if (mlsMessageInput) mlsMessageInput.hidden = hasPreview;
   if (mlsVoicePreview) mlsVoicePreview.hidden = !hasPreview;
   if (mlsVoiceRecordButton) {
