@@ -89,6 +89,14 @@ test("web voice recording stops into a seekable preview instead of sending autom
   assert.match(player, /audio\.addEventListener\("play",[\s\S]*?startPlaybackAnimation\(\)/);
   assert.match(player, /audio\.addEventListener\("pause",[\s\S]*?stopPlaybackAnimation\(\)/);
   assert.match(player, /audio\.addEventListener\("ended",[\s\S]*?stopPlaybackAnimation\(\)/);
+  assert.ok(player.includes('"sky-voice-icon-play"'));
+  assert.ok(player.includes('"sky-voice-icon-pause"'));
+  assert.ok(player.includes('playButton.append(playIcon, pauseIcon)'));
+  assert.match(player, /pauseBarLeft\.setAttribute\("width", "4\.8"\)/);
+  assert.match(player, /pauseBarRight\.setAttribute\("width", "4\.8"\)/);
+  assert.match(player, /audio\.paused \? "Воспроизвести голосовое сообщение" : "Приостановить голосовое сообщение"/);
+  assert.match(styles, /\.sky-voice-audio\.is-playing \.sky-voice-play \.sky-voice-icon-pause\s*\{\s*display: block/);
+  assert.match(styles, /\.sky-voice-audio\.is-playing \.sky-voice-play \.sky-voice-icon-play\s*\{\s*display: none/);
   assert.match(player, /track\.setAttribute\("role", "slider"\)/);
   assert.match(player, /track\.addEventListener\("pointerdown"/);
   assert.match(player, /track\.addEventListener\("pointermove"/);
