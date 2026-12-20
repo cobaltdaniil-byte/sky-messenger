@@ -151,6 +151,61 @@ jobs:
             exit 1
           fi
 
+          echo "Checking the stored Metrapi API key without exposing it..."
+          "$APP_DIR/.venv/bin/python" - <<'PY'
+          from app.database import SessionLocal
+          from app.integration_models import IntegrationSettings
+          from app.metrapi_client import MetrapiClient, MetrapiError, reserve_request_slot
+          from app.secret_store import decrypt_secret
+
+          with SessionLocal() as db:
+              settings = db.get(IntegrationSettings, 1)
+              encrypted = settings.metrapi_key_enc if settings else None
+              if not encrypted:
+                  print("METRAPI_KEY_CHECK=not_configured")
+              else:
+                  try:
+                      key = decrypt_secret(encrypted)
+                      reserve_request_slot(db)
+                      result = MetrapiClient(key).test_key()
+                      print(
+                          "METRAPI_KEY_CHECK=ok "
+                          f"sample_items={result.get('sample_count', 0)} "
+                          f"reported_count={result.get('reported_count', 'unknown')}"
+                      )
+                  except MetrapiError as exc:
+                      print(f"METRAPI_KEY_CHECK=error reason={str(exc)[:240]}")
+                  except Exception as exc:
+                      print(f"METRAPI_KEY_CHECK=error type={type(exc).__name__}")
+          PY
+
+          echo "Checking the first public catalogue response..."
+          if curl --silent --show-error --max-time 75 \
+            'http://127.0.0.1:8010/web/listings?limit=30&offset=0' \
+            -o /tmp/cobalt-realty-home-catalog-check.json; then
+            "$APP_DIR/.venv/bin/python" - <<'PY'
+          import json
+          from pathlib import Path
+
+          path = Path("/tmp/cobalt-realty-home-catalog-check.json")
+          try:
+              payload = json.loads(path.read_text(encoding="utf-8"))
+              metrapi = payload.get("metrapi") or {}
+              message = str(metrapi.get("message") or "")[:240]
+              print(
+                  "HOMEPAGE_CATALOG_CHECK="
+                  f"items:{len(payload.get('items') or [])} "
+                  f"total:{payload.get('total', 0)} "
+                  f"metrapi:{metrapi.get('status', 'local_or_not_needed')} "
+                  f"message:{message}"
+              )
+          except Exception as exc:
+              print(f"HOMEPAGE_CATALOG_CHECK=invalid_response type={type(exc).__name__}")
+          PY
+          else
+            echo "HOMEPAGE_CATALOG_CHECK=request_failed"
+          fi
+
           REGISTER_STATUS="$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8010/admin/register)"
           test "$REGISTER_STATUS" = "404"
           systemctl start cobalt-realty-worker.service
