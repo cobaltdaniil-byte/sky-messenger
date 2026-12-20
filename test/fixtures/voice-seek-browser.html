@@ -20,17 +20,19 @@
     if (!source) throw new Error("voice_seek_conversion_failed");
 
     const player = document.querySelector("#voice-player");
-    player.src = source;
-    await new Promise((resolve, reject) => {
+    const metadataLoaded = new Promise((resolve, reject) => {
       player.addEventListener("loadedmetadata", resolve, { once: true });
       player.addEventListener("error", () => reject(new Error("seekable_wav_metadata_failed")), { once: true });
     });
+    player.src = source;
+    await metadataLoaded;
     const duration = player.duration;
-    player.currentTime = 1;
-    await new Promise((resolve, reject) => {
+    const seekFinished = new Promise((resolve, reject) => {
       player.addEventListener("seeked", resolve, { once: true });
       player.addEventListener("error", () => reject(new Error("seekable_wav_seek_failed")), { once: true });
     });
+    player.currentTime = 1;
+    await seekFinished;
     return { duration, currentTime: player.currentTime, mimeType: "audio/wav" };
   };
 </script>

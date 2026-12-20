@@ -16,7 +16,7 @@ test("Chromium decodes incoming WebM/Opus, prepares indexed WAV and seeks to one
   const server = createServer(async (request, response) => {
     try {
       const pathname = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
-      const relative = pathname.replace(/^\\/+/, "");
+      const relative = pathname.startsWith("/") ? pathname.slice(1) : pathname;
       const target = resolve(projectRoot, relative);
       const allowedRoot = target.startsWith(resolve(projectRoot, ".test-build") + sep) ||
         target.startsWith(resolve(projectRoot, "test/fixtures") + sep);
