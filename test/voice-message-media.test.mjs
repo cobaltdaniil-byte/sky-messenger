@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   encryptCloudMedia,
+  encryptCloudMessage,
   getCloudMessageKeyId,
 } from "../.test-build/src/cloud-message-crypto.js";
 import { handleMessagingRequest } from "../.test-build/src/messaging.js";
@@ -161,4 +162,150 @@ test("voice-media download is denied when the account is not a conversation memb
     fixture.dbCalls.some((call) => call.query.includes("FROM encrypted_message_media media")),
     false,
   );
+});
+
+
+async function makeSendFixture() {
+  const keys = await crypto.subtle.generateKey({
+    name: "RSA-OAEP",
+    modulusLength: 3072,
+    publicExponent: new Uint8Array([1, 0, 1]),
+    hash: "SHA-256",
+  }, true, ["encrypt", "decrypt"]);
+  const publicKey = base64Url(new Uint8Array(await crypto.subtle.exportKey("spki", keys.publicKey)));
+  const privateKey = base64Url(new Uint8Array(await crypto.subtle.exportKey("pkcs8", keys.privateKey)));
+  const keyId = await getCloudMessageKeyId(publicKey);
+  const marker = "SKY_VOICE_V1:" + JSON.stringify({
+    version: 1,
+    mediaId: MEDIA_ID,
+    contentType: "audio/webm",
+    durationMs: 2_000,
+    sizeBytes: WEBM_BYTES.length,
+  });
+  const messageEnvelope = await encryptCloudMessage(
+    publicKey,
+    keyId,
+    {
+      conversationId: CONVERSATION_ID,
+      clientMessageId: CLIENT_MESSAGE_ID,
+      senderPublicId: SENDER_PUBLIC_ID,
+    },
+    marker,
+  );
+  const mediaEnvelope = await encryptCloudMedia(
+    publicKey,
+    keyId,
+    { mediaId: MEDIA_ID, senderPublicId: SENDER_PUBLIC_ID },
+    WEBM_BYTES,
+  );
+  const statements = [];
+  const calls = [];
+  const db = {
+    prepare(query) {
+      const call = { query, values: [] };
+      calls.push(call);
+      const statement = {
+        bind(...values) {
+          call.values = values;
+          return statement;
+        },
+        async first() {
+          if (query.includes("FROM sessions s INNER JOIN accounts a")) {
+            return {
+              account_uuid: "account-sender",
+              public_id: SENDER_PUBLIC_ID,
+              display_name: "Sender",
+              role: "user",
+              device_uuid: null,
+            };
+          }
+          if (query.includes("FROM conversations conversation")) return null;
+          if (query.includes("FROM conversation_members")) return { ok: 1 };
+          return null;
+        },
+        async run() {
+          return { success: true, meta: { changes: 1 } };
+        },
+        async all() {
+          return { results: [] };
+        },
+      };
+      return statement;
+    },
+    async batch(values) {
+      statements.push(...values);
+      return values.map(() => ({ success: true, meta: { changes: 1 } }));
+    },
+  };
+  return {
+    env: { DB: db, MESSAGE_ENCRYPTION_PUBLIC_KEY: publicKey, MESSAGE_ENCRYPTION_PRIVATE_KEY: privateKey },
+    calls,
+    statements,
+    messageEnvelope,
+    mediaEnvelope,
+  };
+}
+
+async function postVoiceMessage(env, messageEnvelope, mediaEnvelope, mediaOverrides = {}) {
+  const request = new Request(
+    "https://sky-messenger.test/api/v1/conversations/" + CONVERSATION_ID + "/messages",
+    {
+      method: "POST",
+      headers: {
+        Origin: "https://sky-messenger.test",
+        Cookie: "__Host-sky_session=" + SESSION,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        clientMessageId: CLIENT_MESSAGE_ID,
+        envelope: messageEnvelope,
+        media: {
+          mediaId: MEDIA_ID,
+          contentType: "audio/webm",
+          durationMs: 2_000,
+          sizeBytes: WEBM_BYTES.length,
+          envelope: mediaEnvelope,
+          ...mediaOverrides,
+        },
+      }),
+    },
+  );
+  return handleMessagingRequest(request, new URL(request.url), env);
+}
+
+test("POST accepts a native-compatible voice note and atomically stores only encrypted media", async () => {
+  const fixture = await makeSendFixture();
+  const response = await postVoiceMessage(
+    fixture.env,
+    fixture.messageEnvelope,
+    fixture.mediaEnvelope,
+  );
+
+  assert.equal(response.status, 201);
+  assert.equal((await response.json()).ok, true);
+  assert.equal(fixture.statements.length, 3);
+  assert.ok(fixture.statements.some((statement) =>
+    statement.query.includes("INSERT INTO encrypted_message_media")));
+  const mediaStatement = fixture.statements.find((statement) =>
+    statement.query.includes("INSERT INTO encrypted_message_media"));
+  assert.ok(mediaStatement);
+  assert.equal(mediaStatement.values[1], MEDIA_ID);
+  assert.equal(mediaStatement.values[2], "audio/webm");
+  assert.equal(mediaStatement.values[3], 2_000);
+  assert.equal(mediaStatement.values[4], WEBM_BYTES.length);
+  assert.equal(mediaStatement.values[5].includes(Buffer.from(WEBM_BYTES).toString("base64")), false);
+});
+
+test("POST rejects voice metadata that does not match the encrypted attachment", async () => {
+  const fixture = await makeSendFixture();
+  const response = await postVoiceMessage(
+    fixture.env,
+    fixture.messageEnvelope,
+    fixture.mediaEnvelope,
+    { sizeBytes: WEBM_BYTES.length + 1 },
+  );
+
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).error, "invalid_voice_message_media");
+  assert.equal(fixture.statements.length, 0);
 });
