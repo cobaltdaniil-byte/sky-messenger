@@ -364,7 +364,7 @@ export function renderMlsConversationMessages(
       const player = createVoiceAudioPlayer({
         source: message.voiceMediaUrl,
         durationMs: message.voiceDurationMs ?? 0,
-        contentType: message.voiceContentType,
+        ...(message.voiceContentType ? { contentType: message.voiceContentType } : {}),
       });
       player.classList.add("voice-message-player");
       player.setAttribute("aria-label", "Голосовое сообщение");

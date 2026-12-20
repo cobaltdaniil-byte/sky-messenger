@@ -9045,7 +9045,6 @@ function cloudMessageDisplayRows(rows: StoredMessage[], conversationId: string):
       ? "Сообщение сохранено в старом формате. Оно не удалено; для просмотра нужна прежняя архивная копия."
       : (row.text ?? "");
     const voiceDisplay = !isLegacy ? resolveVoiceMessageDisplayState(body, row) : null;
-    const voice = voiceDisplay?.metadata ?? null;
     messages.push({
       deliveryId: row.client_message_id,
       direction: Number(row.sender_is_self) === 1 ? "outbound" : "inbound",
@@ -9055,15 +9054,15 @@ function cloudMessageDisplayRows(rows: StoredMessage[], conversationId: string):
       authenticatedData: new Uint8Array(0),
       senderLeafIndex: 0,
       archived: isLegacy,
-      ...(voiceDisplay?.mediaAvailable && voice ? {
+      ...(voiceDisplay?.mediaAvailable ? {
         voiceMediaUrl: `/api/v1/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(row.client_message_id)}/media`,
-        voiceDurationMs: voice.durationMs,
-        voiceContentType: voice.contentType,
+        voiceDurationMs: voiceDisplay.metadata.durationMs,
+        voiceContentType: voiceDisplay.metadata.contentType,
       } : {}),
       ...(voiceDisplay && !voiceDisplay.mediaAvailable ? {
         voiceUnavailable: true,
-        voiceDurationMs: voice.durationMs,
-        voiceContentType: voice.contentType,
+        voiceDurationMs: voiceDisplay.metadata.durationMs,
+        voiceContentType: voiceDisplay.metadata.contentType,
       } : {}),
       ...(!isLegacy ? {
         receiptSummary: {
