@@ -358,17 +358,14 @@ export function renderMlsConversationMessages(
     }
 
     if (message.voiceMediaUrl) {
-      const voice = document.createElement("div");
-      voice.className = "voice-message-player";
-      const label = document.createElement("span");
-      label.className = "voice-message-label";
-      label.textContent = "Голосовое сообщение";
+      item.classList.add("has-voice-message");
       const player = createVoiceAudioPlayer({
         source: message.voiceMediaUrl,
         durationMs: message.voiceDurationMs ?? 0,
       });
-      voice.append(label, player);
-      item.append(voice, meta);
+      player.classList.add("voice-message-player");
+      player.setAttribute("aria-label", "Голосовое сообщение");
+      item.append(player, meta);
     } else {
       const body = document.createElement("p");
       body.className = "message-body";
