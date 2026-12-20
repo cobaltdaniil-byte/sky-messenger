@@ -151,6 +151,9 @@ jobs:
             exit 1
           fi
 
+          echo "Restoring seller classifications from saved Metrapi data (no external API calls)..."
+          "$APP_DIR/.venv/bin/python" "$APP_DIR/deploy/backfill_metrapi_seller_types.py"
+
           echo "Checking the stored Metrapi API key without exposing it..."
           "$APP_DIR/.venv/bin/python" - <<'PY'
           from app.database import SessionLocal
