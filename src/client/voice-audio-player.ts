@@ -321,7 +321,7 @@ export function createVoiceAudioPlayer(options: VoiceAudioPlayerOptions): HTMLDi
     root.classList.remove("is-error");
     void (async () => {
       try {
-        // Fetch the complete authenticated voice file first. This avoids browser
+        // [deploy-vds] Fetch the complete authenticated voice file first. This avoids browser
         // media engines mis-handling encrypted-endpoint byte-range responses.
         await ensureRemoteVoiceLoaded();
         if (audio.ended) audio.currentTime = 0;

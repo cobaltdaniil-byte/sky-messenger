@@ -2735,3 +2735,7 @@
 - Для удалённых голосовых добавлена загрузка полного авторизованного аудиофайла с проверкой HTTP-статуса, Content-Type, контейнера и размера перед передачей браузерному audio element. Это обходит прямой media Range-путь при первичной загрузке; перемотка выполняется по локальному Blob-источнику.
 - История теперь классифицирует маркер и media-поля одной и той же строки. JSON-маркер никогда не рендерится как текст; если связанного файла нет, показывается отдельная аккуратная строка «Голосовое сообщение недоступно» с длительностью. Если у строки нет привязанного media envelope или его метаданные не совпадают с маркером, само аудио нельзя восстановить из marker-only JSON: в нём нет бинарных аудиоданных.
 - Добавлены unit/static regression tests для отсутствующего/несовпадающего media и проверки fetch-first аудиозагрузки. Существующие аудиофайлы, сообщения и данные PostgreSQL не меняются.
+
+
+- Финальная проверка после исправления voice metadata/fetch-first: VDS Node validation run 50640032915 — SUCCESS на commit 5dc7623989727a4618db1159c7523c745f14729e. Прошли TypeScript, unit/PostgreSQL tests, SQLite migration checks, D1 import/idempotency checks, PWA build, three-user browser E2E и phone-width mobile regression.
+- Следующий publish commit запускает VDS deploy отдельно; Android workflow остаётся skipped.
