@@ -3,9 +3,19 @@ import type { MlsHistoryArchiveRecord } from "./mls-history-backup.js";
 import type { MlsStoredApplicationMessage } from "./mls-group-manager.js";
 import type { MlsMessageReceiptSummary } from "./mls-transport-api.js";
 
+export interface VoiceAudioAttachment {
+  conversationId: string;
+  clientMessageId: string;
+  mediaId: string;
+  contentType: string;
+  durationMs: number;
+  sizeBytes: number;
+}
+
 export interface MlsConversationDisplayMessage extends MlsStoredApplicationMessage {
   archived: boolean;
   receiptSummary?: MlsMessageReceiptSummary;
+  voiceAttachment?: VoiceAudioAttachment;
 }
 
 export interface MlsMessageAuthor {
@@ -17,6 +27,181 @@ export interface MlsMessageAuthor {
 }
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+
+const MAX_VOICE_AUDIO_BYTES = 6 * 1024 * 1024;
+const VOICE_WAV_SAMPLE_RATE = 16_000;
+const MAX_VOICE_WAV_BYTES = 3_840_044;
+const seekableVoiceAudioObjectUrls = new Map<string, string>();
+const voiceAudioPreparationPromises = new Map<string, Promise<string | null>>();
+
+interface VoiceAudioBufferLike {
+  readonly length: number;
+  readonly numberOfChannels: number;
+  readonly sampleRate: number;
+  getChannelData(channel: number): Float32Array;
+}
+
+type VoiceAudioDecoder = (encodedAudio: ArrayBuffer) => Promise<VoiceAudioBufferLike>;
+
+/** Converts decoded WebM/Opus audio to mono 16 kHz PCM WAV with a seekable sample table. */
+export function encodeVoiceAudioBufferAsWav(audio: VoiceAudioBufferLike): Blob {
+  const sourceRate = audio.sampleRate;
+  const sourceLength = audio.length;
+  const channelCount = audio.numberOfChannels;
+  if (!Number.isSafeInteger(sourceLength) || sourceLength < 1 ||
+      !Number.isFinite(sourceRate) || sourceRate < 8_000 || sourceRate > 192_000 ||
+      !Number.isSafeInteger(channelCount) || channelCount < 1 || channelCount > 8) {
+    throw new Error("invalid_voice_audio_buffer");
+  }
+  const durationSeconds = sourceLength / sourceRate;
+  if (!Number.isFinite(durationSeconds) || durationSeconds < 0.1 || durationSeconds > 121) {
+    throw new Error("invalid_voice_audio_duration");
+  }
+  const sampleCount = Math.ceil(sourceLength * VOICE_WAV_SAMPLE_RATE / sourceRate);
+  const dataBytes = sampleCount * 2;
+  const totalBytes = 44 + dataBytes;
+  if (!Number.isSafeInteger(totalBytes) || totalBytes > MAX_VOICE_WAV_BYTES) {
+    throw new Error("voice_audio_wav_too_large");
+  }
+  const wav = new Uint8Array(totalBytes);
+  const view = new DataView(wav.buffer);
+  const writeAscii = (offset: number, value: string): void => {
+    for (let index = 0; index < value.length; index += 1) wav[offset + index] = value.charCodeAt(index);
+  };
+  writeAscii(0, "RIFF");
+  view.setUint32(4, totalBytes - 8, true);
+  writeAscii(8, "WAVE");
+  writeAscii(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, VOICE_WAV_SAMPLE_RATE, true);
+  view.setUint32(28, VOICE_WAV_SAMPLE_RATE * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeAscii(36, "data");
+  view.setUint32(40, dataBytes, true);
+  const channels = Array.from({ length: channelCount }, (_, index) => audio.getChannelData(index));
+  if (channels.some((channel) => channel.length !== sourceLength)) {
+    throw new Error("invalid_voice_audio_channel");
+  }
+  for (let frame = 0; frame < sampleCount; frame += 1) {
+    const position = Math.min(sourceLength - 1, frame * sourceRate / VOICE_WAV_SAMPLE_RATE);
+    const first = Math.floor(position);
+    const second = Math.min(sourceLength - 1, first + 1);
+    const fraction = position - first;
+    let sample = 0;
+    for (const channel of channels) {
+      const left = channel[first] ?? 0;
+      const right = channel[second] ?? left;
+      sample += left + (right - left) * fraction;
+    }
+    sample /= channelCount;
+    const clipped = Math.max(-1, Math.min(1, sample));
+    const pcm = clipped < 0 ? Math.round(clipped * 32_768) : Math.round(clipped * 32_767);
+    view.setInt16(44 + frame * 2, pcm, true);
+  }
+  return new Blob([wav], { type: "audio/wav" });
+}
+
+async function decodeVoiceAudio(encodedAudio: ArrayBuffer): Promise<VoiceAudioBufferLike> {
+  const AudioContextConstructor = typeof window !== "undefined"
+    ? window.AudioContext ??
+      (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+    : undefined;
+  if (!AudioContextConstructor) throw new Error("voice_audio_decoder_unavailable");
+  const context = new AudioContextConstructor({ sampleRate: VOICE_WAV_SAMPLE_RATE });
+  try {
+    return await context.decodeAudioData(encodedAudio.slice(0));
+  } finally {
+    await context.close().catch(() => undefined);
+  }
+}
+
+/** Fetches an authenticated attachment and prepares a WAV once for subsequent seeks. */
+export function createSeekableVoiceAudioSourceFromUrl(
+  sourceUrl: string,
+  deliveryId: string,
+  decoder: VoiceAudioDecoder = decodeVoiceAudio,
+): Promise<string | null> {
+  const existing = seekableVoiceAudioObjectUrls.get(deliveryId);
+  if (existing) return Promise.resolve(existing);
+  const pending = voiceAudioPreparationPromises.get(deliveryId);
+  if (pending) return pending;
+
+  let preparation!: Promise<string | null>;
+  preparation = Promise.resolve().then(async () => {
+    let sourceBytes: Uint8Array | null = null;
+    let decoded: VoiceAudioBufferLike | null = null;
+    try {
+      const response = await fetch(sourceUrl, {
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: { Accept: "audio/webm,audio/ogg,audio/mp4,audio/mpeg" },
+      });
+      if (!response.ok) throw new Error("voice_audio_download_failed");
+      const contentType = (response.headers.get("Content-Type") ?? "").split(";")[0]?.trim().toLowerCase();
+      if (!["audio/webm", "audio/ogg", "audio/mp4", "audio/mpeg"].includes(contentType ?? "")) {
+        throw new Error("voice_audio_content_type_invalid");
+      }
+      const blob = await response.blob();
+      if (blob.size < 8 || blob.size > MAX_VOICE_AUDIO_BYTES) {
+        throw new Error("voice_audio_size_invalid");
+      }
+      sourceBytes = new Uint8Array(await blob.arrayBuffer());
+      decoded = await decoder(sourceBytes.buffer.slice(0) as ArrayBuffer);
+      const wav = encodeVoiceAudioBufferAsWav(decoded);
+      const url = URL.createObjectURL(wav);
+      if (voiceAudioPreparationPromises.get(deliveryId) !== preparation) {
+        URL.revokeObjectURL(url);
+        return null;
+      }
+      seekableVoiceAudioObjectUrls.set(deliveryId, url);
+      return url;
+    } catch {
+      return null;
+    } finally {
+      sourceBytes?.fill(0);
+      if (decoded) {
+        for (let channel = 0; channel < decoded.numberOfChannels; channel += 1) {
+          try { decoded.getChannelData(channel).fill(0); } catch { /* browser-owned buffers may be immutable */ }
+        }
+      }
+      if (voiceAudioPreparationPromises.get(deliveryId) === preparation) {
+        voiceAudioPreparationPromises.delete(deliveryId);
+      }
+    }
+  });
+  voiceAudioPreparationPromises.set(deliveryId, preparation);
+  return preparation;
+}
+
+function retainVoiceAudioObjectUrls(deliveryIds: ReadonlySet<string>): void {
+  for (const [deliveryId, url] of seekableVoiceAudioObjectUrls) {
+    if (deliveryIds.has(deliveryId)) continue;
+    URL.revokeObjectURL(url);
+    seekableVoiceAudioObjectUrls.delete(deliveryId);
+  }
+  for (const deliveryId of voiceAudioPreparationPromises.keys()) {
+    if (!deliveryIds.has(deliveryId)) voiceAudioPreparationPromises.delete(deliveryId);
+  }
+}
+
+function revokeVoiceAudioObjectUrls(): void {
+  for (const url of seekableVoiceAudioObjectUrls.values()) URL.revokeObjectURL(url);
+  seekableVoiceAudioObjectUrls.clear();
+  voiceAudioPreparationPromises.clear();
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("pagehide", revokeVoiceAudioObjectUrls);
+}
+
+function formatVoiceDuration(durationMs: number): string {
+  const totalSeconds = Math.ceil(durationMs / 1000);
+  return Math.floor(totalSeconds / 60) + ":" + String(totalSeconds % 60).padStart(2, "0");
+}
+
 
 /**
  * Converts authenticated, decrypted archive records into an in-memory,
@@ -173,12 +358,14 @@ export function renderMlsConversationMessages(
   } = {},
 ): void {
   const showAuthorLabels = options.showAuthorLabels ?? true;
+  const retainedVoiceAudioDeliveryIds = new Set<string>();
   container.replaceChildren();
   if (messages.length === 0) {
     const empty = document.createElement("p");
     empty.className = "empty-state conversation-empty-state";
     empty.textContent = "Здесь пока нет сообщений. Напиши первым.";
     container.append(empty);
+    retainVoiceAudioObjectUrls(retainedVoiceAudioDeliveryIds);
     return;
   }
 
@@ -333,17 +520,100 @@ export function renderMlsConversationMessages(
       meta.append(archive);
     }
 
-    const body = document.createElement("p");
-    body.className = "message-body";
-    try {
-      body.textContent = decoder.decode(message.message);
-    } catch {
-      body.classList.add("message-body-error");
-      body.textContent = "Не удалось отобразить содержимое этого сообщения.";
+    if (message.voiceAttachment) {
+      const attachment = message.voiceAttachment;
+      retainedVoiceAudioDeliveryIds.add(message.deliveryId);
+      const body = document.createElement("div");
+      body.className = "message-body voice-message-body";
+      const player = document.createElement("audio");
+      player.className = "voice-message-player";
+      player.controls = true;
+      player.preload = "metadata";
+      const sourceUrl = "/api/v1/conversations/" + encodeURIComponent(attachment.conversationId) +
+        "/messages/" + encodeURIComponent(attachment.clientMessageId) + "/media";
+      player.src = sourceUrl;
+      player.setAttribute("aria-label", "Голосовое сообщение");
+      const duration = document.createElement("span");
+      duration.className = "voice-message-duration";
+      duration.textContent = formatVoiceDuration(attachment.durationMs);
+      let preparingSeekable = false;
+      let seekable = seekableVoiceAudioObjectUrls.has(message.deliveryId);
+      let pendingSeekTime = 0;
+      let resumeAfterPreparation = false;
+
+      const showPreparationError = (): void => {
+        preparingSeekable = false;
+        duration.textContent = "Не удалось подготовить запись для перемотки.";
+      };
+      const prepareSeekablePlayback = (targetTime: number, resumePlayback: boolean): void => {
+        pendingSeekTime = Math.max(0, Number.isFinite(targetTime) ? targetTime : 0);
+        resumeAfterPreparation = resumeAfterPreparation || resumePlayback;
+        if (seekable || preparingSeekable) return;
+        preparingSeekable = true;
+        duration.textContent = "Подготовка перемотки…";
+        player.pause();
+        void createSeekableVoiceAudioSourceFromUrl(sourceUrl, message.deliveryId).then((seekableSource) => {
+          if (!player.isConnected) return;
+          if (!seekableSource) {
+            showPreparationError();
+            return;
+          }
+          seekable = true;
+          const restorePosition = (): void => {
+            if (!player.isConnected) return;
+            const maximum = Number.isFinite(player.duration)
+              ? Math.max(0, player.duration - 0.05)
+              : pendingSeekTime;
+            try { player.currentTime = Math.min(pendingSeekTime, maximum); }
+            catch { /* metadata may still be settling */ }
+            duration.textContent = formatVoiceDuration(attachment.durationMs);
+            const shouldResume = resumeAfterPreparation;
+            resumeAfterPreparation = false;
+            preparingSeekable = false;
+            if (shouldResume) void player.play().catch(() => undefined);
+          };
+          player.addEventListener("loadedmetadata", restorePosition, { once: true });
+          player.src = seekableSource;
+          player.load();
+        }).catch(showPreparationError);
+      };
+      // MediaRecorder WebM may play linearly without a Cues index. Convert to WAV
+      // on first seek, preserve the selected timestamp, then use the cached WAV.
+      player.addEventListener("seeking", () => {
+        if (seekable || preparingSeekable) {
+          if (preparingSeekable) pendingSeekTime = Math.max(0, player.currentTime || pendingSeekTime);
+          return;
+        }
+        prepareSeekablePlayback(player.currentTime, !player.paused && !player.ended);
+      });
+      player.addEventListener("error", () => {
+        if (seekable) {
+          duration.textContent = "Не удалось загрузить подготовленную аудиозапись.";
+          return;
+        }
+        prepareSeekablePlayback(player.currentTime, !player.paused && !player.ended);
+      });
+      player.addEventListener("loadedmetadata", () => {
+        if (Number.isFinite(player.duration) && player.duration > 0) {
+          duration.textContent = formatVoiceDuration(player.duration * 1000);
+        }
+      });
+      body.append(player, duration);
+      item.append(body, meta);
+    } else {
+      const body = document.createElement("p");
+      body.className = "message-body";
+      try {
+        body.textContent = decoder.decode(message.message);
+      } catch {
+        body.classList.add("message-body-error");
+        body.textContent = "Не удалось отобразить содержимое этого сообщения.";
+      }
+      item.append(body, meta);
     }
 
-    item.append(body, meta);
     container.append(item);
   }
+  retainVoiceAudioObjectUrls(retainedVoiceAudioDeliveryIds);
   container.scrollTop = container.scrollHeight;
 }
