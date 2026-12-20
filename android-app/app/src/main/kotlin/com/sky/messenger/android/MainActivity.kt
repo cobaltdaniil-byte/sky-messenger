@@ -89,6 +89,16 @@ class MainActivity : Activity() {
         val clientMessageId: String? = null,
         val contentType: String = "audio/webm",
         val sizeBytes: Int? = null,
+        val localFile: java.io.File? = null,
+        val waveformSamples: List<Int> = emptyList(),
+    )
+
+    private data class VoicePlaybackControls(
+        val root: LinearLayout,
+        val button: SkyVoicePlayPauseButton,
+        val waveform: SkyVoiceWaveformView,
+        val timer: TextView,
+        val payload: VoiceMessagePayload,
     )
 
     private val worker = Executors.newSingleThreadExecutor()
@@ -133,6 +143,11 @@ class MainActivity : Activity() {
     private var suppressVoiceMicClick = false
     private var activeVoicePlayer: MediaPlayer? = null
     private var activeVoiceFile: java.io.File? = null
+    private var activeVoiceControls: VoicePlaybackControls? = null
+    private var activeVoicePlayerPrepared = false
+    private var activeVoicePlaybackDurationMs = 0L
+    private var pendingVoiceSeekPositionMs = 0L
+    private var voicePlaybackUiTask: Runnable? = null
     private var voicePlaybackRequestId = 0
     private var contacts: List<SkyNativeContact> = emptyList()
     private var ownProfile: SkyNativeOwnProfile? = null
@@ -274,6 +289,7 @@ class MainActivity : Activity() {
     override fun onPause() {
         activityResumed = false
         isInForeground = false
+        releaseVoicePlayback()
         mainHandler.removeCallbacks(storyRefreshTask)
         mainHandler.removeCallbacks(incomingMessageRefreshTask)
         if (foregroundReceiverRegistered) {
@@ -431,6 +447,7 @@ class MainActivity : Activity() {
 
     private fun closeConversationToChats() {
         cancelVoiceRecording()
+        releaseVoicePlayback()
         selectedConversation = null
         cloudMessages = emptyList()
         groupMembersByPublicId = emptyMap()
@@ -903,6 +920,7 @@ class MainActivity : Activity() {
 
     private fun openConversation(conversation: SkyNativeConversation) {
         if (loading) return
+        releaseVoicePlayback()
         val accountPublicId = account?.id ?: run {
             conversationLoadError = "Сессия истекла. Войди в аккаунт снова."
             render()
@@ -1272,6 +1290,7 @@ class MainActivity : Activity() {
                     loading = false
                     if (isFinishing || isDestroyed || selectedConversation?.id != conversation.id) return@runOnUiThread
                     if (voicePreviewFile != null && pendingVoicePreviewFile == voicePreviewFile) {
+                        releaseVoicePlayback()
                         pendingVoicePreviewFile = null
                         pendingVoicePreviewConversationId = null
                         pendingVoicePreviewDurationMs = 0L
@@ -1359,7 +1378,11 @@ class MainActivity : Activity() {
             val voicePayload = parseVoiceMessage(message.text)
                 ?: parseVoiceMessage(message, conversation.id)
             if (voicePayload != null) {
-                bubble.addView(voiceMessageView(voicePayload))
+                bubble.minimumWidth = dp(248)
+                bubble.addView(
+                    voiceMessageView(voicePayload),
+                    LinearLayout.LayoutParams(MATCH, WRAP),
+                )
             } else if (SkyVoiceMessageFormat.isMarker(message.text)) {
                 bubble.addView(voiceMessageUnavailableView())
             } else {
@@ -1553,13 +1576,15 @@ class MainActivity : Activity() {
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(10), dp(8), dp(8), dp(8))
+            setPadding(dp(8), dp(6), dp(7), dp(6))
             background = inputBackground
-            minimumHeight = dp(48)
+            minimumHeight = dp(54)
+            clipChildren = false
+            clipToPadding = false
         }
         val discard = TextView(this).apply {
             text = "×"
-            textSize = 24f
+            textSize = 25f
             gravity = Gravity.CENTER
             setTextColor(c.muted)
             contentDescription = "Удалить записанное голосовое сообщение"
@@ -1567,6 +1592,7 @@ class MainActivity : Activity() {
             setOnClickListener {
                 if (loading || voicePreviewLoading) return@setOnClickListener
                 if (pendingVoicePreviewFile == previewFile) {
+                    if (activeVoiceControls?.payload?.localFile == previewFile) releaseVoicePlayback()
                     pendingVoicePreviewFile = null
                     pendingVoicePreviewConversationId = null
                     pendingVoicePreviewDurationMs = 0L
@@ -1575,41 +1601,24 @@ class MainActivity : Activity() {
                     render()
                 }
             }
-            layoutParams = LinearLayout.LayoutParams(dp(30), dp(42)).apply { marginEnd = dp(5) }
+            layoutParams = LinearLayout.LayoutParams(dp(30), dp(46)).apply { marginEnd = dp(2) }
         }
         container.addView(discard)
-        val waveform = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            weightSum = 32f
-            layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f)
+
+        val previewPayload = VoiceMessagePayload(
+            durationMs = pendingVoicePreviewDurationMs,
+            encodedAudio = null,
+            contentType = "audio/webm",
+            sizeBytes = previewFile.length().takeIf { it in 1L..Int.MAX_VALUE.toLong() }?.toInt(),
+            localFile = previewFile,
+            waveformSamples = pendingVoicePreviewSamples,
+        )
+        val controls = createVoicePlaybackControls(previewPayload)
+        controls.button.setOnClickListener { playVoiceMessage(previewPayload, controls) }
+        controls.waveform.onSeekRequested = { fraction ->
+            seekVoiceMessage(previewPayload, controls, fraction)
         }
-        val samples = pendingVoicePreviewSamples
-        repeat(32) { index ->
-            val sampleIndex = if (samples.isEmpty()) 0 else
-                ((index.toFloat() / 31f) * (samples.size - 1)).toInt()
-            val level = samples.getOrNull(sampleIndex)?.coerceIn(0, 100) ?: 18
-            val height = dp(5 + (level * 0.27f).toInt())
-            val bar = View(this).apply {
-                background = rounded(c.accent, 4)
-                alpha = 0.48f + (level / 100f) * 0.52f
-            }
-            waveform.addView(bar, LinearLayout.LayoutParams(0, height, 1f).apply {
-                marginStart = dp(1)
-                marginEnd = dp(1)
-            })
-        }
-        container.addView(waveform)
-        val seconds = (pendingVoicePreviewDurationMs.coerceAtLeast(0L) / 1_000L)
-        val duration = txt(
-            String.format(Locale.ROOT, "%02d:%02d", seconds / 60L, seconds % 60L),
-            11f, c.muted, true,
-        ).apply {
-            typeface = Typeface.MONOSPACE
-            gravity = Gravity.CENTER
-            setPadding(dp(7), 0, dp(2), 0)
-        }
-        container.addView(duration)
+        container.addView(controls.root, LinearLayout.LayoutParams(0, WRAP, 1f))
         return container
     }
 
@@ -1750,6 +1759,10 @@ class MainActivity : Activity() {
 
     private fun cancelVoiceRecording() {
         stopVoiceRecordingUiUpdates()
+        if (activeVoiceControls?.payload?.localFile == pendingVoicePreviewFile &&
+            pendingVoicePreviewFile != null) {
+            releaseVoicePlayback()
+        }
         val recorder = voiceRecorder
         val file = voiceRecordingFile
         voiceRecorder = null
@@ -1865,96 +1878,217 @@ class MainActivity : Activity() {
             setPadding(dp(2), dp(8), dp(2), dp(8))
         }
 
-    private fun voiceMessageView(payload: VoiceMessagePayload): View =
-        LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(2), dp(4), dp(2), dp(4))
-            val play = txt("▶", 17f, c.accent, true).apply {
-                gravity = Gravity.CENTER
-                background = rounded(c.soft, 22)
-                layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
-                setOnClickListener { playVoiceMessage(payload, this) }
-            }
-            addView(play)
-            val column = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(10), 0, 0, 0)
-            }
-            column.addView(txt("Голосовое сообщение", 13f, c.text, true))
-            column.addView(txt(formatVoiceDuration(payload.durationMs), 11f, c.muted, false).apply {
-                setPadding(0, dp(3), 0, 0)
-            })
-            addView(column)
+    private fun voiceMessageView(payload: VoiceMessagePayload): View {
+        val controls = createVoicePlaybackControls(payload)
+        controls.button.setOnClickListener { playVoiceMessage(payload, controls) }
+        controls.waveform.onSeekRequested = { fraction ->
+            seekVoiceMessage(payload, controls, fraction)
         }
-
-    private fun formatVoiceDuration(durationMs: Long): String {
-        val seconds = ((durationMs + 999L) / 1000L).toInt()
-        return "%d:%02d".format(Locale.ROOT, seconds / 60, seconds % 60)
+        controls.root.setPadding(0, dp(4), 0, dp(4))
+        return controls.root
     }
 
-    private fun playVoiceMessage(payload: VoiceMessagePayload, playButton: TextView) {
-        releaseVoicePlayback()
-        val requestId = voicePlaybackRequestId
-        playButton.text = "…"
-        worker.execute {
-            var bytes: ByteArray? = null
-            var file: java.io.File? = null
-            try {
-                val audioBytes = if (payload.encodedAudio != null) {
-                    Base64.decode(payload.encodedAudio, Base64.DEFAULT).also {
-                        if (it.isEmpty() || it.size > MAX_VOICE_RECORD_BYTES) {
-                            it.fill(0)
-                            throw IllegalArgumentException("voice_payload_invalid")
-                        }
-                    }
-                } else {
-                    val conversationId = payload.conversationId
-                        ?: throw IllegalArgumentException("voice_conversation_missing")
-                    val clientMessageId = payload.clientMessageId
-                        ?: throw IllegalArgumentException("voice_message_id_missing")
-                    val expectedSize = payload.sizeBytes
-                        ?: throw IllegalArgumentException("voice_media_size_missing")
-                    SkyNativeMessagingRepository(this).voiceMessageMedia(
-                        conversationId,
-                        clientMessageId,
-                        payload.contentType,
-                        expectedSize,
+    private fun createVoicePlaybackControls(payload: VoiceMessagePayload): VoicePlaybackControls {
+        val button = SkyVoicePlayPauseButton(this).apply {
+            setAccentColor(c.accent)
+            layoutParams = LinearLayout.LayoutParams(dp(46), dp(46)).apply {
+                marginEnd = dp(10)
+            }
+        }
+        val waveform = SkyVoiceWaveformView(this).apply {
+            val remaining = Color.argb(
+                112,
+                Color.red(c.muted),
+                Color.green(c.muted),
+                Color.blue(c.muted),
+            )
+            setColors(c.accent, remaining)
+            setSamples(
+                payload.waveformSamples.ifEmpty {
+                    SkyVoicePlaybackMath.placeholderWaveform(
+                        payload.clientMessageId ?: payload.localFile?.name ?: "voice:${payload.durationMs}",
                     )
-                }
-                bytes = audioBytes
-                val maximumBytes = if (payload.encodedAudio != null) {
-                    MAX_VOICE_RECORD_BYTES
+                },
+            )
+            minimumHeight = dp(38)
+            isEnabled = !loading
+        }
+        val timer = txt(
+            "0:00 / " + SkyVoicePlaybackMath.formatClock(payload.durationMs),
+            10f,
+            c.muted,
+            true,
+        ).apply {
+            typeface = Typeface.MONOSPACE
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            setPadding(dp(2), 0, dp(3), 0)
+            contentDescription = "Текущее время и длительность голосового сообщения"
+        }
+        val timeline = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(waveform, LinearLayout.LayoutParams(MATCH, dp(36)))
+            addView(timer, LinearLayout.LayoutParams(MATCH, WRAP))
+        }
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            clipChildren = false
+            clipToPadding = false
+            addView(button)
+            addView(timeline, LinearLayout.LayoutParams(0, WRAP, 1f))
+        }
+        return VoicePlaybackControls(root, button, waveform, timer, payload)
+    }
+
+    private fun formatVoiceDuration(durationMs: Long): String =
+        SkyVoicePlaybackMath.formatClock(durationMs)
+
+    private fun playVoiceMessage(payload: VoiceMessagePayload, controls: VoicePlaybackControls) {
+        if (activeVoiceControls === controls) {
+            val player = activeVoicePlayer
+            if (player == null || !activeVoicePlayerPrepared) return
+            try {
+                if (player.isPlaying) {
+                    player.pause()
+                    controls.button.setPlaying(false)
+                    stopVoicePlaybackUiUpdates()
+                    updateVoicePlaybackUi(player.currentPosition.toLong())
                 } else {
-                    SkyVoiceMessageFormat.MAX_MEDIA_BYTES
-                }
-                if (audioBytes.isEmpty() || audioBytes.size > maximumBytes ||
-                    (payload.sizeBytes != null && audioBytes.size != payload.sizeBytes)) {
-                    throw IllegalArgumentException("voice_payload_invalid")
-                }
-                val extension = when (payload.contentType) {
-                    "audio/ogg" -> "ogg"
-                    "audio/mp4" -> "m4a"
-                    "audio/mpeg" -> "mp3"
-                    else -> "webm"
-                }
-                val audioFile = java.io.File(
-                    cacheDir,
-                    "sky-play-" + UUID.randomUUID().toString() + "." + extension,
-                )
-                file = audioFile
-                audioFile.writeBytes(audioBytes)
-                runOnUiThread {
-                    if (requestId != voicePlaybackRequestId || isFinishing || isDestroyed) {
-                        audioFile.delete()
-                        return@runOnUiThread
-                    }
-                    prepareVoicePlayer(audioFile, playButton, requestId)
+                    player.start()
+                    controls.button.setPlaying(true)
+                    startVoicePlaybackUiUpdates()
                 }
             } catch (_: Exception) {
+                releaseVoicePlayback()
+                Toast.makeText(this, "Не удалось продолжить голосовое сообщение.", Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
+        loadVoiceMessage(payload, controls, 0L)
+    }
+
+    private fun seekVoiceMessage(
+        payload: VoiceMessagePayload,
+        controls: VoicePlaybackControls,
+        fraction: Float,
+    ) {
+        val targetPositionMs = SkyVoicePlaybackMath.seekPositionMs(fraction, payload.durationMs)
+        if (activeVoiceControls === controls) {
+            pendingVoiceSeekPositionMs = targetPositionMs
+            controls.waveform.setProgress(
+                if (payload.durationMs > 0L) targetPositionMs.toFloat() / payload.durationMs else 0f,
+            )
+            controls.timer.text = SkyVoicePlaybackMath.formatClock(targetPositionMs) +
+                " / " + SkyVoicePlaybackMath.formatClock(activeVoicePlaybackDurationMs.takeIf { it > 0L } ?: payload.durationMs)
+            val player = activeVoicePlayer
+            if (player != null && activeVoicePlayerPrepared) {
+                try {
+                    player.seekTo(targetPositionMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+                } catch (_: Exception) {
+                    Toast.makeText(this, "Не удалось перемотать голосовое сообщение.", Toast.LENGTH_SHORT).show()
+                }
+            }
+            return
+        }
+        // Tapping a waveform before it has been loaded starts playback at that point.
+        loadVoiceMessage(payload, controls, targetPositionMs)
+    }
+
+    private fun loadVoiceMessage(
+        payload: VoiceMessagePayload,
+        controls: VoicePlaybackControls,
+        startPositionMs: Long,
+    ) {
+        releaseVoicePlayback()
+        val requestId = voicePlaybackRequestId
+        activeVoiceControls = controls
+        activeVoicePlayerPrepared = false
+        activeVoicePlaybackDurationMs = payload.durationMs
+        pendingVoiceSeekPositionMs = startPositionMs.coerceIn(0L, payload.durationMs.coerceAtLeast(0L))
+        controls.button.setLoading(true)
+        controls.button.setPlaying(false)
+        controls.waveform.setProgress(
+            if (payload.durationMs > 0L) pendingVoiceSeekPositionMs.toFloat() / payload.durationMs else 0f,
+        )
+        controls.timer.text = SkyVoicePlaybackMath.formatClock(pendingVoiceSeekPositionMs) +
+            " / " + SkyVoicePlaybackMath.formatClock(payload.durationMs)
+
+        worker.execute {
+            var audioBytes: ByteArray? = null
+            var temporaryAudioFile: java.io.File? = null
+            try {
+                val localSource = payload.localFile?.takeIf { it.isFile && it.length() > 0L }
+                val playbackFile = if (localSource != null) {
+                    localSource
+                } else {
+                    val decodedBytes = if (payload.encodedAudio != null) {
+                        Base64.decode(payload.encodedAudio, Base64.DEFAULT)
+                    } else {
+                        val conversationId = payload.conversationId
+                            ?: throw IllegalArgumentException("voice_conversation_missing")
+                        val clientMessageId = payload.clientMessageId
+                            ?: throw IllegalArgumentException("voice_message_id_missing")
+                        val expectedSize = payload.sizeBytes
+                            ?: throw IllegalArgumentException("voice_media_size_missing")
+                        SkyNativeMessagingRepository(this).voiceMessageMedia(
+                            conversationId,
+                            clientMessageId,
+                            payload.contentType,
+                            expectedSize,
+                        )
+                    }
+                    audioBytes = decodedBytes
+                    val maximumBytes = if (payload.encodedAudio != null) {
+                        MAX_VOICE_RECORD_BYTES
+                    } else {
+                        SkyVoiceMessageFormat.MAX_MEDIA_BYTES
+                    }
+                    if (decodedBytes.isEmpty() || decodedBytes.size > maximumBytes ||
+                        (payload.sizeBytes != null && decodedBytes.size != payload.sizeBytes)) {
+                        throw IllegalArgumentException("voice_payload_invalid")
+                    }
+                    val extension = when (payload.contentType) {
+                        "audio/ogg" -> "ogg"
+                        "audio/mp4" -> "m4a"
+                        "audio/mpeg" -> "mp3"
+                        else -> "webm"
+                    }
+                    val generatedSamples = payload.waveformSamples.ifEmpty {
+                        SkyVoicePlaybackMath.waveformSamples(decodedBytes)
+                    }
+                    val audioFile = java.io.File(
+                        cacheDir,
+                        "sky-play-" + UUID.randomUUID().toString() + "." + extension,
+                    )
+                    audioFile.writeBytes(decodedBytes)
+                    temporaryAudioFile = audioFile
+                    runOnUiThread {
+                        if (requestId == voicePlaybackRequestId && !isFinishing && !isDestroyed) {
+                            controls.waveform.setSamples(generatedSamples)
+                        }
+                    }
+                    audioFile
+                }
+
+                runOnUiThread {
+                    if (requestId != voicePlaybackRequestId || isFinishing || isDestroyed) {
+                        temporaryAudioFile?.delete()
+                        return@runOnUiThread
+                    }
+                    prepareVoicePlayer(
+                        playbackFile,
+                        controls,
+                        requestId,
+                        pendingVoiceSeekPositionMs,
+                        deleteFileOnRelease = temporaryAudioFile != null,
+                    )
+                }
+            } catch (_: Exception) {
+                temporaryAudioFile?.delete()
                 runOnUiThread {
                     if (requestId == voicePlaybackRequestId && !isFinishing && !isDestroyed) {
-                        playButton.text = "▶"
+                        releaseVoicePlayback()
                         Toast.makeText(
                             this,
                             "Не удалось загрузить или воспроизвести голосовое сообщение.",
@@ -1962,26 +2096,27 @@ class MainActivity : Activity() {
                         ).show()
                     }
                 }
-                file?.delete()
             } finally {
-                bytes?.fill(0)
+                audioBytes?.fill(0)
             }
         }
     }
 
     private fun prepareVoicePlayer(
         audioFile: java.io.File,
-        playButton: TextView,
+        controls: VoicePlaybackControls,
         requestId: Int,
+        startPositionMs: Long,
+        deleteFileOnRelease: Boolean,
     ) {
         if (requestId != voicePlaybackRequestId || isFinishing || isDestroyed) {
-            audioFile.delete()
+            if (deleteFileOnRelease) audioFile.delete()
             return
         }
         try {
             val player = MediaPlayer()
             activeVoicePlayer = player
-            activeVoiceFile = audioFile
+            activeVoiceFile = if (deleteFileOnRelease) audioFile else null
             player.setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -1992,32 +2127,92 @@ class MainActivity : Activity() {
             player.setOnPreparedListener {
                 if (requestId == voicePlaybackRequestId &&
                     activeVoicePlayer === it && !isFinishing && !isDestroyed) {
-                    playButton.text = "Ⅱ"
+                    activeVoicePlayerPrepared = true
+                    activeVoicePlaybackDurationMs = it.duration.toLong()
+                        .takeIf { duration -> duration > 0L }
+                        ?: controls.payload.durationMs
+                    val safeStart = pendingVoiceSeekPositionMs
+                        .coerceAtMost(activeVoicePlaybackDurationMs.coerceAtLeast(1L) - 1L)
+                    if (safeStart > 0L) it.seekTo(safeStart.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+                    controls.button.setLoading(false)
+                    controls.button.setPlaying(true)
+                    updateVoicePlaybackUi(safeStart)
                     it.start()
+                    startVoicePlaybackUiUpdates()
                 }
             }
             player.setOnCompletionListener {
-                if (activeVoicePlayer === it) releaseVoicePlayback()
-                playButton.text = "▶"
+                if (activeVoicePlayer === it && activeVoiceControls === controls) {
+                    stopVoicePlaybackUiUpdates()
+                    try { it.seekTo(0) } catch (_: Exception) { }
+                    controls.button.setPlaying(false)
+                    controls.waveform.setProgress(0f)
+                    controls.timer.text = "0:00 / " + SkyVoicePlaybackMath.formatClock(activeVoicePlaybackDurationMs)
+                }
             }
             player.setOnErrorListener { current, _, _ ->
-                if (activeVoicePlayer === current) releaseVoicePlayback()
-                playButton.text = "▶"
+                if (activeVoicePlayer === current) {
+                    releaseVoicePlayback()
+                    Toast.makeText(this, "Не удалось воспроизвести голосовое сообщение.", Toast.LENGTH_LONG).show()
+                }
                 true
             }
             player.prepareAsync()
         } catch (_: Exception) {
-            audioFile.delete()
+            if (deleteFileOnRelease) audioFile.delete()
             if (requestId == voicePlaybackRequestId) {
                 releaseVoicePlayback()
-                playButton.text = "▶"
-                Toast.makeText(this, "Не удалось воспроизвести голосовое сообщение.", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "Не удалось подготовить голосовое сообщение.", Toast.LENGTH_LONG).show()
             }
         }
     }
 
+    private fun updateVoicePlaybackUi(positionMs: Long) {
+        val controls = activeVoiceControls ?: return
+        val duration = activeVoicePlaybackDurationMs.takeIf { it > 0L } ?: controls.payload.durationMs
+        val position = positionMs.coerceIn(0L, duration.coerceAtLeast(0L))
+        controls.waveform.setProgress(
+            if (duration > 0L) position.toFloat() / duration.toFloat() else 0f,
+        )
+        controls.timer.text = SkyVoicePlaybackMath.formatClock(position) +
+            " / " + SkyVoicePlaybackMath.formatClock(duration)
+    }
+
+    private fun startVoicePlaybackUiUpdates() {
+        stopVoicePlaybackUiUpdates()
+        val task = object : Runnable {
+            override fun run() {
+                val player = activeVoicePlayer ?: return
+                if (!activeVoicePlayerPrepared) return
+                val position = try { player.currentPosition.toLong() } catch (_: Exception) { return }
+                updateVoicePlaybackUi(position)
+                val isPlaying = try { player.isPlaying } catch (_: Exception) { false }
+                if (isPlaying) mainHandler.postDelayed(this, 40L)
+            }
+        }
+        voicePlaybackUiTask = task
+        mainHandler.post(task)
+    }
+
+    private fun stopVoicePlaybackUiUpdates() {
+        voicePlaybackUiTask?.let(mainHandler::removeCallbacks)
+        voicePlaybackUiTask = null
+    }
+
     private fun releaseVoicePlayback() {
         voicePlaybackRequestId += 1
+        stopVoicePlaybackUiUpdates()
+        val controls = activeVoiceControls
+        activeVoiceControls = null
+        activeVoicePlayerPrepared = false
+        activeVoicePlaybackDurationMs = 0L
+        pendingVoiceSeekPositionMs = 0L
+        controls?.button?.setLoading(false)
+        controls?.button?.setPlaying(false)
+        controls?.waveform?.setProgress(0f)
+        controls?.timer?.text = "0:00 / " +
+            SkyVoicePlaybackMath.formatClock(controls?.payload?.durationMs ?: 0L)
+
         val player = activeVoicePlayer
         activeVoicePlayer = null
         try { player?.setOnCompletionListener(null) } catch (_: Exception) { }
