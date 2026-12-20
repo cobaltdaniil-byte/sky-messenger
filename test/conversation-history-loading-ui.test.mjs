@@ -81,6 +81,14 @@ test("web voice recording stops into a seekable preview instead of sending autom
   assert.match(styles, /\.message-placeholder\.message-bubble\.has-voice-message\s*\{[\s\S]*?width: min\(76%, 560px\)/);
   assert.match(styles, /\.message-placeholder\.message-bubble\.has-voice-message\s*>\s*\.voice-message-player\s*\{[\s\S]*?width: 100%/);
   assert.match(styles, /#mls-message-form\.has-voice-preview\s*\{[\s\S]*?grid-template-columns: minmax\(0, 1fr\) auto/);
+  assert.match(styles, /#mls-message-form\.has-voice-preview \.mls-voice-action\.is-preview\s*\{[\s\S]*?place-items: center/);
+  assert.match(styles, /\.mls-voice-delete-icon::before[\s\S]*?transform: rotate\(45deg\)/);
+  assert.match(styles, /\.mls-voice-delete-icon::after[\s\S]*?transform: rotate\(-45deg\)/);
+  assert.match(player, /window\.requestAnimationFrame\(animatePlaybackProgress\)/);
+  assert.match(player, /window\.cancelAnimationFrame\(playbackAnimationFrame\)/);
+  assert.match(player, /audio\.addEventListener\("play",[\s\S]*?startPlaybackAnimation\(\)/);
+  assert.match(player, /audio\.addEventListener\("pause",[\s\S]*?stopPlaybackAnimation\(\)/);
+  assert.match(player, /audio\.addEventListener\("ended",[\s\S]*?stopPlaybackAnimation\(\)/);
   assert.match(player, /track\.setAttribute\("role", "slider"\)/);
   assert.match(player, /track\.addEventListener\("pointerdown"/);
   assert.match(player, /track\.addEventListener\("pointermove"/);
