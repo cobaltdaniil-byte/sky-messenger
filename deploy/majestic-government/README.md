@@ -58,3 +58,11 @@ Notification layout: every recipient gets only the original short notice text
 USSS instructions and participant explanations are displayed once in a separate
 shared block below all notices, with one copy action. They are never repeated in
 each recipient's individual message.
+
+
+
+
+Case-number fallback: when a published document code is found as `DC-828-03`,
+the notice uses `DC-828` as the case number while preserving `DC-828-03` as the
+published document number. A stray OCR letter after the phrase "по делу" is not
+accepted as an identifier.
