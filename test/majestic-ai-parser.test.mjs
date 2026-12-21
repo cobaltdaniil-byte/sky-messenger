@@ -176,8 +176,12 @@ test("does not invent a /06 suffix when the source contains only an SC case numb
 
 test("shows two quick-fill buttons for the USSS sender name and static ID", () => {
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
-  assert.match(page, /data-agent="Cobalt Majestic"\s+data-static-id="59251"/);
-  assert.match(page, /data-agent="Alexa Majestic"\s+data-static-id="119061"/);
+  const previewStart = page.indexOf('<div class="preview-label">');
+  const previewEnd = page.indexOf('<div id="messages"', previewStart);
+  const previewHeader = page.slice(previewStart, previewEnd);
+  assert.match(previewHeader, /data-agent="Cobalt Majestic"\s+data-static-id="59251"/);
+  assert.match(previewHeader, /data-agent="Alexa Majestic"\s+data-static-id="119061"/);
+  assert.doesNotMatch(page.slice(page.indexOf('Сотрудник USSS (RP)'), previewStart), /data-agent-preset/);
   assert.ok(page.includes("document.querySelectorAll('.agent-preset[data-agent][data-static-id]')"));
   assert.match(page, /\$\('agent'\)\.value = button\.dataset\.agent/);
   assert.match(page, /\$\('staticId'\)\.value = button\.dataset\.staticId/);
