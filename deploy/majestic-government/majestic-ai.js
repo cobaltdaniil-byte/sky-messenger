@@ -42,15 +42,15 @@ export function parseCourtDocuments(sourceText) {
     : "";
 
   let court = "";
-  if (/апелляционн\w*\s+суд/i.test(text)) court = "Апелляционный";
-  else if (/верховн\w*\s+суд/i.test(text)) court = "Верховный";
-  else if (/окружн\w*\s+суд/i.test(text)) court = "Окружной";
+  if (/апелляционн[а-яё]*\s+суд/i.test(text)) court = "Апелляционный";
+  else if (/верховн[а-яё]*\s+суд/i.test(text)) court = "Верховный";
+  else if (/окружн[а-яё]*\s+суд/i.test(text)) court = "Окружной";
 
   // The notice describes the underlying case, not the type of the published judicial act.
   let caseType = "";
-  if (/исков\w*\s+заявлен/i.test(text) || /\bиск(?:а|у|ом)?\s+№?\s*\d/i.test(text)) caseType = "иск";
-  else if (/административн\w*\s+иск/i.test(text)) caseType = "административный иск";
-  else if (/уголовн\w*\s+дел/i.test(text)) caseType = "уголовное дело";
+  if (/исков[а-яё]*\s+заявлен[а-яё]*/i.test(text) || /\bиск(?:а|у|ом)?\s+№?\s*\d/i.test(text)) caseType = "иск";
+  else if (/административн[а-яё]*\s+иск/i.test(text)) caseType = "административный иск";
+  else if (/уголовн[а-яё]*\s+дел/i.test(text)) caseType = "уголовное дело";
 
   const recipients = [];
   const rolePattern = /(?:прокурор(?:а|ом)?|заявител[ья]|истец|ответчик)\s*(?:[:—-]\s*)?([A-ZА-ЯЁ][\p{L}'-]{1,}\s+[A-ZА-ЯЁ][\p{L}'-]{1,}(?:\s+[A-ZА-ЯЁ][\p{L}'-]{1,})?)/giu;
