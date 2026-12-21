@@ -155,9 +155,14 @@ jobs:
           "$APP_DIR/.venv/bin/python" "$APP_DIR/deploy/backfill_metrapi_seller_types.py"
 
           echo "Verifying government-program badge assets..."
-          curl --silent --show-error --fail --max-time 15 'http://127.0.0.1:8010/static/product.js?v=0.3.27' -o /tmp/cobalt-product.js
+          curl --silent --show-error --fail --max-time 15 'http://127.0.0.1:8010/static/product.js?v=0.3.28' -o /tmp/cobalt-product.js
           curl --silent --show-error --fail --max-time 15 'http://127.0.0.1:8010/static/luxury.css?v=5' -o /tmp/cobalt-luxury.css
           grep -q 'Подходит под ГОС' /tmp/cobalt-product.js
+          if grep -Eq 'Зона сбора Metrapi|city_code|/api/v1/metrapi/cities' /tmp/cobalt-product.js; then
+            echo "ZONE_FILTER_REMOVAL_CHECK=failed (legacy zone selector or request found)"
+            exit 1
+          fi
+          echo "ZONE_FILTER_REMOVAL_CHECK=ok (all Metrapi zones are included by default)"
           grep -q 'gov-eligibility-card-note' /tmp/cobalt-luxury.css
           grep -q -- '--paper:#060a14' /tmp/cobalt-luxury.css
           grep -q 'linear-gradient(135deg,#4f8cff,#7a4dff)' /tmp/cobalt-luxury.css
