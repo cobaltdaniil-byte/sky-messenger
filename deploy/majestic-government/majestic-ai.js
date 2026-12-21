@@ -67,7 +67,7 @@ export function parseCourtDocuments(sourceText) {
     }
   }
 
-  const prosecutorPattern = /прокурор\w{0,8}\s+([A-Z][A-Za-z'-]+\s+[A-Z][A-Za-z'-]+)/giu;
+  const prosecutorPattern = /прокурор[а-яё]{0,8}\s+([A-Z][A-Za-z'-]+\s+[A-Z][A-Za-z'-]+)/giu;
   for (const match of text.matchAll(prosecutorPattern)) {
     const name = validPersonName(match[1]);
     if (name) recipients.push(name);
