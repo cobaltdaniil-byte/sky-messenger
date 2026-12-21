@@ -74,8 +74,21 @@ export function parseCourtDocuments(sourceText) {
     if (name) prosecutors.push(name);
   }
 
+  const documentTypePatterns = [
+    [/(?:^|[^а-яё])определени[еяю](?=$|[^а-яё])/i, "определение"],
+    [/(?:^|[^а-яё])решени[еяю](?=$|[^а-яё])/i, "решение"],
+    [/(?:^|[^а-яё])постановлени[еяю](?=$|[^а-яё])/i, "постановление"],
+    [/(?:^|[^а-яё])приговор(?:а|ом)?(?=$|[^а-яё])/i, "приговор"],
+    [/(?:^|[^а-яё])судебн(?:ый|ого|ому|ым|ое)\s+приказ(?=$|[^а-яё])/i, "судебный приказ"],
+    [/(?:^|[^а-яё])исковое\s+заявлени[еяю](?=$|[^а-яё])/i, "исковое заявление"],
+    [/(?:^|[^а-яё])ходатайств[оа](?=$|[^а-яё])/i, "ходатайство"]
+  ];
+  const documentText = text.slice(0, 2500);
+  const documentType = documentTypePatterns.find(([pattern]) => pattern.test(documentText))?.[1] ?? "";
+
   return {
     caseType,
+    documentType,
     caseNumber,
     court,
     actDate,

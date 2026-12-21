@@ -220,10 +220,20 @@
             <div class="field full"><label for="court">Суд штата San-Andreas</label><select id="court"><option value="Верховный">Верховный суд</option><option value="Апелляционный">Апелляционный суд</option><option value="Окружной">Окружной суд</option></select></div>
           </div>
 
-          <div class="section-label" style="margin-top:24px">Опубликованный акт</div>
+          <div class="section-label" style="margin-top:24px">Опубликованный документ</div>
           <div class="field-grid">
+            <div class="field full"><label for="documentType">Вид документа</label><select id="documentType">
+              <option value="">Не определён — выберите вручную</option>
+              <option value="определение">Определение</option>
+              <option value="решение">Решение</option>
+              <option value="постановление">Постановление</option>
+              <option value="приговор">Приговор</option>
+              <option value="судебный приказ">Судебный приказ</option>
+              <option value="исковое заявление">Исковое заявление</option>
+              <option value="ходатайство">Ходатайство</option>
+            </select></div>
             <div class="field"><label for="actDate">Дата публикации</label><input id="actDate" type="date" /></div>
-            <div class="field"><label for="actNumber">Номер акта</label><input id="actNumber" placeholder="Например, 2026/451" autocomplete="off" /></div>
+            <div class="field"><label for="actNumber">Номер документа</label><input id="actNumber" placeholder="Например, DC-828-03" autocomplete="off" /></div>
           </div>
 
           <div class="section-label" style="margin-top:24px">Сотрудник USSS (RP)</div>
@@ -262,7 +272,7 @@
     import { parseCourtDocuments } from "./majestic-ai.js";
 
     (() => {
-      const ids = ['recipient', 'caseType', 'caseNumber', 'court', 'actDate', 'actNumber', 'agent', 'staticId'];
+      const ids = ['recipient', 'caseType', 'caseNumber', 'court', 'documentType', 'actDate', 'actNumber', 'agent', 'staticId'];
       const $ = id => document.getElementById(id);
       const value = id => $(id).value.trim();
       const safe = (id, fallback) => value(id) || fallback;
@@ -286,14 +296,15 @@
         const caseType = safe('caseType', '[иск/определение/решение]');
         const caseNumber = safe('caseNumber', '[номер]');
         const court = safe('court', '[Верховный / Апелляционный / Окружной]');
+        const documentType = safe('documentType', '[вид документа]');
         const date = formatDate(value('actDate'));
-        const actNumber = safe('actNumber', '[номер акта]');
+        const actNumber = safe('actNumber', '[номер документа]');
         const agent = safe('agent', '[имя]');
         const staticId = safe('staticId', '[статик]');
         return 'Уважаемый(ая) ' + recipient + '!\n' +
           'Секретная служба США уведомляет Вас по ' + caseType + ' №' + caseNumber +
           ', который рассматривает ' + court + ' суд штата San-Andreas.\n' +
-          date + ' суд опубликовал акт ' + actNumber +
+          date + ' суд опубликовал ' + documentType + ' ' + actNumber +
           '. Ознакомьтесь с ним на портале штата.\n' +
           'С уважением, агент USSS ' + agent + ' ' + staticId;
       }
@@ -516,6 +527,7 @@
           const parsed = parseCourtDocuments(texts.join('\n'));
           if (parsed.recipients.length) $('recipient').value = parsed.recipients.join('\n');
           if (parsed.caseType) $('caseType').value = parsed.caseType;
+          if (parsed.documentType) $('documentType').value = parsed.documentType;
           if (parsed.caseNumber) $('caseNumber').value = parsed.caseNumber;
           if (parsed.court) $('court').value = parsed.court;
           if (parsed.actDate) $('actDate').value = parsed.actDate;

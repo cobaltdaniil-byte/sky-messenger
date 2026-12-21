@@ -34,3 +34,9 @@ The workflow stages the HTML at `/tmp/majestic-government-index.html` and the in
   and language data are downloaded from public CDNs when the user starts recognition.
 - Recognition is assistive, not a legal review: all extracted fields and recipients
   should be checked before using the RP notice.
+
+
+The document reader separately detects the published document type from its heading
+(for example, `ОПРЕДЕЛЕНИЕ` becomes `определение`) and places that exact type in the
+notification instead of the generic word "акт". The underlying case type (for example,
+`иск`) remains a separate field.
