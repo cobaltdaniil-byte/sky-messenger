@@ -27,12 +27,12 @@ function validPersonName(value) {
 function removeSignatureAndOcrNoise(point) {
   let result = String(point ?? "").trim();
   const signatureMarkers = [
-    /\\bDobrynya\\s+Hatred\\b/i,
-    /\\bОкружной\\s+судья\\b/i,
-    /\\bСудья\\s+[A-ZА-ЯЁ][\\p{L}'-]+(?:\\s+[A-ZА-ЯЁ][\\p{L}'-]+)?/u,
-    /\\b(?:подпись|печать|signature|seal)\\b/i,
-    /\\bTHE\\s+STATE\\s+OF\\s+SAN\\s+ANDREAS\\b/i,
-    /\\bUNITED\\s+STATES\\s+OF\\s+AMERICA\\b/i
+    /\bDobrynya\s+Hatred\b/i,
+    /\bОкружной\s+судья\b/i,
+    /\bСудья\s+[A-ZА-ЯЁ][\p{L}'-]+(?:\s+[A-ZА-ЯЁ][\p{L}'-]+)?/u,
+    /\b(?:подпись|печать|signature|seal)\b/i,
+    /\bTHE\s+STATE\s+OF\s+SAN\s+ANDREAS\b/i,
+    /\bUNITED\s+STATES\s+OF\s+AMERICA\b/i
   ];
   let cutAt = -1;
   for (const marker of signatureMarkers) {
@@ -45,7 +45,7 @@ function removeSignatureAndOcrNoise(point) {
   const lastSentenceEnd = result.lastIndexOf(".");
   if (lastSentenceEnd >= 0) {
     const suffix = result.slice(lastSentenceEnd + 1).trim();
-    const tokens = suffix.match(/[\\p{L}\\d]+/gu) ?? [];
+    const tokens = suffix.match(/[\p{L}\d]+/gu) ?? [];
     const shortTokenRatio = tokens.length
       ? tokens.filter(token => token.length <= 2).length / tokens.length
       : 0;
