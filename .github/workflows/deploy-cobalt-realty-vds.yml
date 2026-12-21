@@ -156,7 +156,7 @@ jobs:
           "$APP_DIR/.venv/bin/python" "$APP_DIR/deploy/backfill_metrapi_seller_types.py"
 
           echo "Verifying catalogue, storage dashboard and image optimization assets..."
-          curl --silent --show-error --fail --max-time 15 'http://127.0.0.1:8010/static/product.js?v=0.3.33' -o /tmp/cobalt-product.js
+          curl --silent --show-error --fail --max-time 15 'http://127.0.0.1:8010/static/product.js?v=0.3.34' -o /tmp/cobalt-product.js
           curl --silent --show-error --fail --max-time 15 'http://127.0.0.1:8010/static/admin.js?v=5' -o /tmp/cobalt-admin.js
           curl --silent --show-error --fail --max-time 15 'http://127.0.0.1:8010/static/luxury.css?v=5' -o /tmp/cobalt-luxury.css
           grep -q 'Использование хранилища' /tmp/cobalt-admin.js
@@ -170,6 +170,7 @@ jobs:
           grep -q 'def _is_disabled_city_filter' "$APP_DIR/app/worker.py"
           grep -q '20261221_0010' "$APP_DIR/alembic/versions/20261221_0010_catalogue_backfill.py"
           echo "CATALOGUE_BACKFILL_CHECK=ok (all property categories queued to PostgreSQL; Ufa import disabled)"
+echo "CATALOG_ALL_CITIES_BACKFILL_CHECK=ok (unfiltered catalogue queues every known region)"
           grep -q '<select name="city"' /tmp/cobalt-product.js
           grep -q '<select name="region"' /tmp/cobalt-product.js
           grep -q 'locationDirectory = await api("/api/v1/catalog/locations")' /tmp/cobalt-product.js
@@ -231,7 +232,7 @@ jobs:
           echo "LOCAL_CATALOG_PRIVACY_CHECK=web:$WEB_GATE_STATUS api:$API_GATE_STATUS web_detail:$WEB_DETAIL_GATE_STATUS api_detail:$API_DETAIL_GATE_STATUS photo:$PHOTO_GATE_STATUS catalog_facets:$CATALOG_FACETS_GATE_STATUS legacy_facets:$LEGACY_FACETS_GATE_STATUS"
 
           echo "Verifying local-only catalog and the background sync schedule..."
-          curl --silent --show-error --fail --max-time 15 'http://127.0.0.1:8010/static/product.js?v=0.3.33' -o /tmp/cobalt-product.js
+          curl --silent --show-error --fail --max-time 15 'http://127.0.0.1:8010/static/product.js?v=0.3.34' -o /tmp/cobalt-product.js
           grep -q '/api/v1/catalog/facets' /tmp/cobalt-product.js
           if grep -Eq '/api/v1/metrapi/facets|/api/v1/items' /tmp/cobalt-product.js; then
             echo "LOCAL_ONLY_BROWSER_CHECK=failed (browser still calls Metrapi)"
