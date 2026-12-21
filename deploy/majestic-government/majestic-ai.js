@@ -68,7 +68,7 @@ export function parseCourtDocuments(sourceText) {
 
   const caseNumberPatterns = [
     /\bCase\s*(?:No\.?|Number)\s*\/?\s*[:#]?\s*([A-Z]{1,8}(?:[-/][A-Z0-9]{1,12})*(?:\s+\d{1,8}(?:[-/][A-Z0-9]{1,12})*)?|\d{1,8}(?:[-/][A-Z0-9]{1,12})+)/i,
-    /(?:по\s+делу|дел[оуае])\s*(?:№|No\.?)?\s*([A-ZА-ЯЁ]{1,8}(?:[-/][A-ZА-ЯЁ0-9]{1,12})*|\d{1,8}(?:[-/][A-ZА-ЯЁ0-9]{1,12})*)/i
+    /(?:по\s+делу|(?:^|[^а-яё])дел[оуае](?=$|[^а-яё]))\s*(?:№|No\.?)?\s*([A-ZА-ЯЁ]{1,8}(?:[-/][A-ZА-ЯЁ0-9]{1,12})*|\d{1,8}(?:[-/][A-ZА-ЯЁ0-9]{1,12})*)/i,
   ];
   const caseNumberMatch = caseNumberPatterns.map(pattern => text.match(pattern)).find(Boolean);
   const caseNumber = caseNumberMatch?.[1]
