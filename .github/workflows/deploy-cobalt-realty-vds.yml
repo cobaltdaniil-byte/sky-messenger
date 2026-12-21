@@ -154,11 +154,13 @@ jobs:
 
           echo "Restoring seller classifications from saved Metrapi data (no external API calls)..."
           "$APP_DIR/.venv/bin/python" "$APP_DIR/deploy/backfill_metrapi_seller_types.py"
+          echo "Checking saved seller metadata without printing personal names or making provider requests..."
+          "$APP_DIR/.venv/bin/python" "$APP_DIR/deploy/seller_diagnostics.py"
 
           echo "Verifying catalogue, storage dashboard and image optimization assets..."
-          curl --silent --show-error --fail --max-time 15 'http://127.0.0.1:8010/static/product.js?v=0.3.36' -o /tmp/cobalt-product.js
+          curl --silent --show-error --fail --max-time 15 'http://127.0.0.1:8010/static/product.js?v=0.3.38' -o /tmp/cobalt-product.js
           curl --silent --show-error --fail --max-time 15 'http://127.0.0.1:8010/static/admin.js?v=5' -o /tmp/cobalt-admin.js
-          curl --silent --show-error --fail --max-time 15 'http://127.0.0.1:8010/static/luxury.css?v=6' -o /tmp/cobalt-luxury.css
+          curl --silent --show-error --fail --max-time 15 'http://127.0.0.1:8010/static/luxury.css?v=8' -o /tmp/cobalt-luxury.css
           grep -q 'Использование хранилища' /tmp/cobalt-admin.js
           grep -q 'get_optimized_image' "$APP_DIR/app/web.py"
           grep -q 'CACHE_MAX_BYTES' "$APP_DIR/app/image_cache.py"
@@ -170,17 +172,20 @@ jobs:
           grep -q 'const population = data.catalog_population' /tmp/cobalt-product.js
           grep -q 'Marketplace presentation' "$APP_DIR/app/static/luxury.css"
           grep -q 'def _queue_catalog_backfill' "$APP_DIR/app/web.py"
-          grep -q 'def _known_catalog_backfill_regions' "$APP_DIR/app/web.py"
+          grep -q 'CATALOG_CITIES' "$APP_DIR/app/catalog_config.py"
           grep -q '"location": "все города"' "$APP_DIR/app/web.py"
           grep -q 'worker_error = worker_state.last_error' "$APP_DIR/app/web.py"
           grep -q 'def _seed_one_catalog_scope' "$APP_DIR/app/worker.py"
           grep -q 'pending_catalog_count' "$APP_DIR/app/worker.py"
-          grep -q 'city_priority = 0 if filters.get("locality")' "$APP_DIR/app/worker.py"
+          grep -q 'def _catalog_city_filter' "$APP_DIR/app/worker.py"
           grep -q 'parsedate_to_datetime' "$APP_DIR/app/metrapi_client.py"
-          grep -q 'def _is_disabled_city_filter' "$APP_DIR/app/worker.py"
+          grep -q 'def _is_supported_city_filter' "$APP_DIR/app/worker.py"
+          grep -q 'function addressLabel(property)' /tmp/cobalt-product.js
+          grep -q 'listing-card-seller' /tmp/cobalt-product.js
+          grep -q 'listing-card-seller' "$APP_DIR/app/static/luxury.css"
           grep -q '20261221_0010' "$APP_DIR/alembic/versions/20261221_0010_catalogue_backfill.py"
-          echo "CATALOGUE_BACKFILL_CHECK=ok (all property categories queued to PostgreSQL; Ufa import disabled)"
-          echo "CATALOG_ALL_CITIES_BACKFILL_CHECK=ok (unfiltered catalogue queues every known region)"
+          echo "CATALOGUE_BACKFILL_CHECK=ok (all property categories; only three configured cities)"
+          echo "CATALOG_ALL_CITIES_BACKFILL_CHECK=ok (all cities means Salavat, Ishimbay and Sterlitamak)"
           grep -q '<select name="city"' /tmp/cobalt-product.js
           grep -q '<select name="region"' /tmp/cobalt-product.js
           grep -q 'locationDirectory = await api("/api/v1/catalog/locations")' /tmp/cobalt-product.js
@@ -198,17 +203,16 @@ jobs:
           regions = payload.get("regions") or []
           cities = payload.get("cities") or []
           city_names = {str(item.get("value") or "").casefold() for item in cities}
-          required_cities = {"ишимбай", "салават"}
-          missing_cities = required_cities - city_names
-          if not regions or not cities or missing_cities or "уфа" in city_names:
+          expected_cities = {"салават", "ишимбай", "стерлитамак"}
+          if city_names != expected_cities or len(regions) != 1:
               raise SystemExit(
                   "CATALOG_LOCATION_DIRECTORY_CHECK=failed "
-                  f"(missing={sorted(missing_cities)}, ufa_disabled={'уфа' not in city_names})"
+                  f"(cities={sorted(city_names)}, regions={len(regions)})"
               )
           print(
               "CATALOG_LOCATION_DIRECTORY_CHECK=ok "
               f"regions:{len(regions)} cities:{len(cities)} "
-              "ishimbay:present salavat:present ufa:disabled"
+              "salavat:present ishimbay:present sterlitamak:present"
           )
           PY
           if grep -Eq 'Зона сбора Metrapi|city_code|/api/v1/metrapi/cities' /tmp/cobalt-product.js; then
@@ -241,8 +245,8 @@ jobs:
           test "$LEGACY_FACETS_GATE_STATUS" = "401"
           echo "LOCAL_CATALOG_PRIVACY_CHECK=web:$WEB_GATE_STATUS api:$API_GATE_STATUS web_detail:$WEB_DETAIL_GATE_STATUS api_detail:$API_DETAIL_GATE_STATUS photo:$PHOTO_GATE_STATUS catalog_facets:$CATALOG_FACETS_GATE_STATUS legacy_facets:$LEGACY_FACETS_GATE_STATUS"
 
-          echo "Verifying local-only catalog and the background sync schedule..."
-          curl --silent --show-error --fail --max-time 15 'http://127.0.0.1:8010/static/product.js?v=0.3.36' -o /tmp/cobalt-product.js
+          echo "Verifying local-only catalog, slow request pacing, and saved-search notifications..."
+          curl --silent --show-error --fail --max-time 15 'http://127.0.0.1:8010/static/product.js?v=0.3.38' -o /tmp/cobalt-product.js
           grep -q '/api/v1/catalog/facets' /tmp/cobalt-product.js
           if grep -Eq '/api/v1/metrapi/facets|/api/v1/items' /tmp/cobalt-product.js; then
             echo "LOCAL_ONLY_BROWSER_CHECK=failed (browser still calls Metrapi)"
@@ -252,8 +256,14 @@ jobs:
             echo "LOCAL_ONLY_API_CHECK=failed (web catalog has an upstream client path)"
             exit 1
           fi
-          grep -q 'METRAPI_SYNC_INTERVAL_SECONDS = 180.0' "$APP_DIR/app/worker.py"
-          echo "LOCAL_ONLY_CATALOG_CHECK=ok (catalog and facets are database-backed; worker interval is 180 seconds)"
+          grep -q 'REQUEST_INTERVAL_SECONDS = 30.0' "$APP_DIR/app/worker.py"
+          grep -q 'WORKER_TICK_INTERVAL_SECONDS = 5.0' "$APP_DIR/app/worker.py"
+          grep -q 'METRAPI_FEED_POLL_INTERVAL_SECONDS = 600.0' "$APP_DIR/app/worker.py"
+          grep -q 'METRAPI_DELISTED_POLL_INTERVAL_SECONDS = 1800.0' "$APP_DIR/app/worker.py"
+          grep -q 'SEED_PAGE_LIMIT = 1000' "$APP_DIR/app/worker.py"
+          grep -q 'FEED_PAGE_LIMIT = 1000' "$APP_DIR/app/worker.py"
+          grep -q 'def _notify_matching_users' "$APP_DIR/app/worker.py"
+          echo "LOCAL_ONLY_CATALOG_CHECK=ok (1 Metrapi read per 30s; each city feed every 10min; 1000 rows per page)"
 
           REGISTER_STATUS="$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8010/admin/register)"
           test "$REGISTER_STATUS" = "404"
@@ -294,7 +304,7 @@ jobs:
           PUBLIC_REGISTER_STATUS="$(curl --noproxy '*' --silent --show-error --max-time 20 \
             -o /dev/null -w '%{http_code}' https://avito.cobaltinc.ru/register)"
           LUXURY_CSS_STATUS="$(curl --noproxy '*' --silent --show-error --max-time 20 \
-            -o /dev/null -w '%{http_code}' 'https://avito.cobaltinc.ru/static/luxury.css?v=6')"
+            -o /dev/null -w '%{http_code}' 'https://avito.cobaltinc.ru/static/luxury.css?v=8')"
           test "$ADMIN_STATUS" = "200"
           test "$USER_STATUS" = "200"
           test "$REGISTER_STATUS" = "404"
