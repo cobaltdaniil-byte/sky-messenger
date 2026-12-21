@@ -1,0 +1,38 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { parseCourtDocuments } from "../deploy/majestic-government/majestic-ai.js";
+
+const pageOne =
+  "ОКРУЖНОЙ СУД ШТАТА САН-АНДРЕАС\n" +
+  "ОПРЕДЕЛЕНИЕ\n" +
+  "от 21.12.2026\n" +
+  "об удовлетворении ходатайства\n" +
+  "DC-828-03\n" +
+  "Окружной суд штата San Andreas в лице Окружного судьи Dobrynya Hatred, " +
+  "удостоверение №231112, рассмотрев ходатайство ответственного Прокурора Nero Cardero " +
+  "по делу № 828 Исковое заявление в Окружной суд №828 Lin Fox (211225) " +
+  "против (VS) Jared Orlov (249239).";
+
+test("extracts case details and three participants from the Majestic sample", () => {
+  const result = parseCourtDocuments(pageOne);
+  assert.equal(result.caseType, "иск");
+  assert.equal(result.caseNumber, "828");
+  assert.equal(result.court, "Окружной");
+  assert.equal(result.actDate, "2026-12-21");
+  assert.equal(result.actNumber, "DC-828-03");
+  assert.deepEqual(result.recipients, ["Nero Cardero", "Lin Fox", "Jared Orlov"]);
+});
+
+test("does not mistake the published act heading for the underlying case type", () => {
+  const result = parseCourtDocuments("ОПРЕДЕЛЕНИЕ от 21.12.2026 DC-828-03. Дело №828. Исковое заявление №828 Lin Fox (211225) против Jared Orlov (249239). Прокурор Nero Cardero.");
+  assert.equal(result.caseType, "иск");
+});
+
+test("keeps unknown fields empty instead of inventing data", () => {
+  const result = parseCourtDocuments("В документе упоминается Dobrynya Hatred и Окружной суд.");
+  assert.equal(result.caseNumber, "");
+  assert.equal(result.actNumber, "");
+  assert.equal(result.actDate, "");
+  assert.equal(result.court, "Окружной");
+  assert.deepEqual(result.recipients, []);
+});
