@@ -17,3 +17,5 @@ The installer stops without changing an existing `/Majestic` route if it cannot
 uniquely identify the HTTPS vhost or detects an unmanaged file at its target
 paths. It makes backups and restores the previous page/configuration if the
 Nginx test or reload fails.
+
+The workflow stages the HTML at `/tmp/majestic-government-index.html` and the installer at `/tmp/install-nginx.sh`; these filenames are part of the installer contract.
