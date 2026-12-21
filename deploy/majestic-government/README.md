@@ -40,3 +40,9 @@ The document reader separately detects the published document type from its head
 (for example, `ОПРЕДЕЛЕНИЕ` becomes `определение`) and places that exact type in the
 notification instead of the generic word "акт". The underlying case type (for example,
 `иск`) remains a separate field.
+
+
+The operative section (`ОПРЕДЕЛИЛ`, `ПОСТАНОВИЛ`, or `РЕШИЛ`) is also parsed
+into two editable notification additions: orders explicitly addressed to USSS and
+separate procedural explanations addressed to participants. Unrelated deadlines and
+orders without a USSS addressee are not inserted into the USSS task block.

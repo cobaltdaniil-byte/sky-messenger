@@ -11,12 +11,18 @@ const pageOne =
   "Окружной суд штата San Andreas в лице Окружного судьи Dobrynya Hatred, " +
   "удостоверение №231112, рассмотрев ходатайство ответственного Прокурора Nero Cardero " +
   "по делу № 828 Исковое заявление в Окружной суд №828 Lin Fox (211225) " +
-  "против (VS) Jared Orlov (249239).";
+  "против (VS) Jared Orlov (249239). " +
+  "ОПРЕДЕЛИЛ: 1. Ходатайство удовлетворить. " +
+  "2. Продлить срок проведения проверки до 23 декабря 2026 года, 15 часов 00 минут. " +
+  "3. Обязать сотрудников USSS уведомить всех участников процесса и направить им копию настоящего определения. " +
+  "4. Разъяснить участникам процесса, что дальнейшее движение дела осуществляется с учётом настоящего определения.";
 
 test("extracts case details and three participants from the Majestic sample", () => {
   const result = parseCourtDocuments(pageOne);
   assert.equal(result.caseType, "иск");
   assert.equal(result.documentType, "определение");
+  assert.match(result.usssInstructions, /направить им копию настоящего определения/i);
+  assert.match(result.participantClarifications, /дальнейшее движение дела/i);
   assert.equal(result.caseNumber, "828");
   assert.equal(result.court, "Окружной");
   assert.equal(result.documentType, "определение");
@@ -35,10 +41,17 @@ test("recognizes a decision heading as a published document type", () => {
   assert.equal(result.documentType, "решение");
 });
 
+test("does not copy unrelated case deadlines into USSS instructions", () => {
+  const result = parseCourtDocuments("ОПРЕДЕЛИЛ: 1. Продлить срок проверки до 23 декабря 2026 года. 2. Обязать сотрудников USSS предоставить копии материалов дела.");
+  assert.equal(result.usssInstructions, "Обязать сотрудников USSS предоставить копии материалов дела.");
+});
+
 test("keeps unknown fields empty instead of inventing data", () => {
   const result = parseCourtDocuments("В документе упоминается Dobrynya Hatred и Окружной суд.");
   assert.equal(result.caseNumber, "");
   assert.equal(result.documentType, "");
+  assert.equal(result.usssInstructions, "");
+  assert.equal(result.participantClarifications, "");
   assert.equal(result.actNumber, "");
   assert.equal(result.actDate, "");
   assert.equal(result.court, "Окружной");

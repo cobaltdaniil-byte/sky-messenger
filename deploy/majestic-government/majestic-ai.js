@@ -86,9 +86,30 @@ export function parseCourtDocuments(sourceText) {
   const documentText = text.slice(0, 2500);
   const documentType = documentTypePatterns.find(([pattern]) => pattern.test(documentText))?.[1] ?? "";
 
+  // Read only numbered operative clauses after the court's ruling heading.
+  const operativeMatch = text.match(/(?:ОПРЕДЕЛИЛ|ПОСТАНОВИЛ|РЕШИЛ)\\s*:?\\s*([\\s\\S]*)/i);
+  const operativeText = operativeMatch?.[1] ?? "";
+  const pointMarkers = [...operativeText.matchAll(/(?:^|\\s)(\\d{1,2})[.)]\\s*/g)];
+  const operativePoints = pointMarkers.map((match, index) => {
+    const start = match.index + match[0].length;
+    const end = pointMarkers[index + 1]?.index ?? operativeText.length;
+    return operativeText.slice(start, end).trim();
+  }).filter(Boolean);
+
+  const usssInstructions = operativePoints.filter(point =>
+    /\\bUSSS\\b|секретн[а-яё]*\\s+служб|сотрудник[а-яё]*\\s+USSS/i.test(point) &&
+    /обязать|поручить|предписать|возложить|обеспечить|уведомить|предоставить|направить|передать|подготовить|провести|организовать|представить|сопроводить|доставить|запросить/i.test(point)
+  ).join("\\n");
+
+  const participantClarifications = operativePoints.filter(point =>
+    /(?:разъяснить|довести\\s+до\\s+сведения|указать|сообщить|предупредить)\\s+(?:всем\\s+)?участник[а-яё]*/i.test(point)
+  ).join("\\n");
+
   return {
     caseType,
     documentType,
+    usssInstructions,
+    participantClarifications,
     caseNumber,
     court,
     actDate,

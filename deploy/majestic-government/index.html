@@ -236,6 +236,12 @@
             <div class="field"><label for="actNumber">Номер документа</label><input id="actNumber" placeholder="Например, DC-828-03" autocomplete="off" /></div>
           </div>
 
+          <div class="section-label" style="margin-top:24px">Дополнительные указания суда</div>
+          <div class="field-grid">
+            <div class="field full"><label for="usssInstructions">Дополнительные поручения USSS</label><textarea id="usssInstructions" rows="3" placeholder="AI извлечёт действия, которые суд возложил на сотрудников USSS."></textarea></div>
+            <div class="field full"><label for="participantClarifications">Разъяснения участникам дела</label><textarea id="participantClarifications" rows="3" placeholder="AI извлечёт дополнительные разъяснения суда для участников."></textarea></div>
+          </div>
+
           <div class="section-label" style="margin-top:24px">Сотрудник USSS (RP)</div>
           <div class="field-grid">
             <div class="field"><label for="agent">Имя агента</label><input id="agent" placeholder="Имя Фамилия" autocomplete="off" /></div>
@@ -272,7 +278,7 @@
     import { parseCourtDocuments } from "./majestic-ai.js";
 
     (() => {
-      const ids = ['recipient', 'caseType', 'caseNumber', 'court', 'documentType', 'actDate', 'actNumber', 'agent', 'staticId'];
+      const ids = ['recipient', 'caseType', 'caseNumber', 'court', 'documentType', 'actDate', 'actNumber', 'usssInstructions', 'participantClarifications', 'agent', 'staticId'];
       const $ = id => document.getElementById(id);
       const value = id => $(id).value.trim();
       const safe = (id, fallback) => value(id) || fallback;
@@ -299,13 +305,17 @@
         const documentType = safe('documentType', '[вид документа]');
         const date = formatDate(value('actDate'));
         const actNumber = safe('actNumber', '[номер документа]');
+        const additional = [];
+        if (value('usssInstructions')) additional.push('Дополнительные поручения USSS: ' + value('usssInstructions'));
+        if (value('participantClarifications')) additional.push('Разъяснения суда участникам: ' + value('participantClarifications'));
         const agent = safe('agent', '[имя]');
         const staticId = safe('staticId', '[статик]');
-        return 'Уважаемый(ая) ' + recipient + '!\n' +
+        return 'Уважаемый(ая) ' + recipient + '!\\n' +
           'Секретная служба США уведомляет Вас по ' + caseType + ' №' + caseNumber +
-          ', который рассматривает ' + court + ' суд штата San-Andreas.\n' +
+          ', который рассматривает ' + court + ' суд штата San-Andreas.\\n' +
           date + ' суд опубликовал ' + documentType + ' ' + actNumber +
-          '. Ознакомьтесь с ним на портале штата.\n' +
+          '. Ознакомьтесь с ним на портале штата.' +
+          (additional.length ? '\\n' + additional.join('\\n') : '') + '\\n' +
           'С уважением, агент USSS ' + agent + ' ' + staticId;
       }
 
@@ -528,6 +538,8 @@
           if (parsed.recipients.length) $('recipient').value = parsed.recipients.join('\n');
           if (parsed.caseType) $('caseType').value = parsed.caseType;
           if (parsed.documentType) $('documentType').value = parsed.documentType;
+          if (parsed.usssInstructions) $('usssInstructions').value = parsed.usssInstructions;
+          if (parsed.participantClarifications) $('participantClarifications').value = parsed.participantClarifications;
           if (parsed.caseNumber) $('caseNumber').value = parsed.caseNumber;
           if (parsed.court) $('court').value = parsed.court;
           if (parsed.actDate) $('actDate').value = parsed.actDate;
