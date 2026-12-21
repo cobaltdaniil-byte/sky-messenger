@@ -256,6 +256,56 @@ jobs:
             exit 1
           fi
 
+          echo "=== LIVE CATALOGUE IMPORT DIAGNOSTICS (no secrets) ==="
+          "$APP_DIR/.venv/bin/python" - <<'PY'
+          from sqlalchemy import func
+          from app.database import SessionLocal
+          from app.integration_models import IntegrationSettings, MetrapiCatalogSeed, RealtyWorkerState
+          from app.models import PropertyObject, SourceListing
+
+          with SessionLocal() as db:
+              cfg = db.get(IntegrationSettings, 1)
+              state = db.get(RealtyWorkerState, 1)
+              print(
+                  "WORKER_CONFIG "
+                  f"metrapi_key_configured={bool(cfg and cfg.metrapi_key_enc)} "
+                  f"next_channel={state.next_channel if state else 'missing'} "
+                  f"last_error={(state.last_error or '')[:300] if state else 'missing'} "
+                  f"last_worker_at={state.last_worker_at if state else None}"
+              )
+              seeds = db.query(MetrapiCatalogSeed).order_by(
+                  MetrapiCatalogSeed.last_sync_at.asc().nullsfirst()
+              ).all()
+              print(f"CATALOG_QUEUE total={len(seeds)}")
+              for seed in seeds:
+                  filters = seed.filters or {}
+                  geo = filters.get("locality") or filters.get("city") or filters.get("region") or "unknown"
+                  print(
+                      "CATALOG_SCOPE "
+                      f"geo={str(geo)[:100]} seeded={seed.seeded} "
+                      f"has_cursor={bool(seed.items_cursor)} "
+                      f"last_sync_at={seed.last_sync_at} "
+                      f"last_error={(seed.last_error or '')[:300]}"
+                  )
+              rows = db.query(
+                  PropertyObject.city, PropertyObject.region,
+                  func.count(SourceListing.id)
+              ).outerjoin(
+                  SourceListing, SourceListing.property_object_id == PropertyObject.id
+              ).filter(
+                  PropertyObject.merged_into_id.is_(None),
+                  PropertyObject.country_code == "RU",
+              ).group_by(
+                  PropertyObject.city, PropertyObject.region
+              ).order_by(
+                  func.count(SourceListing.id).desc()
+              ).limit(40).all()
+              for city, region, count in rows:
+                  print(f"CATALOG_CITY city={city or ''} region={region or ''} listings={count}")
+          PY
+          echo "=== WORKER JOURNAL (last 60 minutes) ==="
+          journalctl -u cobalt-realty-worker.service --since "60 minutes ago" -n 160 --no-pager || true
+
           echo "Cobalt Realty deployed at commit:"
           git -C "$APP_DIR" rev-parse --short HEAD
           echo "API ready; temporary registration closed; worker running."
