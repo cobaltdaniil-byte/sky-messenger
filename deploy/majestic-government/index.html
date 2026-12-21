@@ -677,7 +677,7 @@
       });
 
       ids.forEach(id => $(id).addEventListener('input', render));
-      document.querySelectorAll('[data-agent-preset]').forEach(button => {
+      document.querySelectorAll('.agent-preset[data-agent][data-static-id]').forEach(button => {
         button.addEventListener('click', () => {
           $('agent').value = button.dataset.agent || '';
           $('staticId').value = button.dataset.staticId || '';
