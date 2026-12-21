@@ -76,6 +76,9 @@ test("keeps per-recipient notice short and shows additional court information on
   const builder = page.slice(start, end);
   assert.doesNotMatch(builder, /usssInstructions|participantClarifications|Дополнительные поручения|Разъяснения суда/);
   assert.match(builder, /\.join\('\\n'\)/);
+  assert.doesNotMatch(builder, /caseType/);
+  assert.match(builder, /по делу/);
+  assert.doesNotMatch(builder, /по ' \+ caseType/);
   assert.match(page, /id="sharedActions"/);
   assert.match(page, /ОДИН РАЗ ДЛЯ ВСЕГО ДЕЛА/);
   assert.match(page, /id="copySharedActions"/);
@@ -126,4 +129,28 @@ test("extracts English Case No/SC identifiers containing letters and digits", ()
 test("does not mistake the Case No label for the full identifier", () => {
   const result = parseCourtDocuments("Case No/SC-2026-0042. Окружной суд. Определение.");
   assert.equal(result.caseNumber, "SC-2026-0042");
+});
+
+
+test("splits SC 806/06 into case number and published document number", () => {
+  const result = parseCourtDocuments("Case No/SC 806/06. ОПРЕДЕЛЕНИЕ от 22.12.2026.");
+  assert.equal(result.caseNumber, "SC 806");
+  assert.equal(result.actNumber, "SC 806/06");
+});
+
+test("corrects OCR-confused Cyrillic В to 8 inside SC identifiers only", () => {
+  const result = parseCourtDocuments("Case No/SC В06/О6. ОПРЕДЕЛЕНИЕ от 22.12.2026. В отделении суда.");
+  assert.equal(result.caseNumber, "SC 806");
+  assert.equal(result.actNumber, "SC 806/06");
+});
+
+test("keeps a four-digit slash suffix as part of a case number", () => {
+  const result = parseCourtDocuments("Case No. SC 12/2026. ОПРЕДЕЛЕНИЕ.");
+  assert.equal(result.caseNumber, "SC 12/2026");
+  assert.equal(result.actNumber, "");
+});
+
+test("extracts a plain SC case reference without a Case No label", () => {
+  const result = parseCourtDocuments("Рассмотрев дело SC 804, суд постановил.");
+  assert.equal(result.caseNumber, "SC 804");
 });

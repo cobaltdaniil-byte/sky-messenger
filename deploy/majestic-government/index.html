@@ -325,8 +325,7 @@
         return value('recipient').split(/\r?\n/).map(name => name.trim()).filter(Boolean);
       }
       function buildMessage(recipient) {
-        const caseType = safe('caseType', '[тип дела]');
-        const caseNumber = safe('caseNumber', '[номер]');
+        const caseNumber = safe('caseNumber', '[номер дела]');
         const court = safe('court', '[Верховный / Апелляционный / Окружной]');
         const documentType = safe('documentType', '[вид документа]');
         const date = formatDate(value('actDate'));
@@ -335,8 +334,8 @@
         const staticId = safe('staticId', '[статик]');
         return [
           'Уважаемый(ая) ' + recipient + '!',
-          'Секретная служба США уведомляет Вас по ' + caseType + ' №' + caseNumber +
-            ', который рассматривает ' + court + ' суд штата San-Andreas.',
+          'Секретная служба США уведомляет Вас по делу ' + caseNumber +
+            ', которое рассматривает ' + court + ' суд штата San-Andreas.',
           date + ' суд опубликовал ' + documentType + ' ' + actNumber +
             '. Ознакомьтесь с ним на портале штата.',
           'С уважением, агент USSS ' + agent + ' ' + staticId
@@ -490,7 +489,7 @@
             allText += '\n' + pageText;
           } else {
             const worker = await getOcrWorker();
-            const scale = 1.55;
+            const scale = 2.0;
             const viewport = page.getViewport({ scale });
             const canvas = document.createElement('canvas');
             const context = canvas.getContext('2d', { willReadFrequently: true });

@@ -14,6 +14,18 @@ const unique = values => {
   });
 };
 
+function normalizeOcrIdentifierDigits(value) {
+  // OCR can confuse the digit 8 with Cyrillic В, especially in SC identifiers.
+  // Correct only identifier-shaped numeric segments; never rewrite ordinary Russian prose.
+  return String(value ?? "").replace(
+    /\bS[CС]\s+([0-9ВвОо]{1,8})(?:\s*\/\s*([0-9ВвОо]{1,3})(?![0-9ВвОо]))?/giu,
+    (_match, mainNumber, suffix) => {
+      const normalizeDigits = part => part.replace(/[Вв]/g, "8").replace(/[Оо]/g, "0");
+      return "SC " + normalizeDigits(mainNumber) + (suffix ? "/" + normalizeDigits(suffix) : "");
+    }
+  );
+}
+
 function validPersonName(value) {
   const name = clean(value).replace(/[.,;:]+$/, "");
   const words = name.split(" ");
@@ -61,22 +73,34 @@ function removeSignatureAndOcrNoise(point) {
 }
 
 export function parseCourtDocuments(sourceText) {
-  const text = clean(sourceText)
+  const text = normalizeOcrIdentifierDigits(clean(sourceText)
     .replace(/№\s*(\d)/g, "№ $1")
     .replace(/\s*\(\s*VS\s*\)\s*/gi, " ")
-    .replace(/\bSan\s+Andreas\b/gi, "San Andreas");
+    .replace(/\bSan\s+Andreas\b/gi, "San Andreas"));
 
+  // A short slash suffix is the published document number, while the base is the case number:
+  // "SC 806/06" => case "SC 806", document "SC 806/06".
+  const scDocumentMatch = text.match(/\bSC\s+(\d{1,8})\s*\/\s*(\d{1,3})(?!\d)\b/i);
   const caseNumberPatterns = [
     /\bCase\s*(?:No\.?|Number)\s*\/?\s*[:#]?\s*([A-Z]{1,8}(?:[-/][A-Z0-9]{1,12})*(?:\s+\d{1,8}(?:[-/][A-Z0-9]{1,12})*)?|\d{1,8}(?:[-/][A-Z0-9]{1,12})+)/i,
-    /(?:по\s+делу|(?:^|[^а-яё])дел[оуае](?=$|[^а-яё]))\s*(?:№|No\.?)?\s*([A-ZА-ЯЁ]{1,8}(?:[-/][A-ZА-ЯЁ0-9]{1,12})*|\d{1,8}(?:[-/][A-ZА-ЯЁ0-9]{1,12})*)/i,
+    /(?:по\s+делу|(?:^|[^а-яё])дел[оуае](?=$|[^а-яё]))\s*(?:№|No\.?)?\s*(SC\s+\d{1,8}(?:\s*\/\s*\d{1,3})?)/i,
+    /(?:по\s+делу|(?:^|[^а-яё])дел[оуае](?=$|[^а-яё]))\s*(?:№|No\.?)?\s*([A-ZА-ЯЁ]{1,8}(?:[-/][A-ZА-ЯЁ0-9]{1,12})*|\d{1,8}(?:[-/][A-ZА-ЯЁ0-9]{1,12})*)/i
   ];
   const caseNumberMatch = caseNumberPatterns.map(pattern => text.match(pattern)).find(Boolean);
-  const caseNumber = caseNumberMatch?.[1]
-    ? caseNumberMatch[1].replace(/\s*([/-])\s*/g, "$1").replace(/\s+/g, " ").trim()
-    : "";
+  const scYearCaseMatch = text.match(/\bSC\s+\d{1,8}\s*\/\s*\d{4}\b/i);
+  const scBaseCaseMatch = text.match(/\bSC\s+(\d{1,8})\b/i);
+  const caseNumber = scDocumentMatch
+    ? "SC " + scDocumentMatch[1]
+    : caseNumberMatch?.[1]
+      ? caseNumberMatch[1].replace(/\s*([/-])\s*/g, "$1").replace(/\s+/g, " ").trim()
+      : scYearCaseMatch?.[0]?.replace(/\s+/g, " ") ?? (scBaseCaseMatch ? "SC " + scBaseCaseMatch[1] : "");
 
   const actMatch = text.match(/\bD[CС]\s*-\s*\d{1,8}\s*-\s*\d{1,8}\b/i);
-  const actNumber = actMatch ? actMatch[0].replace(/\s+/g, "").toUpperCase().replace("С", "C") : "";
+  const actNumber = scDocumentMatch
+    ? "SC " + scDocumentMatch[1] + "/" + scDocumentMatch[2]
+    : actMatch
+      ? actMatch[0].replace(/\s+/g, "").toUpperCase().replace("С", "C")
+      : "";
 
   const dateMatch = text.match(/\b(\d{1,2})[./](\d{1,2})[./](20\d{2})\b/);
   const actDate = dateMatch
