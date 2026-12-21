@@ -94,13 +94,14 @@ export function parseCourtDocuments(sourceText) {
   const caseNumberMatch = caseNumberPatterns.map(pattern => text.match(pattern)).find(Boolean);
   const scYearCaseMatch = text.match(/\bSC\s+\d{1,8}\s*\/\s*\d{4}\b/i);
   const scBaseCaseMatch = text.match(/\bSC\s+(\d{1,8})\b/i);
-  const caseNumber = scDocumentMatch
-    ? "SC " + scDocumentMatch[1]
-    : caseNumberMatch?.[1]
-      ? caseNumberMatch[1].replace(/\s*([/-])\s*/g, "$1").replace(/\s+/g, " ").trim()
-      : (scYearCaseMatch?.[0]?.replace(/\s+/g, " ")
-        ?? (scBaseCaseMatch ? "SC " + scBaseCaseMatch[1]
-          : (dcDocumentMatch ? "DC-" + dcDocumentMatch[1] : "")));
+  const caseNumber = dcDocumentMatch
+    ? "DC-" + dcDocumentMatch[1]
+    : scDocumentMatch
+      ? "SC " + scDocumentMatch[1]
+      : caseNumberMatch?.[1]
+        ? caseNumberMatch[1].replace(/\s*([/-])\s*/g, "$1").replace(/\s+/g, " ").trim()
+        : (scYearCaseMatch?.[0]?.replace(/\s+/g, " ")
+          ?? (scBaseCaseMatch ? "SC " + scBaseCaseMatch[1] : ""));
 
   const actNumber = scDocumentMatch
     ? "SC " + scDocumentMatch[1] + "/" + scDocumentMatch[2]

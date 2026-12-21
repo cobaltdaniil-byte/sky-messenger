@@ -207,3 +207,9 @@ test("extracts DC-828 from an explicit case-number phrase while preserving the f
   assert.equal(result.actNumber, "DC-828-03");
 });
 
+test("preserves the DC- prefix in the case number when the document act is DC-828-03", () => {
+  const result = parseCourtDocuments("ОПРЕДЕЛЕНИЕ от 21.12.2026. По делу №828, которое рассматривает Окружной суд. DC-828-03.");
+  assert.equal(result.caseNumber, "DC-828");
+  assert.equal(result.actNumber, "DC-828-03");
+});
+
