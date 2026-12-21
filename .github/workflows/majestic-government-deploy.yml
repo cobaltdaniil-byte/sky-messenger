@@ -26,6 +26,12 @@ jobs:
       - name: Checkout deployment files
         uses: actions/checkout@v4
 
+      - name: Test court document parser
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          node --check deploy/majestic-government/majestic-ai.js
+          node --test test/majestic-ai-parser.test.mjs
       - name: Validate existing VDS credential
         shell: bash
         run: |
@@ -76,6 +82,14 @@ jobs:
             -o PreferredAuthentications=password \
             -o PubkeyAuthentication=no \
             -o ConnectTimeout=10 -o LogLevel=ERROR \
+            deploy/majestic-government/majestic-ai.js \
+            "root@$VPS_HOST:/tmp/majestic-government-ai.js"
+          sshpass -e scp -P "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
             deploy/majestic-government/install-nginx.sh \
             "root@$VPS_HOST:/tmp/install-nginx.sh"
 
@@ -104,7 +118,7 @@ jobs:
             -o PubkeyAuthentication=no \
             -o ConnectTimeout=10 -o LogLevel=ERROR \
             "root@$VPS_HOST" \
-            'test -s /var/www/majestic-government/index.html && nginx -t >/dev/null && curl -kfsSL --max-time 15 --resolve avito.cobaltinc.ru:443:127.0.0.1 https://avito.cobaltinc.ru/Majestic/ | grep -q "MAJESTIC GOVERNMENT"'
+            'test -s /var/www/majestic-government/index.html && test -s /var/www/majestic-government/majestic-ai.js && nginx -t >/dev/null && curl -kfsSL --max-time 15 --resolve avito.cobaltinc.ru:443:127.0.0.1 https://avito.cobaltinc.ru/Majestic/ | grep -q "MAJESTIC GOVERNMENT" && curl -kfsSL --max-time 15 --resolve avito.cobaltinc.ru:443:127.0.0.1 https://avito.cobaltinc.ru/Majestic/majestic-ai.js | grep -q "parseCourtDocuments"'
 
       - name: Verify the public HTTPS page
         shell: bash
