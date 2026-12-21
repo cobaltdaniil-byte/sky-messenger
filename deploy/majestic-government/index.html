@@ -109,6 +109,18 @@
     .message-copy { min-height:34px; padding:0 12px; border-radius:9px; background:#ffe1ea; color:#c90048; font-size:10px; }
     .message-copy:hover { background:#ffd0dc; }
     .empty-messages { padding:28px 18px; border:1px dashed #dfe1e6; border-radius:14px; color:#9296a0; text-align:center; font-size:11px; line-height:1.6; }
+    .shared-actions { margin-top:18px; padding:17px; border:1px solid #e8c5d0; border-radius:16px; background:linear-gradient(145deg,#fff9fb,#fff); }
+    .shared-actions[hidden] { display:none; }
+    .shared-actions-head { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:13px; }
+    .shared-actions-kicker { color:#c90048; font-size:9px; font-weight:900; letter-spacing:.14em; }
+    .shared-actions-title { margin-top:4px; color:#302833; font-size:13px; font-weight:850; }
+    .shared-actions-badge { flex:0 0 auto; padding:6px 8px; border-radius:999px; background:#ffe1ea; color:#c90048; font-size:8px; font-weight:900; letter-spacing:.1em; }
+    .shared-action-content { display:grid; gap:10px; }
+    .shared-action-item { padding:12px 13px; border-radius:11px; background:#fff; border:1px solid #ece8eb; }
+    .shared-action-label { margin-bottom:6px; color:#78717b; font-size:9px; font-weight:850; letter-spacing:.1em; text-transform:uppercase; }
+    .shared-action-text { color:#3e3540; font-size:11px; line-height:1.65; white-space:pre-wrap; }
+    .shared-actions-footer { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:12px; color:#9296a0; font-size:9px; line-height:1.45; }
+    @media (max-width:520px) { .shared-actions { padding:13px; } .shared-actions-footer { align-items:flex-start; flex-direction:column; } .shared-actions-footer .message-copy { width:100%; } }
     @media (max-width:520px) {
       .ai-box { padding:14px; }
       .ai-actions { align-items:flex-start; flex-direction:column; }
@@ -263,6 +275,20 @@
         <div class="preview-wrap">
           <div class="preview-label"><strong>Сформированные сообщения</strong><span class="live">LIVE PREVIEW</span></div>
           <div id="messages" class="message-list" aria-live="polite"></div>
+          <section id="sharedActions" class="shared-actions" hidden aria-live="polite">
+            <div class="shared-actions-head">
+              <div>
+                <div class="shared-actions-kicker">ОДИН РАЗ ДЛЯ ВСЕГО ДЕЛА</div>
+                <div class="shared-actions-title">Что необходимо выполнить по определению</div>
+              </div>
+              <span class="shared-actions-badge">ОБЩИЙ БЛОК</span>
+            </div>
+            <div id="sharedActionContent" class="shared-action-content"></div>
+            <div class="shared-actions-footer">
+              <span>Этот блок не включается в персональные уведомления.</span>
+              <button type="button" class="message-copy" id="copySharedActions">Копировать поручения и разъяснения</button>
+            </div>
+          </section>
           <div class="preview-actions">
             <button class="copy-btn" id="copyPreview" type="button">Копировать все уведомления</button>
             <button class="small-btn" id="selectText" type="button">Выделить все</button>
@@ -299,24 +325,49 @@
         return value('recipient').split(/\r?\n/).map(name => name.trim()).filter(Boolean);
       }
       function buildMessage(recipient) {
-        const caseType = safe('caseType', '[иск/определение/решение]');
+        const caseType = safe('caseType', '[тип дела]');
         const caseNumber = safe('caseNumber', '[номер]');
         const court = safe('court', '[Верховный / Апелляционный / Окружной]');
         const documentType = safe('documentType', '[вид документа]');
         const date = formatDate(value('actDate'));
         const actNumber = safe('actNumber', '[номер документа]');
-        const additional = [];
-        if (value('usssInstructions')) additional.push('Дополнительные поручения USSS: ' + value('usssInstructions'));
-        if (value('participantClarifications')) additional.push('Разъяснения суда участникам: ' + value('participantClarifications'));
         const agent = safe('agent', '[имя]');
         const staticId = safe('staticId', '[статик]');
-        return 'Уважаемый(ая) ' + recipient + '!\\n' +
+        return [
+          'Уважаемый(ая) ' + recipient + '!',
           'Секретная служба США уведомляет Вас по ' + caseType + ' №' + caseNumber +
-          ', который рассматривает ' + court + ' суд штата San-Andreas.\\n' +
+            ', который рассматривает ' + court + ' суд штата San-Andreas.',
           date + ' суд опубликовал ' + documentType + ' ' + actNumber +
-          '. Ознакомьтесь с ним на портале штата.' +
-          (additional.length ? '\\n' + additional.join('\\n') : '') + '\\n' +
-          'С уважением, агент USSS ' + agent + ' ' + staticId;
+            '. Ознакомьтесь с ним на портале штата.',
+          'С уважением, агент USSS ' + agent + ' ' + staticId
+        ].join('\n');
+      }
+
+      function renderSharedActions() {
+        const block = $('sharedActions');
+        const content = $('sharedActionContent');
+        content.replaceChildren();
+        const sections = [
+          { label: 'Дополнительные поручения USSS', text: value('usssInstructions') },
+          { label: 'Разъяснения суда участникам', text: value('participantClarifications') }
+        ].filter(item => item.text);
+        if (!sections.length) {
+          block.hidden = true;
+          return;
+        }
+        block.hidden = false;
+        sections.forEach(item => {
+          const card = document.createElement('section');
+          card.className = 'shared-action-item';
+          const title = document.createElement('div');
+          title.className = 'shared-action-label';
+          title.textContent = item.label;
+          const body = document.createElement('div');
+          body.className = 'shared-action-text';
+          body.textContent = item.text;
+          card.append(title, body);
+          content.appendChild(card);
+        });
       }
 
       function render() {
@@ -328,6 +379,7 @@
           empty.className = 'empty-messages';
           empty.textContent = 'Загрузите документы и нажмите «Распознать и заполнить» либо введите получателей вручную.';
           list.appendChild(empty);
+          renderSharedActions();
           return;
         }
         names.forEach((name, index) => {
@@ -358,6 +410,7 @@
           card.append(head, body, actions);
           list.appendChild(card);
         });
+        renderSharedActions();
       }
 
       async function copyText(text, button) {
@@ -569,6 +622,12 @@
       });
 
       ids.forEach(id => $(id).addEventListener('input', render));
+      $('copySharedActions').addEventListener('click', () => {
+        const parts = [];
+        if (value('usssInstructions')) parts.push('Дополнительные поручения USSS:\n' + value('usssInstructions'));
+        if (value('participantClarifications')) parts.push('Разъяснения суда участникам:\n' + value('participantClarifications'));
+        if (parts.length) copyText(parts.join('\n\n'), $('copySharedActions'));
+      });
       $('copyPreview').addEventListener('click', () => {
         const all = recipients().map(name => buildMessage(name)).join('\n\n——————————\n\n');
         if (all) copyText(all, $('copyPreview'));

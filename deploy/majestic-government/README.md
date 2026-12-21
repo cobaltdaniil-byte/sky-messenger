@@ -51,3 +51,10 @@ orders without a USSS addressee are not inserted into the USSS task block.
 OCR cleanup: the operative section is cut off at judge signature/seal markers, and
 trailing low-quality OCR text from pale watermarks is removed when it has a strong
 short-token/noise signature. The original source documents remain untouched.
+
+
+Notification layout: every recipient gets only the original short notice text
+(address, case, court, document/date/code, and USSS sender signature). Extracted
+USSS instructions and participant explanations are displayed once in a separate
+shared block below all notices, with one copy action. They are never repeated in
+each recipient's individual message.

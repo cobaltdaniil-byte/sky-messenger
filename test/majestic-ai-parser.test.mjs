@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { parseCourtDocuments } from "../deploy/majestic-government/majestic-ai.js";
 
 const pageOne =
@@ -66,4 +67,16 @@ test("keeps unknown fields empty instead of inventing data", () => {
   assert.equal(result.actDate, "");
   assert.equal(result.court, "Окружной");
   assert.deepEqual(result.recipients, []);
+});
+
+test("keeps per-recipient notice short and shows additional court information once below", () => {
+  const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
+  const start = page.indexOf("function buildMessage(recipient)");
+  const end = page.indexOf("function renderSharedActions()", start);
+  const builder = page.slice(start, end);
+  assert.doesNotMatch(builder, /usssInstructions|participantClarifications|Дополнительные поручения|Разъяснения суда/);
+  assert.match(builder, /\.join\('\\n'\)/);
+  assert.match(page, /id="sharedActions"/);
+  assert.match(page, /ОДИН РАЗ ДЛЯ ВСЕГО ДЕЛА/);
+  assert.match(page, /id="copySharedActions"/);
 });
