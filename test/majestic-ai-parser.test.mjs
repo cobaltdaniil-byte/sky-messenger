@@ -187,3 +187,23 @@ test("shows two quick-fill buttons for the USSS sender name and static ID", () =
   assert.match(page, /\$\('staticId'\)\.value = button\.dataset\.staticId/);
 });
 
+test("derives DC-828 as the case number from published act DC-828-03 when OCR missed the case line", () => {
+  const source = "ОПРЕДЕЛЕНИЕ от 21.12.2026 DC-828-03. По делу в, которое рассматривает Окружной суд.";
+  const result = parseCourtDocuments(source);
+  assert.equal(result.caseNumber, "DC-828");
+  assert.equal(result.actNumber, "DC-828-03");
+});
+
+test("extracts numeric hyphenated case numbers and rejects a lone OCR letter after 'по делу'", () => {
+  const numeric = parseCourtDocuments("ОПРЕДЕЛЕНИЕ. По делу 10-8-2-8 рассматривает Окружной суд.");
+  assert.equal(numeric.caseNumber, "10-8-2-8");
+  const noise = parseCourtDocuments("ОПРЕДЕЛЕНИЕ. По делу в, которое рассматривает Окружной суд.");
+  assert.equal(noise.caseNumber, "");
+});
+
+test("extracts DC-828 from an explicit case-number phrase while preserving the full document code", () => {
+  const result = parseCourtDocuments("По делу DC-828. ОПРЕДЕЛЕНИЕ DC-828-03 от 21.12.2026.");
+  assert.equal(result.caseNumber, "DC-828");
+  assert.equal(result.actNumber, "DC-828-03");
+});
+

@@ -83,10 +83,13 @@ export function parseCourtDocuments(sourceText) {
   // A short slash suffix is the published document number, while the base is the case number:
   // "SC 806/06" => case "SC 806", document "SC 806/06".
   const scDocumentMatch = text.match(/\bSC\s+(\d{1,8})\s*\/\s*(\d{1,3})(?!\d)\b/i);
+  const dcDocumentMatch = text.match(/\bD[CС]\s*-\s*(\d{1,8})\s*-\s*(\d{1,8})\b/i);
+  // Identifiers must contain digits. This prevents a stray OCR letter such as "в"
+  // after "по делу" from being mistaken for the case number.
   const caseNumberPatterns = [
-    /\bCase\s*(?:No\.?|Number)\s*\/?\s*[:#]?\s*([A-Z]{1,8}(?:[-/][A-Z0-9]{1,12})*(?:\s+\d{1,8}(?:[-/][A-Z0-9]{1,12})*)?|\d{1,8}(?:[-/][A-Z0-9]{1,12})+)/i,
+    /\bCase\s*(?:No\.?|Number)\s*\/?\s*[:#]?\s*((?:[A-ZА-ЯЁ]{1,8}(?:\s+|[-/]))?\d{1,8}(?:[-/][A-ZА-ЯЁ0-9]{1,12})*)/i,
     /(?:по\s+делу|(?:^|[^а-яё])дел[оуае](?=$|[^а-яё]))\s*(?:№|No\.?)?\s*(SC\s+\d{1,8}(?:\s*\/\s*\d{1,3})?)/i,
-    /(?:по\s+делу|(?:^|[^а-яё])дел[оуае](?=$|[^а-яё]))\s*(?:№|No\.?)?\s*([A-ZА-ЯЁ]{1,8}(?:[-/][A-ZА-ЯЁ0-9]{1,12})*|\d{1,8}(?:[-/][A-ZА-ЯЁ0-9]{1,12})*)/i
+    /(?:по\s+делу|(?:^|[^а-яё])дел[оуае](?=$|[^а-яё]))\s*(?:№|No\.?)?\s*((?:[A-ZА-ЯЁ]{1,8}(?:\s+|[-/]))?\d{1,8}(?:[-/][A-ZА-ЯЁ0-9]{1,12})*)/i
   ];
   const caseNumberMatch = caseNumberPatterns.map(pattern => text.match(pattern)).find(Boolean);
   const scYearCaseMatch = text.match(/\bSC\s+\d{1,8}\s*\/\s*\d{4}\b/i);
@@ -95,13 +98,14 @@ export function parseCourtDocuments(sourceText) {
     ? "SC " + scDocumentMatch[1]
     : caseNumberMatch?.[1]
       ? caseNumberMatch[1].replace(/\s*([/-])\s*/g, "$1").replace(/\s+/g, " ").trim()
-      : scYearCaseMatch?.[0]?.replace(/\s+/g, " ") ?? (scBaseCaseMatch ? "SC " + scBaseCaseMatch[1] : "");
+      : scYearCaseMatch?.[0]?.replace(/\s+/g, " ")
+        ?? (scBaseCaseMatch ? "SC " + scBaseCaseMatch[1] : "")
+        || (dcDocumentMatch ? "DC-" + dcDocumentMatch[1] : "");
 
-  const actMatch = text.match(/\bD[CС]\s*-\s*\d{1,8}\s*-\s*\d{1,8}\b/i);
   const actNumber = scDocumentMatch
     ? "SC " + scDocumentMatch[1] + "/" + scDocumentMatch[2]
-    : actMatch
-      ? actMatch[0].replace(/\s+/g, "").toUpperCase().replace("С", "C")
+    : dcDocumentMatch
+      ? "DC-" + dcDocumentMatch[1] + "-" + dcDocumentMatch[2]
       : "";
 
   const dateMatch = text.match(/\b(\d{1,2})[./](\d{1,2})[./](20\d{2})\b/);
