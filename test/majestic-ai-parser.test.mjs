@@ -48,7 +48,7 @@ test("does not copy unrelated case deadlines into USSS instructions", () => {
 
 test("removes seal watermark and judge signature OCR noise from the last operative point", () => {
   const noisyDocument = pageOne +
-    " E OF 5 AON A удк, Rt с Cg БОДЕ 2 НЫ \\"ME Dobrynya Hatred zE| г WW 8 М ) № 5 Окружной Судья AE И ef ND 4 ИДИ A TES";
+    " E OF 5 AON A удк, Rt с Cg БОДЕ 2 НЫ “ME Dobrynya Hatred zE| г WW 8 М ) № 5 Окружной Судья AE И ef ND 4 ИДИ A TES";
   const result = parseCourtDocuments(noisyDocument);
   assert.match(result.participantClarifications, /дальнейшее движение дела/i);
   assert.doesNotMatch(result.participantClarifications, /E OF|AON|Dobrynya Hatred|Окружной Судья/i);
