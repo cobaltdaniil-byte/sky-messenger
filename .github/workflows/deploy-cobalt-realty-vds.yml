@@ -167,6 +167,7 @@ jobs:
           grep -q 'Подходит под ГОС' /tmp/cobalt-product.js
           grep -q 'listing-card-media' /tmp/cobalt-product.js
           grep -q 'avito-detail-grid' /tmp/cobalt-product.js
+          grep -q 'const population = data.catalog_population' /tmp/cobalt-product.js
           grep -q 'Marketplace presentation' "$APP_DIR/app/static/luxury.css"
           grep -q 'def _queue_catalog_backfill' "$APP_DIR/app/web.py"
           grep -q 'def _known_catalog_backfill_regions' "$APP_DIR/app/web.py"
