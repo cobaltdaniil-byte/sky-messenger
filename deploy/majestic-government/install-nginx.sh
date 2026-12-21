@@ -10,26 +10,14 @@ if [[ ! -s "$PAGE_SOURCE" ]]; then
   echo "Deployment stopped: uploaded HTML file is missing." >&2
   exit 2
 fi
-
 if [[ "$(id -u)" -ne 0 ]]; then
-  if ! command -v sudo >/dev/null 2>&1; then
-    echo "Deployment stopped: this SSH user is not root and sudo is unavailable." >&2
-    exit 3
-  fi
-  exec sudo -n bash "$0" "$@"
+  echo "Deployment stopped: this installer must run as root." >&2
+  exit 3
 fi
-
-if ! command -v nginx >/dev/null 2>&1; then
-  echo "Deployment stopped: Nginx is not installed; no server configuration was changed." >&2
-  exit 4
-fi
-if ! command -v python3 >/dev/null 2>&1; then
-  echo "Deployment stopped: Python 3 is required for safe Nginx configuration parsing." >&2
-  exit 5
-fi
+command -v nginx >/dev/null 2>&1 || { echo "Deployment stopped: Nginx is not installed." >&2; exit 4; }
+command -v python3 >/dev/null 2>&1 || { echo "Deployment stopped: Python 3 is required." >&2; exit 5; }
 
 python3 - "$DOMAIN" "$PAGE_SOURCE" "$PAGE_DIR" "$SNIPPET" <<'PY'
-import glob
 import os
 import re
 import shutil
@@ -55,15 +43,13 @@ location ^~ /Majestic/ {{
 """
 
 def visible(line):
-    out = []
-    quote = None
-    escaped = False
+    out, quote, escaped = [], None, False
     for ch in line:
         if quote:
             out.append(ch)
             if escaped:
                 escaped = False
-            elif ch == "\\\\":
+            elif ch == "\\":
                 escaped = True
             elif ch == quote:
                 quote = None
@@ -76,15 +62,12 @@ def visible(line):
     return "".join(out)
 
 def brace_delta(line):
-    code = visible(line)
-    depth = 0
-    quote = None
-    escaped = False
-    for ch in code:
+    depth, quote, escaped = 0, None, False
+    for ch in visible(line):
         if quote:
             if escaped:
                 escaped = False
-            elif ch == "\\\\":
+            elif ch == "\\":
                 escaped = True
             elif ch == quote:
                 quote = None
@@ -96,14 +79,11 @@ def brace_delta(line):
             depth -= 1
     return depth
 
-def server_blocks(text):
-    lines = text.splitlines(keepends=True)
+def blocks(lines):
     i = 0
     while i < len(lines):
-        if re.search(r"^\\s*server\\s*\\{", visible(lines[i])):
-            start = i
-            depth = 0
-            j = i
+        if re.search(r"^\s*server\s*\{", visible(lines[i])):
+            start, depth, j = i, 0, i
             while j < len(lines):
                 depth += brace_delta(lines[j])
                 if depth == 0:
@@ -117,95 +97,122 @@ def server_blocks(text):
             i += 1
 
 def matches_domain(block):
-    names = re.findall(r"\\bserver_name\\s+([^;]+);", block, flags=re.I | re.S)
-    tokens = []
-    for group in names:
-        tokens.extend(x.strip("\\\"'") for x in group.split())
+    clean = "\n".join(visible(line) for line in block.splitlines())
+    groups = re.findall(r"\bserver_name\s+([^;]+);", clean, flags=re.I | re.S)
+    tokens = [token.strip("\"'") for group in groups for token in group.split()]
     return domain in tokens
 
 def listens_https(block):
-    return re.search(r"\\blisten\\s+(?:(?:\\[[^\\]]+\\]|[^;\\s:]+):)?443(?:\\s|;)", block, re.I) is not None
+    clean = "\n".join(visible(line) for line in block.splitlines())
+    return re.search(r"\blisten\s+(?:(?:\[[^\]]+\]|[^;\s:]+):)?443(?:\s|;)", clean, re.I) is not None
 
-# Resolve the active Nginx vhost file containing the exact host and HTTPS listener.
-search_dirs = ["/etc/nginx/sites-enabled", "/etc/nginx/conf.d", "/etc/nginx/sites-available"]
-files = set()
-for base in search_dirs:
-    if os.path.isdir(base):
-        for candidate in glob.glob(os.path.join(base, "*")):
-            if os.path.isfile(candidate):
-                files.add(os.path.realpath(candidate))
-if os.path.isfile("/etc/nginx/nginx.conf"):
-    files.add("/etc/nginx/nginx.conf")
+dump = subprocess.run(["nginx", "-T"], text=True, capture_output=True)
+if dump.returncode != 0:
+    raise SystemExit("Deployment stopped: nginx -T failed: " + (dump.stderr or dump.stdout)[-2000:])
 
-matches = []
-for filename in sorted(files):
-    try:
-        with open(filename, "r", encoding="utf-8", errors="replace") as f:
-            contents = f.read()
-    except OSError:
-        continue
-    for start, end, block in server_blocks(contents):
-        if matches_domain(block) and listens_https(block):
-            matches.append((filename, start, end, contents, block))
+# Locate exactly one expanded HTTPS virtual host for this domain.
+lines = dump.stdout.splitlines(keepends=True)
+source_file, current_file = None, None
+expanded_matches = []
+i = 0
+while i < len(lines):
+    marker_match = re.match(r"# configuration file (.+):\s*$", lines[i])
+    if marker_match:
+        current_file = marker_match.group(1).strip()
+    if re.search(r"^\s*server\s*\{", visible(lines[i])):
+        start, depth, j = i, 0, i
+        while j < len(lines):
+            depth += brace_delta(lines[j])
+            if depth == 0:
+                block = "".join(lines[start:j + 1])
+                if matches_domain(block) and listens_https(block):
+                    expanded_matches.append((current_file, block))
+                i = j + 1
+                break
+            j += 1
+        else:
+            raise SystemExit("Deployment stopped: unbalanced server block in nginx -T output.")
+    else:
+        i += 1
 
-if len(matches) != 1:
+if len(expanded_matches) != 1:
     raise SystemExit(
-        "Deployment stopped safely: expected exactly one HTTPS Nginx server block "
-        f"for {domain}, found {len(matches)}. No Nginx configuration was changed."
+        "Deployment stopped safely: expected one HTTPS server block for "
+        f"{domain}, found {len(expanded_matches)}. No live configuration was changed."
     )
+source_file, expanded_block = expanded_matches[0]
+if not source_file or not os.path.isfile(source_file):
+    raise SystemExit("Deployment stopped safely: could not resolve the active Nginx vhost file.")
 
-config_path, start_line, end_line, original_config, server_block = matches[0]
-if include_line not in server_block:
-    if re.search(r"\\blocation\\s+(?:(?:=|\\^~|~\\*?)\\s+)?/Majestic(?:/|\\s|\\{)", server_block):
-        raise SystemExit(
-            "Deployment stopped safely: this HTTPS server block already defines "
-            "/Majestic. Existing route was left untouched."
-        )
+# Refuse to replace an already configured /Majestic route unless it is this installer's own include.
+route_pattern = r"\blocation\s+(?:(?:=|\^~|~\*?)\s+)?/Majestic(?:/|\s|\{)"
+has_majestic_route = re.search(route_pattern, "\n".join(visible(x) for x in expanded_block.splitlines())) is not None
+already_included = include_line in expanded_block
+if has_majestic_route and not already_included:
+    raise SystemExit("Deployment stopped safely: /Majestic already exists in this HTTPS vhost; it was not overwritten.")
 
-# Also check active, expanded Nginx config for a route declared in another include.
-expanded = subprocess.run(["nginx", "-T"], text=True, capture_output=True)
-if expanded.returncode != 0:
-    raise SystemExit("Deployment stopped: nginx -T could not read the active configuration.")
-current_file = ""
-for line in expanded.stdout.splitlines():
-    m = re.match(r"# configuration file (.+):$", line)
-    if m:
-        current_file = os.path.realpath(m.group(1))
-        continue
-    code = visible(line)
-    if re.search(r"\\blocation\\s+(?:(?:=|\\^~|~\\*?)\\s+)?/Majestic(?:/|\\s|\\{)", code):
-        if current_file != os.path.realpath(snippet_path):
-            raise SystemExit(
-                "Deployment stopped safely: an existing /Majestic Nginx location was found "
-                f"in {current_file or 'the active configuration'}. It was not overwritten."
-            )
+config_path = os.path.realpath(source_file)
+with open(config_path, "r", encoding="utf-8", errors="replace") as f:
+    config_text = f.read()
+config_lines = config_text.splitlines(keepends=True)
+physical_matches = [
+    (start, end, block)
+    for start, end, block in blocks(config_lines)
+    if matches_domain(block) and listens_https(block)
+]
+if len(physical_matches) != 1:
+    raise SystemExit("Deployment stopped safely: the source vhost file does not contain exactly one matching HTTPS server block.")
 
-# Never overwrite an unrelated file at the chosen snippet path.
-if os.path.exists(snippet_path):
+start_line, end_line, physical_block = physical_matches[0]
+if already_included and include_line not in physical_block:
+    raise SystemExit("Deployment stopped safely: the existing include is not directly in the target vhost file.")
+
+# Only overwrite a previous file created by this installer.
+if os.path.lexists(snippet_path):
+    if os.path.islink(snippet_path):
+        raise SystemExit("Deployment stopped safely: the Nginx snippet path is a symlink.")
     with open(snippet_path, "r", encoding="utf-8", errors="replace") as f:
-        prior_snippet = f.read()
-    if marker not in prior_snippet:
-        raise SystemExit(
-            f"Deployment stopped safely: {snippet_path} already exists and is not managed by this deployment."
-        )
+        previous_snippet = f.read()
+    if marker not in previous_snippet:
+        raise SystemExit("Deployment stopped safely: an unrelated Nginx snippet already uses the target filename.")
 else:
-    prior_snippet = None
+    previous_snippet = None
 
-# Prepare rollback copies before touching the live site.
+if os.path.lexists(page_dir) and os.path.islink(page_dir):
+    raise SystemExit("Deployment stopped safely: the target page directory is a symlink.")
+os.makedirs(page_dir, mode=0o755, exist_ok=True)
+page_path = os.path.join(page_dir, "index.html")
+if os.path.lexists(page_path) and (os.path.islink(page_path) or not os.path.isfile(page_path)):
+    raise SystemExit("Deployment stopped safely: the target index.html is not a regular file.")
+
 stamp = str(int(time.time()))
 config_backup = config_path + ".bak.majestic-" + stamp
 shutil.copy2(config_path, config_backup)
 snippet_backup = None
-if prior_snippet is not None:
+if previous_snippet is not None:
     snippet_backup = snippet_path + ".bak.majestic-" + stamp
     shutil.copy2(snippet_path, snippet_backup)
-
-page_path = os.path.join(page_dir, "index.html")
-os.makedirs(page_dir, mode=0o755, exist_ok=True)
 page_backup = None
 if os.path.exists(page_path):
     page_backup = page_path + ".bak.majestic-" + stamp
     shutil.copy2(page_path, page_backup)
+
+def atomic_write(path, data, mode=0o644):
+    fd, temp_path = tempfile.mkstemp(prefix=".majestic-", dir=os.path.dirname(path))
+    try:
+        with os.fdopen(fd, "wb") as target:
+            target.write(data)
+        os.chmod(temp_path, mode)
+        os.replace(temp_path, path)
+    finally:
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
+
+def reload_nginx():
+    result = subprocess.run(["systemctl", "reload", "nginx"], text=True, capture_output=True)
+    if result.returncode != 0:
+        result = subprocess.run(["service", "nginx", "reload"], text=True, capture_output=True)
+    return result
 
 def rollback():
     shutil.copy2(config_backup, config_path)
@@ -224,50 +231,34 @@ def rollback():
         except FileNotFoundError:
             pass
     subprocess.run(["nginx", "-t"], check=False)
-    subprocess.run(["systemctl", "reload", "nginx"], check=False)
+    reload_nginx()
 
 try:
-    # Install the page atomically.
-    fd, page_tmp = tempfile.mkstemp(prefix=".index.html.", dir=page_dir)
-    os.close(fd)
-    shutil.copyfile(page_source, page_tmp)
-    os.chmod(page_tmp, 0o644)
-    os.replace(page_tmp, page_path)
+    with open(page_source, "rb") as f:
+        html = f.read()
+    if b"MAJESTIC GOVERNMENT" not in html:
+        raise RuntimeError("The uploaded HTML does not contain the expected MAJESTIC GOVERNMENT title.")
+    atomic_write(page_path, html)
 
     os.makedirs(os.path.dirname(snippet_path), mode=0o755, exist_ok=True)
-    fd, snippet_tmp = tempfile.mkstemp(prefix=".majestic-location.", dir=os.path.dirname(snippet_path))
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(snippet)
-    os.chmod(snippet_tmp, 0o644)
-    os.replace(snippet_tmp, snippet_path)
+    atomic_write(snippet_path, snippet.encode("utf-8"))
 
-    if include_line not in server_block:
-        lines = original_config.splitlines(keepends=True)
-        indent = "    "
-        lines.insert(end_line, indent + include_line + "\\n")
-        fd, config_tmp = tempfile.mkstemp(prefix=".nginx-vhost.", dir=os.path.dirname(config_path))
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.writelines(lines)
-        os.chmod(config_tmp, stat.S_IMODE(os.stat(config_path).st_mode))
-        shutil.copystat(config_path, config_tmp, follow_symlinks=True)
-        os.replace(config_tmp, config_path)
+    if not already_included:
+        config_lines.insert(end_line, "    " + include_line + "\n")
+        atomic_write(config_path, "".join(config_lines).encode("utf-8"), stat.S_IMODE(os.stat(config_backup).st_mode))
 
     test = subprocess.run(["nginx", "-t"], text=True, capture_output=True)
     if test.returncode != 0:
-        raise RuntimeError("Nginx configuration test failed: " + (test.stderr or test.stdout)[-2500:])
-
-    reload_result = subprocess.run(["systemctl", "reload", "nginx"], text=True, capture_output=True)
+        raise RuntimeError("Nginx configuration test failed: " + (test.stderr or test.stdout)[-2000:])
+    reload_result = reload_nginx()
     if reload_result.returncode != 0:
-        reload_result = subprocess.run(["service", "nginx", "reload"], text=True, capture_output=True)
-    if reload_result.returncode != 0:
-        raise RuntimeError("Nginx reload failed: " + (reload_result.stderr or reload_result.stdout)[-2500:])
-
+        raise RuntimeError("Nginx reload failed: " + (reload_result.stderr or reload_result.stdout)[-2000:])
 except Exception as exc:
     rollback()
-    raise SystemExit(f"Deployment failed; the previous page and Nginx config were restored. Details: {exc}")
+    raise SystemExit("Deployment failed; the prior page and Nginx configuration were restored. " + str(exc))
 
-print(f"Published https://{domain}/Majestic/")
-print(f"Static files: {page_dir}")
-print(f"Nginx vhost: {config_path}")
-print(f"Backup: {config_backup}")
+print("Published https://" + domain + "/Majestic/")
+print("Page directory: " + page_dir)
+print("Nginx vhost: " + config_path)
+print("Config backup: " + config_backup)
 PY
