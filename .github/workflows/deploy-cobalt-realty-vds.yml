@@ -157,6 +157,9 @@ jobs:
           echo "Checking saved seller metadata without printing personal names or making provider requests..."
           "$APP_DIR/.venv/bin/python" "$APP_DIR/deploy/seller_diagnostics.py"
 
+          echo "Queueing one-time historical imports for Salavat, Ishimbay and Sterlitamak (local DB only; no provider request)..."
+          "$APP_DIR/.venv/bin/python" "$APP_DIR/deploy/queue_catalog_cities.py"
+
           echo "Verifying catalogue, storage dashboard and image optimization assets..."
           curl --silent --show-error --fail --max-time 15 'http://127.0.0.1:8010/static/product.js?v=0.3.39' -o /tmp/cobalt-product.js
           curl --silent --show-error --fail --max-time 15 'http://127.0.0.1:8010/static/admin.js?v=5' -o /tmp/cobalt-admin.js
@@ -173,6 +176,7 @@ jobs:
           grep -q 'Marketplace presentation' "$APP_DIR/app/static/luxury.css"
           grep -q 'def _queue_catalog_backfill' "$APP_DIR/app/web.py"
           grep -q 'CATALOG_CITIES' "$APP_DIR/app/catalog_config.py"
+          grep -q 'def queue_catalogue_cities' "$APP_DIR/deploy/queue_catalog_cities.py"
           grep -q '"location": "все города"' "$APP_DIR/app/web.py"
           grep -q 'worker_error = worker_state.last_error' "$APP_DIR/app/web.py"
           grep -q 'def _seed_one_catalog_scope' "$APP_DIR/app/worker.py"
