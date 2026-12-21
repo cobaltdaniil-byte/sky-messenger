@@ -88,7 +88,7 @@ export function parseCourtDocuments(sourceText) {
   // after "по делу" from being mistaken for the case number.
   const caseNumberPatterns = [
     /\bCase\s*(?:No\.?|Number)\s*\/?\s*[:#]?\s*((?:[A-ZА-ЯЁ]{1,8}(?:\s+|[-/]))?\d{1,8}(?:[-/][A-ZА-ЯЁ0-9]{1,12})*)/i,
-    /(?:по\s+делу|(?:^|[^а-яё])дел[оуае](?=$|[^а-яё]))\s*(?:№|No\.?)?\s*(SC\s+\d{1,8}(?:\s*\/\s*\d{1,3})?)/i,
+    /(?:по\s+делу|(?:^|[^а-яё])дел[оуае](?=$|[^а-яё]))\s*(?:№|No\.?)?\s*(SC\s+\d{1,8}(?:\s*\/\s*\d{1,4})?)/i,
     /(?:по\s+делу|(?:^|[^а-яё])дел[оуае](?=$|[^а-яё]))\s*(?:№|No\.?)?\s*((?:[A-ZА-ЯЁ]{1,8}(?:\s+|[-/]))?\d{1,8}(?:[-/][A-ZА-ЯЁ0-9]{1,12})*)/i
   ];
   const caseNumberMatch = caseNumberPatterns.map(pattern => text.match(pattern)).find(Boolean);
@@ -98,9 +98,9 @@ export function parseCourtDocuments(sourceText) {
     ? "SC " + scDocumentMatch[1]
     : caseNumberMatch?.[1]
       ? caseNumberMatch[1].replace(/\s*([/-])\s*/g, "$1").replace(/\s+/g, " ").trim()
-      : scYearCaseMatch?.[0]?.replace(/\s+/g, " ")
-        ?? (scBaseCaseMatch ? "SC " + scBaseCaseMatch[1] : "")
-        || (dcDocumentMatch ? "DC-" + dcDocumentMatch[1] : "");
+      : (scYearCaseMatch?.[0]?.replace(/\s+/g, " ")
+        ?? (scBaseCaseMatch ? "SC " + scBaseCaseMatch[1]
+          : (dcDocumentMatch ? "DC-" + dcDocumentMatch[1] : "")));
 
   const actNumber = scDocumentMatch
     ? "SC " + scDocumentMatch[1] + "/" + scDocumentMatch[2]
