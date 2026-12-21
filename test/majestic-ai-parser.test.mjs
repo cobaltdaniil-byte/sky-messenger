@@ -24,7 +24,7 @@ test("extracts case details and three participants from the Majestic sample", ()
   assert.equal(result.documentType, "определение");
   assert.match(result.usssInstructions, /направить им копию настоящего определения/i);
   assert.match(result.participantClarifications, /дальнейшее движение дела/i);
-  assert.equal(result.caseNumber, "828");
+  assert.equal(result.caseNumber, "DC-828");
   assert.equal(result.court, "Окружной");
   assert.equal(result.documentType, "определение");
   assert.equal(result.actDate, "2026-12-21");
