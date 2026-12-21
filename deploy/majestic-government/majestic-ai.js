@@ -24,6 +24,7 @@ function validPersonName(value) {
   return name;
 }
 
+// Keep OCR-derived judicial instructions clean of pale seal and judge-signature overlays.
 function removeSignatureAndOcrNoise(point) {
   let result = String(point ?? "").trim();
   const signatureMarkers = [
