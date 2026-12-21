@@ -154,3 +154,23 @@ test("extracts a plain SC case reference without a Case No label", () => {
   const result = parseCourtDocuments("Рассмотрев дело SC 804, суд постановил.");
   assert.equal(result.caseNumber, "SC 804");
 });
+
+test("keeps /06 only in the published document number and normalizes OCR B/В to 8", () => {
+  const sources = [
+    "Case No/SC/B06/06. ОПРЕДЕЛЕНИЕ от 22.12.2026.",
+    "Case No/SC/В06/06. ОПРЕДЕЛЕНИЕ от 22.12.2026.",
+    "Case No/SC В06/О6. ОПРЕДЕЛЕНИЕ от 22.12.2026."
+  ];
+  for (const source of sources) {
+    const result = parseCourtDocuments(source);
+    assert.equal(result.caseNumber, "SC 806", source);
+    assert.equal(result.actNumber, "SC 806/06", source);
+  }
+});
+
+test("does not invent a /06 suffix when the source contains only an SC case number", () => {
+  const result = parseCourtDocuments("Case No/SC 806. ОПРЕДЕЛЕНИЕ от 22.12.2026.");
+  assert.equal(result.caseNumber, "SC 806");
+  assert.equal(result.actNumber, "");
+});
+

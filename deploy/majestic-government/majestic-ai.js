@@ -15,12 +15,14 @@ const unique = values => {
 };
 
 function normalizeOcrIdentifierDigits(value) {
-  // OCR can confuse the digit 8 with Cyrillic В, especially in SC identifiers.
-  // Correct only identifier-shaped numeric segments; never rewrite ordinary Russian prose.
+  // OCR may read the digit 8 as Cyrillic В or Latin B, and may add a slash after SC.
+  // Normalize only the numeric part of an SC identifier, leaving ordinary prose alone.
   return String(value ?? "").replace(
-    /\bS[CС]\s+([0-9ВвОо]{1,8})(?:\s*\/\s*([0-9ВвОо]{1,3})(?![0-9ВвОо]))?/giu,
+    /\bS[CС]\s*\/?\s*([0-9ВвBbОоOoОо]{1,8})(?:\s*\/\s*([0-9ВвBbОоOoОо]{1,3}))?(?![0-9ВвBbОоOoОо])/giu,
     (_match, mainNumber, suffix) => {
-      const normalizeDigits = part => part.replace(/[Вв]/g, "8").replace(/[Оо]/g, "0");
+      const normalizeDigits = part => part
+        .replace(/[ВвBb]/g, "8")
+        .replace(/[ОоOo]/g, "0");
       return "SC " + normalizeDigits(mainNumber) + (suffix ? "/" + normalizeDigits(suffix) : "");
     }
   );

@@ -104,7 +104,7 @@
     .message-card-head { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:11px 14px; background:#faf9fb; border-bottom:1px solid #e8e8ed; }
     .message-recipient { color:#c90048; font-size:11px; font-weight:850; }
     .message-number { color:#9296a0; font-size:9px; font-weight:800; letter-spacing:.1em; }
-    .message-text { padding:16px 15px; white-space:pre-wrap; color:#3e3540; font-family:Georgia,"Times New Roman",serif; font-size:13px; line-height:1.7; }
+    .message-text { padding:16px 15px; white-space:pre-wrap; color:#3e3540; font-family:Inter,"Segoe UI",Arial,sans-serif; font-size:13px; line-height:1.7; font-variant-numeric:lining-nums tabular-nums; }
     .message-card-actions { display:flex; justify-content:flex-end; padding:0 12px 12px; }
     .message-copy { min-height:34px; padding:0 12px; border-radius:9px; background:#ffe1ea; color:#c90048; font-size:10px; }
     .message-copy:hover { background:#ffd0dc; }
@@ -474,6 +474,33 @@
         return recognitionWorkerPromise;
       }
 
+      function prepareOcrCanvas(source) {
+        const width = Number(source.width || source.naturalWidth);
+        const height = Number(source.height || source.naturalHeight);
+        if (!width || !height) throw new Error('Не удалось определить размер изображения для распознавания.');
+        const scale = Math.min(3, Math.max(1, 2400 / Math.max(width, height)));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(width * scale);
+        canvas.height = Math.round(height * scale);
+        const context = canvas.getContext('2d', { willReadFrequently: true });
+        context.imageSmoothingEnabled = true;
+        context.imageSmoothingQuality = 'high';
+        context.drawImage(source, 0, 0, canvas.width, canvas.height);
+
+        // Mild grayscale/contrast enhancement improves thin printed digits without hard thresholding.
+        const image = context.getImageData(0, 0, canvas.width, canvas.height);
+        const pixels = image.data;
+        for (let i = 0; i < pixels.length; i += 4) {
+          const gray = pixels[i] * 0.299 + pixels[i + 1] * 0.587 + pixels[i + 2] * 0.114;
+          const enhanced = Math.max(0, Math.min(255, (gray - 128) * 1.18 + 128));
+          pixels[i] = enhanced;
+          pixels[i + 1] = enhanced;
+          pixels[i + 2] = enhanced;
+        }
+        context.putImageData(image, 0, 0);
+        return canvas;
+      }
+
       async function readPdf(file) {
         await loadScript('pdfJsScript', 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js', () => Boolean(window.pdfjsLib));
         window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
@@ -489,15 +516,18 @@
             allText += '\n' + pageText;
           } else {
             const worker = await getOcrWorker();
-            const scale = 2.0;
+            const scale = 2.4;
             const viewport = page.getViewport({ scale });
             const canvas = document.createElement('canvas');
             const context = canvas.getContext('2d', { willReadFrequently: true });
             canvas.width = Math.ceil(viewport.width);
             canvas.height = Math.ceil(viewport.height);
             await page.render({ canvasContext: context, viewport }).promise;
-            const result = await worker.recognize(canvas);
+            const ocrCanvas = prepareOcrCanvas(canvas);
+            const result = await worker.recognize(ocrCanvas);
             allText += '\n' + (result.data.text || '');
+            ocrCanvas.width = 1;
+            ocrCanvas.height = 1;
             canvas.width = 1;
             canvas.height = 1;
           }
@@ -512,8 +542,20 @@
         if (file.type === 'text/plain' || file.name.toLowerCase().endsWith('.txt')) return file.text();
         if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) return readPdf(file);
         const worker = await getOcrWorker();
-        const result = await worker.recognize(file);
-        return result.data.text || '';
+        if (typeof createImageBitmap !== 'function') {
+          const result = await worker.recognize(file);
+          return result.data.text || '';
+        }
+        const bitmap = await createImageBitmap(file);
+        const canvas = prepareOcrCanvas(bitmap);
+        try {
+          const result = await worker.recognize(canvas);
+          return result.data.text || '';
+        } finally {
+          canvas.width = 1;
+          canvas.height = 1;
+          bitmap.close?.();
+        }
       }
 
       function renderFiles() {
