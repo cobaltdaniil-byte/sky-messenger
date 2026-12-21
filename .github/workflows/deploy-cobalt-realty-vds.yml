@@ -108,6 +108,7 @@ jobs:
 
           systemctl stop cobalt-realty-worker.service || true
           "$APP_DIR/.venv/bin/python" -m pip install --upgrade "$APP_DIR"
+          install -d -o cobalt-realty -g cobalt-realty -m 0700 /var/lib/cobalt-realty/photo-cache
 
           # Remove the temporary first-admin signup flag while preserving every
           # existing secret, DB URL, Metrapi key and Telegram setting.
@@ -154,9 +155,15 @@ jobs:
           echo "Restoring seller classifications from saved Metrapi data (no external API calls)..."
           "$APP_DIR/.venv/bin/python" "$APP_DIR/deploy/backfill_metrapi_seller_types.py"
 
-          echo "Verifying government-program badge assets..."
-          curl --silent --show-error --fail --max-time 15 'http://127.0.0.1:8010/static/product.js?v=0.3.30' -o /tmp/cobalt-product.js
+          echo "Verifying catalogue, storage dashboard and image optimization assets..."
+          curl --silent --show-error --fail --max-time 15 'http://127.0.0.1:8010/static/product.js?v=0.3.31' -o /tmp/cobalt-product.js
+          curl --silent --show-error --fail --max-time 15 'http://127.0.0.1:8010/static/admin.js?v=5' -o /tmp/cobalt-admin.js
           curl --silent --show-error --fail --max-time 15 'http://127.0.0.1:8010/static/luxury.css?v=5' -o /tmp/cobalt-luxury.css
+          grep -q 'Использование хранилища' /tmp/cobalt-admin.js
+          grep -q 'get_optimized_image' "$APP_DIR/app/web.py"
+          grep -q 'CACHE_MAX_BYTES' "$APP_DIR/app/image_cache.py"
+          grep -q 'Pillow' "$APP_DIR/pyproject.toml"
+          "$APP_DIR/.venv/bin/python" -c 'from PIL import Image; from app.image_cache import CACHE_MAX_BYTES, CACHE_TTL_SECONDS; assert CACHE_MAX_BYTES == 512 * 1024 * 1024; assert CACHE_TTL_SECONDS == 7 * 24 * 60 * 60; print("PHOTO_WEBP_RUNTIME_CHECK=ok")'
           grep -q 'Подходит под ГОС' /tmp/cobalt-product.js
           grep -q '<select name="city"' /tmp/cobalt-product.js
           grep -q '<select name="region"' /tmp/cobalt-product.js
@@ -200,18 +207,20 @@ jobs:
           API_GATE_STATUS="$(curl --silent --output /dev/null --write-out '%{http_code}' 'http://127.0.0.1:8010/api/v1/listings?limit=1')"
           WEB_DETAIL_GATE_STATUS="$(curl --silent --output /dev/null --write-out '%{http_code}' 'http://127.0.0.1:8010/web/listings/00000000-0000-0000-0000-000000000001')"
           API_DETAIL_GATE_STATUS="$(curl --silent --output /dev/null --write-out '%{http_code}' 'http://127.0.0.1:8010/api/v1/listings/00000000-0000-0000-0000-000000000001')"
+          PHOTO_GATE_STATUS="$(curl --silent --output /dev/null --write-out '%{http_code}' 'http://127.0.0.1:8010/media/listings/00000000-0000-0000-0000-000000000001/0')"
           CATALOG_FACETS_GATE_STATUS="$(curl --silent --output /dev/null --write-out '%{http_code}' 'http://127.0.0.1:8010/api/v1/catalog/facets')"
           LEGACY_FACETS_GATE_STATUS="$(curl --silent --output /dev/null --write-out '%{http_code}' 'http://127.0.0.1:8010/api/v1/metrapi/facets')"
           test "$WEB_GATE_STATUS" = "401"
           test "$API_GATE_STATUS" = "401"
           test "$WEB_DETAIL_GATE_STATUS" = "401"
           test "$API_DETAIL_GATE_STATUS" = "401"
+          test "$PHOTO_GATE_STATUS" = "401"
           test "$CATALOG_FACETS_GATE_STATUS" = "401"
           test "$LEGACY_FACETS_GATE_STATUS" = "401"
-          echo "LOCAL_CATALOG_PRIVACY_CHECK=web:$WEB_GATE_STATUS api:$API_GATE_STATUS web_detail:$WEB_DETAIL_GATE_STATUS api_detail:$API_DETAIL_GATE_STATUS catalog_facets:$CATALOG_FACETS_GATE_STATUS legacy_facets:$LEGACY_FACETS_GATE_STATUS"
+          echo "LOCAL_CATALOG_PRIVACY_CHECK=web:$WEB_GATE_STATUS api:$API_GATE_STATUS web_detail:$WEB_DETAIL_GATE_STATUS api_detail:$API_DETAIL_GATE_STATUS photo:$PHOTO_GATE_STATUS catalog_facets:$CATALOG_FACETS_GATE_STATUS legacy_facets:$LEGACY_FACETS_GATE_STATUS"
 
           echo "Verifying local-only catalog and the background sync schedule..."
-          curl --silent --show-error --fail --max-time 15 'http://127.0.0.1:8010/static/product.js?v=0.3.30' -o /tmp/cobalt-product.js
+          curl --silent --show-error --fail --max-time 15 'http://127.0.0.1:8010/static/product.js?v=0.3.31' -o /tmp/cobalt-product.js
           grep -q '/api/v1/catalog/facets' /tmp/cobalt-product.js
           if grep -Eq '/api/v1/metrapi/facets|/api/v1/items' /tmp/cobalt-product.js; then
             echo "LOCAL_ONLY_BROWSER_CHECK=failed (browser still calls Metrapi)"
