@@ -69,8 +69,15 @@ jobs:
             -o PubkeyAuthentication=no \
             -o ConnectTimeout=10 -o LogLevel=ERROR \
             deploy/majestic-government/index.html \
+            "root@$VPS_HOST:/tmp/majestic-government-index.html"
+          sshpass -e scp -P "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
             deploy/majestic-government/install-nginx.sh \
-            "root@$VPS_HOST:/tmp/"
+            "root@$VPS_HOST:/tmp/install-nginx.sh"
 
       - name: Publish the isolated Nginx location
         shell: bash
