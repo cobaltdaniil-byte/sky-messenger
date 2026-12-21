@@ -19,3 +19,18 @@ paths. It makes backups and restores the previous page/configuration if the
 Nginx test or reload fails.
 
 The workflow stages the HTML at `/tmp/majestic-government-index.html` and the installer at `/tmp/install-nginx.sh`; these filenames are part of the installer contract.
+
+## Document reader
+
+- Up to four local files can be selected at once.
+- Supported formats: PDF, JPG/JPEG, PNG, WEBP, BMP and TXT; each file is limited to 20 MB.
+- Text-based PDFs use their embedded text. Image scans and pictures use Tesseract OCR
+  (Russian and English); scanned PDF pages are rendered locally with PDF.js before OCR.
+- The current implementation processes up to the first eight pages of each PDF.
+- The browser extracts the case number, underlying case type, court, date, act code,
+  and explicitly named participants. It creates a separate editable notice for each
+  recipient and offers copy-one/copy-all actions.
+- Uploaded documents stay in the browser and are not posted to this VDS. OCR libraries
+  and language data are downloaded from public CDNs when the user starts recognition.
+- Recognition is assistive, not a legal review: all extracted fields and recipients
+  should be checked before using the RP notice.
