@@ -135,7 +135,7 @@ export function parseCourtDocuments(sourceText) {
   // A recipient can be written directly after the notification verb, without a role:
   // "уведомить Ник Мун". Scan operative clauses as well as a non-numbered fallback.
   const notificationTargets = operativePoints.length ? operativePoints : [text];
-  const directRecipientPattern = /(?:уведомить|известить|оповестить|сообщить|поставить\\s+в\\s+известность|направить\\s+уведомление)\\s+(?:(?:гражданин[а-яё]{0,8}|гражданк[а-яё]{0,8}|прокурор[а-яё]{0,8}|заявител[ья])\\s+)?([A-ZА-ЯЁ][\\p{L}'-]{1,}\\s+[A-ZА-ЯЁ][\\p{L}'-]{1,}(?:\\s+[A-ZА-ЯЁ][\\p{L}'-]{1,})?)/giu;
+  const directRecipientPattern = /(?:уведомить|известить|оповестить|сообщить|поставить\s+в\s+известность|направить\s+уведомление)\s+(?:(?:гражданин[а-яё]{0,8}|гражданк[а-яё]{0,8}|прокурор[а-яё]{0,8}|заявител[ья])\s+)?([A-ZА-ЯЁ][\p{L}'-]{1,}\s+[A-ZА-ЯЁ][\p{L}'-]{1,}(?:\s+[A-ZА-ЯЁ][\p{L}'-]{1,})?)/giu;
   for (const point of notificationTargets) {
     for (const match of point.matchAll(directRecipientPattern)) {
       const name = validPersonName(match[1]);
