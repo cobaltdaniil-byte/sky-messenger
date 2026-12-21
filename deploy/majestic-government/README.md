@@ -66,3 +66,8 @@ Case-number fallback: when a published document code is found as `DC-828-03`,
 the notice uses `DC-828` as the case number while preserving `DC-828-03` as the
 published document number. A stray OCR letter after the phrase "по делу" is not
 accepted as an identifier.
+
+
+Favicon: the page embeds a small SVG site icon directly in the HTML head. It matches
+the pink-to-red rounded-square brand mark with a white capital M; no separate server
+asset or additional Nginx route is required.
