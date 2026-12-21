@@ -213,3 +213,11 @@ test("preserves the DC- prefix in the case number when the document act is DC-82
   assert.equal(result.actNumber, "DC-828-03");
 });
 
+test("defines a pink-red M favicon matching the Majestic brand mark", () => {
+  const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
+  assert.match(page, /rel="icon" type="image\\/svg\\+xml"/);
+  assert.match(page, /%23ff2a73/);
+  assert.match(page, /%23d9004b/);
+  assert.match(page, /%3EM%3C\\/text%3E/);
+});
+
