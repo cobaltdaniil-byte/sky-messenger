@@ -89,8 +89,29 @@
     .ai-title { margin-top:5px; font-size:14px; font-weight:850; }
     .ai-badge { border-radius:999px; background:#ffe1ea; color:#c90048; padding:6px 9px; font-size:9px; font-weight:900; letter-spacing:.1em; }
     .ai-description { color:#737782; font-size:11px; line-height:1.6; margin:11px 0 14px; }
+    .upload-guide { display:grid; grid-template-columns:104px minmax(0,1fr); align-items:end; gap:0; margin-top:12px; }
+    .upload-guide-person { position:relative; z-index:2; width:130px; height:118px; margin-left:-25px; margin-right:-8px; transform-origin:50% 100%; filter:drop-shadow(0 6px 6px rgba(67,39,55,.10)); animation:upload-guide-enter .9s cubic-bezier(.18,.82,.22,1.12) .12s both; }
+    .upload-guide-svg { display:block; width:100%; height:100%; overflow:visible; }
+    .upload-guide-main { display:grid; gap:9px; min-width:0; }
+    .upload-guide-bubble { position:relative; justify-self:start; padding:8px 13px; border:1px solid #f1b6c8; border-radius:16px 16px 16px 5px; background:#fff; color:#bd0044; font-size:11px; font-weight:850; box-shadow:0 7px 18px rgba(217,0,75,.09); animation:upload-bubble-pop .52s cubic-bezier(.18,.82,.22,1.12) .72s both; }
+    .upload-guide-bubble:after { content:""; position:absolute; left:12px; bottom:-7px; width:12px; height:12px; background:#fff; border-right:1px solid #f1b6c8; border-bottom:1px solid #f1b6c8; transform:rotate(45deg); }
+    @keyframes upload-guide-enter {
+      0% { opacity:0; transform:translateX(-112px) translateY(9px) scale(.92); }
+      68% { opacity:1; transform:translateX(7px) translateY(-2px) scale(1.025); }
+      100% { opacity:1; transform:translateX(0) translateY(0) scale(1); }
+    }
+    @keyframes upload-bubble-pop {
+      0% { opacity:0; transform:translateY(7px) scale(.86); }
+      100% { opacity:1; transform:translateY(0) scale(1); }
+    }
     .upload-zone { display:flex; align-items:center; gap:12px; min-height:68px; padding:12px 14px; border:1px dashed #e59aae; border-radius:13px; background:#fff; cursor:pointer; }
     .upload-zone:hover { border-color:#d9004b; background:#fffafd; }
+    .upload-guide .upload-zone { animation:upload-target-pulse 1.8s ease-out 1.25s 2; }
+    @keyframes upload-target-pulse {
+      0% { box-shadow:0 0 0 0 rgba(255,42,115,0); }
+      45% { box-shadow:0 0 0 4px rgba(255,42,115,.14); border-color:#ff2a73; }
+      100% { box-shadow:0 0 0 9px rgba(255,42,115,0); border-color:#e59aae; }
+    }
     .upload-icon { width:34px; height:34px; display:grid; place-items:center; flex:0 0 34px; border-radius:11px; background:#ffe1ea; color:#d9004b; font-size:22px; }
     .upload-zone b { display:block; font-size:11px; color:#35313a; }
     .upload-zone small { display:block; margin-top:4px; font-size:9px; color:#9296a0; }
@@ -132,6 +153,10 @@
       .btn-ai { width:100%; }
       .ai-status { min-height:14px; }
       .message-text { font-size:12px; }
+      .upload-guide { grid-template-columns:88px minmax(0,1fr); gap:0; }
+      .upload-guide-person { width:116px; height:110px; margin-left:-20px; margin-right:-8px; }
+      .upload-guide-main { gap:7px; }
+      .upload-guide-bubble { padding:7px 10px; font-size:10px; }
     }
     .actions { display:flex; gap:10px; margin-top:22px; }
     button { border:0; cursor:pointer; font:inherit; font-size:12px; font-weight:800; transition:transform .16s ease, box-shadow .16s ease, background .16s ease; }
@@ -180,6 +205,9 @@
       .document { padding:20px 17px; }
       #message { font-size:13px; }
     }
+    @media (prefers-reduced-motion: reduce) {
+      .upload-guide-person, .upload-guide-bubble, .upload-guide .upload-zone { animation:none !important; }
+    }
   </style>
 </head>
 <body>
@@ -219,11 +247,40 @@
               <span class="ai-badge">BETA</span>
             </div>
             <p class="ai-description">Загрузите до 4 файлов одновременно. Распознаются сканы и фотографии, а также PDF с текстом. Система найдёт участников дела и заполнит поля уведомления.</p>
-            <label class="upload-zone" for="documentFiles">
-              <span class="upload-icon">↑</span>
-              <span><b>Выбрать документы</b><small>PDF, JPG, PNG, WEBP или TXT · до 20 МБ каждый</small></span>
-              <input id="documentFiles" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.bmp,.txt,application/pdf,image/*,text/plain" multiple />
-            </label>
+            <div class="upload-guide">
+              <div class="upload-guide-person" aria-hidden="true">
+                <svg class="upload-guide-svg" viewBox="0 0 142 132" role="img" aria-label="Человек указывает на поле загрузки">
+                  <ellipse cx="57" cy="124" rx="39" ry="5" fill="#c6a9b5" opacity=".23"/>
+                  <path d="M31 54 Q43 45 59 51 L75 115 H18 L25 73Z" fill="#fff" stroke="#d8cbd1" stroke-width="2"/>
+                  <path d="M47 54 L54 54 L61 114 L43 114Z" fill="#ffe1ea"/>
+                  <path d="M49 58 L55 58 L59 78 L53 87 L46 78Z" fill="#d9004b"/>
+                  <path d="M31 59 Q21 67 19 89 L14 116 L27 119 L40 84 L43 68Z" fill="#fff" stroke="#d8cbd1" stroke-width="2"/>
+                  <path d="M68 57 C78 52 88 48 99 46 L114 44 Q118 44 119 47 L119 50 L132 50 Q137 50 137 54 L137 56 Q136 60 132 60 L116 60 L106 62 L95 69 L83 78 L71 71Z" fill="#efc4a6" stroke="#d5a589" stroke-width="1.5" stroke-linejoin="round"/>
+                  <path d="M29 114 L55 114 L53 127 H28Z" fill="#283344"/>
+                  <path d="M55 114 L75 114 L81 127 H53Z" fill="#283344"/>
+                  <path d="M27 126 Q40 122 54 126 L57 130 H22Z" fill="#202a39"/>
+                  <path d="M72 126 Q81 123 88 128 L90 131 H72Z" fill="#202a39"/>
+                  <rect x="39" y="39" width="13" height="17" rx="6" fill="#efc4a6"/>
+                  <circle cx="45" cy="25" r="20" fill="#efc4a6"/>
+                  <path d="M25 25 Q22 7 39 3 Q57 -1 64 14 Q67 22 63 30 Q59 16 48 14 Q38 22 26 20Z" fill="#293142"/>
+                  <path d="M28 21 Q31 7 44 7 Q57 7 62 20" fill="none" stroke="#293142" stroke-width="4" stroke-linecap="round"/>
+                  <circle cx="38" cy="27" r="1.6" fill="#293142"/>
+                  <circle cx="52" cy="27" r="1.6" fill="#293142"/>
+                  <path d="M40 35 Q46 39 52 34" fill="none" stroke="#9e5e55" stroke-width="1.7" stroke-linecap="round"/>
+                  <path d="M31 48 Q45 43 59 50" fill="none" stroke="#f4b9cc" stroke-width="2"/>
+                  <circle cx="27" cy="32" r="3" fill="#efc4a6"/>
+                  <path d="M91 67 L82 76" stroke="#d5a589" stroke-width="1.5" stroke-linecap="round"/>
+                </svg>
+              </div>
+              <div class="upload-guide-main">
+                <div class="upload-guide-bubble" role="note">Добавь сюда файл</div>
+                <label class="upload-zone" for="documentFiles">
+                  <span class="upload-icon">↑</span>
+                  <span><b>Выбрать документы</b><small>PDF, JPG, PNG, WEBP или TXT · до 20 МБ каждый</small></span>
+                  <input id="documentFiles" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.bmp,.txt,application/pdf,image/*,text/plain" multiple />
+                </label>
+              </div>
+            </div>
             <div id="fileList" class="file-list" aria-live="polite"></div>
             <div class="ai-actions">
               <button type="button" class="btn-ai" id="runAI">✦ Распознать и заполнить</button>

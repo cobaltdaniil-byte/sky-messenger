@@ -229,3 +229,16 @@ test("styles the AI recognition button with the official Majestic pink-red logo 
   assert.ok(page.includes(".btn-ai:hover { filter:brightness(1.06)"));
 });
 
+
+test("shows an animated person pointing at the upload control with a speech bubble", () => {
+  const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
+  assert.ok(page.includes('class="upload-guide"'));
+  assert.ok(page.includes('class="upload-guide-person"'));
+  assert.ok(page.includes('class="upload-guide-svg"'));
+  assert.ok(page.includes('class="upload-guide-bubble" role="note">Добавь сюда файл</div>'));
+  assert.ok(page.includes('class="upload-zone" for="documentFiles"'));
+  assert.ok(page.includes("@keyframes upload-guide-enter"));
+  assert.ok(page.includes("@keyframes upload-bubble-pop"));
+  assert.ok(page.includes("prefers-reduced-motion: reduce"));
+});
+
