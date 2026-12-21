@@ -156,15 +156,18 @@ jobs:
           "$APP_DIR/.venv/bin/python" "$APP_DIR/deploy/backfill_metrapi_seller_types.py"
 
           echo "Verifying catalogue, storage dashboard and image optimization assets..."
-          curl --silent --show-error --fail --max-time 15 'http://127.0.0.1:8010/static/product.js?v=0.3.35' -o /tmp/cobalt-product.js
+          curl --silent --show-error --fail --max-time 15 'http://127.0.0.1:8010/static/product.js?v=0.3.36' -o /tmp/cobalt-product.js
           curl --silent --show-error --fail --max-time 15 'http://127.0.0.1:8010/static/admin.js?v=5' -o /tmp/cobalt-admin.js
-          curl --silent --show-error --fail --max-time 15 'http://127.0.0.1:8010/static/luxury.css?v=5' -o /tmp/cobalt-luxury.css
+          curl --silent --show-error --fail --max-time 15 'http://127.0.0.1:8010/static/luxury.css?v=6' -o /tmp/cobalt-luxury.css
           grep -q 'Использование хранилища' /tmp/cobalt-admin.js
           grep -q 'get_optimized_image' "$APP_DIR/app/web.py"
           grep -q 'CACHE_MAX_BYTES' "$APP_DIR/app/image_cache.py"
           grep -q 'Pillow' "$APP_DIR/pyproject.toml"
           "$APP_DIR/.venv/bin/python" -c 'from PIL import Image; from app.image_cache import CACHE_MAX_BYTES, CACHE_TTL_SECONDS; assert CACHE_MAX_BYTES == 512 * 1024 * 1024; assert CACHE_TTL_SECONDS == 7 * 24 * 60 * 60; print("PHOTO_WEBP_RUNTIME_CHECK=ok")'
           grep -q 'Подходит под ГОС' /tmp/cobalt-product.js
+          grep -q 'listing-card-media' /tmp/cobalt-product.js
+          grep -q 'avito-detail-grid' /tmp/cobalt-product.js
+          grep -q 'Marketplace presentation' "$APP_DIR/app/static/luxury.css"
           grep -q 'def _queue_catalog_backfill' "$APP_DIR/app/web.py"
           grep -q 'def _known_catalog_backfill_regions' "$APP_DIR/app/web.py"
           grep -q '"location": "все города"' "$APP_DIR/app/web.py"
@@ -238,7 +241,7 @@ jobs:
           echo "LOCAL_CATALOG_PRIVACY_CHECK=web:$WEB_GATE_STATUS api:$API_GATE_STATUS web_detail:$WEB_DETAIL_GATE_STATUS api_detail:$API_DETAIL_GATE_STATUS photo:$PHOTO_GATE_STATUS catalog_facets:$CATALOG_FACETS_GATE_STATUS legacy_facets:$LEGACY_FACETS_GATE_STATUS"
 
           echo "Verifying local-only catalog and the background sync schedule..."
-          curl --silent --show-error --fail --max-time 15 'http://127.0.0.1:8010/static/product.js?v=0.3.35' -o /tmp/cobalt-product.js
+          curl --silent --show-error --fail --max-time 15 'http://127.0.0.1:8010/static/product.js?v=0.3.36' -o /tmp/cobalt-product.js
           grep -q '/api/v1/catalog/facets' /tmp/cobalt-product.js
           if grep -Eq '/api/v1/metrapi/facets|/api/v1/items' /tmp/cobalt-product.js; then
             echo "LOCAL_ONLY_BROWSER_CHECK=failed (browser still calls Metrapi)"
@@ -290,7 +293,7 @@ jobs:
           PUBLIC_REGISTER_STATUS="$(curl --noproxy '*' --silent --show-error --max-time 20 \
             -o /dev/null -w '%{http_code}' https://avito.cobaltinc.ru/register)"
           LUXURY_CSS_STATUS="$(curl --noproxy '*' --silent --show-error --max-time 20 \
-            -o /dev/null -w '%{http_code}' 'https://avito.cobaltinc.ru/static/luxury.css?v=5')"
+            -o /dev/null -w '%{http_code}' 'https://avito.cobaltinc.ru/static/luxury.css?v=6')"
           test "$ADMIN_STATUS" = "200"
           test "$USER_STATUS" = "200"
           test "$REGISTER_STATUS" = "404"
