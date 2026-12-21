@@ -72,6 +72,50 @@
     input:focus, select:focus { border-color:#ff0055; box-shadow:0 0 0 4px rgba(255,0,85,.15); background:#fff; }
     select { padding-right:38px; background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23777b85' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); background-repeat:no-repeat; background-position:right 13px center; }
     .hint { margin-top:6px; color:#9296a0; font-size:10px; }
+    textarea {
+      width:100%; min-height:86px; resize:vertical; border:1px solid #d9dbe2; border-radius:12px;
+      background:#fff; color:var(--ink); padding:12px 13px; outline:none; font:500 13px/1.5 inherit;
+      font-size:13px; transition:border-color .18s ease, box-shadow .18s ease;
+    }
+    textarea:focus { border-color:#ff0055; box-shadow:0 0 0 4px rgba(255,0,85,.15); }
+    .ai-box { margin:0 0 24px; padding:18px; border:1px solid #f4b9cc; border-radius:18px; background:linear-gradient(145deg,#fff 0%,#fff7fa 100%); }
+    .ai-top { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+    .ai-kicker { color:#c90048; font-size:9px; font-weight:900; letter-spacing:.16em; }
+    .ai-title { margin-top:5px; font-size:14px; font-weight:850; }
+    .ai-badge { border-radius:999px; background:#ffe1ea; color:#c90048; padding:6px 9px; font-size:9px; font-weight:900; letter-spacing:.1em; }
+    .ai-description { color:#737782; font-size:11px; line-height:1.6; margin:11px 0 14px; }
+    .upload-zone { display:flex; align-items:center; gap:12px; min-height:68px; padding:12px 14px; border:1px dashed #e59aae; border-radius:13px; background:#fff; cursor:pointer; }
+    .upload-zone:hover { border-color:#d9004b; background:#fffafd; }
+    .upload-icon { width:34px; height:34px; display:grid; place-items:center; flex:0 0 34px; border-radius:11px; background:#ffe1ea; color:#d9004b; font-size:22px; }
+    .upload-zone b { display:block; font-size:11px; color:#35313a; }
+    .upload-zone small { display:block; margin-top:4px; font-size:9px; color:#9296a0; }
+    .upload-zone input { position:absolute; width:1px; height:1px; opacity:0; pointer-events:none; }
+    .file-list { display:grid; gap:6px; margin-top:10px; }
+    .file-item { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:7px 9px; border-radius:9px; background:#f4f5f7; color:#5f626b; font-size:10px; }
+    .file-item span:last-child { color:#9296a0; white-space:nowrap; }
+    .ai-actions { display:flex; align-items:center; gap:10px; margin-top:13px; }
+    .btn-ai { min-height:42px; padding:0 15px; border-radius:12px; color:#fff; background:linear-gradient(110deg,#3b3440,#211b25); box-shadow:0 8px 18px rgba(38,28,40,.16); white-space:nowrap; }
+    .btn-ai:hover { background:#4e3b4b; }
+    .btn-ai:disabled { opacity:.55; cursor:wait; }
+    .ai-status { color:#777b85; font-size:10px; line-height:1.4; }
+    .privacy-note { margin-top:10px; color:#989ba4; font-size:9px; line-height:1.45; }
+    .message-list { display:grid; gap:13px; }
+    .message-card { border:1px solid #dfe1e6; border-radius:15px; overflow:hidden; background:#fff; }
+    .message-card-head { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:11px 14px; background:#faf9fb; border-bottom:1px solid #e8e8ed; }
+    .message-recipient { color:#c90048; font-size:11px; font-weight:850; }
+    .message-number { color:#9296a0; font-size:9px; font-weight:800; letter-spacing:.1em; }
+    .message-text { padding:16px 15px; white-space:pre-wrap; color:#3e3540; font-family:Georgia,"Times New Roman",serif; font-size:13px; line-height:1.7; }
+    .message-card-actions { display:flex; justify-content:flex-end; padding:0 12px 12px; }
+    .message-copy { min-height:34px; padding:0 12px; border-radius:9px; background:#ffe1ea; color:#c90048; font-size:10px; }
+    .message-copy:hover { background:#ffd0dc; }
+    .empty-messages { padding:28px 18px; border:1px dashed #dfe1e6; border-radius:14px; color:#9296a0; text-align:center; font-size:11px; line-height:1.6; }
+    @media (max-width:520px) {
+      .ai-box { padding:14px; }
+      .ai-actions { align-items:flex-start; flex-direction:column; }
+      .btn-ai { width:100%; }
+      .ai-status { min-height:14px; }
+      .message-text { font-size:12px; }
+    }
     .actions { display:flex; gap:10px; margin-top:22px; }
     button { border:0; cursor:pointer; font:inherit; font-size:12px; font-weight:800; transition:transform .16s ease, box-shadow .16s ease, background .16s ease; }
     button:active { transform:translateY(1px); }
@@ -142,9 +186,31 @@
           <div class="step">01 / FORM</div>
         </div>
         <div class="form-body">
-          <div class="section-label">Получатель</div>
+          <section class="ai-box" aria-labelledby="ai-heading">
+            <div class="ai-top">
+              <div>
+                <div class="ai-kicker">SMART DOCUMENT READER</div>
+                <div class="ai-title" id="ai-heading">AI — разбор судебных документов</div>
+              </div>
+              <span class="ai-badge">BETA</span>
+            </div>
+            <p class="ai-description">Загрузите до 4 файлов одновременно. Распознаются сканы и фотографии, а также PDF с текстом. Система найдёт участников дела и заполнит поля уведомления.</p>
+            <label class="upload-zone" for="documentFiles">
+              <span class="upload-icon">↑</span>
+              <span><b>Выбрать документы</b><small>PDF, JPG, PNG, WEBP или TXT · до 20 МБ каждый</small></span>
+              <input id="documentFiles" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.bmp,.txt,application/pdf,image/*,text/plain" multiple />
+            </label>
+            <div id="fileList" class="file-list" aria-live="polite"></div>
+            <div class="ai-actions">
+              <button type="button" class="btn-ai" id="runAI">✦ Распознать и заполнить</button>
+              <span id="aiStatus" class="ai-status" role="status">Файлы обрабатываются в браузере.</span>
+            </div>
+            <div class="privacy-note">Документы не отправляются на сервер. Для распознавания браузер загружает OCR-библиотеки и языковые данные с CDN.</div>
+          </section>
+
+          <div class="section-label">Получатели — по одному на строку</div>
           <div class="field-grid">
-            <div class="field full"><label for="recipient">Имя и фамилия получателя</label><input id="recipient" placeholder="Например, John Smith" autocomplete="off" /></div>
+            <div class="field full"><label for="recipient">Имена и фамилии получателей</label><textarea id="recipient" rows="3" placeholder="Nero Cardero&#10;Lin Fox&#10;Jared Orlov" autocomplete="off"></textarea><div class="hint">Для каждого имени будет создано отдельное уведомление.</div></div>
           </div>
 
           <div class="section-label" style="margin-top:24px">Судебное дело</div>
@@ -175,23 +241,15 @@
 
       <section class="panel" aria-labelledby="preview-heading">
         <div class="panel-head">
-          <div><div class="panel-title" id="preview-heading">Предпросмотр сообщения</div><div class="panel-caption">Изменения отображаются автоматически</div></div>
+          <div><div class="panel-title" id="preview-heading">Предпросмотр уведомлений</div><div class="panel-caption">Каждый участник получит отдельный текст</div></div>
           <div class="step">02 / PREVIEW</div>
         </div>
         <div class="preview-wrap">
-          <div class="preview-label"><strong>Текст уведомления</strong><span class="live">LIVE PREVIEW</span></div>
-          <div class="document">
-            <div class="doc-top">
-              <div class="doc-emblem">M</div>
-              <div class="doc-org">SAN ANDREAS<br />ROLEPLAY SERVICE</div>
-              <div class="doc-tag">MAJESTIC GOVERNMENT</div>
-            </div>
-            <div id="message" aria-live="polite"></div>
-            <div class="doc-foot"><span>ВНУТРИИГРОВОЙ RP-ШАБЛОН</span><span>SAN ANDREAS</span></div>
-          </div>
+          <div class="preview-label"><strong>Сформированные сообщения</strong><span class="live">LIVE PREVIEW</span></div>
+          <div id="messages" class="message-list" aria-live="polite"></div>
           <div class="preview-actions">
-            <button class="copy-btn" id="copyPreview" type="button">Копировать сообщение</button>
-            <button class="small-btn" id="selectText" type="button">Выделить</button>
+            <button class="copy-btn" id="copyPreview" type="button">Копировать все уведомления</button>
+            <button class="small-btn" id="selectText" type="button">Выделить все</button>
           </div>
         </div>
       </section>
@@ -200,7 +258,9 @@
     <footer class="footer"><b>MAJESTIC GOVERNMENT</b> · Инструмент для внутриигрового отыгрыша.<br />Не связан с реальной Секретной службой США, судами или государственными порталами.</footer>
   </main>
 
-  <script>
+  <script type="module">
+    import { parseCourtDocuments } from "./majestic-ai.js";
+
     (() => {
       const ids = ['recipient', 'caseType', 'caseNumber', 'court', 'actDate', 'actNumber', 'agent', 'staticId'];
       const $ = id => document.getElementById(id);
@@ -209,15 +269,20 @@
       const dateInput = $('actDate');
       const today = new Date();
       const localIso = new Date(today.getTime() - today.getTimezoneOffset() * 60000).toISOString().slice(0,10);
+      let selectedFiles = [];
+      let recognitionWorkerPromise = null;
+
       dateInput.value = localIso;
 
       function formatDate(v) {
         if (!v) return '[ДД.ММ.ГГГГ]';
         const [year, month, day] = v.split('-');
-        return `${day}.${month}.${year}`;
+        return day + '.' + month + '.' + year;
       }
-      function buildMessage() {
-        const recipient = safe('recipient', '[имя фамилия]');
+      function recipients() {
+        return value('recipient').split(/\r?\n/).map(name => name.trim()).filter(Boolean);
+      }
+      function buildMessage(recipient) {
         const caseType = safe('caseType', '[иск/определение/решение]');
         const caseNumber = safe('caseNumber', '[номер]');
         const court = safe('court', '[Верховный / Апелляционный / Окружной]');
@@ -225,36 +290,290 @@
         const actNumber = safe('actNumber', '[номер акта]');
         const agent = safe('agent', '[имя]');
         const staticId = safe('staticId', '[статик]');
-        return `Уважаемый(ая) ${recipient}!\nСекретная служба США уведомляет Вас по ${caseType} №${caseNumber}, который рассматривает ${court} суд штата San-Andreas.\n${date} суд опубликовал акт ${actNumber}. Ознакомьтесь с ним на портале штата.\nС уважением, агент USSS ${agent} ${staticId}`;
+        return 'Уважаемый(ая) ' + recipient + '!\\n' +
+          'Секретная служба США уведомляет Вас по ' + caseType + ' №' + caseNumber +
+          ', который рассматривает ' + court + ' суд штата San-Andreas.\\n' +
+          date + ' суд опубликовал акт ' + actNumber +
+          '. Ознакомьтесь с ним на портале штата.\\n' +
+          'С уважением, агент USSS ' + agent + ' ' + staticId;
       }
-      function render() { $('message').textContent = buildMessage(); }
-      async function copyMessage(button) {
-        const text = buildMessage();
+
+      function render() {
+        const list = $('messages');
+        list.replaceChildren();
+        const names = recipients();
+        if (!names.length) {
+          const empty = document.createElement('div');
+          empty.className = 'empty-messages';
+          empty.textContent = 'Загрузите документы и нажмите «Распознать и заполнить» либо введите получателей вручную.';
+          list.appendChild(empty);
+          return;
+        }
+        names.forEach((name, index) => {
+          const card = document.createElement('article');
+          card.className = 'message-card';
+          const head = document.createElement('div');
+          head.className = 'message-card-head';
+          const label = document.createElement('div');
+          label.className = 'message-recipient';
+          label.textContent = name;
+          const number = document.createElement('div');
+          number.className = 'message-number';
+          number.textContent = 'NOTICE ' + String(index + 1).padStart(2, '0');
+          head.append(label, number);
+
+          const body = document.createElement('div');
+          body.className = 'message-text';
+          body.textContent = buildMessage(name);
+
+          const actions = document.createElement('div');
+          actions.className = 'message-card-actions';
+          const copy = document.createElement('button');
+          copy.type = 'button';
+          copy.className = 'message-copy';
+          copy.textContent = 'Копировать это уведомление';
+          copy.addEventListener('click', () => copyText(buildMessage(name), copy));
+          actions.appendChild(copy);
+          card.append(head, body, actions);
+          list.appendChild(card);
+        });
+      }
+
+      async function copyText(text, button) {
         try {
           await navigator.clipboard.writeText(text);
-        } catch (e) {
+        } catch (error) {
           const box = document.createElement('textarea');
-          box.value = text; box.style.position = 'fixed'; box.style.opacity = '0';
-          document.body.appendChild(box); box.select();
-          const ok = document.execCommand('copy'); box.remove();
-          if (!ok) { alert('Не удалось скопировать автоматически. Выделите текст в предпросмотре и скопируйте вручную.'); return; }
+          box.value = text;
+          box.style.position = 'fixed';
+          box.style.opacity = '0';
+          document.body.appendChild(box);
+          box.select();
+          const ok = document.execCommand('copy');
+          box.remove();
+          if (!ok) {
+            alert('Не удалось скопировать автоматически. Выделите текст и скопируйте вручную.');
+            return;
+          }
         }
-        const old = button.textContent;
-        button.textContent = 'Скопировано';
-        button.classList.add('done');
-        setTimeout(() => { button.textContent = old; button.classList.remove('done'); }, 1600);
+        if (button) {
+          const old = button.textContent;
+          button.textContent = 'Скопировано';
+          button.classList.add('done');
+          setTimeout(() => { button.textContent = old; button.classList.remove('done'); }, 1500);
+        }
       }
+
+      function loadScript(id, src, readyCheck) {
+        if (readyCheck()) return Promise.resolve();
+        const existing = document.getElementById(id);
+        if (existing) return new Promise((resolve, reject) => {
+          existing.addEventListener('load', resolve, { once: true });
+          existing.addEventListener('error', () => reject(new Error('Не удалось загрузить библиотеку распознавания.')), { once: true });
+        });
+        return new Promise((resolve, reject) => {
+          const script = document.createElement('script');
+          script.id = id;
+          script.src = src;
+          script.async = true;
+          script.onload = resolve;
+          script.onerror = () => reject(new Error('Не удалось загрузить библиотеку распознавания. Проверьте подключение к интернету.'));
+          document.head.appendChild(script);
+        });
+      }
+
+      async function getOcrWorker() {
+        if (!recognitionWorkerPromise) {
+          recognitionWorkerPromise = (async () => {
+            await loadScript('tesseractScript', 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js', () => Boolean(window.Tesseract));
+            return window.Tesseract.createWorker('rus+eng', 1, {
+              logger: message => {
+                if (message.status === 'recognizing text' && Number.isFinite(message.progress)) {
+                  $('aiStatus').textContent = 'Распознавание текста: ' + Math.round(message.progress * 100) + '%';
+                }
+              }
+            });
+          })().catch(error => {
+            recognitionWorkerPromise = null;
+            throw error;
+          });
+        }
+        return recognitionWorkerPromise;
+      }
+
+      async function readPdf(file) {
+        await loadScript('pdfJsScript', 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js', () => Boolean(window.pdfjsLib));
+        window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+        const pdf = await window.pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+        const maxPages = Math.min(pdf.numPages, 8);
+        let allText = '';
+        for (let pageNumber = 1; pageNumber <= maxPages; pageNumber++) {
+          $('aiStatus').textContent = file.name + ': страница ' + pageNumber + '/' + maxPages;
+          const page = await pdf.getPage(pageNumber);
+          const content = await page.getTextContent();
+          const pageText = content.items.map(item => item.str || '').join(' ').trim();
+          if (pageText.length > 60) {
+            allText += '\\n' + pageText;
+          } else {
+            const worker = await getOcrWorker();
+            const scale = 1.55;
+            const viewport = page.getViewport({ scale });
+            const canvas = document.createElement('canvas');
+            const context = canvas.getContext('2d', { willReadFrequently: true });
+            canvas.width = Math.ceil(viewport.width);
+            canvas.height = Math.ceil(viewport.height);
+            await page.render({ canvasContext: context, viewport }).promise;
+            const result = await worker.recognize(canvas);
+            allText += '\\n' + (result.data.text || '');
+            canvas.width = 1;
+            canvas.height = 1;
+          }
+        }
+        if (pdf.numPages > maxPages) {
+          $('aiStatus').textContent = file.name + ': обработаны первые ' + maxPages + ' страниц из ' + pdf.numPages + '.';
+        }
+        return allText;
+      }
+
+      async function readFile(file) {
+        if (file.type === 'text/plain' || file.name.toLowerCase().endsWith('.txt')) return file.text();
+        if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) return readPdf(file);
+        const worker = await getOcrWorker();
+        const result = await worker.recognize(file);
+        return result.data.text || '';
+      }
+
+      function renderFiles() {
+        const list = $('fileList');
+        list.replaceChildren();
+        selectedFiles.forEach(file => {
+          const item = document.createElement('div');
+          item.className = 'file-item';
+          const name = document.createElement('span');
+          name.textContent = file.name;
+          const size = document.createElement('span');
+          size.textContent = (file.size / 1024 / 1024).toFixed(1) + ' МБ';
+          item.append(name, size);
+          list.appendChild(item);
+        });
+        if (!selectedFiles.length) {
+          const empty = document.createElement('div');
+          empty.className = 'hint';
+          empty.textContent = 'Файлы пока не выбраны.';
+          list.appendChild(empty);
+        }
+      }
+
+      $('documentFiles').addEventListener('change', event => {
+        const files = Array.from(event.target.files || []);
+        if (files.length > 4) {
+          $('aiStatus').textContent = 'Можно загрузить не более четырёх файлов за один раз.';
+          event.target.value = '';
+          selectedFiles = [];
+          renderFiles();
+          return;
+        }
+        const tooLarge = files.find(file => file.size > 20 * 1024 * 1024);
+        if (tooLarge) {
+          $('aiStatus').textContent = 'Файл ' + tooLarge.name + ' больше 20 МБ. Уменьшите файл и выберите его снова.';
+          event.target.value = '';
+          selectedFiles = [];
+          renderFiles();
+          return;
+        }
+        const unsupported = files.find(file => {
+          const name = file.name.toLowerCase();
+          return !(file.type.startsWith('image/') || file.type === 'application/pdf' || file.type === 'text/plain' || /\.(pdf|jpe?g|png|webp|bmp|txt)$/.test(name));
+        });
+        if (unsupported) {
+          $('aiStatus').textContent = 'Формат ' + unsupported.name + ' не поддерживается. Используйте PDF, изображения или TXT.';
+          event.target.value = '';
+          selectedFiles = [];
+          renderFiles();
+          return;
+        }
+        selectedFiles = files;
+        $('aiStatus').textContent = files.length ? 'Выбрано файлов: ' + files.length + '. Нажмите кнопку распознавания.' : 'Файлы не выбраны.';
+        renderFiles();
+      });
+
+      $('runAI').addEventListener('click', async () => {
+        if (!selectedFiles.length) {
+          $('aiStatus').textContent = 'Сначала выберите от одного до четырёх файлов.';
+          return;
+        }
+        const button = $('runAI');
+        button.disabled = true;
+        const texts = [];
+        try {
+          for (let index = 0; index < selectedFiles.length; index++) {
+            const file = selectedFiles[index];
+            $('aiStatus').textContent = 'Обрабатываю файл ' + (index + 1) + '/' + selectedFiles.length + ': ' + file.name;
+            const text = await readFile(file);
+            if (text.trim()) texts.push(text);
+          }
+          if (!texts.length) throw new Error('В файлах не удалось распознать текст.');
+          const parsed = parseCourtDocuments(texts.join('\\n'));
+          if (parsed.recipients.length) $('recipient').value = parsed.recipients.join('\\n');
+          if (parsed.caseType) $('caseType').value = parsed.caseType;
+          if (parsed.caseNumber) $('caseNumber').value = parsed.caseNumber;
+          if (parsed.court) $('court').value = parsed.court;
+          if (parsed.actDate) $('actDate').value = parsed.actDate;
+          if (parsed.actNumber) $('actNumber').value = parsed.actNumber;
+          render();
+
+          const missing = [];
+          if (!parsed.recipients.length) missing.push('участники');
+          if (!parsed.caseNumber) missing.push('номер дела');
+          if (!parsed.actNumber) missing.push('номер акта');
+          if (!parsed.actDate) missing.push('дату');
+          $('aiStatus').textContent = missing.length
+            ? 'Распознавание завершено. Не удалось уверенно определить: ' + missing.join(', ') + '. Проверьте и заполните эти поля вручную.'
+            : 'Готово: найдено получателей — ' + parsed.recipients.length + '. Проверьте тексты перед отправкой.';
+        } catch (error) {
+          $('aiStatus').textContent = error?.message || 'Не удалось обработать документы.';
+        } finally {
+          if (recognitionWorkerPromise) {
+            try {
+              const worker = await recognitionWorkerPromise;
+              await worker.terminate();
+            } catch (error) {}
+            recognitionWorkerPromise = null;
+          }
+          button.disabled = false;
+        }
+      });
+
       ids.forEach(id => $(id).addEventListener('input', render));
-      $('copyPreview').addEventListener('click', () => copyMessage($('copyPreview')));
-      $('copyForm').addEventListener('click', () => copyMessage($('copyForm')));
+      $('copyPreview').addEventListener('click', () => {
+        const all = recipients().map(name => buildMessage(name)).join('\\n\\n——————————\\n\\n');
+        if (all) copyText(all, $('copyPreview'));
+      });
+      $('copyForm').addEventListener('click', () => {
+        const all = recipients().map(name => buildMessage(name)).join('\\n\\n——————————\\n\\n');
+        if (all) copyText(all, $('copyForm'));
+      });
       $('selectText').addEventListener('click', () => {
-        const range = document.createRange(); range.selectNodeContents($('message'));
-        const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range);
+        const range = document.createRange();
+        range.selectNodeContents($('messages'));
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
       });
       $('resetForm').addEventListener('click', () => {
-        ids.forEach(id => { if (id === 'caseType') $(id).value = 'иск'; else if (id === 'court') $(id).value = 'Верховный'; else if (id === 'actDate') $(id).value = localIso; else $(id).value = ''; });
+        ids.forEach(id => {
+          if (id === 'caseType') $(id).value = 'иск';
+          else if (id === 'court') $(id).value = 'Верховный';
+          else if (id === 'actDate') $(id).value = localIso;
+          else $(id).value = '';
+        });
+        $('documentFiles').value = '';
+        selectedFiles = [];
+        renderFiles();
+        $('aiStatus').textContent = 'Форма очищена.';
         render();
       });
+      renderFiles();
       render();
     })();
   </script>
