@@ -187,6 +187,8 @@ jobs:
           grep -q '"cities": city_report' "$APP_DIR/deploy/seller_diagnostics.py"
           grep -q 'pending_catalog_count' "$APP_DIR/app/worker.py"
           grep -q 'empty_city_priority = 0 if city_object_counts.get(city, 0) == 0' "$APP_DIR/app/worker.py"
+          grep -q 'Metrapi catalogue backfill selected city=%s' "$APP_DIR/app/worker.py"
+          grep -q 'next_history_priority' "$APP_DIR/deploy/catalog_city_diagnostics.py"
           grep -q 'def _catalog_city_filter' "$APP_DIR/app/worker.py"
           grep -q 'parsedate_to_datetime' "$APP_DIR/app/metrapi_client.py"
           grep -q 'def _is_supported_city_filter' "$APP_DIR/app/worker.py"
