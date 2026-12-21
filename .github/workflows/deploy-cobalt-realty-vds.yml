@@ -227,6 +227,11 @@ jobs:
           REGISTER_STATUS="$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8010/admin/register)"
           test "$REGISTER_STATUS" = "404"
           systemctl start cobalt-realty-worker.service
+          if ! systemctl is-active --quiet cobalt-realty-worker.service; then
+            systemctl --no-pager --full status cobalt-realty-worker.service || true
+            journalctl -u cobalt-realty-worker.service -n 100 --no-pager || true
+            exit 1
+          fi
 
           echo "Cobalt Realty deployed at commit:"
           git -C "$APP_DIR" rev-parse --short HEAD
