@@ -132,6 +132,17 @@ export function parseCourtDocuments(sourceText) {
     return operativeText.slice(start, end).trim();
   }).map(removeSignatureAndOcrNoise).filter(Boolean);
 
+  // A recipient can be written directly after the notification verb, without a role:
+  // "уведомить Ник Мун". Scan operative clauses as well as a non-numbered fallback.
+  const notificationTargets = operativePoints.length ? operativePoints : [text];
+  const directRecipientPattern = /(?:уведомить|известить|оповестить|сообщить|поставить\\s+в\\s+известность|направить\\s+уведомление)\\s+(?:(?:гражданин[а-яё]{0,8}|гражданк[а-яё]{0,8}|прокурор[а-яё]{0,8}|заявител[ья])\\s+)?([A-ZА-ЯЁ][\\p{L}'-]{1,}\\s+[A-ZА-ЯЁ][\\p{L}'-]{1,}(?:\\s+[A-ZА-ЯЁ][\\p{L}'-]{1,})?)/giu;
+  for (const point of notificationTargets) {
+    for (const match of point.matchAll(directRecipientPattern)) {
+      const name = validPersonName(match[1]);
+      if (name) recipients.push(name);
+    }
+  }
+
   const usssInstructions = operativePoints.filter(point =>
     /\bUSSS\b|секретн[а-яё]*\s+служб|сотрудник[а-яё]*\s+USSS/i.test(point) &&
     /обязать|поручить|предписать|возложить|обеспечить|уведомить|предоставить|направить|передать|подготовить|провести|организовать|представить|сопроводить|доставить|запросить/i.test(point)

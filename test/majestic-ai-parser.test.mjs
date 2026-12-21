@@ -96,3 +96,16 @@ test("recognizes a female citizen as a notification recipient", () => {
   const result = parseCourtDocuments(source);
   assert.ok(result.recipients.includes("Mary Fox"));
 });
+
+test("extracts a recipient written directly after the verb without a role", () => {
+  const source = "ОПРЕДЕЛИЛ: 1. Обязать сотрудников USSS уведомить Ник Мун о настоящем определении.";
+  const result = parseCourtDocuments(source);
+  assert.deepEqual(result.recipients, ["Ник Мун"]);
+});
+
+test("extracts a bare name and a role-labeled prosecutor from the same clause", () => {
+  const source = "ОПРЕДЕЛИЛ: 1. Уведомить Ник Мун и прокурора Nero Cardero о принятом определении.";
+  const result = parseCourtDocuments(source);
+  assert.ok(result.recipients.includes("Ник Мун"));
+  assert.ok(result.recipients.includes("Nero Cardero"));
+});
