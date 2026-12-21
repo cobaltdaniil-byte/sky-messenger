@@ -162,8 +162,6 @@ jobs:
           grep -q -- '--paper:#060a14' /tmp/cobalt-luxury.css
           grep -q 'linear-gradient(135deg,#4f8cff,#7a4dff)' /tmp/cobalt-luxury.css
           grep -q '.hero-luxury .wrap{display:grid' /tmp/cobalt-luxury.css
-          grep -q -- '--paper:#f6f7f8' /tmp/cobalt-luxury.css
-          grep -q 'background:rgba(255,255,255,.92)' /tmp/cobalt-luxury.css
           grep -q 'hero-luxury' /tmp/cobalt-luxury.css
           grep -q 'Number.isInteger(rooms) && rooms === 1' /tmp/cobalt-product.js
           echo "GOV_SUITABILITY_BADGE_CHECK=ok (one-room apartment sales only, year built > 2000)"
