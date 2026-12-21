@@ -1,0 +1,85 @@
+const clean = value => String(value ?? "")
+  .replace(/[\u200B-\u200D\uFEFF]/g, "")
+  .replace(/[–—]/g, "-")
+  .replace(/\s+/g, " ")
+  .trim();
+
+const unique = values => {
+  const seen = new Set();
+  return values.filter(value => {
+    const key = value.toLocaleLowerCase("ru-RU").replace(/\s+/g, " ").trim();
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+};
+
+function validPersonName(value) {
+  const name = clean(value).replace(/[.,;:]+$/, "");
+  const words = name.split(" ");
+  if (words.length < 2 || words.length > 3) return null;
+  if (words.some(word => !/^[A-ZА-ЯЁ][\p{L}'-]{1,}$/u.test(word))) return null;
+  const excluded = new Set(["Окружной Суд", "Верховный Суд", "Апелляционный Суд", "San Andreas"]);
+  if (excluded.has(name)) return null;
+  return name;
+}
+
+export function parseCourtDocuments(sourceText) {
+  const text = clean(sourceText)
+    .replace(/№\s*(\d)/g, "№ $1")
+    .replace(/\s*\(\s*VS\s*\)\s*/gi, " против ")
+    .replace(/\bSan\s+Andreas\b/gi, "San Andreas");
+
+  const caseNumberMatch = text.match(/(?:по\s+делу|дел[оуае])\s*№?\s*(\d{1,8})/i);
+  const caseNumber = caseNumberMatch?.[1] ?? "";
+
+  const actMatch = text.match(/\bD[CС]\s*-\s*\d{1,8}\s*-\s*\d{1,8}\b/i);
+  const actNumber = actMatch ? actMatch[0].replace(/\s+/g, "").toUpperCase().replace("С", "C") : "";
+
+  const dateMatch = text.match(/\b(\d{1,2})[./](\d{1,2})[./](20\d{2})\b/);
+  const actDate = dateMatch
+    ? dateMatch[3] + "-" + dateMatch[2].padStart(2, "0") + "-" + dateMatch[1].padStart(2, "0")
+    : "";
+
+  let court = "";
+  if (/апелляционн\w*\s+суд/i.test(text)) court = "Апелляционный";
+  else if (/верховн\w*\s+суд/i.test(text)) court = "Верховный";
+  else if (/окружн\w*\s+суд/i.test(text)) court = "Окружной";
+
+  // The notice describes the underlying case, not the type of the published judicial act.
+  let caseType = "";
+  if (/исков\w*\s+заявлен/i.test(text) || /\bиск(?:а|у|ом)?\s+№?\s*\d/i.test(text)) caseType = "иск";
+  else if (/административн\w*\s+иск/i.test(text)) caseType = "административный иск";
+  else if (/уголовн\w*\s+дел/i.test(text)) caseType = "уголовное дело";
+
+  const recipients = [];
+  const rolePattern = /(?:прокурор(?:а|ом)?|заявител[ья]|истец|ответчик)\s*(?:[:—-]\s*)?([A-ZА-ЯЁ][\p{L}'-]{1,}\s+[A-ZА-ЯЁ][\p{L}'-]{1,}(?:\s+[A-ZА-ЯЁ][\p{L}'-]{1,})?)/giu;
+  for (const match of text.matchAll(rolePattern)) {
+    const name = validPersonName(match[1]);
+    if (name) recipients.push(name);
+  }
+
+  const lawsuitPattern = /№\s*\d{1,8}\s+([A-Z][A-Za-z'-]+\s+[A-Z][A-Za-z'-]+)\s*\(\d{3,}\)\s+против\s+([A-Z][A-Za-z'-]+\s+[A-Z][A-Za-z'-]+)\s*\(\d{3,}\)/giu;
+  for (const match of text.matchAll(lawsuitPattern)) {
+    for (const candidate of [match[1], match[2]]) {
+      const name = validPersonName(candidate);
+      if (name) recipients.push(name);
+    }
+  }
+
+  const prosecutorPattern = /прокурор\w{0,8}\s+([A-Z][A-Za-z'-]+\s+[A-Z][A-Za-z'-]+)/giu;
+  for (const match of text.matchAll(prosecutorPattern)) {
+    const name = validPersonName(match[1]);
+    if (name) recipients.push(name);
+  }
+
+  return {
+    caseType,
+    caseNumber,
+    court,
+    actDate,
+    actNumber,
+    recipients: unique(recipients),
+    sourceLength: text.length
+  };
+}
