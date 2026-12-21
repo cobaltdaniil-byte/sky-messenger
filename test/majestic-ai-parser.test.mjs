@@ -109,3 +109,21 @@ test("extracts a bare name and a role-labeled prosecutor from the same clause", 
   assert.ok(result.recipients.includes("Ник Мун"));
   assert.ok(result.recipients.includes("Nero Cardero"));
 });
+
+test("extracts English Case No/SC identifiers containing letters and digits", () => {
+  const cases = [
+    ["Case No/SC-2026-0042", "SC-2026-0042"],
+    ["Case No. SC 12/2026", "SC 12/2026"],
+    ["Case No 56/SC-2", "56/SC-2"],
+    ["по делу № SC-12/2026", "SC-12/2026"]
+  ];
+  for (const [source, expected] of cases) {
+    const result = parseCourtDocuments(source);
+    assert.equal(result.caseNumber, expected, source);
+  }
+});
+
+test("does not mistake the Case No label for the full identifier", () => {
+  const result = parseCourtDocuments("Case No/SC-2026-0042. Окружной суд. Определение.");
+  assert.equal(result.caseNumber, "SC-2026-0042");
+});

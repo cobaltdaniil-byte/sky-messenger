@@ -66,8 +66,14 @@ export function parseCourtDocuments(sourceText) {
     .replace(/\s*\(\s*VS\s*\)\s*/gi, " ")
     .replace(/\bSan\s+Andreas\b/gi, "San Andreas");
 
-  const caseNumberMatch = text.match(/(?:по\s+делу|дел[оуае])\s*№?\s*(\d{1,8})/i);
-  const caseNumber = caseNumberMatch?.[1] ?? "";
+  const caseNumberPatterns = [
+    /\bCase\s*(?:No\.?|Number)\s*\/?\s*[:#]?\s*([A-Z]{1,8}(?:[-/][A-Z0-9]{1,12})*(?:\s+\d{1,8}(?:[-/][A-Z0-9]{1,12})*)?|\d{1,8}(?:[-/][A-Z0-9]{1,12})+)/i,
+    /(?:по\s+делу|дел[оуае])\s*(?:№|No\.?)?\s*([A-ZА-ЯЁ]{1,8}(?:[-/][A-ZА-ЯЁ0-9]{1,12})*|\d{1,8}(?:[-/][A-ZА-ЯЁ0-9]{1,12})*)/i
+  ];
+  const caseNumberMatch = caseNumberPatterns.map(pattern => text.match(pattern)).find(Boolean);
+  const caseNumber = caseNumberMatch?.[1]
+    ? caseNumberMatch[1].replace(/\s*([/-])\s*/g, "$1").replace(/\s+/g, " ").trim()
+    : "";
 
   const actMatch = text.match(/\bD[CС]\s*-\s*\d{1,8}\s*-\s*\d{1,8}\b/i);
   const actNumber = actMatch ? actMatch[0].replace(/\s+/g, "").toUpperCase().replace("С", "C") : "";
