@@ -1,0 +1,92 @@
+name: Deploy Majestic Government page
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "deploy/majestic-government/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: majestic-government-vds-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Publish only /Majestic/ on VDS
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      VDS_HOST: "194.147.114.241"
+      VDS_USER: root
+      VDS_PORT: ${{ secrets.VDS_SSH_PORT || secrets.SSH_PORT || '22' }}
+      SSH_PRIVATE_KEY: ${{ secrets.VDS_SSH_PRIVATE_KEY || secrets.VDS_ROOT_PRIVATE_KEY || secrets.VDS_SSH_KEY || secrets.VDS_ROOT_KEY || secrets.VDS_PRIVATE_KEY || secrets.ROOT_SSH_PRIVATE_KEY || secrets.ROOT_SSH_KEY || secrets.SSH_PRIVATE_KEY || secrets.SSH_KEY || secrets.DEPLOY_SSH_KEY || secrets.SERVER_SSH_KEY }}
+      SSH_KNOWN_HOSTS: ${{ secrets.VDS_SSH_KNOWN_HOSTS || secrets.SSH_KNOWN_HOSTS }}
+    steps:
+      - name: Checkout deployment files
+        uses: actions/checkout@v4
+
+      - name: Prepare SSH authentication
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          if [[ -z "$SSH_PRIVATE_KEY" ]]; then
+            echo "::error::No recognized VDS SSH private-key secret is available to this repository."
+            echo "Expected one of: VDS_SSH_PRIVATE_KEY, VDS_ROOT_PRIVATE_KEY, VDS_SSH_KEY, VDS_ROOT_KEY, VDS_PRIVATE_KEY, ROOT_SSH_PRIVATE_KEY, ROOT_SSH_KEY, SSH_PRIVATE_KEY, SSH_KEY, DEPLOY_SSH_KEY, SERVER_SSH_KEY."
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/majestic-ssh"
+          chmod 700 "$RUNNER_TEMP/majestic-ssh"
+          printf '%s\n' "$SSH_PRIVATE_KEY" | tr -d '\r' > "$RUNNER_TEMP/majestic-ssh/id_key"
+          chmod 600 "$RUNNER_TEMP/majestic-ssh/id_key"
+          if [[ -n "$SSH_KNOWN_HOSTS" ]]; then
+            printf '%s\n' "$SSH_KNOWN_HOSTS" > "$RUNNER_TEMP/majestic-ssh/known_hosts"
+            echo "Using the pinned SSH host key stored in GitHub Secrets."
+          else
+            echo "::warning::VDS_SSH_KNOWN_HOSTS is not set; the host key will be learned with ssh-keyscan for this run."
+            ssh-keyscan -T 10 -p "$VDS_PORT" -H "$VDS_HOST" > "$RUNNER_TEMP/majestic-ssh/known_hosts"
+            test -s "$RUNNER_TEMP/majestic-ssh/known_hosts"
+          fi
+          chmod 600 "$RUNNER_TEMP/majestic-ssh/known_hosts"
+
+      - name: Upload the standalone page and installer
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          scp -P "$VDS_PORT" \
+            -i "$RUNNER_TEMP/majestic-ssh/id_key" \
+            -o BatchMode=yes \
+            -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/majestic-ssh/known_hosts" \
+            deploy/majestic-government/index.html \
+            deploy/majestic-government/install-nginx.sh \
+            "$VDS_USER@$VDS_HOST:/tmp/"
+
+      - name: Publish isolated Nginx location
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          ssh -p "$VDS_PORT" \
+            -i "$RUNNER_TEMP/majestic-ssh/id_key" \
+            -o BatchMode=yes \
+            -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/majestic-ssh/known_hosts" \
+            "$VDS_USER@$VDS_HOST" \
+            'chmod 700 /tmp/install-nginx.sh && /tmp/install-nginx.sh'
+
+      - name: Verify the published page on the VDS
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          ssh -p "$VDS_PORT" \
+            -i "$RUNNER_TEMP/majestic-ssh/id_key" \
+            -o BatchMode=yes \
+            -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/majestic-ssh/known_hosts" \
+            "$VDS_USER@$VDS_HOST" \
+            'test -s /var/www/majestic-government/index.html && nginx -t >/dev/null && if command -v curl >/dev/null 2>&1; then curl -kfsSL --max-time 15 --resolve avito.cobaltinc.ru:443:127.0.0.1 https://avito.cobaltinc.ru/Majestic/ | grep -q "MAJESTIC GOVERNMENT"; else grep -q "MAJESTIC GOVERNMENT" /var/www/majestic-government/index.html; fi'
