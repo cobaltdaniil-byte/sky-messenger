@@ -290,11 +290,11 @@
         const actNumber = safe('actNumber', '[номер акта]');
         const agent = safe('agent', '[имя]');
         const staticId = safe('staticId', '[статик]');
-        return 'Уважаемый(ая) ' + recipient + '!\\n' +
+        return 'Уважаемый(ая) ' + recipient + '!\n' +
           'Секретная служба США уведомляет Вас по ' + caseType + ' №' + caseNumber +
-          ', который рассматривает ' + court + ' суд штата San-Andreas.\\n' +
+          ', который рассматривает ' + court + ' суд штата San-Andreas.\n' +
           date + ' суд опубликовал акт ' + actNumber +
-          '. Ознакомьтесь с ним на портале штата.\\n' +
+          '. Ознакомьтесь с ним на портале штата.\n' +
           'С уважением, агент USSS ' + agent + ' ' + staticId;
       }
 
@@ -413,7 +413,7 @@
           const content = await page.getTextContent();
           const pageText = content.items.map(item => item.str || '').join(' ').trim();
           if (pageText.length > 60) {
-            allText += '\\n' + pageText;
+            allText += '\n' + pageText;
           } else {
             const worker = await getOcrWorker();
             const scale = 1.55;
@@ -424,7 +424,7 @@
             canvas.height = Math.ceil(viewport.height);
             await page.render({ canvasContext: context, viewport }).promise;
             const result = await worker.recognize(canvas);
-            allText += '\\n' + (result.data.text || '');
+            allText += '\n' + (result.data.text || '');
             canvas.width = 1;
             canvas.height = 1;
           }
@@ -513,8 +513,8 @@
             if (text.trim()) texts.push(text);
           }
           if (!texts.length) throw new Error('В файлах не удалось распознать текст.');
-          const parsed = parseCourtDocuments(texts.join('\\n'));
-          if (parsed.recipients.length) $('recipient').value = parsed.recipients.join('\\n');
+          const parsed = parseCourtDocuments(texts.join('\n'));
+          if (parsed.recipients.length) $('recipient').value = parsed.recipients.join('\n');
           if (parsed.caseType) $('caseType').value = parsed.caseType;
           if (parsed.caseNumber) $('caseNumber').value = parsed.caseNumber;
           if (parsed.court) $('court').value = parsed.court;
@@ -546,11 +546,11 @@
 
       ids.forEach(id => $(id).addEventListener('input', render));
       $('copyPreview').addEventListener('click', () => {
-        const all = recipients().map(name => buildMessage(name)).join('\\n\\n——————————\\n\\n');
+        const all = recipients().map(name => buildMessage(name)).join('\n\n——————————\n\n');
         if (all) copyText(all, $('copyPreview'));
       });
       $('copyForm').addEventListener('click', () => {
-        const all = recipients().map(name => buildMessage(name)).join('\\n\\n——————————\\n\\n');
+        const all = recipients().map(name => buildMessage(name)).join('\n\n——————————\n\n');
         if (all) copyText(all, $('copyForm'));
       });
       $('selectText').addEventListener('click', () => {
