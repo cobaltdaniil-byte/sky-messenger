@@ -27,7 +27,7 @@ function validPersonName(value) {
 export function parseCourtDocuments(sourceText) {
   const text = clean(sourceText)
     .replace(/№\s*(\d)/g, "№ $1")
-    .replace(/\s*\(\s*VS\s*\)\s*/gi, " против ")
+    .replace(/\s*\(\s*VS\s*\)\s*/gi, " ")
     .replace(/\bSan\s+Andreas\b/gi, "San Andreas");
 
   const caseNumberMatch = text.match(/(?:по\s+делу|дел[оуае])\s*№?\s*(\d{1,8})/i);
