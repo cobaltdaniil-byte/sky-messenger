@@ -148,8 +148,8 @@ if not source_file or not os.path.isfile(source_file):
 # Refuse to replace an already configured /Majestic route unless it is this installer's own include.
 route_pattern = r"\blocation\s+(?:(?:=|\^~|~\*?)\s+)?/Majestic(?:/|\s|\{)"
 has_majestic_route = re.search(route_pattern, "\n".join(visible(x) for x in expanded_block.splitlines())) is not None
-already_included = include_line in expanded_block
-if has_majestic_route and not already_included:
+already_managed = marker in expanded_block
+if has_majestic_route and not already_managed:
     raise SystemExit("Deployment stopped safely: /Majestic already exists in this HTTPS vhost; it was not overwritten.")
 
 config_path = os.path.realpath(source_file)
@@ -165,8 +165,9 @@ if len(physical_matches) != 1:
     raise SystemExit("Deployment stopped safely: the source vhost file does not contain exactly one matching HTTPS server block.")
 
 start_line, end_line, physical_block = physical_matches[0]
-if already_included and include_line not in physical_block:
-    raise SystemExit("Deployment stopped safely: the existing include is not directly in the target vhost file.")
+already_included = include_line in physical_block
+if already_managed and not already_included:
+    raise SystemExit("Deployment stopped safely: the managed /Majestic block is no longer included from the expected vhost.")
 
 # Only overwrite a previous file created by this installer.
 if os.path.lexists(snippet_path):
