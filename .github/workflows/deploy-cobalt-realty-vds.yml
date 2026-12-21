@@ -156,7 +156,7 @@ jobs:
           "$APP_DIR/.venv/bin/python" "$APP_DIR/deploy/backfill_metrapi_seller_types.py"
 
           echo "Verifying catalogue, storage dashboard and image optimization assets..."
-          curl --silent --show-error --fail --max-time 15 'http://127.0.0.1:8010/static/product.js?v=0.3.34' -o /tmp/cobalt-product.js
+          curl --silent --show-error --fail --max-time 15 'http://127.0.0.1:8010/static/product.js?v=0.3.35' -o /tmp/cobalt-product.js
           curl --silent --show-error --fail --max-time 15 'http://127.0.0.1:8010/static/admin.js?v=5' -o /tmp/cobalt-admin.js
           curl --silent --show-error --fail --max-time 15 'http://127.0.0.1:8010/static/luxury.css?v=5' -o /tmp/cobalt-luxury.css
           grep -q 'Использование хранилища' /tmp/cobalt-admin.js
@@ -168,7 +168,10 @@ jobs:
           grep -q 'def _queue_catalog_backfill' "$APP_DIR/app/web.py"
           grep -q 'def _known_catalog_backfill_regions' "$APP_DIR/app/web.py"
           grep -q '"location": "все города"' "$APP_DIR/app/web.py"
+          grep -q 'worker_error = worker_state.last_error' "$APP_DIR/app/web.py"
           grep -q 'def _seed_one_catalog_scope' "$APP_DIR/app/worker.py"
+          grep -q 'pending_catalog_count' "$APP_DIR/app/worker.py"
+          grep -q 'parsedate_to_datetime' "$APP_DIR/app/metrapi_client.py"
           grep -q 'def _is_disabled_city_filter' "$APP_DIR/app/worker.py"
           grep -q '20261221_0010' "$APP_DIR/alembic/versions/20261221_0010_catalogue_backfill.py"
           echo "CATALOGUE_BACKFILL_CHECK=ok (all property categories queued to PostgreSQL; Ufa import disabled)"
@@ -234,7 +237,7 @@ jobs:
           echo "LOCAL_CATALOG_PRIVACY_CHECK=web:$WEB_GATE_STATUS api:$API_GATE_STATUS web_detail:$WEB_DETAIL_GATE_STATUS api_detail:$API_DETAIL_GATE_STATUS photo:$PHOTO_GATE_STATUS catalog_facets:$CATALOG_FACETS_GATE_STATUS legacy_facets:$LEGACY_FACETS_GATE_STATUS"
 
           echo "Verifying local-only catalog and the background sync schedule..."
-          curl --silent --show-error --fail --max-time 15 'http://127.0.0.1:8010/static/product.js?v=0.3.34' -o /tmp/cobalt-product.js
+          curl --silent --show-error --fail --max-time 15 'http://127.0.0.1:8010/static/product.js?v=0.3.35' -o /tmp/cobalt-product.js
           grep -q '/api/v1/catalog/facets' /tmp/cobalt-product.js
           if grep -Eq '/api/v1/metrapi/facets|/api/v1/items' /tmp/cobalt-product.js; then
             echo "LOCAL_ONLY_BROWSER_CHECK=failed (browser still calls Metrapi)"
@@ -255,56 +258,6 @@ jobs:
             journalctl -u cobalt-realty-worker.service -n 100 --no-pager || true
             exit 1
           fi
-
-          echo "=== LIVE CATALOGUE IMPORT DIAGNOSTICS (no secrets) ==="
-          "$APP_DIR/.venv/bin/python" - <<'PY'
-          from sqlalchemy import func
-          from app.database import SessionLocal
-          from app.integration_models import IntegrationSettings, MetrapiCatalogSeed, RealtyWorkerState
-          from app.models import PropertyObject, SourceListing
-
-          with SessionLocal() as db:
-              cfg = db.get(IntegrationSettings, 1)
-              state = db.get(RealtyWorkerState, 1)
-              print(
-                  "WORKER_CONFIG "
-                  f"metrapi_key_configured={bool(cfg and cfg.metrapi_key_enc)} "
-                  f"next_channel={state.next_channel if state else 'missing'} "
-                  f"last_error={(state.last_error or '')[:300] if state else 'missing'} "
-                  f"last_worker_at={state.last_worker_at if state else None}"
-              )
-              seeds = db.query(MetrapiCatalogSeed).order_by(
-                  MetrapiCatalogSeed.last_sync_at.asc().nullsfirst()
-              ).all()
-              print(f"CATALOG_QUEUE total={len(seeds)}")
-              for seed in seeds:
-                  filters = seed.filters or {}
-                  geo = filters.get("locality") or filters.get("city") or filters.get("region") or "unknown"
-                  print(
-                      "CATALOG_SCOPE "
-                      f"geo={str(geo)[:100]} seeded={seed.seeded} "
-                      f"has_cursor={bool(seed.items_cursor)} "
-                      f"last_sync_at={seed.last_sync_at} "
-                      f"last_error={(seed.last_error or '')[:300]}"
-                  )
-              rows = db.query(
-                  PropertyObject.city, PropertyObject.region,
-                  func.count(SourceListing.id)
-              ).outerjoin(
-                  SourceListing, SourceListing.property_object_id == PropertyObject.id
-              ).filter(
-                  PropertyObject.merged_into_id.is_(None),
-                  PropertyObject.country_code == "RU",
-              ).group_by(
-                  PropertyObject.city, PropertyObject.region
-              ).order_by(
-                  func.count(SourceListing.id).desc()
-              ).limit(40).all()
-              for city, region, count in rows:
-                  print(f"CATALOG_CITY city={city or ''} region={region or ''} listings={count}")
-          PY
-          echo "=== WORKER JOURNAL (last 60 minutes) ==="
-          journalctl -u cobalt-realty-worker.service --since "60 minutes ago" -n 160 --no-pager || true
 
           echo "Cobalt Realty deployed at commit:"
           git -C "$APP_DIR" rev-parse --short HEAD
