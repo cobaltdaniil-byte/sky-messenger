@@ -221,3 +221,11 @@ test("defines a pink-red M favicon matching the Majestic brand mark", () => {
   assert.ok(page.includes("%3EM%3C/text%3E"));
 });
 
+test("styles the AI recognition button with the official Majestic pink-red logo gradient", () => {
+  const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
+  const buttonStyle = page.match(/\.btn-ai \{[^}]+\}/)?.[0] ?? "";
+  assert.ok(buttonStyle.includes("background:linear-gradient(110deg,#ff2a73,#d9004b)"));
+  assert.ok(buttonStyle.includes("color:#fff"));
+  assert.ok(page.includes(".btn-ai:hover { filter:brightness(1.06)"));
+});
+
