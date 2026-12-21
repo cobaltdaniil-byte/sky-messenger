@@ -67,10 +67,11 @@ export function parseCourtDocuments(sourceText) {
     }
   }
 
+  const prosecutors = [];
   const prosecutorPattern = /прокурор[а-яё]{0,8}\s+([A-Z][A-Za-z'-]+\s+[A-Z][A-Za-z'-]+)/giu;
   for (const match of text.matchAll(prosecutorPattern)) {
     const name = validPersonName(match[1]);
-    if (name) recipients.push(name);
+    if (name) prosecutors.push(name);
   }
 
   return {
@@ -79,7 +80,7 @@ export function parseCourtDocuments(sourceText) {
     court,
     actDate,
     actNumber,
-    recipients: unique(recipients),
+    recipients: unique([...prosecutors, ...recipients]),
     sourceLength: text.length
   };
 }
