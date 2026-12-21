@@ -155,7 +155,7 @@ jobs:
           "$APP_DIR/.venv/bin/python" "$APP_DIR/deploy/backfill_metrapi_seller_types.py"
 
           echo "Verifying government-program badge assets..."
-          curl --silent --show-error --fail --max-time 15 'http://127.0.0.1:8010/static/product.js?v=0.3.29' -o /tmp/cobalt-product.js
+          curl --silent --show-error --fail --max-time 15 'http://127.0.0.1:8010/static/product.js?v=0.3.30' -o /tmp/cobalt-product.js
           curl --silent --show-error --fail --max-time 15 'http://127.0.0.1:8010/static/luxury.css?v=5' -o /tmp/cobalt-luxury.css
           grep -q 'Подходит под ГОС' /tmp/cobalt-product.js
           grep -q '<select name="city"' /tmp/cobalt-product.js
@@ -200,68 +200,29 @@ jobs:
           API_GATE_STATUS="$(curl --silent --output /dev/null --write-out '%{http_code}' 'http://127.0.0.1:8010/api/v1/listings?limit=1')"
           WEB_DETAIL_GATE_STATUS="$(curl --silent --output /dev/null --write-out '%{http_code}' 'http://127.0.0.1:8010/web/listings/00000000-0000-0000-0000-000000000001')"
           API_DETAIL_GATE_STATUS="$(curl --silent --output /dev/null --write-out '%{http_code}' 'http://127.0.0.1:8010/api/v1/listings/00000000-0000-0000-0000-000000000001')"
-          FACETS_GATE_STATUS="$(curl --silent --output /dev/null --write-out '%{http_code}' 'http://127.0.0.1:8010/api/v1/metrapi/facets')"
+          CATALOG_FACETS_GATE_STATUS="$(curl --silent --output /dev/null --write-out '%{http_code}' 'http://127.0.0.1:8010/api/v1/catalog/facets')"
+          LEGACY_FACETS_GATE_STATUS="$(curl --silent --output /dev/null --write-out '%{http_code}' 'http://127.0.0.1:8010/api/v1/metrapi/facets')"
           test "$WEB_GATE_STATUS" = "401"
           test "$API_GATE_STATUS" = "401"
           test "$WEB_DETAIL_GATE_STATUS" = "401"
           test "$API_DETAIL_GATE_STATUS" = "401"
-          test "$FACETS_GATE_STATUS" = "401"
-          echo "LOCAL_CATALOG_PRIVACY_CHECK=web:$WEB_GATE_STATUS api:$API_GATE_STATUS web_detail:$WEB_DETAIL_GATE_STATUS api_detail:$API_DETAIL_GATE_STATUS facets:$FACETS_GATE_STATUS"
+          test "$CATALOG_FACETS_GATE_STATUS" = "401"
+          test "$LEGACY_FACETS_GATE_STATUS" = "401"
+          echo "LOCAL_CATALOG_PRIVACY_CHECK=web:$WEB_GATE_STATUS api:$API_GATE_STATUS web_detail:$WEB_DETAIL_GATE_STATUS api_detail:$API_DETAIL_GATE_STATUS catalog_facets:$CATALOG_FACETS_GATE_STATUS legacy_facets:$LEGACY_FACETS_GATE_STATUS"
 
-          echo "Checking the stored Metrapi API key without exposing it..."
-          "$APP_DIR/.venv/bin/python" - <<'PY'
-          from app.database import SessionLocal
-          from app.integration_models import IntegrationSettings
-          from app.metrapi_client import MetrapiClient, MetrapiError, reserve_request_slot
-          from app.secret_store import decrypt_secret
-
-          with SessionLocal() as db:
-              settings = db.get(IntegrationSettings, 1)
-              encrypted = settings.metrapi_key_enc if settings else None
-              if not encrypted:
-                  print("METRAPI_KEY_CHECK=not_configured")
-              else:
-                  try:
-                      key = decrypt_secret(encrypted)
-                      reserve_request_slot(db)
-                      result = MetrapiClient(key).test_key()
-                      print(
-                          "METRAPI_KEY_CHECK=ok "
-                          f"sample_items={result.get('sample_count', 0)} "
-                          f"reported_count={result.get('reported_count', 'unknown')}"
-                      )
-                  except MetrapiError as exc:
-                      print(f"METRAPI_KEY_CHECK=error reason={str(exc)[:240]}")
-                  except Exception as exc:
-                      print(f"METRAPI_KEY_CHECK=error type={type(exc).__name__}")
-          PY
-
-          echo "Checking the first public catalogue response..."
-          if curl --silent --show-error --max-time 75 \
-            'http://127.0.0.1:8010/web/listings?limit=30&offset=0' \
-            -o /tmp/cobalt-realty-home-catalog-check.json; then
-            "$APP_DIR/.venv/bin/python" - <<'PY'
-          import json
-          from pathlib import Path
-
-          path = Path("/tmp/cobalt-realty-home-catalog-check.json")
-          try:
-              payload = json.loads(path.read_text(encoding="utf-8"))
-              metrapi = payload.get("metrapi") or {}
-              message = str(metrapi.get("message") or "")[:240]
-              print(
-                  "HOMEPAGE_CATALOG_CHECK="
-                  f"items:{len(payload.get('items') or [])} "
-                  f"total:{payload.get('total', 0)} "
-                  f"metrapi:{metrapi.get('status', 'local_or_not_needed')} "
-                  f"message:{message}"
-              )
-          except Exception as exc:
-              print(f"HOMEPAGE_CATALOG_CHECK=invalid_response type={type(exc).__name__}")
-          PY
-          else
-            echo "HOMEPAGE_CATALOG_CHECK=request_failed"
+          echo "Verifying local-only catalog and the background sync schedule..."
+          curl --silent --show-error --fail --max-time 15 'http://127.0.0.1:8010/static/product.js?v=0.3.30' -o /tmp/cobalt-product.js
+          grep -q '/api/v1/catalog/facets' /tmp/cobalt-product.js
+          if grep -Eq '/api/v1/metrapi/facets|/api/v1/items' /tmp/cobalt-product.js; then
+            echo "LOCAL_ONLY_BROWSER_CHECK=failed (browser still calls Metrapi)"
+            exit 1
           fi
+          if grep -Eq 'MetrapiClient|_load_metrapi_preview|_load_cached_metrapi_preview' "$APP_DIR/app/web.py"; then
+            echo "LOCAL_ONLY_API_CHECK=failed (web catalog has an upstream client path)"
+            exit 1
+          fi
+          grep -q 'METRAPI_SYNC_INTERVAL_SECONDS = 180.0' "$APP_DIR/app/worker.py"
+          echo "LOCAL_ONLY_CATALOG_CHECK=ok (catalog and facets are database-backed; worker interval is 180 seconds)"
 
           REGISTER_STATUS="$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8010/admin/register)"
           test "$REGISTER_STATUS" = "404"
