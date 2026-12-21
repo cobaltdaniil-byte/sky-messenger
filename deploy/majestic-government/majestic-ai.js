@@ -24,6 +24,41 @@ function validPersonName(value) {
   return name;
 }
 
+function removeSignatureAndOcrNoise(point) {
+  let result = String(point ?? "").trim();
+  const signatureMarkers = [
+    /\\bDobrynya\\s+Hatred\\b/i,
+    /\\bОкружной\\s+судья\\b/i,
+    /\\bСудья\\s+[A-ZА-ЯЁ][\\p{L}'-]+(?:\\s+[A-ZА-ЯЁ][\\p{L}'-]+)?/u,
+    /\\b(?:подпись|печать|signature|seal)\\b/i,
+    /\\bTHE\\s+STATE\\s+OF\\s+SAN\\s+ANDREAS\\b/i,
+    /\\bUNITED\\s+STATES\\s+OF\\s+AMERICA\\b/i
+  ];
+  let cutAt = -1;
+  for (const marker of signatureMarkers) {
+    const match = marker.exec(result);
+    if (match && (cutAt < 0 || match.index < cutAt)) cutAt = match.index;
+  }
+  if (cutAt >= 0) result = result.slice(0, cutAt).trim();
+
+  // OCR often reads the pale watermark/seal as random short words after a complete clause.
+  const lastSentenceEnd = result.lastIndexOf(".");
+  if (lastSentenceEnd >= 0) {
+    const suffix = result.slice(lastSentenceEnd + 1).trim();
+    const tokens = suffix.match(/[\\p{L}\\d]+/gu) ?? [];
+    const shortTokenRatio = tokens.length
+      ? tokens.filter(token => token.length <= 2).length / tokens.length
+      : 0;
+    const allCapsRatio = tokens.length
+      ? tokens.filter(token => /^[A-ZА-ЯЁ]{2,}$/.test(token)).length / tokens.length
+      : 0;
+    if (tokens.length >= 5 && (shortTokenRatio > 0.35 || allCapsRatio > 0.55)) {
+      result = result.slice(0, lastSentenceEnd + 1).trim();
+    }
+  }
+  return result;
+}
+
 export function parseCourtDocuments(sourceText) {
   const text = clean(sourceText)
     .replace(/№\s*(\d)/g, "№ $1")
@@ -94,7 +129,7 @@ export function parseCourtDocuments(sourceText) {
     const start = match.index + match[0].length;
     const end = pointMarkers[index + 1]?.index ?? operativeText.length;
     return operativeText.slice(start, end).trim();
-  }).filter(Boolean);
+  }).map(removeSignatureAndOcrNoise).filter(Boolean);
 
   const usssInstructions = operativePoints.filter(point =>
     /\bUSSS\b|секретн[а-яё]*\s+служб|сотрудник[а-яё]*\s+USSS/i.test(point) &&

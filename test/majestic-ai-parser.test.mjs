@@ -46,6 +46,16 @@ test("does not copy unrelated case deadlines into USSS instructions", () => {
   assert.equal(result.usssInstructions, "Обязать сотрудников USSS предоставить копии материалов дела.");
 });
 
+test("removes seal watermark and judge signature OCR noise from the last operative point", () => {
+  const noisyDocument = pageOne +
+    " E OF 5 AON A удк, Rt с Cg БОДЕ 2 НЫ \\"ME Dobrynya Hatred zE| г WW 8 М ) № 5 Окружной Судья AE И ef ND 4 ИДИ A TES";
+  const result = parseCourtDocuments(noisyDocument);
+  assert.match(result.participantClarifications, /дальнейшее движение дела/i);
+  assert.doesNotMatch(result.participantClarifications, /E OF|AON|Dobrynya Hatred|Окружной Судья/i);
+  assert.match(result.usssInstructions, /направить им копию настоящего определения/i);
+  assert.doesNotMatch(result.usssInstructions, /E OF|AON|Dobrynya Hatred|Окружной Судья/i);
+});
+
 test("keeps unknown fields empty instead of inventing data", () => {
   const result = parseCourtDocuments("В документе упоминается Dobrynya Hatred и Окружной суд.");
   assert.equal(result.caseNumber, "");

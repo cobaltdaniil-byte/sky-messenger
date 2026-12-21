@@ -46,3 +46,8 @@ The operative section (`ОПРЕДЕЛИЛ`, `ПОСТАНОВИЛ`, or `РЕШ�
 into two editable notification additions: orders explicitly addressed to USSS and
 separate procedural explanations addressed to participants. Unrelated deadlines and
 orders without a USSS addressee are not inserted into the USSS task block.
+
+
+OCR cleanup: the operative section is cut off at judge signature/seal markers, and
+trailing low-quality OCR text from pale watermarks is removed when it has a strong
+short-token/noise signature. The original source documents remain untouched.
