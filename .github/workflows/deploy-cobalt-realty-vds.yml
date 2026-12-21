@@ -166,11 +166,13 @@ jobs:
           "$APP_DIR/.venv/bin/python" -c 'from PIL import Image; from app.image_cache import CACHE_MAX_BYTES, CACHE_TTL_SECONDS; assert CACHE_MAX_BYTES == 512 * 1024 * 1024; assert CACHE_TTL_SECONDS == 7 * 24 * 60 * 60; print("PHOTO_WEBP_RUNTIME_CHECK=ok")'
           grep -q 'Подходит под ГОС' /tmp/cobalt-product.js
           grep -q 'def _queue_catalog_backfill' "$APP_DIR/app/web.py"
+          grep -q 'def _known_catalog_backfill_regions' "$APP_DIR/app/web.py"
+          grep -q '"location": "все города"' "$APP_DIR/app/web.py"
           grep -q 'def _seed_one_catalog_scope' "$APP_DIR/app/worker.py"
           grep -q 'def _is_disabled_city_filter' "$APP_DIR/app/worker.py"
           grep -q '20261221_0010' "$APP_DIR/alembic/versions/20261221_0010_catalogue_backfill.py"
           echo "CATALOGUE_BACKFILL_CHECK=ok (all property categories queued to PostgreSQL; Ufa import disabled)"
-echo "CATALOG_ALL_CITIES_BACKFILL_CHECK=ok (unfiltered catalogue queues every known region)"
+          echo "CATALOG_ALL_CITIES_BACKFILL_CHECK=ok (unfiltered catalogue queues every known region)"
           grep -q '<select name="city"' /tmp/cobalt-product.js
           grep -q '<select name="region"' /tmp/cobalt-product.js
           grep -q 'locationDirectory = await api("/api/v1/catalog/locations")' /tmp/cobalt-product.js
