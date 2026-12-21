@@ -174,3 +174,12 @@ test("does not invent a /06 suffix when the source contains only an SC case numb
   assert.equal(result.actNumber, "");
 });
 
+test("shows two quick-fill buttons for the USSS sender name and static ID", () => {
+  const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
+  assert.match(page, /data-agent="Cobalt Majestic"\s+data-static-id="59251"/);
+  assert.match(page, /data-agent="Alexa Majestic"\s+data-static-id="119061"/);
+  assert.match(page, /querySelectorAll\('\[data-agent-preset\]'\)/);
+  assert.match(page, /\$\('agent'\)\.value = button\.dataset\.agent/);
+  assert.match(page, /\$\('staticId'\)\.value = button\.dataset\.staticId/);
+});
+
