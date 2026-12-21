@@ -156,9 +156,12 @@ jobs:
 
           echo "Verifying government-program badge assets..."
           curl --silent --show-error --fail --max-time 15 'http://127.0.0.1:8010/static/product.js?v=0.3.27' -o /tmp/cobalt-product.js
-          curl --silent --show-error --fail --max-time 15 'http://127.0.0.1:8010/static/luxury.css?v=3' -o /tmp/cobalt-luxury.css
+          curl --silent --show-error --fail --max-time 15 'http://127.0.0.1:8010/static/luxury.css?v=4' -o /tmp/cobalt-luxury.css
           grep -q 'Подходит под ГОС' /tmp/cobalt-product.js
           grep -q 'gov-eligibility-card-note' /tmp/cobalt-luxury.css
+          grep -q -- '--paper:#f6f7f8' /tmp/cobalt-luxury.css
+          grep -q 'background:rgba(255,255,255,.92)' /tmp/cobalt-luxury.css
+          grep -q 'hero-luxury' /tmp/cobalt-luxury.css
           grep -q 'Number.isInteger(rooms) && rooms === 1' /tmp/cobalt-product.js
           echo "GOV_SUITABILITY_BADGE_CHECK=ok (one-room apartment sales only, year built > 2000)"
 
@@ -264,7 +267,7 @@ jobs:
           PUBLIC_REGISTER_STATUS="$(curl --noproxy '*' --silent --show-error --max-time 20 \
             -o /dev/null -w '%{http_code}' https://avito.cobaltinc.ru/register)"
           LUXURY_CSS_STATUS="$(curl --noproxy '*' --silent --show-error --max-time 20 \
-            -o /dev/null -w '%{http_code}' 'https://avito.cobaltinc.ru/static/luxury.css?v=3')"
+            -o /dev/null -w '%{http_code}' 'https://avito.cobaltinc.ru/static/luxury.css?v=4')"
           test "$ADMIN_STATUS" = "200"
           test "$USER_STATUS" = "200"
           test "$REGISTER_STATUS" = "404"
