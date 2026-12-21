@@ -176,6 +176,8 @@ jobs:
           grep -q '"location": "все города"' "$APP_DIR/app/web.py"
           grep -q 'worker_error = worker_state.last_error' "$APP_DIR/app/web.py"
           grep -q 'def _seed_one_catalog_scope' "$APP_DIR/app/worker.py"
+          grep -q 'Legacy rows without a source label can still be classified' "$APP_DIR/app/persistence.py"
+          grep -q 'seller_by_id = {row.id: row for row in sellers}' "$APP_DIR/deploy/seller_diagnostics.py"
           grep -q 'pending_catalog_count' "$APP_DIR/app/worker.py"
           grep -q 'def _catalog_city_filter' "$APP_DIR/app/worker.py"
           grep -q 'parsedate_to_datetime' "$APP_DIR/app/metrapi_client.py"
