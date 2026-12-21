@@ -89,7 +89,7 @@ export function parseCourtDocuments(sourceText) {
   else if (/уголовн[а-яё]*\s+дел/i.test(text)) caseType = "уголовное дело";
 
   const recipients = [];
-  const rolePattern = /(?:прокурор(?:а|ом)?|заявител[ья]|истец|ответчик)\s*(?:[:—-]\s*)?([A-ZА-ЯЁ][\p{L}'-]{1,}\s+[A-ZА-ЯЁ][\p{L}'-]{1,}(?:\s+[A-ZА-ЯЁ][\p{L}'-]{1,})?)/giu;
+  const rolePattern = /(?:прокурор[а-яё]{0,8}|гражданин[а-яё]{0,8}|гражданк[а-яё]{0,8}|заявител[ья]|истец[а-яё]*|ответчик[а-яё]*|потерпевш[а-яё]*|свидетел[ья])\s*(?:[:—-]\s*)?([A-ZА-ЯЁ][\p{L}'-]{1,}\s+[A-ZА-ЯЁ][\p{L}'-]{1,}(?:\s+[A-ZА-ЯЁ][\p{L}'-]{1,})?)/giu;
   for (const match of text.matchAll(rolePattern)) {
     const name = validPersonName(match[1]);
     if (name) recipients.push(name);

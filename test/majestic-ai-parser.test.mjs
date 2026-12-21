@@ -80,3 +80,19 @@ test("keeps per-recipient notice short and shows additional court information on
   assert.match(page, /ОДИН РАЗ ДЛЯ ВСЕГО ДЕЛА/);
   assert.match(page, /id="copySharedActions"/);
 });
+
+test("extracts both a citizen and a prosecutor named in the same notification order", () => {
+  const source = "ОКРУЖНОЙ СУД\nОПРЕДЕЛЕНИЕ\nDC-828-03\n" +
+    "ОПРЕДЕЛИЛ: 1. Обязать сотрудников USSS уведомить гражданина Nero Cardero (123456) " +
+    "и прокурора Lin Fox (789012) о настоящем определении.";
+  const result = parseCourtDocuments(source);
+  assert.ok(result.recipients.includes("Nero Cardero"), "citizen must be included");
+  assert.ok(result.recipients.includes("Lin Fox"), "prosecutor must be included");
+  assert.equal(result.recipients.length, 2);
+});
+
+test("recognizes a female citizen as a notification recipient", () => {
+  const source = "ОПРЕДЕЛИЛ: 1. Уведомить гражданку Mary Fox о принятом определении.";
+  const result = parseCourtDocuments(source);
+  assert.ok(result.recipients.includes("Mary Fox"));
+});
