@@ -235,7 +235,7 @@ test("shows an animated person pointing at the upload control with a speech bubb
   assert.ok(page.includes('class="upload-guide"'));
   assert.ok(page.includes('class="upload-guide-person"'));
   assert.ok(page.includes('class="upload-guide-svg"'));
-  assert.ok(page.includes('class="upload-guide-bubble" role="note">Добавь сюда файл</div>'));
+  assert.ok(page.includes('class="upload-guide-bubble" role="note">Добавьте документ</div>'));
   assert.ok(page.includes('class="upload-zone" for="documentFiles"'));
   assert.ok(page.includes("@keyframes upload-guide-enter"));
   assert.ok(page.includes("@keyframes upload-bubble-pop"));
