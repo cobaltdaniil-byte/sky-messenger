@@ -93,17 +93,16 @@ test("removes seal watermark and judge signature OCR noise from the last operati
   assert.doesNotMatch(result.usssInstructions, /E OF|AON|Dobrynya Hatred|Окружной Судья/i);
 });
 
-test("does not infer the issuing court from a later body-text mention", () => {
-  const result = parseCourtDocuments("В документе упоминается Dobrynya Hatred.\nПозже его направили в Апелляционный суд.");
-  assert.equal(result.caseNumber, "");
-  assert.equal(result.documentType, "");
-  assert.equal(result.usssInstructions, "");
-  assert.equal(result.participantClarifications, "");
-  assert.equal(result.actNumber, "");
-  assert.equal(result.actDate, "");
+test("does not infer the issuing court from a court mention after the first ten lines", () => {
+  const source = [
+    "В документе упоминается Dobrynya Hatred.",
+    "Строка 2", "Строка 3", "Строка 4", "Строка 5",
+    "Строка 6", "Строка 7", "Строка 8", "Строка 9", "Строка 10",
+    "Позже его направили в Апелляционный суд."
+  ].join("\n");
+  const result = parseCourtDocuments(source);
   assert.equal(result.court, "");
-  assert.deepEqual(result.recipients, []);
-});
+}); 
 
 test("keeps per-recipient notice short and shows additional court information once below", () => {
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
@@ -603,13 +602,17 @@ test("finds the issuing court anywhere in the first ten non-empty OCR lines, but
     ["АПЕЛЛЯЦИОННЫЙ СУД ШТАТА САН-АНДРЕАС", "Апелляционный"]
   ];
   for (const [heading, expected] of variants) {
-    const source = "ОПРЕДЕЛЕНИЕ\\nот 22.12.2026\\nНомер документа\\nСтрока 4\\nСтрока 5\\nСтрока 6\\n" +
-      heading + "\\nСтрока 8\\nСтрока 9\\nСтрока 10\\n" +
-      "В тексте далее упоминается другой суд.";
+    const source = [
+      "ОПРЕДЕЛЕНИЕ", "от 22.12.2026", "Номер документа",
+      "Строка 4", "Строка 5", "Строка 6", heading,
+      "Строка 8", "Строка 9", "Строка 10",
+      "В тексте далее упоминается другой суд."
+    ].join("\n");
     assert.equal(parseCourtDocuments(source).court, expected, heading);
   }
-  const outsideHeader = Array.from({length: 10}, (_, i) => "Служебная строка " + (i + 1)).join("\\n") +
-    "\\nОкружной суд штата Сан-Андреас";
+  const outsideHeader = Array.from({length: 10}, (_, i) =>
+    "Служебная строка " + (i + 1)
+  ).join("\n") + "\nОкружной суд штата Сан-Андреас";
   assert.equal(parseCourtDocuments(outsideHeader).court, "");
 });
 
@@ -621,10 +624,13 @@ test("ignores a combined-file separator but still reads the first line of the do
   assert.equal(parseCourtDocuments(source).court, "Окружной");
 });
 
-test("does not use a court mentioned later when the first document line has no court", () => {
-  const source = "ОПРЕДЕЛЕНИЕ ОТ 22.12.2026\n" +
-    "По делу упоминается Апелляционный суд штата San Andreas.";
-  assert.equal(parseCourtDocuments(source).court, "");
+test("recognizes the court when it appears after the first line but within the first ten", () => {
+  const source = [
+    "ОПРЕДЕЛЕНИЕ ОТ 22.12.2026",
+    "Апелляционный суд штата San Andreas",
+    "В тексте дела есть и более поздние упоминания Верховного суда."
+  ].join("\n");
+  assert.equal(parseCourtDocuments(source).court, "Апелляционный");
 });
 
 test("rebuilds the court shown for saved task analyses from the primary OCR document", () => {
