@@ -782,7 +782,9 @@
             const incidentLabel=String(data.scenario?.label||"").trim();
             const departments=Array.isArray(data.scenario?.departments)?data.scenario.departments.map(item=>String(item?.code||"").trim()).filter(Boolean):[];
             const positions=Array.isArray(data.scenario?.positions)?data.scenario.positions.map(item=>String(item||"").trim()).filter(Boolean):[];
-            $("assistantScenario").textContent=[missionLabel?"Задача: "+missionLabel:"",incidentLabel?"Ситуация: "+incidentLabel:"",departments.length?"Подразделения: "+departments.join(", "):"",positions.length?"Роли: "+positions.join(", "):""].filter(Boolean).join(" · ");
+            const incidents=Array.isArray(data.scenario?.incidents)?data.scenario.incidents.map(item=>String(item?.label||"").trim()).filter(Boolean):[];
+            const incidentSummary=incidents.length>1?"Одновременно: "+incidents.join(", "):"";
+            $("assistantScenario").textContent=[missionLabel?"Задача: "+missionLabel:"",incidentLabel?"Ситуация: "+incidentLabel:"",incidentSummary,departments.length?"Подразделения: "+departments.join(", "):"",positions.length?"Роли: "+positions.join(", "):""].filter(Boolean).join(" · ");
             $("assistantQuickReply").hidden=false;
           }
           const actionSteps=Array.isArray(data.action_window?.steps)?data.action_window.steps:(Array.isArray(data.employee_plan)?data.employee_plan:[]);
