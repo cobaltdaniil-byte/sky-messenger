@@ -41,7 +41,7 @@ MAX_AUDIO_SECONDS = 600
 VOSK_MODEL_PATH = Path(os.environ.get("MAJESTIC_VOSK_MODEL_PATH", "/var/lib/majestic-government/models/vosk-model-small-ru-0.22"))
 VOSK_MODEL = None
 VOSK_MODEL_LOCK = threading.Lock()
-CATEGORIES = {"laws", "usss", "criminal", "administrative"}
+CATEGORIES = {"laws", "usss", "criminal", "administrative", "constitution", "procedural", "ethics"}
 RATE_LIMITS: dict[str, list[float]] = {}
 RATE_LOCK = threading.Lock()
 ADMIN_BOOTSTRAP_TOKEN_SHA256 = "19890d33761bd80f90d48d733fa5a487abae411741988a9dbd5f211f2da85c02"
@@ -340,6 +340,9 @@ def user_from_session(token: str | None):
 USSS_LAW_TITLE = "Закон о USSS штата Сан-Андреас"
 CRIMINAL_LAW_TITLE = "Уголовный кодекс штата Сан-Андреас"
 ADMIN_LAW_TITLE = "Административный кодекс штата Сан-Андреас"
+CONSTITUTION_LAW_TITLE = "Конституция штата Сан-Андреас"
+PROCEDURAL_LAW_TITLE = "Процессуальный кодекс штата Сан-Андреас"
+ETHICS_LAW_TITLE = "Этический кодекс штата Сан-Андреас"
 
 BASE_LEGAL_REFERENCES = (
     ("usss", USSS_LAW_TITLE, "1"),
@@ -383,6 +386,35 @@ COURT_ORDER_EXECUTION_LEGAL_REFERENCES = (
     ("usss", USSS_LAW_TITLE, "6"),
     ("usss", USSS_LAW_TITLE, "7"),
     ("criminal", CRIMINAL_LAW_TITLE, "16.10.1"),
+)
+
+CONSTITUTION_BASE_REFERENCES = tuple(
+    ("constitution", CONSTITUTION_LAW_TITLE, article)
+    for article in ("8", "32", "116", "117", "121", "123")
+)
+PROCEDURAL_BASE_REFERENCES = tuple(
+    ("procedural", PROCEDURAL_LAW_TITLE, article)
+    for article in ("3", "10", "36")
+)
+ETHICS_BASE_REFERENCES = tuple(
+    ("ethics", ETHICS_LAW_TITLE, article)
+    for article in ("8.1", "8.2", "9", "13")
+)
+PROCEDURAL_DETENTION_REFERENCES = tuple(
+    ("procedural", PROCEDURAL_LAW_TITLE, article)
+    for article in ("15", "16", "17", "18", "19", "20", "22", "23", "26", "27", "31", "32", "78")
+)
+PROCEDURAL_SEARCH_REFERENCES = tuple(
+    ("procedural", PROCEDURAL_LAW_TITLE, article)
+    for article in ("4", "11", "12", "28", "29", "34", "35", "51", "53", "78")
+)
+CONSTITUTION_DETENTION_REFERENCES = tuple(
+    ("constitution", CONSTITUTION_LAW_TITLE, article)
+    for article in ("22", "22.1", "32", "34", "35")
+)
+CONSTITUTION_SEARCH_REFERENCES = tuple(
+    ("constitution", CONSTITUTION_LAW_TITLE, article)
+    for article in ("23", "24", "32", "35")
 )
 
 
@@ -677,8 +709,8 @@ def _call_local_language_model(situation: str, context: dict, matches: list[sqli
         "Не задавай пользователю уточняющих вопросов. Если данных не хватает, дай рабочий предварительный план и перечисли "
         "конкретные факты, которые сотрудник должен проверить на месте. "
         "Правовой корпус ниже — единственный источник права для ответа. Не используй реальные законы США, интернет-знания "
-        "или вымышленные нормы. Выбирай ссылки только из переданных статей. Не придумывай сроки, процедуры, полномочия, "
-        "санкции или содержание отсутствующего Процессуального кодекса. Если подходящей статьи среди источников нет, "
+        "или вымышленные нормы. Конституция имеет высшую юридическую силу; учитывай установленную ею иерархию актов, права граждан и то, что внутренние приказы ведомства сами по себе не распространяются на граждан. Используй Процессуальный кодекс для проверки оснований, порядка, сроков и прав участников, а Этический кодекс — для проверки поведения сотрудника. Выбирай ссылки только из переданных статей. Не придумывай сроки, процедуры, полномочия, "
+        "санкции или содержание нормативных документов, отсутствующих в корпусе. Если подходящей статьи среди источников нет, "
         "не выдавай общие слова за установленную норму; явно отделяй факт, версию, правовое условие и то, что ещё надо проверить. "
         "честно укажи это. Сам факт присутствия, странное поведение, отсутствие цели визита, спор или отказ без проверки "
         "законности требования не превращай автоматически в состав преступления. Удостоверение подтверждает личность, "
@@ -700,7 +732,7 @@ def _call_local_language_model(situation: str, context: dict, matches: list[sqli
             "steps": [{"title": "string", "detail": "string"}],
             "checks_to_verify": ["string"],
             "legal_analysis": "string: reasoned assessment; do not write article numbers here",
-            "selected_references": [{"category": "usss|criminal|administrative", "article": "string", "reason": "string"}],
+            "selected_references": [{"category": "usss|criminal|administrative|constitution|procedural|ethics", "article": "string", "reason": "string"}],
             "important_nuance": "string",
             "recognized_departments": ["LSPD", "PD", "FIB", "FBI", "LSCSD", "USSS"],
             "recognized_positions": ["string"]
@@ -1366,16 +1398,34 @@ def legal_matches(situation: str, limit: int = 28) -> list[sqlite3.Row]:
         (row["category"], row["law_title"], row["article"]): row
         for row in rows
     }
-    required = list(BASE_LEGAL_REFERENCES) + list(ADMIN_BASE_REFERENCES)
+    required = (
+        list(BASE_LEGAL_REFERENCES) + list(ADMIN_BASE_REFERENCES)
+        + list(CONSTITUTION_BASE_REFERENCES)
+        + list(PROCEDURAL_BASE_REFERENCES)
+        + list(ETHICS_BASE_REFERENCES)
+    )
     if detention_request:
         required.extend(DETENTION_LEGAL_REFERENCES)
+        required.extend(PROCEDURAL_DETENTION_REFERENCES)
+        required.extend(CONSTITUTION_DETENTION_REFERENCES)
     if is_usss_interference_case(situation):
         required.extend(USSS_INTERFERENCE_LEGAL_REFERENCES)
+        required.extend((("constitution", CONSTITUTION_LAW_TITLE, "123"), ("constitution", CONSTITUTION_LAW_TITLE, "32"), ("procedural", PROCEDURAL_LAW_TITLE, "36")))
+    if is_usss_lobby_refusal_case(situation):
+        required.extend((("procedural", PROCEDURAL_LAW_TITLE, "16"), ("procedural", PROCEDURAL_LAW_TITLE, "31"), ("procedural", PROCEDURAL_LAW_TITLE, "32")))
+        required.extend((("ethics", ETHICS_LAW_TITLE, "8.1"), ("ethics", ETHICS_LAW_TITLE, "8.2"), ("ethics", ETHICS_LAW_TITLE, "9")))
+        required.extend((("constitution", CONSTITUTION_LAW_TITLE, "123"), ("constitution", CONSTITUTION_LAW_TITLE, "32")))
+    if re.search(r"обыск|досмотр|изъят|личн\w* вещ|транспортн\w* средств", situation, re.I):
+        required.extend(PROCEDURAL_SEARCH_REFERENCES)
+        required.extend(CONSTITUTION_SEARCH_REFERENCES)
     mission_context = interpret_situation_context(situation)
     if mission_context["mission"] == "protective_escort" or is_prosecutor_escort_interference_case(situation):
         required.extend(PROSECUTOR_ESCORT_LEGAL_REFERENCES)
+        required.extend((("procedural", PROCEDURAL_LAW_TITLE, "36"), ("ethics", ETHICS_LAW_TITLE, "8.1"), ("ethics", ETHICS_LAW_TITLE, "9")))
     if mission_context["mission"] == "court_order_execution":
         required.extend(COURT_ORDER_EXECUTION_LEGAL_REFERENCES)
+        required.extend(PROCEDURAL_DETENTION_REFERENCES)
+        required.extend((("procedural", PROCEDURAL_LAW_TITLE, "34"), ("procedural", PROCEDURAL_LAW_TITLE, "35")))
 
     selected = []
     selected_keys = set()
@@ -1408,6 +1458,146 @@ def _article_reference(row) -> str:
         title += " — " + row["title"]
     return title
 
+
+
+def _plain_article_explanation(row, situation: str) -> str:
+    """Explain a retrieved source in plain Russian without replacing its exact text."""
+    category = str(row["category"])
+    article = str(row["article"])
+    text = _normalized_text(situation)
+    if category == "constitution":
+        if article in {"8", "116", "117", "119", "120", "121"}:
+            return "Проверь юридическую силу применяемого правила. Нижестоящий акт или внутренний документ не может отменять Конституцию и акты более высокой силы."
+        if article == "123":
+            return "Внутренние приказы ведомства регулируют сотрудников ведомства и сами по себе не создают обязательных требований для граждан."
+        if article in {"22", "22.1", "32", "34", "35"}:
+            return "Любое ограничение свободы или вмешательство в права человека должно иметь конкретное законное основание; вина и допустимость доказательств не предполагаются заранее."
+        if article in {"23", "24", "25"}:
+            return "Проверь самостоятельное основание и пределы вмешательства в имущество, документы и личные данные; нельзя подменять досмотр обыском или изъятием."
+        if article in {"103", "104", "106", "107", "108"}:
+            return "При взаимодействии с журналистом необходимо учитывать свободу прессы; ограничение съёмки или распространения информации требует конкретного законного, необходимого и соразмерного основания."
+        if article in {"36", "37", "38", "48", "49", "53", "54", "55"}:
+            return "Норма описывает устройство органов и пределы их компетенции; сама по себе ведомственная принадлежность не даёт сотруднику дополнительных полномочий."
+    if category == "procedural":
+        if article in {"10", "15", "16", "17", "20", "22", "23", "26", "27"}:
+            return "Используй эту норму для проверки законного основания, последовательности задержания/ареста, прав задержанного и условий освобождения. Не переходи к лишению свободы по одному подозрению или отказу без предусмотренного основания."
+        if article in {"28", "29", "4", "51", "53", "54"}:
+            return "Норма разграничивает осмотр, досмотр, обыск и изъятие. Установи точный вид действия и отдельное правовое основание до вмешательства."
+        if article in {"31", "32"}:
+            return "Норма регулирует обязательную видеофиксацию и сохранение записи. Зафиксируй ход действий и сохрани доказательства в установленный срок."
+        if article in {"34", "35", "36", "61", "78"}:
+            return "Проверь компетенцию, законность распоряжения, применимую процедуру и определения терминов; не расширяй полномочие по аналогии."
+        if article in {"3", "6", "11", "12", "13", "13.1", "14"}:
+            return "Норма устанавливает требования к достоинству личности, доказательствам и доказыванию. Фиксируй факты и отделяй подтверждённое от предположений."
+    if category == "ethics":
+        if article in {"8.1", "8.2", "9", "13"}:
+            return "Сотрудник должен сохранять объективность и уважительный тон, действовать в пределах закона и не использовать должность или статус для давления."
+        if article in {"10", "11"}:
+            return "Сотрудник обязан добросовестно исполнять обязанности, соблюдать закон и сохранять конфиденциальную информацию."
+    return "Сопоставь факты ситуации со всеми условиями и исключениями нормы. Само наличие статьи не означает, что её состав или основание уже доказаны."
+
+
+def _action_step_legal_basis(situation: str, step: dict, matches: list[sqlite3.Row]) -> list[str]:
+    """Attach only exact references present in the retrieved legal corpus."""
+    text = _normalized_text(str(step.get("title", "")) + " " + str(step.get("detail", "")))
+    available = {(str(row["category"]), str(row["article"])): row for row in matches}
+    keys = []
+    def add(category, article):
+        key = (category, article)
+        if key in available and key not in keys:
+            keys.append(key)
+
+    if re.search(r"удостовер|представ|личност|документ", text):
+        add("usss", "6")
+        add("procedural", "36")
+        add("constitution", "37")
+    if re.search(r"режим доступ|покин|холл|требован|отказ|неповинов|препятств", text):
+        for key in (("usss","6"),("usss","14"),("criminal","17.6"),
+                    ("constitution","32"),("constitution","123"),("procedural","36")):
+            add(*key)
+    if re.search(r"задерж|арест|достав|ограничен.*свобод", text):
+        for key in (("procedural","10"),("procedural","15"),("procedural","16"),
+                    ("procedural","17"),("procedural","20"),("procedural","22"),
+                    ("procedural","23"),("constitution","22"),("constitution","22.1"),
+                    ("constitution","34"),("usss","6"),("usss","8"),("usss","10")):
+            add(*key)
+    if re.search(r"обыск|досмотр|изъят|поиск.*вещ|личн.*вещ", text):
+        for key in (("procedural","4"),("procedural","28"),("procedural","29"),
+                    ("procedural","34"),("constitution","23"),("constitution","24"),
+                    ("constitution","35")):
+            add(*key)
+    if re.search(r"видео|запис|доказ|свидетел|зафикс|сохрани", text):
+        for key in (("procedural","11"),("procedural","12"),("procedural","13"),
+                    ("procedural","14"),("procedural","31"),("procedural","32"),
+                    ("constitution","35"),("ethics","6"),("ethics","9")):
+            add(*key)
+    if re.search(r"сопровожд|охран|маршрут|защитн.*мисси", text):
+        for key in (("usss","4"),("usss","7"),("constitution","39"),
+                    ("constitution","40"),("procedural","36"),("ethics","8.1")):
+            add(*key)
+    if re.search(r"компетен|ведомств|подразделен|юрисдикц", text):
+        for key in (("procedural","34"),("procedural","35"),
+                    ("constitution","36"),("constitution","37"),("constitution","48"),
+                    ("constitution","49"),("constitution","53"),("constitution","55")):
+            add(*key)
+    if re.search(r"журнал|сми|съемк|съёмк|сним|камера|weazel", text):
+        for key in (("constitution","103"),("constitution","104"),
+                    ("constitution","106"),("constitution","107"),("procedural","31")):
+            add(*key)
+    if re.search(r"сотрудник|граждан|уваж|спокой|долож|руковод", text):
+        for key in (("ethics","8.1"),("ethics","8.2"),("ethics","9"),("ethics","13")):
+            add(*key)
+
+    if not keys:
+        for key in (("constitution","8"),("procedural","3"),("procedural","36"),("ethics","9")):
+            add(*key)
+    return [_article_reference(available[key]) for key in keys[:6]]
+
+
+def attach_action_step_legal_basis(situation: str, steps: list[dict], matches: list[sqlite3.Row]) -> list[dict]:
+    result = []
+    for raw in steps:
+        item = dict(raw)
+        item["legal_basis"] = _action_step_legal_basis(situation, item, matches)
+        result.append(item)
+    return result
+
+
+def build_legal_window_articles(situation: str, matches: list[sqlite3.Row], selected_rows=None, limit: int = 12) -> list[dict]:
+    """Return exact source text plus a bounded plain-language application note."""
+    ranked = []
+    seen = set()
+    preferred = []
+    for row in (selected_rows or []):
+        if isinstance(row, dict) and isinstance(row.get("row"), sqlite3.Row):
+            preferred.append(row["row"])
+    for row in preferred + list(matches):
+        key = (str(row["category"]), str(row["law_title"]), str(row["article"]))
+        if key in seen:
+            continue
+        seen.add(key)
+        ranked.append(row)
+    ranked.sort(
+        key=lambda row: (
+            0 if row in preferred else 1,
+            -_row_relevance_score(situation, row),
+            str(row["category"]), str(row["law_title"]), str(row["article"])
+        )
+    )
+    output = []
+    for row in ranked[:limit]:
+        output.append({
+            "law_title": str(row["law_title"]),
+            "article": str(row["article"]),
+            "title": str(row["title"]),
+            "reference": _article_reference(row),
+            "source": str(row["source"]),
+            "text": str(row["body"]),
+            "explanation": _plain_article_explanation(row, situation),
+        })
+    return output
+
+
 def _administrative_sanctions(row) -> list[str]:
     result = []
     for line in row["body"].splitlines():
@@ -1434,15 +1624,15 @@ def employee_action_plan(situation: str) -> dict:
             "steps": [
                 {
                     "title": "Проверь режим доступа и представься",
-                    "detail": "Убедись, что холл относится к помещению, вверенному Правительству, и что ограничение доступа/пребывания действительно установлено. Назови должность и подразделение, предъяви удостоверение; при необходимости проверь документ посетителя по статье 6 ч. 1 п. «в» Закона о USSS."
+                    "detail": "Убедись, что холл относится к помещению, вверенному Правительству, и что ограничение доступа/пребывания действительно установлено по статье 6 ч. 1 п. «д» Закона о USSS. Не подменяй режим доступа внутренним приказом для сотрудников: статья 123 Конституции не распространяет внутренние правила ведомства на граждан. Представься и при необходимости проверь документы по статье 6 ч. 1 п. «в» Закона о USSS."
                 },
                 {
                     "title": "Зафиксируй отказ после требования",
-                    "detail": ("Запиши оба требования дословно, время каждого, ответ посетителя и отказ выйти. " if repeated else "Запиши точное требование, время, ответ посетителя и отказ выйти. ") + "Сохрани видео и данные свидетелей; не подменяй фактическое препятствование предположением о цели визита."
+                    "detail": ("Запиши оба требования дословно, время каждого, ответ посетителя и отказ выйти. " if repeated else "Запиши точное требование, время, ответ посетителя и отказ выйти. ") + "Веди видеофиксацию по статье 31 Процессуального кодекса, сохрани запись по статье 32 и отметь свидетелей; не подменяй фактическое препятствование предположением о цели визита."
                 },
                 {
                     "title": "Передай на правовую оценку",
-                    "detail": "При подтверждённой законности требования оцени признаки статьи 17.6 УК и доложи руководителю. Не задерживай и не применяй силу автоматически: для задержания, специальных средств и физической силы нужны основания и условия статей 6, 8 и 10 Закона о USSS."
+                    "detail": "При подтверждённой законности требования оцени признаки статьи 17.6 УК и доложи руководителю. До задержания проверь самостоятельное основание по статье 16 Процессуального кодекса; порядок задержания — статья 17; стадии силы и законность приказа — статья 36. Не задерживай и не применяй силу автоматически: для мер USSS нужны также основания и условия статей 6, 8 и 10 Закона о USSS."
                 }
             ],
             "checks_to_verify": [
@@ -1510,7 +1700,7 @@ def employee_action_plan(situation: str) -> dict:
     elif scenario == "detention" and mission != "court_order_execution":
         plan.append({
             "title": "До задержания проверь каждое условие",
-            "detail": "Установи конкретные факты, указывающие на правонарушение, проверь своё полномочие и цель задержания по статье 1.14 Административного кодекса либо соответствующей норме Закона о USSS. Объясни человеку основание и характер ограничения. Процессуальный кодекс в базе отсутствует, поэтому точные формы, сроки и дальнейшие процессуальные шаги нельзя придумывать.",
+            "detail": "Установи конкретные факты, указывающие на правонарушение, проверь своё полномочие и цель задержания по статье 1.14 Административного кодекса либо соответствующей норме Закона о USSS. Объясни человеку основание и характер ограничения. Проверь основания и последовательность по Процессуальному кодексу: статьи 10, 15–17, 20, 22–23 и 36 применяются с учётом фактического основания и вида процессуального действия.",
         })
     elif scenario == "search":
         plan.append({
@@ -1627,7 +1817,7 @@ def local_court_order_execution_analysis(situation: str) -> str:
         "8. Зафиксируй реквизиты документа, время и место исполнения, установленные данные лица, объявленное основание, действия, ответы, свидетелей и итог. Доложи руководителю и оформи передачу/дальнейшие действия по Процессуальному кодексу.",
         "",
         "ОГРАНИЧЕНИЕ ИСТОЧНИКОВ",
-        "В текущей правовой базе нет полного Процессуального кодекса. Поэтому конкретные формы, сроки, порядок уведомления, оформление доставления и передачи лица здесь не выдумываются — их необходимо сверить с действующей процедурой сервера.",
+        "Процессуальный кодекс загружен в локальный корпус. Для исполнения сверяй конкретную процедуру с применимыми статьями, включая основания задержания (ст. 16), порядок задержания (ст. 17), участников (ст. 18), уведомления (ст. 19), освобождение (ст. 20), фиксацию (ст. 23, 31–32) и стадии силы (ст. 36).",
     ])
 
 
@@ -1684,6 +1874,10 @@ def local_usss_lobby_refusal_analysis(situation: str) -> str:
         "• Закон о USSS, статья 14, часть 1 — обязательны для исполнения именно законные требования сотрудника при исполнении.",
         "• УК штата Сан-Андреас, статья 17.6 — неповиновение законному требованию правомочного лица либо воспрепятствование исполнению им служебных обязанностей.",
         "• Закон о USSS, статья 6, часть 1, пункт «е» — задержание и доставление лиц, подозреваемых в правонарушении; статьи 8 и 10 — условия применения силы и специальных средств.",
+        "• Процессуальный кодекс, статья 36 — устное требование должно быть понятным, исполнимым, законным и направленным на охрану общественного порядка или общественной безопасности; стадийность силы соблюдается с оговорёнными в норме исключениями.",
+        "• Процессуальный кодекс, статьи 10 и 16 — лишение свободы возможно только при самостоятельном предусмотренном законом основании; сам отказ покинуть холл автоматически в перечень оснований не добавляет.",
+        "• Процессуальный кодекс, статьи 31–32 — фиксация действий и хранение записи; Конституция, статьи 32 и 123 — ограничения прав должны быть законными, а внутренние правила ведомства не распространяются на посетителей.",
+        "• Этический кодекс, статьи 8.1, 8.2 и 9 — объективное, уважительное поведение и действие строго в пределах полномочий.",
         "• КоАП, статья 1.14 — административное задержание является кратковременным и допустимо только для предусмотренных этой статьёй целей.",
         "",
         "ВАЖНЫЙ НЮАНС",
@@ -1795,7 +1989,7 @@ def local_legal_analysis(situation: str, matches: list[sqlite3.Row]) -> str:
             lines.append("4. Не ограничивать свободу автоматически. Если достаточно пресечь нарушение, установить обстоятельства и оформить материалы в пределах полномочий, не добавлять задержание без основания.")
         lines.append("5. Определить вид и размер меры только в рамках санкции конкретной статьи. Учесть статью 1.7, смягчающие обстоятельства по статье 1.8 и отягчающие по статье 1.9; при нескольких самостоятельных нарушениях проверить статью 1.11.")
         lines.append("6. Проверить срок давности по статье 1.13. Не назначать административную ответственность дважды за одно и то же правонарушение (статья 1.7 ч. 5).")
-        lines.append("7. Сверить форму протокола, уведомления, сроки отдельных процессуальных действий и порядок обжалования с Процессуальным кодексом: в загруженной базе его нет, поэтому эти детали нельзя достоверно дополнять.")
+        lines.append("7. Сверить оформление, уведомления, права задержанного и сроки по Процессуальному кодексу; при задержании государственного служащего отдельно применить статью 19, при видеофиксации — статьи 31–32.")
     if re.search(r"региональн|город|округ|lspd|lscsd|шериф", text) and criminal:
         lines.append("8. Если выявленное деяние относится к региональным преступлениям, проверить передачу задержанного в LSPD или LSCSD по юрисдикции — статья 13 Закона о USSS.")
 
@@ -2334,10 +2528,28 @@ class Handler(BaseHTTPRequestHandler):
                 if ref not in refs:
                     refs.append(ref)
             engine = "local-legal-rules-v4-lexicon-context"
+        action_steps = attach_action_step_legal_basis(situation, action_plan["steps"], matches)
+        selected_rows = model_result["selected_references"] if model_result else None
+        legal_articles = build_legal_window_articles(situation, matches, selected_rows=selected_rows)
+        action_window = {
+            "title": "Конкретные действия",
+            "quick_reply": quick_reply,
+            "steps": action_steps,
+            "checks_to_verify": action_plan["checks_to_verify"],
+            "mission_label": context.get("mission_label", ""),
+            "incident_label": context.get("label", ""),
+        }
+        legal_window = {
+            "title": "Разбор законодательства",
+            "explanation": answer,
+            "articles": legal_articles,
+        }
         self.send_json(200, {
+            "action_window": action_window,
+            "legal_window": legal_window,
             "answer": answer,
             "quick_reply": quick_reply,
-            "employee_plan": action_plan["steps"],
+            "employee_plan": action_steps,
             "checks_to_verify": action_plan["checks_to_verify"],
             "scenario": {
                 "key": context["key"],
@@ -2353,7 +2565,7 @@ class Handler(BaseHTTPRequestHandler):
             "references": refs,
             "engine": engine,
             "ai_mode": "local-language-model" if model_result else "local-rules-fallback",
-            "sources": ["usss", "criminal", "administrative"],
+            "sources": ["constitution", "procedural", "ethics", "usss", "criminal", "administrative"],
         })
 
     def do_OPTIONS(self):

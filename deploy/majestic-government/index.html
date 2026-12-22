@@ -320,6 +320,18 @@
     @media(max-width:720px){.admin-grid{grid-template-columns:1fr}}
     @media(max-width:520px){.auth-form .two-fields{grid-template-columns:1fr}}
 
+      .assistant-result-window { margin-top:18px; padding:18px; border:1px solid #e1dce3; border-radius:18px; background:#fff; box-shadow:0 12px 32px rgba(35,38,48,.07); }
+    .assistant-result-heading { display:flex; align-items:center; gap:12px; margin-bottom:15px; padding-bottom:13px; border-bottom:1px solid #e8e5e9; }
+    .assistant-result-heading > span { display:grid; place-items:center; width:30px; height:30px; border-radius:10px; background:#ffe1ea; color:#c90048; font-size:11px; font-weight:900; }
+    .assistant-result-heading b { display:block; color:#302833; font-size:11px; letter-spacing:.12em; }
+    .assistant-result-heading small { display:block; margin-top:4px; color:#83808a; font-size:10px; }
+    .assistant-step-legal { margin-top:8px; color:#8d244c; font-size:10px; line-height:1.55; }
+    .assistant-legal-articles { display:grid; gap:10px; margin-top:14px; }
+    .assistant-legal-article { padding:12px 13px; border:1px solid #ece8ed; border-radius:12px; background:#fcfbfc; }
+    .assistant-legal-article h4 { margin:0 0 7px; color:#3e3540; font-size:11px; line-height:1.5; }
+    .assistant-legal-article p { margin:6px 0 0; color:#5f5a64; font-size:10px; line-height:1.65; white-space:pre-wrap; }
+    .assistant-legal-article .assistant-legal-quote { color:#45404a; }
+    .assistant-legal-article .assistant-legal-source { color:#96919a; font-size:9px; }
   </style>
 </head>
 <body>
@@ -357,7 +369,7 @@
     </header>
 
       <nav class="member-nav" aria-label="Разделы кабинета">
-        <button type="button" class="active" data-view="builder">Конструктор</button><button type="button" data-view="laws">Законы</button><button type="button" data-view="usss">Закон о USSS</button><button type="button" data-view="criminal">Уголовный кодекс</button><button type="button" data-view="administrative">Административный кодекс</button><button type="button" data-view="assistant">ИИ-помощник</button>
+        <button type="button" class="active" data-view="builder">Конструктор</button><button type="button" data-view="laws">Законы</button><button type="button" data-view="constitution">Конституция</button><button type="button" data-view="procedural">Процессуальный кодекс</button><button type="button" data-view="ethics">Этический кодекс</button><button type="button" data-view="usss">Закон о USSS</button><button type="button" data-view="criminal">Уголовный кодекс</button><button type="button" data-view="administrative">Административный кодекс</button><button type="button" data-view="assistant">ИИ-помощник</button>
       </nav>
 
     <div class="view-panel" id="view-builder" data-view-panel="builder">
@@ -517,6 +529,9 @@
     <section class="view-panel" id="view-usss" data-view-panel="usss" hidden><div class="library-head"><div class="library-kicker">ВНУТРЕННИЙ РЕГЛАМЕНТ</div><h2 class="library-title">Закон о USSS</h2><p class="library-description">Полномочия, обязанности, порядок действий и внутренние положения Секретной службы штата.</p></div><div class="article-list" id="library-usss"><div class="library-empty">Загружаем закон о USSS…</div></div></section>
     <section class="view-panel" id="view-criminal" data-view-panel="criminal" hidden><div class="library-head"><div class="library-kicker">УГОЛОВНОЕ ПРАВО</div><h2 class="library-title">Уголовный кодекс</h2><p class="library-description">Статьи, части, составы нарушений и предусмотренные ими игровые санкции.</p></div><div class="article-list" id="library-criminal"><div class="library-empty">Загружаем уголовный кодекс…</div></div></section>
     <section class="view-panel" id="view-administrative" data-view-panel="administrative" hidden><div class="library-head"><div class="library-kicker">АДМИНИСТРАТИВНОЕ ПРАВО</div><h2 class="library-title">Административный кодекс</h2><p class="library-description">Административные нарушения, условия применения статей и меры ответственности.</p></div><div class="article-list" id="library-administrative"><div class="library-empty">Загружаем административный кодекс…</div></div></section>
+     <section class="view-panel" id="view-constitution" data-view-panel="constitution" hidden><div class="library-head"><div class="library-kicker">ОСНОВНОЙ ЗАКОН</div><h2 class="library-title">Конституция штата Сан-Андреас</h2><p class="library-description">Приоритет Конституции, права человека, пределы полномочий, устройство органов власти и свобода прессы. В библиотеке индексированы положения, напрямую влияющие на служебные действия.</p></div><div class="article-list" id="library-constitution"><div class="library-empty">Загружаем Конституцию…</div></div></section>
+     <section class="view-panel" id="view-procedural" data-view-panel="procedural" hidden><div class="library-head"><div class="library-kicker">ПРОЦЕССУАЛЬНЫЕ ПРАВИЛА</div><h2 class="library-title">Процессуальный кодекс</h2><p class="library-description">Основания и порядок задержания, права участников, доказательства, обыск, компетенция, фиксация и стадии применения силы.</p></div><div class="article-list" id="library-procedural"><div class="library-empty">Загружаем Процессуальный кодекс…</div></div></section>
+     <section class="view-panel" id="view-ethics" data-view-panel="ethics" hidden><div class="library-head"><div class="library-kicker">ПРОФЕССИОНАЛЬНОЕ ПОВЕДЕНИЕ</div><h2 class="library-title">Этический кодекс</h2><p class="library-description">Объективность, уважительное общение, добросовестное исполнение обязанностей и запрет злоупотребления статусом.</p></div><div class="article-list" id="library-ethics"><div class="library-empty">Загружаем Этический кодекс…</div></div></section>
     <section class="view-panel" id="view-assistant" data-view-panel="assistant" hidden>
       <div class="library-head"><div class="library-kicker">AI LEGAL ASSISTANT</div><h2 class="library-title">ИИ-помощник USSS</h2><p class="library-description">Локальный русскоязычный помощник на VDS без внешнего AI-сервиса. Языковая модель понимает свободную разговорную речь, жаргон, сокращения, произнесённые по-русски английские аббревиатуры и ошибки диктовки. Она определяет роли участников, служебную миссию и конкретный инцидент, а правовые ссылки сверяет с локальной базой законов. Сначала показывает готовую реплику для посетителя, затем короткий план действий, правовую основу и важные нюансы. Если ресурсы VDS не позволяют запустить языковую модель, включается резервный правовой модуль. Дополнительные вопросы пользователю не задаются.</p></div>
       <div class="assistant-panel"><label for="assistantSituation">Что произошло?</label><textarea id="assistantSituation" rows="7" maxlength="12000" placeholder="Например: во время сопровождения гражданин дважды ударил сопровождаемое лицо. Опишите участников, действия, место, обстоятельства и доказательства…"></textarea>
@@ -539,6 +554,8 @@
         </div>
         <div class="assistant-controls"><button type="button" class="assistant-send" id="assistantSend">✦ Разобрать текст</button></div>
         <div class="assistant-status" id="assistantStatus" role="status" aria-live="polite">Нажмите «Начать запись», затем остановите её, прослушайте и передайте распознанный текст локальному правовому модулю.</div>
+        <section class="assistant-result-window assistant-action-window" id="assistantActionWindow" hidden aria-label="Первое окно: конкретные действия">
+          <div class="assistant-result-heading"><span>01</span><div><b>КОНКРЕТНЫЕ ДЕЙСТВИЯ</b><small>Сначала — что сказать и что сделать сейчас</small></div></div>
         <section class="assistant-quick-reply" id="assistantQuickReply" hidden aria-live="polite" aria-label="Первая реплика для ситуации">
           <div class="assistant-quick-head">
             <div class="assistant-quick-kicker">СНАЧАЛА СКАЖИ ЭТО</div>
@@ -555,7 +572,13 @@
             <ul class="assistant-checks-list" id="assistantCheckList"></ul>
           </div>
         </section>
-        <div class="assistant-answer" id="assistantAnswer" hidden></div><div class="assistant-references" id="assistantReferences" hidden></div>
+        </section>
+        <section class="assistant-result-window assistant-legal-window" id="assistantLegalWindow" hidden aria-label="Второе окно: разбор законодательства">
+          <div class="assistant-result-heading"><span>02</span><div><b>РАЗБОР ЗАКОНОДАТЕЛЬСТВА</b><small>Точные нормы, их смысл и применение к ситуации</small></div></div>
+          <div class="assistant-answer" id="assistantAnswer" hidden></div>
+          <div class="assistant-references" id="assistantReferences" hidden></div>
+          <div class="assistant-legal-articles" id="assistantLegalArticles"></div>
+        </section>
       </div>
     </section>
 
@@ -737,7 +760,8 @@
         const button=$("assistantSend");button.disabled=true;
         $("assistantQuickReply").hidden=true;$("assistantQuickReplyText").textContent="";$("assistantScenario").textContent="";
         $("assistantActionPlan").hidden=true;$("assistantActionSteps").replaceChildren();$("assistantChecks").hidden=true;$("assistantCheckList").replaceChildren();
-        $("assistantAnswer").hidden=true;$("assistantReferences").hidden=true;
+        $("assistantActionWindow").hidden=true;$("assistantLegalWindow").hidden=true;
+        $("assistantAnswer").hidden=true;$("assistantReferences").hidden=true;$("assistantLegalArticles").replaceChildren();
         $("assistantStatus").textContent="Определяем участников и действия, затем проверяем применимые нормы…";
         try{
           const data=await api("/api/assistant",{method:"POST",body:JSON.stringify({situation})});
@@ -751,15 +775,19 @@
             $("assistantScenario").textContent=[missionLabel?"Задача: "+missionLabel:"",incidentLabel?"Ситуация: "+incidentLabel:"",departments.length?"Подразделения: "+departments.join(", "):"",positions.length?"Роли: "+positions.join(", "):""].filter(Boolean).join(" · ");
             $("assistantQuickReply").hidden=false;
           }
-          const actionSteps=Array.isArray(data.employee_plan)?data.employee_plan:[];
+          const actionSteps=Array.isArray(data.action_window?.steps)?data.action_window.steps:(Array.isArray(data.employee_plan)?data.employee_plan:[]);
           const actionList=$("assistantActionSteps");actionList.replaceChildren();
           actionSteps.forEach(step=>{
             const item=document.createElement("li");
             const heading=document.createElement("b");heading.textContent=String(step.title||"Действие");
             const detail=document.createElement("p");detail.textContent=String(step.detail||"");
-            item.append(heading,detail);actionList.append(item);
+            item.append(heading,detail);
+            const legalBasis=Array.isArray(step.legal_basis)?step.legal_basis.filter(Boolean):[];
+            if(legalBasis.length){const basis=document.createElement("div");basis.className="assistant-step-legal";basis.textContent="Правовое основание: "+legalBasis.join(" · ");item.append(basis);}
+            actionList.append(item);
           });
           if(actionSteps.length){
+            $("assistantActionWindow").hidden=false;
             $("assistantActionPlan").hidden=false;
             const checks=Array.isArray(data.checks_to_verify)?data.checks_to_verify:[];
             const checkList=$("assistantCheckList");checkList.replaceChildren();
@@ -768,8 +796,17 @@
             });
             if(checks.length){$("assistantChecks").hidden=false;}
           }
-          $("assistantAnswer").textContent=data.answer||"Помощник не вернул правовой разбор.";
-          $("assistantAnswer").hidden=false;
+          $("assistantAnswer").textContent=data.legal_window?.explanation||data.answer||"Помощник не вернул правовой разбор.";
+          $("assistantAnswer").hidden=false;$("assistantLegalWindow").hidden=false;
+          const legalCards=$("assistantLegalArticles");legalCards.replaceChildren();
+          (Array.isArray(data.legal_window?.articles)?data.legal_window.articles:[]).forEach(article=>{
+            const card=document.createElement("article");card.className="assistant-legal-article";
+            const title=document.createElement("h4");title.textContent=String(article.reference||article.law_title||"Норма");
+            const explanation=document.createElement("p");explanation.textContent=String(article.explanation||"");
+            const quote=document.createElement("p");quote.className="assistant-legal-quote";quote.textContent=String(article.text||"");
+            const source=document.createElement("p");source.className="assistant-legal-source";source.textContent=String(article.source||"Локальная правовая база");
+            card.append(title,explanation,quote,source);legalCards.append(card);
+          });
           if(data.references?.length){$("assistantReferences").textContent="Проверенные положения: "+data.references.join("; ");$("assistantReferences").hidden=false;}
           $("assistantStatus").textContent=data.ai_mode==="local-language-model"?"Разбор готов локальной языковой моделью с проверкой по базе законов.":"Разбор готов резервным правовым модулем; локальная языковая модель сейчас недоступна.";
         }catch(err){$("assistantStatus").textContent=err.message;}

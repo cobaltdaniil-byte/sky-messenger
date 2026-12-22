@@ -632,7 +632,8 @@ class Tests(unittest.TestCase):
         )
         detention_text = " ".join(step["detail"] for step in detention["steps"]).lower()
         self.assertIn("статье 1.14", detention_text)
-        self.assertIn("процессуальный кодекс в базе отсутствует", detention_text)
+        self.assertNotIn("процессуальный кодекс в базе отсутствует", detention_text)
+        self.assertIn("статье 16", detention_text)
 
         search = service.employee_action_plan(
             "Сотрудник USSS должен провести досмотр личных вещей гражданина в здании."
@@ -642,6 +643,87 @@ class Tests(unittest.TestCase):
             step["title"].lower() for step in search["steps"]
         ))
         self.assertIn("цель, предмет и пределы", search_text)
+
+
+    def test_constitution_procedural_and_ethics_sources_are_imported(self):
+        corpus = [
+            {"category": "constitution", "law_title": service.CONSTITUTION_LAW_TITLE,
+             "article": "123", "title": "Внутренние правила не распространяются на граждан",
+             "body": "Статья 123. Внутренние правила и приказы руководства государственных органов распространяются только на сотрудников и не могут распространяться на граждан.",
+             "source": "Конституция штата Сан-Андреас"},
+            {"category": "constitution", "law_title": service.CONSTITUTION_LAW_TITLE,
+             "article": "32", "title": "Ограничение прав",
+             "body": "Статья 32. Ограничение прав и свобод личности допускается только в случаях, предусмотренных законом.",
+             "source": "Конституция штата Сан-Андреас"},
+            {"category": "procedural", "law_title": service.PROCEDURAL_LAW_TITLE,
+             "article": "16", "title": "Основания задержания",
+             "body": "Статья 16. Задержание возможно только при наличии перечисленных оснований.",
+             "source": "Процессуальный кодекс"},
+            {"category": "procedural", "law_title": service.PROCEDURAL_LAW_TITLE,
+             "article": "31", "title": "Видео- и фотофиксация",
+             "body": "Статья 31. Государственный служащий обязан вести видеофиксацию при пресечении правонарушения.",
+             "source": "Процессуальный кодекс"},
+            {"category": "procedural", "law_title": service.PROCEDURAL_LAW_TITLE,
+             "article": "36", "title": "Стадии применения силы",
+             "body": "Статья 36. Требования должны быть исполнимыми и законными.",
+             "source": "Процессуальный кодекс"},
+            {"category": "ethics", "law_title": service.ETHICS_LAW_TITLE,
+             "article": "8.1", "title": "Объективность и уважительное взаимодействие",
+             "body": "Статья 8.1. Сотрудник обязан соблюдать объективность и уважительное общение.",
+             "source": "Этический кодекс"},
+            {"category": "ethics", "law_title": service.ETHICS_LAW_TITLE,
+             "article": "9", "title": "Пределы полномочий",
+             "body": "Статья 9. Сотрудник действует в пределах полномочий, предоставленных законодательством.",
+             "source": "Этический кодекс"},
+        ]
+        service.KNOWLEDGE_PATH.write_text(json.dumps(corpus, ensure_ascii=False), encoding="utf-8")
+        service.import_knowledge_file()
+        self.assertTrue({"constitution", "procedural", "ethics"}.issubset(service.CATEGORIES))
+        with service.connect_db() as db:
+            rows = db.execute("SELECT category, law_title, article FROM legal_articles").fetchall()
+        found = {(r["category"], r["law_title"], r["article"]) for r in rows}
+        self.assertIn(("constitution", service.CONSTITUTION_LAW_TITLE, "123"), found)
+        self.assertIn(("procedural", service.PROCEDURAL_LAW_TITLE, "16"), found)
+        self.assertIn(("ethics", service.ETHICS_LAW_TITLE, "8.1"), found)
+        situation = "Я сотрудник USSS. Посетитель в холле не выходит после законного требования."
+        matches = service.legal_matches(situation)
+        refs = {(r["category"], r["article"]) for r in matches}
+        self.assertIn(("constitution", "123"), refs)
+        self.assertIn(("procedural", "16"), refs)
+        self.assertIn(("procedural", "36"), refs)
+        self.assertIn(("ethics", "8.1"), refs)
+
+    def test_assistant_exposes_two_result_windows_and_step_references(self):
+        situation = "Я сотрудник USSS. Посетитель зашёл в холл и не выходит после двух требований."
+        service.KNOWLEDGE_PATH.write_text(json.dumps([
+            {"category": "usss", "law_title": service.USSS_LAW_TITLE, "article": "6",
+             "title": "Права USSS", "body": "Полномочия Секретной службы.", "source": "Закон о USSS"},
+            {"category": "criminal", "law_title": service.CRIMINAL_LAW_TITLE, "article": "17.6",
+             "title": "Неповиновение", "body": "Неповиновение законному требованию.", "source": "УК"},
+            {"category": "constitution", "law_title": service.CONSTITUTION_LAW_TITLE, "article": "123",
+             "title": "Внутренние правила", "body": "Внутренние приказы не распространяются на граждан.", "source": "Конституция"},
+            {"category": "constitution", "law_title": service.CONSTITUTION_LAW_TITLE, "article": "32",
+             "title": "Ограничение прав", "body": "Ограничение прав возможно только по закону.", "source": "Конституция"},
+            {"category": "procedural", "law_title": service.PROCEDURAL_LAW_TITLE, "article": "16",
+             "title": "Основания задержания", "body": "Задержание требует самостоятельного основания.", "source": "Процессуальный кодекс"},
+            {"category": "procedural", "law_title": service.PROCEDURAL_LAW_TITLE, "article": "31",
+             "title": "Видео- и фотофиксация", "body": "Видеофиксация обязательна в предусмотренных случаях.", "source": "Процессуальный кодекс"},
+            {"category": "procedural", "law_title": service.PROCEDURAL_LAW_TITLE, "article": "36",
+             "title": "Стадии применения силы", "body": "Требования должны быть законными и исполнимыми.", "source": "Процессуальный кодекс"},
+            {"category": "ethics", "law_title": service.ETHICS_LAW_TITLE, "article": "8.1",
+             "title": "Объективность", "body": "Сотрудник должен сохранять объективность.", "source": "Этический кодекс"},
+            {"category": "ethics", "law_title": service.ETHICS_LAW_TITLE, "article": "9",
+             "title": "Пределы полномочий", "body": "Действовать только в пределах полномочий.", "source": "Этический кодекс"},
+        ], ensure_ascii=False), encoding="utf-8")
+        service.import_knowledge_file()
+        matches = service.legal_matches(situation)
+        plan = service.employee_action_plan(situation)
+        enriched = service.attach_action_step_legal_basis(situation, plan["steps"], matches)
+        self.assertTrue(enriched)
+        self.assertTrue(any(step["legal_basis"] for step in enriched))
+        articles = service.build_legal_window_articles(situation, matches)
+        self.assertTrue(any(item["article"] == "123" for item in articles))
+        self.assertTrue(any(item["article"] == "16" for item in articles))
 
     def test_password_hash(self):
         hashed = service.password_hash("CorrectHorseBattery9!")

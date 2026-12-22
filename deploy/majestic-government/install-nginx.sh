@@ -483,7 +483,7 @@ except (OSError, UnicodeError, json.JSONDecodeError) as exc:
 if not isinstance(incoming, list):
     raise SystemExit("Deployment stopped: legal corpus must be a JSON array.")
 
-expected = {"usss": 16, "criminal": 160, "administrative": 65}
+expected = {"usss": 16, "criminal": 160, "administrative": 65, "constitution": 63, "procedural": 76, "ethics": 34}
 counts = {}
 managed = set()
 for item in incoming:
@@ -773,7 +773,7 @@ runuser -u majestic-government -- env \
   /usr/bin/python3 - <<'PY'
 import api
 
-required_categories = {"usss": 16, "criminal": 160, "administrative": 65}
+required_categories = {"usss": 16, "criminal": 160, "administrative": 65, "constitution": 63, "procedural": 76, "ethics": 34}
 if not set(required_categories).issubset(api.CATEGORIES):
     raise SystemExit("Deployment stopped: the installed API does not support all legal categories.")
 print("MAJESTIC_API_RUNTIME_CATEGORIES=" + ",".join(sorted(api.CATEGORIES)))
@@ -790,7 +790,7 @@ missing = {
 }
 if missing:
     raise SystemExit("Deployment stopped: private legal database failed verification after direct import: " + repr(missing))
-print("MAJESTIC_LEGAL_DATABASE_VERIFIED=usss:16,criminal:160,administrative:65")
+print("MAJESTIC_LEGAL_DATABASE_VERIFIED=usss:16,criminal:160,administrative:65,constitution:63,procedural:76,ethics:34")
 PY
 test -s "$API_DATA/models/vosk-model-small-ru-0.22/am/final.mdl"
 runuser -u majestic-government -- "$API_DIR/venv/bin/python" -c 'import vosk; print("MAJESTIC_ASR_RUNTIME=vosk-local-ru")'
