@@ -411,7 +411,7 @@ source_path, target_path = sys.argv[1:]
 with open(source_path, "r", encoding="utf-8") as source:
     payload = json.load(source)
 concepts = payload.get("concepts") if isinstance(payload, dict) else None
-required = {"government_building", "refusal_to_leave", "lawful_demand", "actual_obstruction", "explicit_non_interference", "department_lspd", "department_pd", "department_fib", "department_fbi", "department_lscsd", "department_usss", "shift_leadership", "officer_roles"}
+required = {"government_building", "refusal_to_leave", "lawful_demand", "actual_obstruction", "explicit_non_interference", "department_lspd", "department_pd", "department_fib", "department_fbi", "department_lscsd", "department_usss", "shift_leadership", "officer_roles", "physical_assault", "injury", "noncompliance", "obstruction", "public_disorder", "property_damage", "weapon_threat", "search_and_seizure", "detention", "controlled_substances", "official_documents", "vehicle_incident"}
 if payload.get("schema_version") != 1 or not isinstance(concepts, dict) or not required.issubset(concepts):
     raise SystemExit("Deployment stopped: recognition lexicon schema or required concepts are missing.")
 for name in required:
