@@ -2266,13 +2266,13 @@ def primary_spoken_reply(situation: str, answer: str, model_reply: str = "") -> 
 
     # Scenario-specific scripts above always win. For other situations, retain the
     # language model's dedicated spoken line when it is short and actually speakable.
-    prepared_model_reply = re.sub(r"\\s+", " ", str(model_reply or "")).strip().strip("«»\\\"' ")
+    prepared_model_reply = re.sub(r"\s+", " ", str(model_reply or "")).strip().strip('«»" ')
     if (
         prepared_model_reply
         and len(prepared_model_reply) <= 520
-        and "\\n" not in prepared_model_reply
+        and "\n" not in prepared_model_reply
         and not re.match(
-            r"^(?:готовая реплика|скажи|ответь|произнеси|перед этой репликой|сотруднику следует)\\b",
+            r"^(?:готовая реплика|скажи|ответь|произнеси|перед этой репликой|сотруднику следует)\b",
             prepared_model_reply,
             re.I,
         )
@@ -3214,7 +3214,7 @@ def local_court_order_execution_analysis(situation: str) -> str:
 def local_protective_escort_analysis(situation: str) -> str:
     """Keep the legal assessment concise; the separate action window contains the operational plan."""
     text = _normalized_text(situation)
-    general_prosecutor = bool(re.search(r"генеральн\\w* прокурор\\w*", text))
+    general_prosecutor = bool(re.search(r"генеральн\w* прокурор\w*", text))
     lines = [
         "ВЫВОД",
         "По описанию сотрудник USSS выполняет задачу сопровождения охраняемого лица. Само нахождение маршрута или сопровождаемого лица за пределами здания USSS не прекращает эту задачу.",
@@ -3231,7 +3231,7 @@ def local_protective_escort_analysis(situation: str) -> str:
         "УСЛОВИЯ И ПРЕДЕЛЫ",
         "Проверь статус сопровождаемого лица, наличие приказа о государственной охране, если он необходим, его право находиться в месте назначения и приглашение сотрудникам сопровождения. Статья 4 ч. 3 п. «е» не разрешает входить туда, куда сам сопровождаемый не вправе проходить. Сопровождение само по себе не даёт права на задержание, обыск или применение силы — для таких действий нужны отдельные основания.",
     ])
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 
 def local_usss_lobby_refusal_analysis(situation: str) -> str:
