@@ -168,7 +168,7 @@ jobs:
           if not key:
               raise SystemExit("Groq API key is empty.")
           target = Path(os.environ["RUNNER_TEMP"]) / "majestic-groq.env"
-          target.write_text("MAJESTIC_GROQ_API_KEY=" + key + "\\n", encoding="utf-8")
+          target.write_text("MAJESTIC_GROQ_API_KEY=" + key + chr(10), encoding="utf-8")
           target.chmod(0o600)
           PY
           trap 'rm -f "$RUNNER_TEMP/majestic-groq.env"' EXIT
