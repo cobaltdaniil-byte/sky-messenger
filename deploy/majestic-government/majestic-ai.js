@@ -78,6 +78,18 @@ function validPersonName(value) {
   return name;
 }
 
+function extractedPersonName(value) {
+  const words = clean(value).split(" ").filter(Boolean);
+  // A case-insensitive role regex can accidentally include a short following
+  // preposition ("по", "на") as a third name token. Prefer the longest valid
+  // two- or three-part name and discard that trailing prose token.
+  for (let count = Math.min(3, words.length); count >= 2; count -= 1) {
+    const candidate = validPersonName(words.slice(0, count).join(" "));
+    if (candidate) return candidate;
+  }
+  return null;
+}
+
 // Keep OCR-derived judicial instructions clean of pale seal and judge-signature overlays.
 function removeSignatureAndOcrNoise(point) {
   let result = String(point ?? "").trim();
@@ -168,7 +180,7 @@ export function parseCourtDocuments(sourceText) {
   const recipients = [];
   const rolePattern = /(?:прокурор[а-яё]{0,8}|гражданин[а-яё]{0,8}|гражданк[а-яё]{0,8}|заявител[ья]|истец[а-яё]*|ответчик[а-яё]*|потерпевш[а-яё]*|свидетел[ья])\s*(?:[:—-]\s*)?([A-ZА-ЯЁ][\p{L}'-]{1,}\s+[A-ZА-ЯЁ][\p{L}'-]{1,}(?:\s+[A-ZА-ЯЁ][\p{L}'-]{1,})?)/giu;
   for (const match of text.matchAll(rolePattern)) {
-    const name = validPersonName(match[1]);
+    const name = extractedPersonName(match[1]);
     if (name) recipients.push(name);
   }
 
@@ -183,7 +195,7 @@ export function parseCourtDocuments(sourceText) {
   const prosecutors = [];
   const prosecutorPattern = /прокурор[а-яё]{0,8}\s+([A-ZА-ЯЁ][\p{L}'-]{1,}\s+[A-ZА-ЯЁ][\p{L}'-]{1,}(?:\s+[A-ZА-ЯЁ][\p{L}'-]{1,})?)/giu;
   for (const match of text.matchAll(prosecutorPattern)) {
-    const name = validPersonName(match[1]);
+    const name = extractedPersonName(match[1]);
     if (name) prosecutors.push(name);
   }
 
@@ -215,7 +227,7 @@ export function parseCourtDocuments(sourceText) {
   const directRecipientPattern = /(?:уведомить|известить|оповестить|сообщить|поставить\s+в\s+известность|направить\s+уведомление)\s+(?:(?:гражданин[а-яё]{0,8}|гражданк[а-яё]{0,8}|прокурор[а-яё]{0,8}|заявител[ья])\s+)?([A-ZА-ЯЁ][\p{L}'-]{1,}\s+[A-ZА-ЯЁ][\p{L}'-]{1,}(?:\s+[A-ZА-ЯЁ][\p{L}'-]{1,})?)/giu;
   for (const point of notificationTargets) {
     for (const match of point.matchAll(directRecipientPattern)) {
-      const name = validPersonName(match[1]);
+      const name = extractedPersonName(match[1]);
       if (name) recipients.push(name);
     }
   }
