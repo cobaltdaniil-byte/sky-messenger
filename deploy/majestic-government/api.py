@@ -26,6 +26,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import unicodedata
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import wave
@@ -549,6 +550,13 @@ def init_db() -> None:
                 password_encrypted TEXT NOT NULL DEFAULT '',
                 updated_at INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS person_numbers (
+                normalized_name TEXT PRIMARY KEY,
+                display_name TEXT NOT NULL,
+                person_number TEXT NOT NULL,
+                updated_at INTEGER NOT NULL,
+                updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL
+            );
             """
         )
         # Safe in-place migration for accounts created by the earlier login version.
@@ -681,6 +689,27 @@ def clean_user(row: sqlite3.Row) -> dict:
         "status": row["status"] if "status" in row.keys() else "pending",
         "role": row["role"] if "role" in row.keys() else "user",
     }
+
+
+def normalize_person_name(value: object) -> tuple[str, str]:
+    """Return a safe display name and a case/spacing-insensitive directory key."""
+    name = unicodedata.normalize("NFKC", str(value or ""))
+    name = re.sub(r"\\s+", " ", name).strip()
+    if not name or len(name) > 120 or any(not char.isprintable() for char in name):
+        raise ValueError("Укажите корректные имя и фамилию получателя.")
+    if not re.fullmatch(r"[\\w .'-]+", name, flags=re.UNICODE):
+        raise ValueError("Имя получателя содержит недопустимые символы.")
+    normalized = name.casefold().replace("ё", "е")
+    return name, normalized
+
+
+def normalize_person_number(value: object) -> str:
+    """Validate a compact in-game person number / static ID."""
+    number = unicodedata.normalize("NFKC", str(value or "")).strip()
+    number = re.sub(r"\\s+", "", number)
+    if not re.fullmatch(r"[A-Za-zА-Яа-яЁё0-9._/#-]{1,32}", number):
+        raise ValueError("Номер должен содержать от 1 до 32 букв, цифр или знаков . _ / # -.")
+    return number
 
 
 def create_session(user_id: int) -> str:
@@ -2132,6 +2161,79 @@ def interpret_situation_context(value: str) -> dict:
         "departments": rp_entities["departments"],
         "positions": rp_entities["positions"],
     }
+
+
+NOTIFICATION_CONTACTS = {
+    "general_prosecutor": {
+        "role": "Генеральный прокурор",
+        "name": "Kez Orlov",
+        "number": "27913542",
+        "title": "Уведоми Генерального прокурора",
+        "role_pattern": r"(?:генеральн\\w*\\s+прокурор\\w*|генпрокурор\\w*)",
+    },
+    "fib_leadership": {
+        "role": "Руководство FIB",
+        "name": "Nik Morn",
+        "number": "12221222",
+        "title": "Уведоми руководство FIB",
+        "role_pattern": r"(?:(?:руководств\\w*|руководител\\w*|начальник\\w*|директор\\w*|глава|командован\\w*|старш\\w*)\\s+(?:подразделен\\w*\\s+)?(?:федеральн\\w*\\s+)?(?:бюр\\w*\\s+)?fib|fib\\s+(?:руководств\\w*|руководител\\w*|начальник\\w*|директор\\w*|глава|командован\\w*|старш\\w*))",
+    },
+}
+
+
+def _notification_requested(text: str, role_pattern: str) -> bool:
+    """Only add a named contact when the same sentence actually requests notification."""
+    actions = r"(?:уведом\\w*|оповещ\\w*|извест\\w*|сообщ\\w*|долож\\w*|информир\\w*|связ\\w*|направ\\w*|переда\\w*)"
+    negative = r"(?:не\\s+(?:нужно|следует|требуется|надо|стоит|должно|должен)\\s+" + actions + r"|не\\s+" + actions + r"|без\\s+(?:уведомлен\\w*|информирован\\w*))"
+    for sentence in re.split(r"[\\n.!?;]+", _normalized_text(str(text or ""))):
+        if not re.search(role_pattern, sentence, flags=re.IGNORECASE):
+            continue
+        if not re.search(actions, sentence, flags=re.IGNORECASE):
+            continue
+        if re.search(negative, sentence, flags=re.IGNORECASE):
+            continue
+        return True
+    return False
+
+
+def ensure_notification_contacts(action_plan: dict, explanation: str = "") -> tuple[dict, list[dict]]:
+    """Append the saved RP contact to any action that tells staff to notify that leadership."""
+    steps = [dict(item) for item in action_plan.get("steps", []) if isinstance(item, dict)]
+    checks = list(action_plan.get("checks_to_verify", []))
+    included = []
+    for key, contact in NOTIFICATION_CONTACTS.items():
+        step_indexes = [
+            index for index, step in enumerate(steps)
+            if _notification_requested(str(step.get("title", "")) + ". " + str(step.get("detail", "")), contact["role_pattern"])
+        ]
+        check_indexes = [
+            index for index, check in enumerate(checks)
+            if _notification_requested(str(check), contact["role_pattern"])
+        ]
+        explanation_match = _notification_requested(explanation, contact["role_pattern"])
+        if not (step_indexes or check_indexes or explanation_match):
+            continue
+        contact_line = f"Контакт для уведомления: {contact['name']} · номер {contact['number']}."
+        if step_indexes:
+            step = steps[step_indexes[0]]
+            detail = str(step.get("detail", "")).strip()
+            if contact_line not in detail:
+                step["detail"] = (detail + " " + contact_line).strip()
+        elif check_indexes:
+            index = check_indexes[0]
+            check = str(checks[index]).strip()
+            if contact_line not in check:
+                checks[index] = (check + " " + contact_line).strip()
+        else:
+            steps.append({"title": contact["title"], "detail": contact_line})
+        included.append({
+            "role": contact["role"],
+            "name": contact["name"],
+            "number": contact["number"],
+        })
+    action_plan["steps"] = steps
+    action_plan["checks_to_verify"] = checks
+    return action_plan, included
 
 
 MIRANDA_VERBATIM_TEXT = "Вы имеете право хранить молчание. Всё, что вы скажете, может и будет использовано против Вас в суде. Вы имеете право на один телефонный звонок. Также Вы имеете право на частного либо государственного адвоката. Если вам необходим адвокат, он будет для Вас запрошен. Вам ясны Ваши права?"
@@ -3652,6 +3754,81 @@ class Handler(BaseHTTPRequestHandler):
         if not self.request_origin_valid():
             self.send_json(403, {"error": "Запрос отклонён проверкой источника."})
             return
+        if path == "/api/people/numbers/lookup":
+            user = self.require_user()
+            if not user:
+                return
+            if not limited("person-number-lookup:" + str(user["id"]), 20):
+                self.send_json(429, {"error": "Слишком много запросов к справочнику. Повторите позже."})
+                return
+            try:
+                data = self.read_json()
+                raw_names = data.get("names", [])
+                if not isinstance(raw_names, list) or len(raw_names) > 50:
+                    raise ValueError("Передайте список не более чем из 50 получателей.")
+                normalized_names = []
+                for raw_name in raw_names:
+                    try:
+                        display_name, normalized = normalize_person_name(raw_name)
+                    except ValueError:
+                        continue
+                    normalized_names.append((display_name, normalized))
+                keys = list(dict.fromkeys(normalized for _, normalized in normalized_names))
+                found = {}
+                if keys:
+                    placeholders = ",".join("?" for _ in keys)
+                    with connect_db() as db:
+                        rows = db.execute(
+                            "SELECT normalized_name, display_name, person_number FROM person_numbers "
+                            "WHERE normalized_name IN (" + placeholders + ")",
+                            keys,
+                        ).fetchall()
+                    found = {row["normalized_name"]: row for row in rows}
+                people = []
+                emitted = set()
+                for display_name, normalized in normalized_names:
+                    row = found.get(normalized)
+                    if row and normalized not in emitted:
+                        people.append({"name": display_name, "number": row["person_number"]})
+                        emitted.add(normalized)
+            except ValueError as exc:
+                self.send_json(400, {"error": str(exc)})
+                return
+            self.send_json(200, {"people": people})
+            return
+        if path == "/api/people/numbers/save":
+            user = self.require_user()
+            if not user:
+                return
+            if not limited("person-number-save:" + str(user["id"]), 30):
+                self.send_json(429, {"error": "Слишком много сохранений. Повторите позже."})
+                return
+            try:
+                data = self.read_json()
+                display_name, normalized = normalize_person_name(data.get("name"))
+                person_number = normalize_person_number(data.get("number"))
+            except ValueError as exc:
+                self.send_json(400, {"error": str(exc)})
+                return
+            now = int(time.time())
+            with connect_db() as db:
+                db.execute(
+                    """INSERT INTO person_numbers
+                       (normalized_name, display_name, person_number, updated_at, updated_by)
+                       VALUES (?, ?, ?, ?, ?)
+                       ON CONFLICT(normalized_name) DO UPDATE SET
+                         display_name = excluded.display_name,
+                         person_number = excluded.person_number,
+                         updated_at = excluded.updated_at,
+                         updated_by = excluded.updated_by""",
+                    (normalized, display_name, person_number, now, user["id"]),
+                )
+            self.send_json(200, {
+                "ok": True,
+                "person": {"name": display_name, "number": person_number},
+                "message": "Номер получателя сохранён в общей базе.",
+            })
+            return
         if path == "/api/admin/auth/login":
             if not limited(self.client_key("admin-login"), 10):
                 self.send_json(429, {"error": "Слишком много попыток входа администратора. Повторите позже."})
@@ -4040,6 +4217,7 @@ class Handler(BaseHTTPRequestHandler):
         quick_reply = primary_spoken_reply(situation, answer, model_spoken_reply)
 
         action_plan = ensure_miranda_step(action_plan, context)
+        action_plan, notification_contacts = ensure_notification_contacts(action_plan, answer)
         action_steps = attach_action_step_legal_basis(situation, action_plan["steps"], matches)
         selected_rows = model_result["selected_references"] if model_result else None
         semantic_scores = _semantic_retrieval_scores(situation, matches)
@@ -4070,6 +4248,7 @@ class Handler(BaseHTTPRequestHandler):
             "quick_reply": quick_reply,
             "steps": action_steps,
             "checks_to_verify": action_plan["checks_to_verify"],
+            "notification_contacts": notification_contacts,
             "mission_label": context.get("mission_label", ""),
             "incident_label": context.get("label", ""),
         }
@@ -4087,6 +4266,7 @@ class Handler(BaseHTTPRequestHandler):
             "quick_reply": quick_reply,
             "employee_plan": action_steps,
             "checks_to_verify": action_plan["checks_to_verify"],
+            "notification_contacts": notification_contacts,
             "scenario": {
                 "key": context["key"],
                 "label": context["label"],
