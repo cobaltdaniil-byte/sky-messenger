@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Private MAJESTIC GOVERNMENT API with on-server, offline speech recognition."""
+# Remote inference order: Gemini Flash-Lite, SambaNova GPT-OSS, Groq, then local model.
 from __future__ import annotations
 
 import hashlib
