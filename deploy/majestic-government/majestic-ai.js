@@ -189,7 +189,11 @@ export function parseCourtDocuments(sourceText) {
   // A short slash suffix is the published document number, while the base is the case number:
   // "SC 806/06" => case "SC 806", document "SC 806/06".
   const scDocumentMatch = text.match(/\bSC\s+(\d{1,8})\s*\/\s*(\d{1,3})(?!\d)\b/i);
-  const dcDocumentMatch = text.match(/\bD[CС]\s*-\s*(\d{1,8})\s*-\s*(\d{1,8})\b/i);
+  // District Court templates use DC/829/01; older documents use DC-829-01.
+  // Preserve the printed separators in the published act number, but keep the
+  // base case number in the stable DC-829 form used by the notice composer.
+  const dcDocumentMatch = text.match(/\bD[CС]\s*([-\/])\s*(\d{1,8})\s*([-\/])\s*(\d{1,8})(?!\d)\b/i);
+  const dcBaseCaseMatch = text.match(/\bD[CС]\s*[-\/]\s*(\d{1,8})(?!\d)/i);
   // Identifiers must contain digits. This prevents a stray OCR letter such as "в"
   // after "по делу" from being mistaken for the case number.
   const caseNumberPatterns = [
@@ -201,18 +205,20 @@ export function parseCourtDocuments(sourceText) {
   const scYearCaseMatch = text.match(/\bSC\s+\d{1,8}\s*\/\s*\d{4}\b/i);
   const scBaseCaseMatch = text.match(/\bSC\s+(\d{1,8})\b/i);
   const caseNumber = dcDocumentMatch
-    ? "DC-" + dcDocumentMatch[1]
-    : scDocumentMatch
-      ? "SC " + scDocumentMatch[1]
-      : caseNumberMatch?.[1]
-        ? caseNumberMatch[1].replace(/\s*([/-])\s*/g, "$1").replace(/\s+/g, " ").trim()
-        : (scYearCaseMatch?.[0]?.replace(/\s+/g, " ")
-          ?? (scBaseCaseMatch ? "SC " + scBaseCaseMatch[1] : ""));
+    ? "DC-" + dcDocumentMatch[2]
+    : dcBaseCaseMatch
+      ? "DC-" + dcBaseCaseMatch[1]
+      : scDocumentMatch
+        ? "SC " + scDocumentMatch[1]
+        : caseNumberMatch?.[1]
+          ? caseNumberMatch[1].replace(/\s*([/-])\s*/g, "$1").replace(/\s+/g, " ").trim()
+          : (scYearCaseMatch?.[0]?.replace(/\s+/g, " ")
+            ?? (scBaseCaseMatch ? "SC " + scBaseCaseMatch[1] : ""));
 
   const actNumber = scDocumentMatch
     ? "SC " + scDocumentMatch[1] + "/" + scDocumentMatch[2]
     : dcDocumentMatch
-      ? "DC-" + dcDocumentMatch[1] + "-" + dcDocumentMatch[2]
+      ? "DC" + dcDocumentMatch[1] + dcDocumentMatch[2] + dcDocumentMatch[3] + dcDocumentMatch[4]
       : "";
 
   const dateMatch = text.match(/\b(\d{1,2})[./](\d{1,2})[./](20\d{2})\b/);
@@ -227,8 +233,8 @@ export function parseCourtDocuments(sourceText) {
 
   // The notice describes the underlying case, not the type of the published judicial act.
   let caseType = "";
-  if (/исков[а-яё]*\s+заявлен[а-яё]*/i.test(text) || /\bиск(?:а|у|ом)?\s+№?\s*\d/i.test(text)) caseType = "иск";
-  else if (/административн[а-яё]*\s+иск/i.test(text)) caseType = "административный иск";
+  if (/административн[а-яё]*\s+иск/i.test(text)) caseType = "административный иск";
+  else if (/исков[а-яё]*\s+заявлен[а-яё]*/i.test(text) || /\bиск(?:а|у|ом)?\s+№?\s*\d/i.test(text)) caseType = "иск";
   else if (/уголовн[а-яё]*\s+дел/i.test(text)) caseType = "уголовное дело";
 
   const recipients = [];
@@ -260,6 +266,21 @@ export function parseCourtDocuments(sourceText) {
     "giu"
   );
   for (const match of text.matchAll(namedPartyPattern)) {
+    for (const candidate of [match[1], match[2]]) {
+      const name = validPersonName(candidate);
+      if (name) recipients.push(name);
+    }
+  }
+
+  // Bilingual court captions often label parties as "Itto Divine / Plaintiff"
+  // or put the label first. Extract the personal party independently of the
+  // numbered participant and notification clauses.
+  const labeledPartyPattern = new RegExp(
+    "(" + personNamePattern + ")\\s*(?:\\([^)]{0,48}\\)\\s*)?(?:plaintiff|истец[а-яё]*)" +
+    "|(?:plaintiff|истец[а-яё]*)\\s*[:—-]?\\s*(" + personNamePattern + ")",
+    "giu"
+  );
+  for (const match of text.matchAll(labeledPartyPattern)) {
     for (const candidate of [match[1], match[2]]) {
       const name = validPersonName(candidate);
       if (name) recipients.push(name);
@@ -343,6 +364,8 @@ export function parseCourtDocuments(sourceText) {
     recipients: deduplicateRecipients(
       [...recipients, ...prosecutors].map(name => repairAttachedOcrPreposition(name, text))
     ),
+    // A court's institutional defendant is mapped to a saved representative contact
+    // by the local notice composer; it is not mislabelled as a personal RP name.
     sourceLength: text.length
   };
 }
