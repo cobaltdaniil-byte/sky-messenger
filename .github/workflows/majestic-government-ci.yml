@@ -244,8 +244,21 @@ jobs:
               raise SystemExit("Missing: " + ", ".join(missing) + "; forbidden in staff page/API: " + ", ".join(forbidden))
           if 'location = /admin' not in installer or 'admin.html' not in installer:
               raise SystemExit("Nginx installer does not publish /admin.")
-          if 'client_max_body_size 20m' not in installer or 'proxy_read_timeout 120s' not in installer:
+          if 'client_max_body_size 60m' not in installer or 'proxy_read_timeout 120s' not in installer:
               raise SystemExit("Nginx API route upload limits are missing.")
+          required_task_attachments = [
+              "MAX_TASK_FILES = 10", "MAX_TASK_TOTAL_BYTES = 40 * 1024 * 1024",
+              "CREATE TABLE IF NOT EXISTS staff_task_documents",
+              'files: preparedFiles', 'multiple required', 'id="taskBellButton"',
+              'id="taskFileSelection"', 'Отметить выполненным',
+              'task.documents', '/documents/',
+          ]
+          missing_task_attachments = [
+              marker for marker in required_task_attachments
+              if marker not in api_source + admin + page
+          ]
+          if missing_task_attachments:
+              raise SystemExit("Task attachment workflow is incomplete: " + ", ".join(missing_task_attachments))
           if 'EnvironmentFile=-/etc/majestic-government/groq.env' not in installer:
               raise SystemExit("The protected Groq API key file is not connected to the MAJESTIC systemd service.")
           if 'vosk-model-small-ru-0.22' not in installer or 'vosk==0.3.45' not in installer or 'ffmpeg' not in installer or '/venv/bin/python' not in installer:
