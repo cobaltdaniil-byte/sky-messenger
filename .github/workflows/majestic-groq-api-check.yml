@@ -48,6 +48,7 @@ jobs:
                   "Authorization": "Bearer " + key,
                   "Content-Type": "application/json",
                   "Accept": "application/json",
+                  "User-Agent": "MAJESTIC-GOVERNMENT/1.0 (+https://gov.cobaltinc.ru; server-to-server API client)",
               },
               method="POST",
           )
