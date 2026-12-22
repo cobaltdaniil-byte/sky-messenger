@@ -158,8 +158,7 @@ export function extractNamedRecipients(sourceText) {
   const text = String(sourceText ?? "")
     .replace(/[\\u200B-\\u200D\\uFEFF]/g, "")
     .replace(/[–—]/g, "-");
-  const personToken = "[A-ZА-ЯЁ][\\\\p{L}'-]{1,}";
-  const pattern = new RegExp(personToken + "(?:\\\\s+" + personToken + "){1,2}", "gu");
+  const pattern = /[A-ZА-ЯЁ][\\p{L}'-]{1,}(?:\\s+[A-ZА-ЯЁ][\\p{L}'-]{1,}){1,2}/gu;
   const names = [];
   for (const match of text.matchAll(pattern)) {
     const candidate = validPersonName(match[0]);
