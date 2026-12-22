@@ -1291,8 +1291,8 @@ def _row_relevance_score(situation: str, row) -> int:
         row["law_title"] + " " + row["article"] + " " + row["title"] + " " + row["body"]
     )
     title = _normalized_text(row["title"])
-    for concept_terms in SEMANTIC_CONCEPT_GROUPS.values():
-        situation_has_concept = _lexicon_contains(situation, next((name for name, terms in SEMANTIC_CONCEPT_GROUPS.items() if terms is concept_terms), "")) or any(_normalized_text(term) in text for term in concept_terms)
+    for concept_name, concept_terms in SEMANTIC_CONCEPT_GROUPS.items():
+        situation_has_concept = _lexicon_contains(situation, concept_name) or any(_normalized_text(term) in text for term in concept_terms)
         if not situation_has_concept:
             continue
         article_has_concept = any(_normalized_text(term) in searchable for term in concept_terms)
