@@ -982,7 +982,7 @@ def interpret_situation_context(value: str) -> dict:
     elif _lexicon_contains(value, "vehicle_incident"):
         scenario = "vehicle_incident"
         label = "Дорожное происшествие или нарушение правил движения"
-    elif (_lexicon_contains(value, "noncompliance") and has(r"(требован\\w*|приказ\\w*|распоряж\\w*|сотрудник\\w*|офицер\\w*|агент\\w*)")) or _lexicon_contains(value, "obstruction"):
+    elif (_lexicon_contains(value, "noncompliance") and has(r"(требован\w*|приказ\w*|распоряж\w*|сотрудник\w*|офицер\w*|агент\w*)")) or _lexicon_contains(value, "obstruction"):
         scenario = "possible_obstruction"
         label = "Возможное воспрепятствование или неповиновение"
     elif has(r"(меша\w*|препятств\w*|вмешива\w*|блокиру\w*|не исполня\w*|не подчиня\w*)"):
