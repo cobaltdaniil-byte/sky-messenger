@@ -504,7 +504,7 @@
     <section class="view-panel" id="view-criminal" data-view-panel="criminal" hidden><div class="library-head"><div class="library-kicker">УГОЛОВНОЕ ПРАВО</div><h2 class="library-title">Уголовный кодекс</h2><p class="library-description">Статьи, части, составы нарушений и предусмотренные ими игровые санкции.</p></div><div class="article-list" id="library-criminal"><div class="library-empty">Загружаем уголовный кодекс…</div></div></section>
     <section class="view-panel" id="view-administrative" data-view-panel="administrative" hidden><div class="library-head"><div class="library-kicker">АДМИНИСТРАТИВНОЕ ПРАВО</div><h2 class="library-title">Административный кодекс</h2><p class="library-description">Административные нарушения, условия применения статей и меры ответственности.</p></div><div class="article-list" id="library-administrative"><div class="library-empty">Загружаем административный кодекс…</div></div></section>
     <section class="view-panel" id="view-assistant" data-view-panel="assistant" hidden>
-      <div class="library-head"><div class="library-kicker">AI LEGAL ASSISTANT</div><h2 class="library-title">ИИ-помощник USSS</h2><p class="library-description">Экспертный помощник USSS. Опишите происшествие голосом или текстом: он сопоставит факты с Законом о USSS и Уголовным кодексом, назовёт точные статьи и распишет дальнейшие действия сотрудника, включая проверку оснований задержания, доставление и передачу дела по юрисдикции.</p></div>
+      <div class="library-head"><div class="library-kicker">AI LEGAL ASSISTANT</div><h2 class="library-title">ИИ-помощник USSS</h2><p class="library-description">Автономный правовой модуль USSS без внешнего AI-сервиса. Он сопоставляет описание с Законом о USSS, Уголовным и Административным кодексами, проверяет полномочия, условия ответственности и санкции, затем выдаёт конкретный план действий с точными статьями.</p></div>
       <div class="assistant-panel"><label for="assistantSituation">Что произошло?</label><textarea id="assistantSituation" rows="7" maxlength="12000" placeholder="Например: во время сопровождения гражданин дважды ударил сопровождаемое лицо. Опишите участников, действия, место, обстоятельства и доказательства…"></textarea>
         <div class="assistant-recorder" id="assistantRecorder">
           <div class="assistant-recorder-top"><div class="assistant-recorder-state"><span class="assistant-record-dot"></span><span id="assistantRecordLabel">Голосовая запись не начата</span></div><span class="assistant-record-time" id="assistantRecordTime">00:00</span></div>
@@ -519,12 +519,12 @@
             <div class="assistant-preview-actions">
               <button type="button" class="assistant-retake" id="assistantRetake">↻ Записать заново</button>
               <button type="button" class="assistant-discard" id="assistantDiscard">Удалить</button>
-              <button type="button" class="assistant-audio-send" id="assistantSendAudio">Отправить в AI</button>
+              <button type="button" class="assistant-audio-send" id="assistantSendAudio">Передать на правовой анализ</button>
             </div>
           </div>
         </div>
         <div class="assistant-controls"><button type="button" class="assistant-send" id="assistantSend">✦ Разобрать текст</button></div>
-        <div class="assistant-status" id="assistantStatus" role="status" aria-live="polite">Нажмите «Начать запись», затем остановите её, прослушайте и отправьте в AI-помощник.</div><div class="assistant-answer" id="assistantAnswer" hidden></div><div class="assistant-references" id="assistantReferences" hidden></div>
+        <div class="assistant-status" id="assistantStatus" role="status" aria-live="polite">Нажмите «Начать запись», затем остановите её, прослушайте и передайте распознанный текст локальному правовому модулю.</div><div class="assistant-answer" id="assistantAnswer" hidden></div><div class="assistant-references" id="assistantReferences" hidden></div>
       </div>
     </section>
 
@@ -539,6 +539,8 @@
       let mediaRecorder = null, mediaStream = null, audioChunks = [];
       let audioBlob = null, audioObjectUrl = null, recordingTimer = null;
       let recordingStartedAt = 0, discardRecording = false;
+      let speechRecognition = null, speechRestartTimer = null, speechShouldRun = false;
+      let spokenTranscript = "";
       const feedback = $("authFeedback");
       const message = text => feedback.textContent = text || "";
       async function api(url, options = {}) {
@@ -597,9 +599,67 @@
         if(mediaStream){mediaStream.getTracks().forEach(track=>track.stop());mediaStream=null;}
         if(recordingTimer){clearInterval(recordingTimer);recordingTimer=null;}
       }
+      function stopSpeechRecognition(){
+        speechShouldRun=false;
+        if(speechRestartTimer){clearTimeout(speechRestartTimer);speechRestartTimer=null;}
+        if(speechRecognition){
+          const current=speechRecognition;speechRecognition=null;
+          try{current.stop();}catch(e){}
+        }
+      }
+      function startSpeechRecognition(){
+        const Speech=window.SpeechRecognition||window.webkitSpeechRecognition;
+        if(!Speech){
+          $("assistantRecordLabel").textContent="Аудио записывается; распознавание в браузере недоступно";
+          return false;
+        }
+        spokenTranscript="";
+        speechShouldRun=true;
+        const begin=()=>{
+          if(!speechShouldRun||!mediaRecorder||mediaRecorder.state!=="recording")return;
+          const recognition=new Speech();
+          recognition.lang="ru-RU";recognition.continuous=true;recognition.interimResults=true;recognition.maxAlternatives=1;
+          recognition.onresult=e=>{
+            let finalText="",interim="";
+            for(let i=e.resultIndex;i<e.results.length;i++){
+              const phrase=(e.results[i][0]&&e.results[i][0].transcript)||"";
+              if(e.results[i].isFinal)finalText+=phrase+" ";
+              else interim+=phrase;
+            }
+            if(finalText)spokenTranscript=(spokenTranscript+" "+finalText).replace(/\s+/g," ").trim();
+            if(interim)$("assistantStatus").textContent="Распознаётся речь: "+interim;
+          };
+          recognition.onerror=e=>{
+            if(e.error==="not-allowed"||e.error==="service-not-allowed"){
+              speechShouldRun=false;
+              $("assistantRecordLabel").textContent="Браузер не разрешил распознавание речи";
+              $("assistantStatus").textContent="Аудио продолжает записываться, но браузер не разрешил распознать речь. После записи можно ввести текст вручную.";
+            }else if(e.error!=="no-speech"&&e.error!=="aborted"){
+              $("assistantStatus").textContent="Запись продолжается. Распознавание речи временно недоступно.";
+            }
+          };
+          recognition.onend=()=>{
+            if(speechRecognition===recognition)speechRecognition=null;
+            if(speechShouldRun&&mediaRecorder&&mediaRecorder.state==="recording"){
+              speechRestartTimer=setTimeout(begin,350);
+            }
+          };
+          speechRecognition=recognition;
+          try{recognition.start();}
+          catch(e){
+            speechRecognition=null;
+            if(speechShouldRun&&mediaRecorder&&mediaRecorder.state==="recording"){
+              speechRestartTimer=setTimeout(begin,700);
+            }
+          }
+        };
+        begin();
+        return true;
+      }
       function clearAudioPreview(){
+        stopSpeechRecognition();
         if(audioObjectUrl){URL.revokeObjectURL(audioObjectUrl);audioObjectUrl=null;}
-        audioBlob=null;audioChunks=[];
+        audioBlob=null;audioChunks=[];spokenTranscript="";
         const player=$("assistantAudioPlayer");player.pause();player.removeAttribute("src");player.load();
         $("assistantRecordingPreview").hidden=true;
         $("assistantRecordLabel").textContent="Голосовая запись не начата";
@@ -607,18 +667,18 @@
         $("assistantRecorder").classList.remove("recording");
         $("assistantMic").hidden=false;$("assistantMic").textContent="🎙 Начать запись";
         $("assistantStop").hidden=true;$("assistantCancelRecording").hidden=true;
-        $("assistantSendAudio").disabled=false;
+        $("assistantSendAudio").disabled=true;
       }
       function updateRecordingClock(){
         const seconds=Math.max(0,Math.floor((Date.now()-recordingStartedAt)/1000));
         $("assistantRecordTime").textContent=String(Math.floor(seconds/60)).padStart(2,"0")+":"+String(seconds%60).padStart(2,"0");
         if(seconds>=600 && mediaRecorder && mediaRecorder.state==="recording"){
           $("assistantStatus").textContent="Достигнут лимит записи 10 минут. Останавливаем запись.";
-          mediaRecorder.stop();
+          stopSpeechRecognition();mediaRecorder.stop();
         }
       }
       async function startAudioRecording(){
-        if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder){
+        if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia||!window.MediaRecorder){
           $("assistantStatus").textContent="Браузер не поддерживает запись аудио. Введите ситуацию текстом.";
           return;
         }
@@ -631,10 +691,10 @@
           const mimeType=supported.find(type=>MediaRecorder.isTypeSupported(type))||"";
           const options=mimeType?{mimeType,audioBitsPerSecond:64000}:{audioBitsPerSecond:64000};
           mediaRecorder=new MediaRecorder(mediaStream,options);
-          audioChunks=[];discardRecording=false;
+          audioChunks=[];discardRecording=false;spokenTranscript="";
           mediaRecorder.ondataavailable=event=>{if(event.data&&event.data.size)audioChunks.push(event.data);};
           mediaRecorder.onerror=()=>{
-            releaseMicrophone();mediaRecorder=null;clearAudioPreview();
+            stopSpeechRecognition();releaseMicrophone();mediaRecorder=null;clearAudioPreview();
             $("assistantStatus").textContent="Не удалось записать аудио. Проверьте разрешение на микрофон.";
           };
           mediaRecorder.onstop=()=>{
@@ -651,8 +711,25 @@
             audioObjectUrl=URL.createObjectURL(audioBlob);
             $("assistantAudioPlayer").src=audioObjectUrl;
             $("assistantRecordingPreview").hidden=false;
-            $("assistantRecordLabel").textContent="Запись готова к прослушиванию";
-            $("assistantStatus").textContent="Прослушайте запись. Когда будете готовы, нажмите «Отправить в AI».";
+            const recognized=spokenTranscript.trim();
+            if(recognized.length>=8){
+              const existing=$("assistantSituation").value.trim();
+              const combined=(existing?existing+"\n\n":"")+"Текст голосового сообщения:\n"+recognized;
+              if(combined.length<=12000){
+                $("assistantSituation").value=combined;
+                $("assistantRecordLabel").textContent="Запись готова · речь распознана";
+                $("assistantSendAudio").disabled=false;
+                $("assistantStatus").textContent="Прослушайте аудио. Распознанный текст уже добавлен в описание; его можно исправить перед анализом.";
+              }else{
+                $("assistantRecordLabel").textContent="Запись готова · текст слишком длинный";
+                $("assistantSendAudio").disabled=true;
+                $("assistantStatus").textContent="Распознанный текст превышает лимит поля. Сократите описание вручную.";
+              }
+            }else{
+              $("assistantRecordLabel").textContent="Запись готова · текст не распознан";
+              $("assistantSendAudio").disabled=!($("assistantSituation").value.trim().length>=8);
+              $("assistantStatus").textContent="Аудио сохранено и доступно для прослушивания, но браузер не распознал речь. Введите или исправьте описание вручную.";
+            }
             audioChunks=[];
           };
           mediaRecorder.start(250);
@@ -661,10 +738,13 @@
           $("assistantRecordLabel").textContent="Идёт запись голоса";
           $("assistantMic").hidden=true;$("assistantMic").disabled=false;
           $("assistantStop").hidden=false;$("assistantCancelRecording").hidden=false;
-          $("assistantStatus").textContent="Запись идёт. Говорите спокойно и подробно. Для завершения нажмите «Остановить».";
+          const voiceReady=startSpeechRecognition();
+          $("assistantStatus").textContent=voiceReady
+            ?"Запись идёт. Говорите спокойно и подробно. Для завершения нажмите «Остановить»."
+            :"Аудио записывается. В этом браузере нет распознавания речи; можно будет ввести описание вручную.";
           updateRecordingClock();recordingTimer=setInterval(updateRecordingClock,500);
         }catch(error){
-          releaseMicrophone();mediaRecorder=null;$("assistantMic").disabled=false;
+          stopSpeechRecognition();releaseMicrophone();mediaRecorder=null;$("assistantMic").disabled=false;
           $("assistantRecordLabel").textContent="Микрофон недоступен";
           $("assistantStatus").textContent=error&&error.name==="NotAllowedError"?"Разрешите сайту доступ к микрофону в настройках браузера.":"Не удалось включить микрофон. Проверьте его подключение и разрешения.";
         }
@@ -673,12 +753,13 @@
       $("assistantStop").addEventListener("click",()=>{
         if(mediaRecorder&&mediaRecorder.state==="recording"){
           $("assistantStatus").textContent="Останавливаем запись и готовим прослушивание…";
-          mediaRecorder.stop();
+          stopSpeechRecognition();mediaRecorder.stop();
         }
       });
       $("assistantCancelRecording").addEventListener("click",()=>{
         if(mediaRecorder&&mediaRecorder.state==="recording"){
-          discardRecording=true;$("assistantStatus").textContent="Отменяем запись…";mediaRecorder.stop();
+          discardRecording=true;$("assistantStatus").textContent="Отменяем запись…";
+          stopSpeechRecognition();mediaRecorder.stop();
         }
       });
       $("assistantRetake").addEventListener("click",()=>{clearAudioPreview();startAudioRecording();});
@@ -701,30 +782,12 @@
       }
       $("assistantSend").addEventListener("click",()=>analyzeSituation($("assistantSituation").value.trim()));
       $("assistantSendAudio").addEventListener("click",async()=>{
-        if(!audioBlob){$("assistantStatus").textContent="Сначала запишите и остановите голосовое сообщение.";return;}
+        const situation=$("assistantSituation").value.trim();
+        if(situation.length<8){$("assistantStatus").textContent="Нет распознанного текста. Опишите ситуацию вручную.";return;}
         const button=$("assistantSendAudio");button.disabled=true;
         $("assistantMic").disabled=true;$("assistantRetake").disabled=true;$("assistantDiscard").disabled=true;
-        $("assistantAnswer").hidden=true;$("assistantReferences").hidden=true;
-        $("assistantStatus").textContent="Отправляем запись на расшифровку…";
-        try{
-          const mimeType=(audioBlob.type||"audio/webm").split(";")[0];
-          const extension=mimeType==="audio/mp4"? "mp4" : mimeType==="audio/ogg" ? "ogg" : mimeType==="audio/wav" ? "wav" : "webm";
-          const response=await fetch("/api/assistant/audio",{
-            method:"POST",credentials:"same-origin",cache:"no-store",
-            headers:{"Content-Type":mimeType,"X-Audio-Filename":"usss-voice."+extension},
-            body:audioBlob
-          });
-          const data=await response.json().catch(()=>({}));
-          if(!response.ok)throw new Error(data.error||"Не удалось отправить голосовую запись.");
-          const transcript=String(data.transcript||"").trim();
-          if(transcript.length<8)throw new Error("Не удалось распознать речь. Попробуйте перезаписать сообщение.");
-          const existing=$("assistantSituation").value.trim();
-          const situation=(existing?existing+"\n\n":"")+"Текст голосового сообщения:\n"+transcript;
-          if(situation.length>12000)throw new Error("Распознанный текст слишком длинный. Сократите описание перед отправкой.");
-          $("assistantSituation").value=situation;
-          $("assistantStatus").textContent="Голос распознан. Передаём ситуацию на правовой анализ…";
-          await analyzeSituation(situation);
-        }catch(err){$("assistantStatus").textContent=err.message;}
+        $("assistantStatus").textContent="Передаём текст локальному правовому модулю…";
+        try{await analyzeSituation(situation);}
         finally{
           button.disabled=false;$("assistantMic").disabled=false;
           $("assistantRetake").disabled=false;$("assistantDiscard").disabled=false;
