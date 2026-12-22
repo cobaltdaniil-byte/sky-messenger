@@ -60,8 +60,9 @@ jobs:
               raise SystemExit("Legal corpus article counts mismatch: " + repr(counts))
           refs = {(item["category"], item["article"]) for item in corpus}
           required_refs = {
-              ("usss", "6"), ("usss", "7"), ("usss", "8"),
-              ("usss", "9"), ("usss", "10"), ("usss", "13"),
+              ("usss", "4"), ("usss", "6"), ("usss", "7"), ("usss", "8"),
+              ("usss", "9"), ("usss", "10"), ("usss", "13"), ("usss", "14"),
+              ("criminal", "17.6"), ("criminal", "16.10.1"),
               ("criminal", "1"), ("criminal", "2"), ("criminal", "4"),
               ("criminal", "5"), ("criminal", "5.9"), ("criminal", "5.13"),
               ("criminal", "16.4"),
@@ -105,6 +106,7 @@ jobs:
           required_api = [
               "def local_legal_analysis", "ADMIN_ARTICLE_HINTS", "CRIMINAL_ARTICLE_HINTS",
               "is_usss_interference_case", "USSS_INTERFERENCE_LEGAL_REFERENCES",
+              "is_prosecutor_escort_interference_case", "PROSECUTOR_ESCORT_LEGAL_REFERENCES",
               "def transcribe_recording", "def transcribe_assistant_audio",
               "from vosk import Model, SetLogLevel",
               '"engine": "local-legal-rules-v1"',
