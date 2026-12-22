@@ -477,6 +477,130 @@ def _normalized_text(value: str) -> str:
     return re.sub(r"\s+", " ", value).strip()
 
 
+def interpret_situation_context(value: str) -> dict:
+    """Extract participants, actions and scenario signals before matching legal rules."""
+    text = _normalized_text(value)
+
+    roles = []
+    role_patterns = (
+        ("сотрудник USSS / ESS", r"(?:\busss\b|\bess\b|сотрудник\w*\s+секретн\w*\s+служб\w*)"),
+        ("сотрудник ОСПД", r"(?:оспд|о\s*с\s*п\s*д)"),
+        ("прокурор", r"(?:прокурор\w*)"),
+        ("Генеральный прокурор", r"(?:генеральн\w*\s+прокурор\w*)"),
+        ("сотрудник LSPD", r"(?:\blspd\b|департамент\w*\s+полиц\w*)"),
+        ("сотрудник LSCSD", r"(?:\blscsd\b|департамент\w*\s+шериф\w*)"),
+        ("сотрудник FIB", r"(?:\bfib\b|федеральн\w*\s+расследовательн\w*\s+бюр\w*)"),
+        ("гражданин", r"(?:гражданин\w*|посетител\w*|человек\w*)"),
+    )
+    for label, pattern in role_patterns:
+        if re.search(pattern, text):
+            roles.append(label)
+
+    def has(pattern: str) -> bool:
+        return bool(re.search(pattern, text))
+
+    actions = []
+    if has(r"(сопровожд\w*|эскорт\w*|охраня\w*)"):
+        actions.append("сопровождение / охрана")
+    if has(r"(останавлива\w*|остановил\w*|остановить|не пропуска\w*|перекры\w*|не да\w* пройти)"):
+        actions.append("остановка / ограничение прохода")
+    if has(r"(задерж\w*|арест\w*|наручник\w*|достав\w*|не отпуска\w*)"):
+        actions.append("задержание / ограничение свободы")
+    if has(r"(обыск\w*|досмотр\w*|провер\w* вещ\w*|изъят\w*)"):
+        actions.append("обыск / досмотр / изъятие")
+    if has(r"(меша\w*|препятств\w*|вмешива\w*|блокиру\w*|не исполня\w*|не подчиня\w*)"):
+        actions.append("возможное воспрепятствование / неповиновение")
+    if has(r"(напал\w*|нападени\w*|удар\w*|избил\w*|оружи\w*|выстрел\w*|угрожа\w*)"):
+        actions.append("насилие / угроза / оружие")
+    if has(r"(ордер\w*|постановлен\w*|решени\w* суда|приказ\w*|распоряж\w*|предписан\w*)"):
+        actions.append("упоминается официальный документ или распоряжение")
+
+    locations = []
+    for label, pattern in (
+        ("правительственное здание / холл", r"(правительств\w*|государственн\w*\s+здани\w*|холл|лобби|вестибюл\w*)"),
+        ("общественное место", r"(общественн\w*\s+мест\w*|улиц\w*|публичн\w*\s+мест\w*)"),
+        ("транспорт / маршрут", r"(автомобил\w*|машин\w*|транспорт\w*|маршрут\w*|трасс\w*)"),
+    ):
+        if re.search(pattern, text):
+            locations.append(label)
+
+    if is_prosecutor_escort_interference_case(value):
+        scenario = "prosecutor_escort_stop"
+        label = "Остановка сотрудника во время сопровождения прокурора"
+    elif is_usss_interference_case(value):
+        scenario = "usss_obstruction"
+        label = "Воспрепятствование исполнению обязанностей USSS"
+    elif has(r"(задерж\w*|арест\w*|наручник\w*|достав\w*|не отпуска\w*)"):
+        scenario = "detention"
+        label = "Задержание или ограничение свободы"
+    elif has(r"(обыск\w*|досмотр\w*|провер\w* вещ\w*|изъят\w*)"):
+        scenario = "search"
+        label = "Обыск, досмотр или изъятие"
+    elif has(r"(напал\w*|нападени\w*|удар\w*|избил\w*|оружи\w*|выстрел\w*|угрожа\w*)"):
+        scenario = "violence_or_threat"
+        label = "Насилие, угроза или оружие"
+    elif has(r"(ордер\w*|постановлен\w*|решени\w* суда|приказ\w*|распоряж\w*|предписан\w*)"):
+        scenario = "official_document"
+        label = "Исполнение официального документа или распоряжения"
+    elif has(r"(меша\w*|препятств\w*|вмешива\w*|блокиру\w*|не исполня\w*|не подчиня\w*)"):
+        scenario = "possible_obstruction"
+        label = "Возможное воспрепятствование или неповиновение"
+    else:
+        scenario = "general"
+        label = "Общий правовой разбор ситуации"
+
+    return {
+        "key": scenario,
+        "label": label,
+        "roles": roles,
+        "actions": actions,
+        "locations": locations,
+    }
+
+
+def primary_spoken_reply(situation: str, answer: str) -> str:
+    """Pick a phrase the employee can say immediately; keep it separate from the memo."""
+    context = interpret_situation_context(situation)
+    if context["key"] == "prosecutor_escort_stop":
+        return (
+            "Я сотрудник USSS, нахожусь при исполнении и сопровождаю прокурора. "
+            "Уточните, пожалуйста: вы требуете остановиться мне, сопровождаемому прокурору "
+            "или всей группе? Назовите правовое основание и документ, на который вы ссылаетесь. "
+            "Я готов взаимодействовать в рамках закона и сообщу руководству USSS."
+        )
+
+    phrase_section = answer
+    if "ГОТОВЫЕ ФРАЗЫ ДЛЯ ОТЫГРОВКИ" in answer:
+        phrase_section = answer.split("ГОТОВЫЕ ФРАЗЫ ДЛЯ ОТЫГРОВКИ", 1)[1]
+    match = re.search(r"«([^»\n]{45,1000})»", phrase_section)
+    if match:
+        return match.group(1).strip()
+
+    if context["key"] == "detention":
+        return (
+            "Уточните, пожалуйста, кто принимает решение о задержании, на каком основании "
+            "и какая конкретная норма или процессуальный документ применяется. "
+            "Я готов взаимодействовать в установленном порядке; прошу зафиксировать основание."
+        )
+    if context["key"] == "search":
+        return (
+            "Уточните, пожалуйста, кто проводит досмотр или обыск, его правовое основание "
+            "и соответствующий документ. Я готов действовать в рамках закона; прошу обозначить "
+            "пределы процедуры и зафиксировать её участников."
+        )
+    if context["key"] in {"possible_obstruction", "usss_obstruction"}:
+        return (
+            "Прошу конкретно назвать, какое действие вы считаете препятствованием, "
+            "какое законное требование не исполнено и на основании какой нормы оно предъявлено. "
+            "Я зафиксирую обстоятельства и буду действовать в пределах полномочий."
+        )
+    return (
+        "Уточните, пожалуйста, какие именно действия произошли, кто их совершил и на какую "
+        "норму или документ вы ссылаетесь. Я проверю правовое основание и буду действовать "
+        "в рамках полномочий."
+    )
+
+
 # Scenario-first legal answers: protectee status, jurisdiction, exact dialogue, and proportionality.
 def is_prosecutor_escort_interference_case(value: str) -> bool:
     """Recognize a concrete attempt to stop an officer while escorting a prosecutor."""
@@ -1299,8 +1423,10 @@ class Handler(BaseHTTPRequestHandler):
         if len(situation) < 8 or len(situation) > 12000:
             self.send_json(400, {"error": "Опишите ситуацию подробнее (от 8 до 12 000 символов)."})
             return
+        context = interpret_situation_context(situation)
         matches = legal_matches(situation)
         answer = local_legal_analysis(situation, matches)
+        quick_reply = primary_spoken_reply(situation, answer)
         refs = []
         for item in matches:
             ref = _article_reference(item)
@@ -1308,8 +1434,16 @@ class Handler(BaseHTTPRequestHandler):
                 refs.append(ref)
         self.send_json(200, {
             "answer": answer,
+            "quick_reply": quick_reply,
+            "scenario": {
+                "key": context["key"],
+                "label": context["label"],
+                "roles": context["roles"],
+                "actions": context["actions"],
+                "locations": context["locations"],
+            },
             "references": refs,
-            "engine": "local-legal-rules-v1",
+            "engine": "local-legal-rules-v2",
             "sources": ["usss", "criminal", "administrative"],
         })
 
