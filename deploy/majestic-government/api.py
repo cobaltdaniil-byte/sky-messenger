@@ -7,6 +7,7 @@ from functools import lru_cache
 import hmac
 import http.cookies
 import json
+import math
 import os
 import re
 import secrets
@@ -879,6 +880,216 @@ def _model_grounded_answer(result: dict) -> tuple[str, list[str]]:
     return "\n".join(lines), refs
 
 
+
+NEGATION_BEFORE_EVENT = re.compile(
+    r"(?:\b(?:не|ни|без|нет|отсутств\w*|никто\s+не|никогда\s+не)\b"
+    r"(?:\s+[\w-]+){0,3}\s*)$",
+    re.I,
+)
+NEGATION_AFTER_EVENT = re.compile(
+    r"^\W*(?:не\s+(?:было|произошло|подтвержден\w*|установлен\w*|"
+    r"совершен\w*|выявлен\w*|имел\w*)|нет\b|отсутств\w*|"
+    r"не\s+подтвержден\w*)",
+    re.I,
+)
+
+
+def _has_positive_action(value: str, pattern: str) -> bool:
+    """Match an event only when its local wording is not explicitly negated."""
+    text = _normalized_text(value)
+    try:
+        matches = list(re.finditer(pattern, text, re.I))
+    except re.error:
+        return False
+    for match in matches:
+        before = text[max(0, match.start() - 72):match.start()]
+        after = text[match.end():min(len(text), match.end() + 42)]
+        if re.search(r"\bне\s+только\b", before[-36:], re.I):
+            return True
+        if NEGATION_BEFORE_EVENT.search(before):
+            continue
+        if NEGATION_AFTER_EVENT.search(after):
+            continue
+        return True
+    return False
+
+
+def _positive_concept_present(value: str, concept: str) -> bool:
+    terms = SEMANTIC_CONCEPT_GROUPS.get(concept, ())
+    return any(
+        _has_positive_action(value, re.escape(str(term)))
+        for term in terms if str(term).strip()
+    )
+
+
+SEMANTIC_STOP_WORDS = {
+    "когда", "если", "который", "которая", "которые", "чтобы", "после",
+    "перед", "этого", "этим", "также", "очень", "просто", "сейчас",
+    "человек", "люди", "лицо", "лицом", "было", "были", "есть",
+    "мне", "надо", "нужно", "сделать", "произошло", "ситуация",
+    "этот", "эта", "эти", "того", "тому", "здесь", "там", "где",
+    "при", "для", "или", "его", "него", "нее", "них", "она", "они",
+    "тот", "так", "как", "что", "это", "все", "всех", "ему", "им",
+    "the", "and", "that", "with", "from",
+}
+SEMANTIC_RU_SUFFIXES = tuple(sorted((
+    "иями", "ями", "ами", "ого", "его", "ому", "ему", "ыми", "ими",
+    "иях", "ях", "ах", "ией", "иям", "ием", "ью", "аться", "яться",
+    "иться", "ывается", "ивается", "овать", "евать", "ировать",
+    "ывание", "ивание", "ирование", "ение", "ание", "ая", "яя",
+    "ое", "ее", "ые", "ие", "ый", "ий", "ой", "ую", "юю",
+    "ым", "им", "ом", "ем", "ов", "ев", "ей", "ам", "ям",
+    "ы", "и", "а", "я", "у", "ю", "е", "о",
+), key=len, reverse=True))
+
+
+def _semantic_stem(token: str) -> str:
+    token = str(token or "").lower().replace("ё", "е")
+    if len(token) < 4:
+        return token
+    if re.fullmatch(r"[a-z0-9]+", token):
+        if token.endswith("ies") and len(token) > 5:
+            return token[:-3] + "y"
+        if token.endswith("s") and not token.endswith(("ss", "us")) and len(token) > 4:
+            return token[:-1]
+        return token
+    for suffix in SEMANTIC_RU_SUFFIXES:
+        if token.endswith(suffix) and len(token) - len(suffix) >= 3:
+            return token[:-len(suffix)]
+    return token
+
+
+def _semantic_tokens(value: str) -> set[str]:
+    tokens = set()
+    for token in re.findall(r"[a-zа-яё0-9]{3,}", _normalized_text(value)):
+        stem = _semantic_stem(token)
+        if stem and stem not in SEMANTIC_STOP_WORDS and len(stem) >= 3:
+            tokens.add(stem)
+    return tokens
+
+
+def _semantic_retrieval_scores(situation: str, rows: list[sqlite3.Row]) -> dict[tuple[str, str, str], float]:
+    """Local BM25-style retrieval with Russian word-family and colloquial aliases."""
+    if not rows:
+        return {}
+    query_weights = {token: 1.0 for token in _semantic_tokens(situation)}
+    for concept, terms in SEMANTIC_CONCEPT_GROUPS.items():
+        if not _positive_concept_present(situation, concept):
+            continue
+        for term in terms:
+            for token in _semantic_tokens(term):
+                query_weights[token] = max(query_weights.get(token, 0.0), 0.72)
+    if not query_weights:
+        return {}
+
+    documents = []
+    document_frequency: dict[str, int] = {}
+    for row in rows:
+        title_tokens = _semantic_tokens(str(row["title"] or ""))
+        law_tokens = _semantic_tokens(str(row["law_title"] or ""))
+        body_tokens = _semantic_tokens(str(row["body"] or ""))
+        all_tokens = title_tokens | law_tokens | body_tokens
+        documents.append((row, title_tokens, law_tokens, body_tokens, all_tokens))
+        for token in all_tokens:
+            document_frequency[token] = document_frequency.get(token, 0) + 1
+
+    total_documents = max(1, len(documents))
+    scores: dict[tuple[str, str, str], float] = {}
+    for row, title_tokens, law_tokens, body_tokens, all_tokens in documents:
+        score = 0.0
+        for token, query_weight in query_weights.items():
+            df = document_frequency.get(token, 0)
+            if not df:
+                continue
+            idf = math.log(1.0 + (total_documents - df + 0.5) / (df + 0.5))
+            if token in title_tokens:
+                field_weight = 4.8
+            elif token in law_tokens:
+                field_weight = 2.4
+            elif token in body_tokens:
+                field_weight = 1.0
+            elif len(token) >= 5 and any(
+                candidate.startswith(token[:5]) or token.startswith(candidate[:5])
+                for candidate in all_tokens if len(candidate) >= 5
+            ):
+                field_weight = 0.38
+            else:
+                continue
+            score += idf * field_weight * query_weight
+        key = (str(row["category"]), str(row["law_title"]), str(row["article"]))
+        scores[key] = score
+    return scores
+
+
+def _context_required_reference_keys(situation: str) -> set[tuple[str, str]]:
+    """Only add legal references required by the identified mission or incident."""
+    context = interpret_situation_context(situation)
+    required = {
+        ("usss", "1"), ("usss", "4"), ("usss", "6"), ("usss", "7"),
+        ("constitution", "8"), ("constitution", "32"),
+        ("procedural", "3"), ("procedural", "10"), ("procedural", "36"),
+        ("ethics", "8.1"), ("ethics", "9"),
+    }
+    if context["key"] in {"detention", "search", "violence_or_threat"}:
+        required.update({("usss", "8"), ("usss", "9"), ("usss", "10")})
+    if context["key"] == "detention" or context["mission"] == "court_order_execution":
+        required.update(
+            ("procedural", article) for article in
+            ("15", "16", "17", "18", "19", "20", "22", "23", "26", "27", "31", "32", "78")
+        )
+        required.update({("constitution", article) for article in ("22", "22.1", "32", "34", "35")})
+    if context["key"] == "search":
+        required.update(
+            ("procedural", article) for article in ("4", "11", "12", "28", "29", "34", "35", "51", "53", "78")
+        )
+        required.update({("constitution", article) for article in ("23", "24", "32", "35")})
+    if is_usss_lobby_refusal_case(situation):
+        required.update({
+            ("criminal", "17.6"), ("procedural", "16"), ("procedural", "31"),
+            ("procedural", "32"), ("constitution", "123"), ("ethics", "8.2"),
+        })
+    if context["mission"] == "protective_escort" or is_prosecutor_escort_interference_case(situation):
+        required.update({("usss", article) for article in ("4", "6", "7", "8", "10", "14")})
+        required.update({("procedural", "36"), ("ethics", "8.1"), ("ethics", "9")})
+    if context["mission"] == "court_order_execution":
+        required.add(("criminal", "16.10.1"))
+    return required
+
+
+def _article_candidate_is_applicable(
+    situation: str,
+    row: sqlite3.Row,
+    semantic_scores: dict[tuple[str, str, str], float] | None = None,
+) -> bool:
+    """Verify source fields, factual elements, mission context and relevance before citing."""
+    row_keys = set(row.keys())
+    if not {"category", "law_title", "article", "title", "body"}.issubset(row_keys):
+        return False
+    if not str(row["law_title"] or "").strip() or not str(row["article"] or "").strip():
+        return False
+    if not str(row["title"] or "").strip() or not str(row["body"] or "").strip():
+        return False
+    category, article = str(row["category"]), str(row["article"])
+    score = _row_relevance_score(situation, row, semantic_scores)
+    if category == "criminal" and article == "17.6":
+        return score > 0 and (
+            is_usss_interference_case(situation)
+            or is_prosecutor_escort_interference_case(situation)
+        )
+    if category == "criminal" and article == "16.10.1":
+        context = interpret_situation_context(situation)
+        non_execution = _has_positive_action(
+            situation,
+            r"(отказ\w*|не\s+исполн\w*|уклон\w*|воспрепятств\w*|злостн\w*|игнорир\w*)"
+        )
+        return context["mission"] == "court_order_execution" and non_execution and score > 0
+    if category == "administrative":
+        return score > 0
+    if score > 0:
+        return True
+    return (category, article) in _context_required_reference_keys(situation)
+
+
 def interpret_situation_context(value: str) -> dict:
     """Infer mission and incident together on the first description; never ask follow-up questions."""
     text = _normalized_text(value)
@@ -912,7 +1123,7 @@ def interpret_situation_context(value: str) -> dict:
             roles.append(position)
 
     def has(pattern: str) -> bool:
-        return bool(re.search(pattern, text))
+        return _has_positive_action(value, pattern)
 
     actions = []
     escort = has(r"(сопровожд\w*|эскорт\w*)")
@@ -931,23 +1142,23 @@ def interpret_situation_context(value: str) -> dict:
     ))
     if not explicit_no_stop and has(r"(останавлива\w*|остановил\w*|остановить|не пропуска\w*|перекры\w*|не да\w* пройти)"):
         actions.append("остановка / ограничение прохода")
-    if has(r"(задерж\w*|арест\w*|наручник\w*|достав\w*|не отпуска\w*)") or _lexicon_contains(value, "detention"):
+    if has(r"(задерж\w*|арест\w*|наручник\w*|достав\w*|не отпуска\w*)") or _positive_concept_present(value, "detention"):
         actions.append("задержание / ограничение свободы")
-    if has(r"(обыск\w*|досмотр\w*|провер\w* вещ\w*|изъят\w*)") or _lexicon_contains(value, "search_and_seizure"):
+    if has(r"(обыск\w*|досмотр\w*|провер\w* вещ\w*|изъят\w*)") or _positive_concept_present(value, "search_and_seizure"):
         actions.append("обыск / досмотр / изъятие")
     if _has_refusal_to_leave(value):
         actions.append("отказ покинуть помещение после требования")
-    if has(r"(меша\w*|препятств\w*|вмешива\w*|блокиру\w*|не исполня\w*|не подчиня\w*)") or _lexicon_contains(value, "obstruction") or _lexicon_contains(value, "noncompliance"):
+    if has(r"(меша\w*|препятств\w*|вмешива\w*|блокиру\w*|не исполня\w*|не подчиня\w*)") or _positive_concept_present(value, "obstruction") or _positive_concept_present(value, "noncompliance"):
         actions.append("возможное воспрепятствование / неповиновение")
-    if has(r"(напал\w*|нападени\w*|удар\w*|избил\w*|оружи\w*|выстрел\w*|угрожа\w*)") or _lexicon_contains(value, "physical_assault") or _lexicon_contains(value, "weapon_threat") or _lexicon_contains(value, "injury"):
+    if has(r"(напал\w*|нападени\w*|удар\w*|избил\w*|оружи\w*|выстрел\w*|угрожа\w*)") or _positive_concept_present(value, "physical_assault") or _positive_concept_present(value, "weapon_threat") or _positive_concept_present(value, "injury"):
         actions.append("насилие / угроза / оружие")
-    if has(r"(ордер\w*|постановлен\w*|решени\w* суда|судебн\w*\s+(?:решени|приказ)|приказ\w*|распоряж\w*|предписан\w*)") or _lexicon_contains(value, "official_documents"):
+    if has(r"(ордер\w*|постановлен\w*|решени\w* суда|судебн\w*\s+(?:решени|приказ)|приказ\w*|распоряж\w*|предписан\w*)") or _positive_concept_present(value, "official_documents"):
         actions.append("исполнение официального документа или распоряжения")
-    if _lexicon_contains(value, "property_damage"):
+    if _positive_concept_present(value, "property_damage"):
         actions.append("повреждение или уничтожение имущества")
-    if _lexicon_contains(value, "vehicle_incident"):
+    if _positive_concept_present(value, "vehicle_incident"):
         actions.append("дорожное происшествие / нарушение правил движения")
-    if _lexicon_contains(value, "controlled_substances"):
+    if _positive_concept_present(value, "controlled_substances"):
         actions.append("обнаружение возможных запрещённых веществ")
 
     locations = []
@@ -1277,7 +1488,7 @@ SEMANTIC_CONCEPT_GROUPS = {
     "physical_assault": (
         "ударил", "удар", "бил", "избил", "побил", "дрался", "напал",
         "причинил физическую боль", "нанес боль", "нанёс боль", "побои",
-        "физическое насилие",
+        "физическое насилие", "вмазал", "дал по лицу", "приложил", "махач",
     ),
     "injury": (
         "травма", "перелом", "кровотечение", "ранение", "вред здоровью",
@@ -1299,7 +1510,7 @@ SEMANTIC_CONCEPT_GROUPS = {
     ),
     "property_damage": (
         "сломал", "разбил", "испортил", "повредил имущество", "уничтожил имущество",
-        "разрушил", "царапал автомобиль", "повреждение имущества",
+        "разрушил", "царапал автомобиль", "покорежил", "покоцал", "повреждение имущества",
     ),
     "weapon_threat": (
         "пистолет", "огнестрельное оружие", "холодное оружие", "стрелял",
@@ -1308,11 +1519,13 @@ SEMANTIC_CONCEPT_GROUPS = {
     ),
     "search_and_seizure": (
         "обыск", "досмотр", "проверить сумку", "проверить вещи", "личные вещи",
-        "изъять", "изъятие имущества", "изъял предмет",
+        "изъять", "изъятие имущества", "изъял предмет", "прошмонал", "шмон",
+        "обыскал карманы", "перетряхнул сумку", "забрал телефон",
     ),
     "detention": (
         "задержать", "задержание", "арестовать", "наручники", "доставить в участок",
-        "ограничить свободу", "не отпускать",
+        "ограничить свободу", "не отпускать", "повязали", "забрали в участок",
+        "закрыли в кпз", "взяли под стражу", "посадили в изолятор",
     ),
     "controlled_substances": (
         "наркотики", "наркотическое вещество", "психотропное вещество",
