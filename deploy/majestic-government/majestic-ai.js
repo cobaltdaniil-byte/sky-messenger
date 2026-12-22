@@ -181,7 +181,7 @@ export function parseCourtDocuments(sourceText) {
   }
 
   const prosecutors = [];
-  const prosecutorPattern = /прокурор[а-яё]{0,8}\s+([A-Z][A-Za-z'-]+\s+[A-Z][A-Za-z'-]+)/giu;
+  const prosecutorPattern = /прокурор[а-яё]{0,8}\s+([A-ZА-ЯЁ][\p{L}'-]{1,}\s+[A-ZА-ЯЁ][\p{L}'-]{1,}(?:\s+[A-ZА-ЯЁ][\p{L}'-]{1,})?)/giu;
   for (const match of text.matchAll(prosecutorPattern)) {
     const name = validPersonName(match[1]);
     if (name) prosecutors.push(name);
@@ -238,7 +238,8 @@ export function parseCourtDocuments(sourceText) {
     court,
     actDate,
     actNumber,
-    recipients: unique([...prosecutors, ...recipients]),
+    // Keep document order so the first clean occurrence is the displayed name.
+    recipients: unique([...recipients, ...prosecutors]),
     sourceLength: text.length
   };
 }
