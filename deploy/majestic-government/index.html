@@ -770,7 +770,7 @@
   </script>
 
   <script type="module">
-    import { parseCourtDocuments, deduplicateRecipients } from "./majestic-ai.js";
+    import { parseCourtDocuments, deduplicateRecipients, splitRecipientInput } from "./majestic-ai.js";
 
     (() => {
       const ids = ['recipient', 'caseType', 'caseNumber', 'court', 'documentType', 'actDate', 'actNumber', 'usssInstructions', 'participantClarifications', 'agent', 'staticId'];
@@ -791,7 +791,7 @@
         return day + '.' + month + '.' + year;
       }
       function recipients() {
-        return deduplicateRecipients(value('recipient').split(/\r?\n/).map(name => name.trim()).filter(Boolean));
+        return splitRecipientInput(value('recipient'));
       }
       async function hydrateStaffProfile() {
         try {
@@ -1120,7 +1120,7 @@
           }
           if (!texts.length) throw new Error('В файлах не удалось распознать текст.');
           const parsed = parseCourtDocuments(texts.join('\\n'));
-          const uniqueRecipients = deduplicateRecipients(parsed.recipients);
+          const uniqueRecipients = splitRecipientInput(parsed.recipients.join('\\n'));
           if (uniqueRecipients.length) $('recipient').value = uniqueRecipients.join('\\n');
           if (parsed.caseType) $('caseType').value = parsed.caseType;
           if (parsed.documentType) $('documentType').value = parsed.documentType;
