@@ -592,16 +592,22 @@ def recognize_rp_entities(value: str) -> dict:
 
 
 def _local_model_ready() -> bool:
+    """Return true only when the expected model is loaded, not merely when the router port is open."""
     if not LOCAL_LLM_ENABLED:
         return False
     try:
         request = urllib.request.Request(
-            LOCAL_LLM_URL.rsplit("/v1/chat/completions", 1)[0] + "/health",
+            LOCAL_LLM_URL.rsplit("/v1/chat/completions", 1)[0] + "/v1/models",
             headers={"Accept": "application/json"},
             method="GET",
         )
         with urllib.request.urlopen(request, timeout=1.5) as response:
-            return 200 <= response.status < 300
+            payload = json.loads(response.read(256_000).decode("utf-8"))
+        entries = payload.get("data", []) if isinstance(payload, dict) else []
+        return any(
+            isinstance(item, dict) and str(item.get("id", "")).strip() == LOCAL_LLM_MODEL
+            for item in entries
+        )
     except Exception:
         return False
 
