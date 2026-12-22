@@ -251,7 +251,7 @@ class Tests(unittest.TestCase):
             response = {
                 "candidates": [{
                     "content": {
-                        "parts": [{"text": "Я сотрудник ЕСС, нахожусь в ОСПД."}]
+                        "parts": [{"text": "Я сотрудник USSS, нахожусь в ОСПД."}]
                     }
                 }]
             }
@@ -269,7 +269,7 @@ class Tests(unittest.TestCase):
             ):
                 transcript = service._gemini_transcribe_audio(audio_path)
 
-        self.assertEqual(transcript, "Я сотрудник ЕСС, нахожусь в ОСПД.")
+        self.assertEqual(transcript, "Я сотрудник USSS, нахожусь в ОСПД.")
         request = provider_request.call_args.args[0]
         self.assertIn("models/gemini-3.5-flash-lite:generateContent", request.full_url)
         self.assertEqual(request.get_header("X-goog-api-key"), "ci-gemini-key")
@@ -312,7 +312,7 @@ class Tests(unittest.TestCase):
                 [(cat, law, number, title, body, source, 1)
                  for cat, law, number, title, body, source in rows],
             )
-        situation = "Я сотрудник ESS, сопровождаю прокурора, и сотрудник ОСПД пытается меня остановить. Что мне делать?"
+        situation = "Я сотрудник USSS, сопровождаю прокурора, и сотрудник ОСПД пытается меня остановить. Что мне делать?"
         self.assertTrue(service.is_prosecutor_escort_interference_case(situation))
         matches = service.legal_matches(situation)
         found = {(r["category"], r["article"]) for r in matches}
@@ -329,7 +329,7 @@ class Tests(unittest.TestCase):
         self.assertIn("отдельного закона или регламента оспд нет", answer.lower())
         self.assertNotIn("примечание к статье 4 ч. 3 отдельно предусматривает особый порядок ограничения числа", answer)
 
-        general = "Я сотрудник ESS, сопровождаю Генерального прокурора, и ОСПД пытается остановить меня."
+        general = "Я сотрудник USSS, сопровождаю Генерального прокурора, и ОСПД пытается остановить меня."
         general_answer = service.local_legal_analysis(general, service.legal_matches(general))
         self.assertIn("Генеральный прокурор", general_answer)
         self.assertIn("особый порядок ограничения числа сопровождающих", general_answer)
@@ -656,18 +656,60 @@ class Tests(unittest.TestCase):
         self.assertIn("статья 6.4", verbal_answer)
         self.assertNotIn("настроенное защищённое подключение AI-сервиса", answer)
 
+    def test_usss_escort_presence_question_at_ospd_gets_short_operational_answer(self):
+        situation = (
+            "Я сотрудник USSS, мы зашли в ОСПД на сопровождение. "
+            "Сотрудник спрашивает: «Что делаю я тут?»"
+        )
+        context = service.interpret_situation_context(situation)
+        self.assertEqual(context["mission"], "protective_escort")
+        self.assertEqual(context["key"], "escort_ospd_presence")
+        self.assertIn("Сопровождение в ОСПД", context["mission_label"])
+
+        reply = service.primary_spoken_reply(situation, "")
+        self.assertIn("Я сотрудник USSS", reply)
+        self.assertIn("нахожусь в ОСПД", reply)
+        self.assertIn("предъявить удостоверение", reply)
+        self.assertNotIn("Миранду", reply)
+        self.assertNotIn("задерж", reply.lower())
+
+        plan = service.employee_action_plan(situation)
+        self.assertEqual(len(plan["steps"]), 3)
+        self.assertIn("объясни цель присутствия", plan["steps"][0]["title"].lower())
+        self.assertIn("предъяви служебное удостоверение", plan["steps"][1]["detail"].lower())
+        self.assertIn("конкретное ограничение доступа", plan["steps"][2]["detail"].lower())
+        self.assertFalse(any("миранд" in item["title"].lower() for item in plan["steps"]))
+
+        answer = service.local_legal_analysis(situation, service.legal_matches(situation))
+        self.assertIn("статья 4 ч. 3 п.", answer.lower())
+        self.assertNotIn("уголовный кодекс", answer.lower())
+        self.assertNotIn("административный кодекс", answer.lower())
+
+        articles = service.build_legal_window_articles(
+            situation, service.legal_matches(situation), limit=1
+        )
+        self.assertEqual(len(articles), 1)
+        self.assertEqual(articles[0]["article"], "4")
+        steps = service.attach_action_step_legal_basis(
+            situation, plan["steps"], service.legal_matches(situation)
+        )
+        self.assertEqual(sum(len(item["legal_basis"]) for item in steps), 1)
+
+        enforced = service.ensure_miranda_step(plan, context)
+        self.assertFalse(any("миранд" in item["title"].lower() for item in enforced["steps"]))
+
     def test_situation_interpreter_extracts_roles_actions_and_primary_reply(self):
-        escort = "Я сотрудник ESS, сопровождаю прокурора, сотрудник ОСПД пытается остановить меня."
+        escort = "Я сотрудник USSS, сопровождаю прокурора, сотрудник ОСПД пытается остановить меня."
         context = service.interpret_situation_context(escort)
         self.assertEqual(context["key"], "prosecutor_escort_stop")
-        self.assertIn("сотрудник USSS / ESS", context["roles"])
+        self.assertIn("сотрудник USSS", context["roles"])
         self.assertIn("сотрудник ОСПД", context["roles"])
         self.assertIn("прокурор", context["roles"])
         self.assertIn("сопровождение / охрана", context["actions"])
         escort_answer = service.local_legal_analysis(escort, service.legal_matches(escort))
         spoken = service.primary_spoken_reply(escort, escort_answer)
-        self.assertIn("Я сотрудник ЕСС", spoken)
-        self.assertNotIn("Я сотрудник ESS", spoken)
+        self.assertIn("Я сотрудник USSS", spoken)
+        self.assertNotIn("ЕСС", spoken)
         self.assertIn("на каком правовом основании", spoken.lower())
 
         detention = "Я сотрудник USSS. Мне нужно задержать гражданина, который напал на посетителя."
@@ -677,7 +719,7 @@ class Tests(unittest.TestCase):
         detention_reply = service.primary_spoken_reply(
             detention, service.local_legal_analysis(detention, service.legal_matches(detention))
         )
-        self.assertIn("Я сотрудник ЕСС", detention_reply)
+        self.assertIn("Я сотрудник USSS", detention_reply)
         self.assertIn("безопасность участников", detention_reply.lower())
         self.assertNotIn("кто принимает решение", detention_reply.lower())
 
@@ -711,7 +753,7 @@ class Tests(unittest.TestCase):
         self.assertNotIn("follow_up_question", general)
 
         escort = service.employee_action_plan(
-            "Я сотрудник ESS, сопровождаю прокурора, сотрудник ОСПД пытается остановить меня."
+            "Я сотрудник USSS, сопровождаю прокурора, сотрудник ОСПД пытается остановить меня."
         )
         escort_text = " ".join(step["detail"] for step in escort["steps"]).lower()
         self.assertIn("статус сопровождаемого лица", escort_text)
@@ -1313,10 +1355,10 @@ class Tests(unittest.TestCase):
         search = service.primary_spoken_reply(
             "Я сотрудник USSS. Необходимо провести досмотр личных вещей посетителя.", ""
         )
-        self.assertIn("Я сотрудник ЕСС", detention)
+        self.assertIn("Я сотрудник USSS", detention)
         self.assertIn("основание", detention.lower())
         self.assertNotIn("Уточните, пожалуйста", detention)
-        self.assertIn("Я сотрудник ЕСС", search)
+        self.assertIn("Я сотрудник USSS", search)
         self.assertIn("досмотр", search.lower())
         self.assertNotIn("Уточните, пожалуйста", search)
 
