@@ -206,6 +206,8 @@ jobs:
               "MISTRAL": "https://api.mistral.ai/v1/models",
               "GOOGLE_GEMINI": "https://generativelanguage.googleapis.com/v1beta/models",
               "HUGGINGFACE": "https://router.huggingface.co/v1/models",
+              "SAMBANOVA": "https://api.sambanova.ai/v1/models",
+              "DEEPSEEK": "https://api.deepseek.com/models",
           }
           opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
           for name, url in targets.items():
