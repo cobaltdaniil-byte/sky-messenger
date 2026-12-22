@@ -135,6 +135,7 @@ function extractedPersonName(value) {
   return null;
 }
 
+// Explicit participant roles may contain a single RP character name such as Walis.
 function validSinglePersonName(value) {
   const name = clean(value).replace(/[.,;:]+$/, "");
   if (!/^[A-ZА-ЯЁ][\p{L}'-]{2,}$/u.test(name)) return null;
