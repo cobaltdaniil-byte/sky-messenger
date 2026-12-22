@@ -886,18 +886,24 @@ def interpret_situation_context(value: str) -> dict:
     ))
     if not explicit_no_stop and has(r"(останавлива\w*|остановил\w*|остановить|не пропуска\w*|перекры\w*|не да\w* пройти)"):
         actions.append("остановка / ограничение прохода")
-    if has(r"(задерж\w*|арест\w*|наручник\w*|достав\w*|не отпуска\w*)"):
+    if has(r"(задерж\w*|арест\w*|наручник\w*|достав\w*|не отпуска\w*)") or _lexicon_contains(value, "detention"):
         actions.append("задержание / ограничение свободы")
-    if has(r"(обыск\w*|досмотр\w*|провер\w* вещ\w*|изъят\w*)"):
+    if has(r"(обыск\w*|досмотр\w*|провер\w* вещ\w*|изъят\w*)") or _lexicon_contains(value, "search_and_seizure"):
         actions.append("обыск / досмотр / изъятие")
     if _has_refusal_to_leave(value):
         actions.append("отказ покинуть помещение после требования")
     if has(r"(меша\w*|препятств\w*|вмешива\w*|блокиру\w*|не исполня\w*|не подчиня\w*)"):
         actions.append("возможное воспрепятствование / неповиновение")
-    if has(r"(напал\w*|нападени\w*|удар\w*|избил\w*|оружи\w*|выстрел\w*|угрожа\w*)"):
+    if has(r"(напал\w*|нападени\w*|удар\w*|избил\w*|оружи\w*|выстрел\w*|угрожа\w*)") or _lexicon_contains(value, "physical_assault") or _lexicon_contains(value, "weapon_threat") or _lexicon_contains(value, "injury"):
         actions.append("насилие / угроза / оружие")
-    if has(r"(ордер\w*|постановлен\w*|решени\w* суда|судебн\w*\s+(?:решени|приказ)|приказ\w*|распоряж\w*|предписан\w*)"):
+    if has(r"(ордер\w*|постановлен\w*|решени\w* суда|судебн\w*\s+(?:решени|приказ)|приказ\w*|распоряж\w*|предписан\w*)") or _lexicon_contains(value, "official_documents"):
         actions.append("исполнение официального документа или распоряжения")
+    if _lexicon_contains(value, "property_damage"):
+        actions.append("повреждение или уничтожение имущества")
+    if _lexicon_contains(value, "vehicle_incident"):
+        actions.append("дорожное происшествие / нарушение правил движения")
+    if _lexicon_contains(value, "controlled_substances"):
+        actions.append("обнаружение возможных запрещённых веществ")
 
     locations = []
     for label, pattern in (
@@ -949,24 +955,36 @@ def interpret_situation_context(value: str) -> dict:
     if is_prosecutor_escort_interference_case(value):
         scenario = "prosecutor_escort_stop"
         label = "Остановка сотрудника во время сопровождения прокурора"
-    elif has(r"(задерж\w*|арест\w*|наручник\w*|достав\w*|не отпуска\w*)"):
+    elif has(r"(задерж\w*|арест\w*|наручник\w*|достав\w*|не отпуска\w*)") or _lexicon_contains(value, "detention"):
         scenario = "detention"
         label = "Задержание или ограничение свободы"
     elif is_usss_interference_case(value):
         scenario = "usss_obstruction"
         label = "Воспрепятствование исполнению обязанностей USSS"
-    elif has(r"(обыск\w*|досмотр\w*|провер\w* вещ\w*|изъят\w*)"):
+    elif has(r"(обыск\w*|досмотр\w*|провер\w* вещ\w*|изъят\w*)") or _lexicon_contains(value, "search_and_seizure"):
         scenario = "search"
         label = "Обыск, досмотр или изъятие"
-    elif has(r"(напал\w*|нападени\w*|удар\w*|избил\w*|оружи\w*|выстрел\w*|угрожа\w*)"):
+    elif has(r"(напал\w*|нападени\w*|удар\w*|избил\w*|оружи\w*|выстрел\w*|угрожа\w*)") or _lexicon_contains(value, "physical_assault") or _lexicon_contains(value, "weapon_threat") or _lexicon_contains(value, "injury"):
         scenario = "violence_or_threat"
         label = "Насилие, угроза или оружие"
-    elif has(r"(материл\w*|ругал\w* матом|нецензурн\w* бран\w*|дебош|хулиган\w*|нарушал\w* общественн\w* поряд\w*)"):
+    elif has(r"(материл\w*|ругал\w* матом|нецензурн\w* бран\w*|дебош|хулиган\w*|нарушал\w* общественн\w* поряд\w*)") or _lexicon_contains(value, "public_disorder"):
         scenario = "public_disorder"
         label = "Нарушение общественного порядка"
-    elif has(r"(ордер\w*|постановлен\w*|решени\w* суда|приказ\w*|распоряж\w*|предписан\w*)"):
+    elif has(r"(ордер\w*|постановлен\w*|решени\w* суда|приказ\w*|распоряж\w*|предписан\w*)") or _lexicon_contains(value, "official_documents"):
         scenario = "official_document"
         label = "Исполнение официального документа или распоряжения"
+    elif _lexicon_contains(value, "property_damage"):
+        scenario = "property_damage"
+        label = "Повреждение или уничтожение имущества"
+    elif _lexicon_contains(value, "controlled_substances"):
+        scenario = "controlled_substances"
+        label = "Возможное обнаружение запрещённых веществ"
+    elif _lexicon_contains(value, "vehicle_incident"):
+        scenario = "vehicle_incident"
+        label = "Дорожное происшествие или нарушение правил движения"
+    elif (_lexicon_contains(value, "noncompliance") and has(r"(требован\\w*|приказ\\w*|распоряж\\w*|сотрудник\\w*|офицер\\w*|агент\\w*)")) or _lexicon_contains(value, "obstruction"):
+        scenario = "possible_obstruction"
+        label = "Возможное воспрепятствование или неповиновение"
     elif has(r"(меша\w*|препятств\w*|вмешива\w*|блокиру\w*|не исполня\w*|не подчиня\w*)"):
         scenario = "possible_obstruction"
         label = "Возможное воспрепятствование или неповиновение"
@@ -1324,6 +1342,7 @@ def legal_matches(situation: str, limit: int = 28) -> list[sqlite3.Row]:
         situation,
         re.I,
     ))
+    detention_request = detention_request or _lexicon_contains(situation, "detention") or _lexicon_contains(situation, "search_and_seizure") or _lexicon_contains(situation, "weapon_threat")
     with connect_db() as db:
         rows = db.execute(
             "SELECT category, law_title, article, title, body, source FROM legal_articles"
