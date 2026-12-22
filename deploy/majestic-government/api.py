@@ -2744,7 +2744,7 @@ def employee_action_plan(situation: str) -> dict:
         for concept in ("physical_assault", "weapon_threat", "injury")
     )
 
-    if context["key"] == "detention":
+    if context["key"] == "detention" and mission != "court_order_execution":
         return {
             "steps": [
                 {"title": "1. Подтверди основание", "detail": "До ограничения свободы проверь одно конкретное основание из статьи 16 Процессуального кодекса: задержание с поличным, явные следы, три независимых свидетеля, фото/видео, действующий ордер, требование прокурора, ориентировка или боло-розыск. Если ни одного основания нет — не задерживай и не надевай наручники."},
