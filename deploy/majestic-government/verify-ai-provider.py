@@ -111,13 +111,6 @@ def smoke(provider: str, key: str, url: str, model: str, token_field: str) -> bo
 def main() -> int:
     providers = [
         (
-            "gemini",
-            "MAJESTIC_GEMINI_API_KEY",
-            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-            "gemini-3.5-flash-lite",
-            "max_tokens",
-        ),
-        (
             "sambanova",
             "MAJESTIC_SAMBANOVA_API_KEY",
             "https://api.sambanova.ai/v1/chat/completions",
@@ -125,6 +118,17 @@ def main() -> int:
             "max_completion_tokens",
         ),
     ]
+    # Google currently rejects this VDS IP with FAILED_PRECONDITION location restriction.
+    # Only retry Gemini if an administrator explicitly enables it after the IP is reclassified.
+    if read_env_value("MAJESTIC_GEMINI_ENABLED").lower() in {"1", "true", "yes", "on"}:
+        providers.append((
+            "gemini",
+            "MAJESTIC_GEMINI_API_KEY",
+            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+            "gemini-3.5-flash-lite",
+            "max_tokens",
+        ))
+
     configured = 0
     for provider, env_name, url, model, token_field in providers:
         key = read_env_value(env_name)
@@ -134,9 +138,9 @@ def main() -> int:
         if smoke(provider, key, url, model, token_field):
             return 0
     if configured == 0:
-        print("MAJESTIC_REMOTE_AI_INFERENCE=skipped_no_gemini_or_sambanova_key")
+        print("MAJESTIC_REMOTE_AI_INFERENCE=skipped_no_enabled_remote_provider_key")
         return 0
-    print("MAJESTIC_REMOTE_AI_INFERENCE=failed_all_configured_providers")
+    print("MAJESTIC_REMOTE_AI_INFERENCE=failed_all_enabled_providers")
     return 1
 
 
