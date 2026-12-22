@@ -58,7 +58,10 @@ jobs:
           }
           python3 - <<'PY'
           import json, os, sys, urllib.request
-          key = os.environ["MAJESTIC_GROQ_API_KEY"]
+          key = os.environ["MAJESTIC_GROQ_API_KEY"].strip()
+          if not key:
+              print("::error::Groq API key is empty after trimming.")
+              sys.exit(1)
           request = urllib.request.Request(
               "https://api.groq.com/openai/v1/models",
               headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"},
@@ -74,6 +77,9 @@ jobs:
               model = "openai/gpt-oss-120b"
               if model not in available:
                   raise RuntimeError("Configured model is not available to this API key.")
+          except urllib.error.HTTPError as exc:
+              print("::error::Groq API rejected the key or model request (HTTP " + str(exc.code) + ").")
+              sys.exit(1)
           except Exception as exc:
               print("::error::Groq key/model validation failed (" + type(exc).__name__ + ").")
               sys.exit(1)
@@ -129,7 +135,16 @@ jobs:
           set -Eeuo pipefail
           export SSHPASS="$VPS_ROOT_PASSWORD"
           umask 077
-          printf 'MAJESTIC_GROQ_API_KEY=%s\n' "$MAJESTIC_GROQ_API_KEY" > "$RUNNER_TEMP/majestic-groq.env"
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          key = os.environ["MAJESTIC_GROQ_API_KEY"].strip()
+          if not key:
+              raise SystemExit("Groq API key is empty.")
+          target = Path(os.environ["RUNNER_TEMP"]) / "majestic-groq.env"
+          target.write_text("MAJESTIC_GROQ_API_KEY=" + key + "\\n", encoding="utf-8")
+          target.chmod(0o600)
+          PY
           trap 'rm -f "$RUNNER_TEMP/majestic-groq.env"' EXIT
           sshpass -e scp -P "$VPS_SSH_PORT" \
             -o StrictHostKeyChecking=yes \
