@@ -99,7 +99,7 @@ function validPersonName(value) {
     "офис", "генеральный", "генерального", "генеральной", "генеральному",
     "прокуратура", "прокуратуры", "прокуратуре", "прокуратурой",
     "office", "general", "prosecutor", "prosecution", "attorney",
-    "bureau", "administration", "governor", "usss", "fib",
+    "bureau", "administration", "governor", "usss", "fib", "судебные", "порядок",
     "обязать", "поручить", "уведомить", "направить", "обеспечить",
     "дополнительно", "дополнительное", "задание", "инструкция"
   ]);
