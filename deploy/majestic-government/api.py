@@ -66,6 +66,7 @@ MAX_BODY = 64 * 1024
 MAX_TASK_FILE_BYTES = 12 * 1024 * 1024
 MAX_TASK_TOTAL_BYTES = 40 * 1024 * 1024
 MAX_TASK_FILES = 10
+MAX_TASK_ANALYSIS_BYTES = 5 * 1024 * 1024
 MAX_TASK_REQUEST_BODY = 56 * 1024 * 1024
 TASK_DOCUMENTS_PATH = Path(os.environ.get("MAJESTIC_TASK_DOCUMENTS_PATH", "/var/lib/majestic-government/task-documents"))
 TASK_FILE_TYPES = {
@@ -4001,9 +4002,22 @@ class Handler(BaseHTTPRequestHandler):
         raw_recipients = raw.get("recipients", [])
         if not isinstance(raw_recipients, list) or len(raw_recipients) > 100:
             raise ValueError("Список адресатов задания должен содержать не более 100 имён.")
+
+        def is_institution_fragment(name: str) -> bool:
+            normalized = unicodedata.normalize("NFKC", name).casefold().replace("ё", "е")
+            tokens = set(re.findall(r"[a-zа-я]+", normalized))
+            return bool(tokens & {
+                "офис", "office", "генеральный", "генерального", "генеральной",
+                "прокуратура", "прокуратуры", "прокуратуре", "prosecutor",
+                "prosecution", "attorney", "bureau", "administration", "governor"
+            })
+
         recipients = list(dict.fromkeys(
-            clean_text(name, "получатель уведомления", 150)
-            for name in raw_recipients if str(name or "").strip()
+            name for name in (
+                clean_text(value, "получатель уведомления", 150)
+                for value in raw_recipients if str(value or "").strip()
+            )
+            if not is_institution_fragment(name)
         ))
 
         raw_contacts = raw.get("officeContacts", [])
@@ -4023,6 +4037,24 @@ class Handler(BaseHTTPRequestHandler):
                 contacts.append(item)
                 seen.add(key)
 
+        raw_source_documents = raw.get("sourceDocuments", [])
+        if not isinstance(raw_source_documents, list) or len(raw_source_documents) > MAX_TASK_FILES:
+            raise ValueError("Архив распознанных документов некорректен.")
+        source_documents = []
+        source_characters = 0
+        for source_document in raw_source_documents:
+            if not isinstance(source_document, dict):
+                raise ValueError("Запись архива распознанного документа некорректна.")
+            source_name = clean_text(source_document.get("name"), "имя исходного документа", 200)
+            source_text = str(source_document.get("text") or "")
+            if len(source_text) > 250_000:
+                raise ValueError("Архивированный текст одного документа превышает допустимый размер.")
+            source_characters += len(source_text)
+            if source_characters > 1_500_000:
+                raise ValueError("Общий архив распознанных документов слишком велик.")
+            if source_name:
+                source_documents.append({"name": source_name, "text": source_text})
+
         raw_failures = raw.get("failures", [])
         if not isinstance(raw_failures, list) or len(raw_failures) > MAX_TASK_FILES:
             raise ValueError("Список ошибок распознавания некорректен.")
@@ -4037,6 +4069,7 @@ class Handler(BaseHTTPRequestHandler):
             "parsed": parsed,
             "officeContacts": contacts,
             "recipients": recipients,
+            "sourceDocuments": source_documents,
         }
 
     def get_task_notice_analysis(self, task_id: int, user_id: int):
@@ -4054,15 +4087,25 @@ class Handler(BaseHTTPRequestHandler):
         if not row:
             return {"analysis": None, "created_at": None}
         try:
-            analysis = json.loads(row["analysis_json"])
-        except (TypeError, json.JSONDecodeError):
+            stored_analysis = json.loads(row["analysis_json"])
+            analysis = self.normalize_task_notice_analysis(stored_analysis)
+        except (TypeError, json.JSONDecodeError, ValueError):
             return {"analysis": None, "created_at": None}
+        # Repair older saved analyses in-place (notably remove OCR fragments that
+        # were incorrectly interpreted as people). Preserve the original timestamp
+        # and all valid parsed fields; a refresh never starts OCR for this repair.
+        if analysis != stored_analysis:
+            with connect_db() as db:
+                db.execute(
+                    "UPDATE staff_task_notice_analyses SET analysis_json = ? WHERE task_id = ?",
+                    (json.dumps(analysis, ensure_ascii=False, separators=(",", ":")), task_id),
+                )
         return {"analysis": analysis, "created_at": int(row["created_at"])}
 
     def save_task_notice_analysis(self, task_id: int, user_id: int, raw_analysis: dict):
         analysis = self.normalize_task_notice_analysis(raw_analysis)
         encoded = json.dumps(analysis, ensure_ascii=False, separators=(",", ":"))
-        if len(encoded.encode("utf-8")) > 128 * 1024:
+        if len(encoded.encode("utf-8")) > MAX_TASK_ANALYSIS_BYTES:
             raise ValueError("Результат анализа задания превышает допустимый размер.")
         now = int(time.time())
         with connect_db() as db:
@@ -4072,12 +4115,39 @@ class Handler(BaseHTTPRequestHandler):
             ).fetchone()
             if not assigned:
                 return None
-            cursor = db.execute(
-                """INSERT OR IGNORE INTO staff_task_notice_analyses
-                   (task_id, analysis_json, created_at, created_by)
-                   VALUES (?, ?, ?, ?)""",
-                (task_id, encoded, now, user_id),
-            )
+            existing = db.execute(
+                "SELECT analysis_json FROM staff_task_notice_analyses WHERE task_id = ?",
+                (task_id,),
+            ).fetchone()
+            upgraded = False
+            cursor = None
+            if existing:
+                try:
+                    previous_analysis = json.loads(existing["analysis_json"])
+                except (TypeError, json.JSONDecodeError):
+                    previous_analysis = {}
+                # Backfill only the OCR text archive for legacy rows. Do not replace
+                # their already reviewed recipients, identifiers, or notice wording.
+                if analysis["sourceDocuments"] and not previous_analysis.get("sourceDocuments"):
+                    previous_analysis["sourceDocuments"] = analysis["sourceDocuments"]
+                    merged_analysis = self.normalize_task_notice_analysis(previous_analysis)
+                    merged_encoded = json.dumps(
+                        merged_analysis, ensure_ascii=False, separators=(",", ":")
+                    )
+                    if len(merged_encoded.encode("utf-8")) > MAX_TASK_ANALYSIS_BYTES:
+                        raise ValueError("Архив распознанных документов превышает допустимый размер.")
+                    db.execute(
+                        "UPDATE staff_task_notice_analyses SET analysis_json = ? WHERE task_id = ?",
+                        (merged_encoded, task_id),
+                    )
+                    upgraded = True
+            else:
+                cursor = db.execute(
+                    """INSERT OR IGNORE INTO staff_task_notice_analyses
+                       (task_id, analysis_json, created_at, created_by)
+                       VALUES (?, ?, ?, ?)""",
+                    (task_id, encoded, now, user_id),
+                )
             row = db.execute(
                 "SELECT analysis_json, created_at FROM staff_task_notice_analyses WHERE task_id = ?",
                 (task_id,),
@@ -4087,7 +4157,7 @@ class Handler(BaseHTTPRequestHandler):
         return {
             "analysis": json.loads(row["analysis_json"]),
             "created_at": int(row["created_at"]),
-            "saved": cursor.rowcount == 1,
+            "saved": upgraded or (cursor is not None and cursor.rowcount == 1),
         }
 
     def edit_staff_task(self, task_id: int, data: dict):
@@ -4515,7 +4585,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(429, {"error": "Слишком много сохранений анализа заданий. Повторите позже."})
                 return
             try:
-                data = self.read_json(160 * 1024)
+                data = self.read_json(MAX_TASK_ANALYSIS_BYTES)
                 result = self.save_task_notice_analysis(
                     int(task_analysis_match.group(1)), int(user["id"]), data.get("analysis")
                 )
