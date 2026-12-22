@@ -72,12 +72,15 @@ jobs:
               'data-view="usss"', 'data-view="criminal"',
               'data-view="administrative"', 'data-view="assistant"',
               'Экспертный помощник USSS', 'Законом о USSS и Уголовным кодексом',
+              'id="assistantStop"', 'id="assistantAudioPlayer"', 'id="assistantSendAudio"',
+              'MediaRecorder', '/api/assistant/audio',
               'api("/api/auth/me")', 'api("/api/assistant"',
               'button.addEventListener("click", () => mode(button.dataset.authMode))',
           ]
           forbidden_home = [
               'registerFirstName', 'registerLastName', 'bootstrapForm',
               'adminSetupLink', 'adminNavButton', 'data-view="admin"',
+              'SpeechRecognition', 'webkitSpeechRecognition',
           ]
           required_admin = [
               'Панель администратора', 'id="loginForm"', 'id="bootstrapForm"',
@@ -93,6 +96,8 @@ jobs:
               raise SystemExit("Missing: " + ", ".join(missing) + "; forbidden in staff page: " + ", ".join(forbidden))
           if 'location = /admin' not in installer or 'admin.html' not in installer:
               raise SystemExit("Nginx installer does not publish /admin.")
+          if 'client_max_body_size 20m' not in installer or 'proxy_read_timeout 120s' not in installer:
+              raise SystemExit("Nginx API route does not allow voice recording uploads.")
           auth = re.search(r'<script>\s*(.*?)</script>', page, re.S)
           module = re.search(r'<script type="module">\s*(.*?)</script>', page, re.S)
           admin_script = re.search(r'<script>\s*(.*?)</script>', admin, re.S)
