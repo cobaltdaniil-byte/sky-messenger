@@ -241,9 +241,9 @@ class Tests(unittest.TestCase):
         self.assertIn("требуете остановиться мне, сопровождаемому прокурору или всей группе", answer)
         self.assertIn("статье 4, части 3, пункт", answer)
         self.assertIn("не заявляй автоматически", answer.lower())
-        self.assertIn("сам факт того, что сотрудник ОСПД произнёс требование", answer.lower())
-        self.assertIn("не задерживай сотрудника ОСПД", answer.lower())
-        self.assertIn("отдельного закона или регламента ОСПД нет", answer.lower())
+        self.assertIn("сам факт того, что сотрудник оспд произнёс требование", answer.lower())
+        self.assertIn("не задерживай сотрудника оспд", answer.lower())
+        self.assertIn("отдельного закона или регламента оспд нет", answer.lower())
         self.assertNotIn("примечание к статье 4 ч. 3 отдельно предусматривает особый порядок ограничения числа", answer)
 
         general = "Я сотрудник ESS, сопровождаю Генерального прокурора, и ОСПД пытается остановить меня."
