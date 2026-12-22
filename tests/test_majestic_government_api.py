@@ -394,7 +394,8 @@ class Tests(unittest.TestCase):
         identity_step = next(step for step in general["steps"] if "удостоверение" in step["title"].lower())
         self.assertIn("предъяви служебное удостоверение", identity_step["detail"].lower())
         self.assertIn("само по себе не создаёт дополнительных полномочий", identity_step["detail"].lower())
-        self.assertTrue(general["follow_up_question"])
+        self.assertTrue(general["checks_to_verify"])
+        self.assertNotIn("follow_up_question", general)
 
         escort = service.employee_action_plan(
             "Я сотрудник ESS, сопровождаю прокурора, сотрудник ОСПД пытается остановить меня."
@@ -402,6 +403,43 @@ class Tests(unittest.TestCase):
         escort_text = " ".join(step["detail"] for step in escort["steps"]).lower()
         self.assertIn("статус сопровождаемого лица", escort_text)
         self.assertIn("не пытайся разрешить спор между ведомствами силой", escort_text)
+
+        escort_context = service.interpret_situation_context(
+            "Я сотрудник USSS, сопровождаю прокурора на выездном мероприятии за пределами здания USSS."
+        )
+        self.assertEqual(escort_context["mission"], "protective_escort")
+        escort_plan = service.employee_action_plan(
+            "Я сотрудник USSS, сопровождаю прокурора на выездном мероприятии за пределами здания USSS."
+        )
+        escort_titles = [step["title"] for step in escort_plan["steps"]]
+        self.assertIn("Выполняй задачу сопровождения", escort_titles)
+        self.assertTrue(any("не ограничено территорией USSS" in item for item in escort_plan["checks_to_verify"]))
+        self.assertNotIn("follow_up_question", escort_plan)
+
+        field_context = service.interpret_situation_context(
+            "Я сотрудник USSS, выехал на оперативное мероприятие по поручению руководителя."
+        )
+        self.assertEqual(field_context["mission"], "field_operation")
+        field_plan = service.employee_action_plan(
+            "Я сотрудник USSS, выехал на оперативное мероприятие по поручению руководителя."
+        )
+        self.assertIn("Подготовь выездное мероприятие", [step["title"] for step in field_plan["steps"]])
+
+        court_context = service.interpret_situation_context(
+            "Я сотрудник USSS, еду исполнять решение суда об аресте гражданина по ордеру."
+        )
+        self.assertEqual(court_context["mission"], "court_order_execution")
+        court_plan = service.employee_action_plan(
+            "Я сотрудник USSS, еду исполнять решение суда об аресте гражданина по ордеру."
+        )
+        self.assertIn("Подготовь исполнение судебного решения или ордера",
+                      [step["title"] for step in court_plan["steps"]])
+        court_answer = service.local_legal_analysis(
+            "Я сотрудник USSS, еду исполнять решение суда об аресте гражданина по ордеру.",
+            service.legal_matches("Я сотрудник USSS, еду исполнять решение суда об аресте гражданина по ордеру.")
+        )
+        self.assertIn("Статья 16.10.1", court_answer)
+        self.assertIn("резолютивной части", court_answer)
 
         detention = service.employee_action_plan(
             "Я сотрудник USSS. Нужно задержать гражданина, который напал на посетителя в холле."
@@ -473,11 +511,13 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.call("/api/auth/login", {"username": data["username"], "password": data["password"]})[0], 200)
         status, answer = self.call("/api/assistant", {"situation": "Во время сопровождения гражданин дважды ударил другого человека."})
         self.assertEqual(status, 200, answer)
-        self.assertEqual(answer["engine"], "local-legal-rules-v2")
+        self.assertEqual(answer["engine"], "local-legal-rules-v3-mission-aware")
         self.assertTrue(answer["quick_reply"])
         self.assertEqual(answer["scenario"]["key"], "violence_or_threat")
         self.assertGreaterEqual(len(answer["employee_plan"]), 5)
         self.assertIn("Представься и покажи удостоверение", [step["title"] for step in answer["employee_plan"]])
+        self.assertIn("checks_to_verify", answer)
+        self.assertNotIn("follow_up_question", answer)
         self.assertIn("локальный правовой модуль не нашёл достаточно точного совпадения", answer["answer"].lower())
         self.assertIn("внешний AI API не используется", answer["answer"])
 

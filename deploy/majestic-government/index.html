@@ -291,8 +291,10 @@
     .assistant-plan-list li:before{content:counter(officer-step);position:absolute;left:0;top:0;width:26px;height:26px;display:grid;place-items:center;border-radius:9px;background:#e6eff9;color:#315d8b;font-size:11px;font-weight:900}
     .assistant-plan-list b{display:block;color:#303d4b;font-size:12px}
     .assistant-plan-list p{margin:4px 0 0;color:#626d79;font-size:11px;line-height:1.65}
-    .assistant-follow-up{margin-top:14px;padding:12px 13px;border:1px solid #f1d5a5;border-radius:12px;background:#fffaf0;color:#765522;font-size:11px;line-height:1.6}
-    .assistant-follow-up[hidden]{display:none}
+    .assistant-checks{margin-top:14px;padding:13px;border:1px solid #dfe7ef;border-radius:12px;background:#f8fbff}
+    .assistant-checks[hidden]{display:none}
+    .assistant-checks-title{color:#315d8b;font-size:10px;font-weight:900;letter-spacing:.08em}
+    .assistant-checks-list{display:grid;gap:7px;margin:9px 0 0;padding-left:17px;color:#586878;font-size:11px;line-height:1.6}
     @media(max-width:520px){.assistant-quick-reply{padding:14px}.assistant-quick-head{align-items:flex-start}.assistant-quick-text{font-size:13px}.assistant-quick-copy{min-height:32px;padding:0 9px}}
     .assistant-references{margin-top:11px;color:#838691;font-size:10px;line-height:1.6}
     @media(max-width:620px){.auth-card{padding:21px}.member-nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}.member-nav button{padding:0 7px;font-size:9px}.topbar{align-items:flex-start;flex-direction:column}.topbar-right{width:100%;justify-content:space-between}.account-box{margin-left:auto}.library-head,.assistant-panel{padding:17px}.assistant-controls{align-items:stretch}.assistant-controls button{flex:1}}
@@ -516,7 +518,7 @@
     <section class="view-panel" id="view-criminal" data-view-panel="criminal" hidden><div class="library-head"><div class="library-kicker">УГОЛОВНОЕ ПРАВО</div><h2 class="library-title">Уголовный кодекс</h2><p class="library-description">Статьи, части, составы нарушений и предусмотренные ими игровые санкции.</p></div><div class="article-list" id="library-criminal"><div class="library-empty">Загружаем уголовный кодекс…</div></div></section>
     <section class="view-panel" id="view-administrative" data-view-panel="administrative" hidden><div class="library-head"><div class="library-kicker">АДМИНИСТРАТИВНОЕ ПРАВО</div><h2 class="library-title">Административный кодекс</h2><p class="library-description">Административные нарушения, условия применения статей и меры ответственности.</p></div><div class="article-list" id="library-administrative"><div class="library-empty">Загружаем административный кодекс…</div></div></section>
     <section class="view-panel" id="view-assistant" data-view-panel="assistant" hidden>
-      <div class="library-head"><div class="library-kicker">AI LEGAL ASSISTANT</div><h2 class="library-title">ИИ-помощник USSS</h2><p class="library-description">Автономный правовой помощник USSS без внешнего AI-сервиса. Он смотрит на ситуацию с позиции сотрудника: оценивает безопасность, подсказывает порядок представления и предъявления удостоверения, вопросы участникам, правовые основания, допустимые действия, фиксацию доказательств и доклад руководителю. Затем показывает точные статьи и то, что ещё нужно уточнить.</p></div>
+      <div class="library-head"><div class="library-kicker">AI LEGAL ASSISTANT</div><h2 class="library-title">ИИ-помощник USSS</h2><p class="library-description">Автономный правовой помощник USSS без внешнего AI-сервиса. Он смотрит на ситуацию с позиции сотрудника: оценивает безопасность, подсказывает порядок представления и предъявления удостоверения, вопросы участникам, правовые основания, допустимые действия, фиксацию доказательств и доклад руководителю. Затем показывает точные статьи и список того, что сотрудник проверяет на месте. После первого описания уточняющие вопросы не задаются.</p></div>
       <div class="assistant-panel"><label for="assistantSituation">Что произошло?</label><textarea id="assistantSituation" rows="7" maxlength="12000" placeholder="Например: во время сопровождения гражданин дважды ударил сопровождаемое лицо. Опишите участников, действия, место, обстоятельства и доказательства…"></textarea>
         <div class="assistant-recorder" id="assistantRecorder">
           <div class="assistant-recorder-top"><div class="assistant-recorder-state"><span class="assistant-record-dot"></span><span id="assistantRecordLabel">Голосовая запись не начата</span></div><span class="assistant-record-time" id="assistantRecordTime">00:00</span></div>
@@ -548,7 +550,10 @@
         <section class="assistant-action-plan" id="assistantActionPlan" hidden aria-label="План действий сотрудника USSS">
           <div class="assistant-plan-kicker">ПЛАН ДЕЙСТВИЙ СОТРУДНИКА USSS</div>
           <ol class="assistant-plan-list" id="assistantActionSteps"></ol>
-          <div class="assistant-follow-up" id="assistantFollowUp" hidden></div>
+          <div class="assistant-checks" id="assistantChecks" hidden>
+            <div class="assistant-checks-title">ПРОВЕРЬ НА МЕСТЕ — БЕЗ ДОПОЛНИТЕЛЬНЫХ ВОПРОСОВ</div>
+            <ul class="assistant-checks-list" id="assistantCheckList"></ul>
+          </div>
         </section>
         <div class="assistant-answer" id="assistantAnswer" hidden></div><div class="assistant-references" id="assistantReferences" hidden></div>
       </div>
@@ -731,7 +736,7 @@
         if(situation.length<8){$("assistantStatus").textContent="Опишите ситуацию подробнее.";return;}
         const button=$("assistantSend");button.disabled=true;
         $("assistantQuickReply").hidden=true;$("assistantQuickReplyText").textContent="";$("assistantScenario").textContent="";
-        $("assistantActionPlan").hidden=true;$("assistantActionSteps").replaceChildren();$("assistantFollowUp").hidden=true;$("assistantFollowUp").textContent="";
+        $("assistantActionPlan").hidden=true;$("assistantActionSteps").replaceChildren();$("assistantChecks").hidden=true;$("assistantCheckList").replaceChildren();
         $("assistantAnswer").hidden=true;$("assistantReferences").hidden=true;
         $("assistantStatus").textContent="Определяем участников и действия, затем проверяем применимые нормы…";
         try{
@@ -739,7 +744,9 @@
           const quickReply=String(data.quick_reply||"").trim();
           if(quickReply){
             $("assistantQuickReplyText").textContent=quickReply;
-            $("assistantScenario").textContent=data.scenario?.label?"Сценарий: "+data.scenario.label:"";
+            const missionLabel=String(data.scenario?.mission_label||"").trim();
+            const incidentLabel=String(data.scenario?.label||"").trim();
+            $("assistantScenario").textContent=[missionLabel?"Задача: "+missionLabel:"",incidentLabel?"Ситуация: "+incidentLabel:""].filter(Boolean).join(" · ");
             $("assistantQuickReply").hidden=false;
           }
           const actionSteps=Array.isArray(data.employee_plan)?data.employee_plan:[];
@@ -752,8 +759,12 @@
           });
           if(actionSteps.length){
             $("assistantActionPlan").hidden=false;
-            const followUp=String(data.follow_up_question||"").trim();
-            if(followUp){$("assistantFollowUp").textContent="Уточни перед окончательным решением: "+followUp;$("assistantFollowUp").hidden=false;}
+            const checks=Array.isArray(data.checks_to_verify)?data.checks_to_verify:[];
+            const checkList=$("assistantCheckList");checkList.replaceChildren();
+            checks.forEach(check=>{
+              const item=document.createElement("li");item.textContent=String(check||"");checkList.append(item);
+            });
+            if(checks.length){$("assistantChecks").hidden=false;}
           }
           $("assistantAnswer").textContent=data.answer||"Помощник не вернул правовой разбор.";
           $("assistantAnswer").hidden=false;
