@@ -189,15 +189,61 @@ class Tests(unittest.TestCase):
         self.assertEqual(login_status, 200, logged)
 
         expected = "Гражданин публично ругался матом и оскорблял сотрудника."
-        with mock.patch.object(service, "transcribe_recording", return_value=(expected, "gemini-transcribe-1")):
+        with mock.patch.object(service, "transcribe_recording", return_value=(expected, service.GEMINI_ASR_MODEL)):
             status, result = self.call_raw(
                 "/api/assistant/transcribe", b"mock-webm-recording" * 24, "audio/webm"
             )
         self.assertEqual(status, 200, result)
         self.assertEqual(result["transcript"], expected)
-        self.assertEqual(result["engine"], "gemini-transcribe-1")
+        self.assertEqual(result["engine"], service.GEMINI_ASR_MODEL)
         self.assertEqual(result["storage"], "temporary-server-processing-only")
 
+
+    def test_gemini_asr_sends_flac_audio_with_russian_staff_vocabulary(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            audio_path = root / "staff-recording.webm"
+            audio_path.write_bytes(b"browser audio")
+            fake_temp = mock.MagicMock()
+            fake_temp.__enter__.return_value = directory
+            fake_temp.__exit__.return_value = False
+
+            def fake_ffmpeg(command, **kwargs):
+                pathlib.Path(command[-1]).write_bytes(b"fLaC" + b"x" * 256)
+                return mock.Mock(returncode=0)
+
+            response = {
+                "candidates": [{
+                    "content": {
+                        "parts": [{"text": "Я сотрудник ЕСС, нахожусь в ОСПД."}]
+                    }
+                }]
+            }
+            with (
+                mock.patch.object(service, "GEMINI_ENABLED", True),
+                mock.patch.object(service, "GEMINI_API_KEY", "ci-gemini-key"),
+                mock.patch.object(service, "GEMINI_ASR_MODEL", "gemini-3.5-flash-lite"),
+                mock.patch.object(service.shutil, "which", return_value="/usr/bin/ffmpeg"),
+                mock.patch.object(service.tempfile, "TemporaryDirectory", return_value=fake_temp),
+                mock.patch.object(service.subprocess, "run", side_effect=fake_ffmpeg),
+                mock.patch.object(
+                    service, "_open_provider_request",
+                    return_value=io.BytesIO(json.dumps(response).encode("utf-8"))
+                ) as provider_request,
+            ):
+                transcript = service._gemini_transcribe_audio(audio_path)
+
+        self.assertEqual(transcript, "Я сотрудник ЕСС, нахожусь в ОСПД.")
+        request = provider_request.call_args.args[0]
+        self.assertIn("models/gemini-3.5-flash-lite:generateContent", request.full_url)
+        self.assertEqual(request.get_header("X-goog-api-key"), "ci-gemini-key")
+        self.assertEqual(provider_request.call_args.args[2], "gemini")
+        payload = json.loads(request.data.decode("utf-8"))
+        parts = payload["contents"][0]["parts"]
+        self.assertIn("ОСПД", parts[0]["text"])
+        self.assertIn("ФИБ", parts[0]["text"])
+        self.assertEqual(parts[1]["inlineData"]["mimeType"], "audio/flac")
+        self.assertTrue(parts[1]["inlineData"]["data"])
 
     def test_prosecutor_escort_stopped_by_ospd_gets_practical_script_and_conditional_authority(self):
         rows = [
