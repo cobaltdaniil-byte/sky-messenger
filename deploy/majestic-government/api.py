@@ -999,6 +999,7 @@ def _call_local_language_model(situation: str, context: dict, matches: list[sqli
             headers={
                 "Content-Type": "application/json",
                 "Accept": "application/json",
+                "User-Agent": "MAJESTIC-GOVERNMENT/1.0 (+https://gov.cobaltinc.ru; server-to-server API client)",
                 **({"Authorization": "Bearer " + GROQ_API_KEY} if provider == "groq" else {}),
             },
             method="POST",
