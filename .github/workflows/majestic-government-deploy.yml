@@ -156,6 +156,7 @@ jobs:
       - name: Upload the standalone page and installer
         env:
           MAJESTIC_GROQ_API_KEY: ${{ secrets.MAJESTIC_GROQ_API_KEY }}
+          MAJESTIC_SAMBANOVA_API_KEY: ${{ secrets.MAJESTIC_SAMBANOVA_API_KEY }}
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -164,12 +165,22 @@ jobs:
           python3 - <<'PY'
           import os
           from pathlib import Path
-          key = os.environ["MAJESTIC_GROQ_API_KEY"].strip()
-          if not key:
+
+          values = {
+              "MAJESTIC_GROQ_API_KEY": os.environ.get("MAJESTIC_GROQ_API_KEY", "").strip(),
+              "MAJESTIC_SAMBANOVA_API_KEY": os.environ.get("MAJESTIC_SAMBANOVA_API_KEY", "").strip(),
+          }
+          if not values["MAJESTIC_GROQ_API_KEY"]:
               raise SystemExit("Groq API key is empty.")
+          for name, value in values.items():
+              if "\\n" in value or "\\r" in value:
+                  raise SystemExit(name + " contains an invalid line break.")
+          lines = [name + "=" + value for name, value in values.items() if value]
           target = Path(os.environ["RUNNER_TEMP"]) / "majestic-groq.env"
-          target.write_text("MAJESTIC_GROQ_API_KEY=" + key + chr(10), encoding="utf-8")
+          target.write_text("\\n".join(lines) + "\\n", encoding="utf-8")
           target.chmod(0o600)
+          print("MAJESTIC_GROQ_CONFIGURED=1")
+          print("MAJESTIC_SAMBANOVA_CONFIGURED=" + ("1" if values["MAJESTIC_SAMBANOVA_API_KEY"] else "0"))
           PY
           trap 'rm -f "$RUNNER_TEMP/majestic-groq.env"' EXIT
           sshpass -e scp -P "$VPS_SSH_PORT" \
@@ -249,6 +260,68 @@ jobs:
             -o PubkeyAuthentication=no \
             -o ConnectTimeout=10 -o LogLevel=ERROR \
             "root@$VPS_HOST" 'set -Eeuo pipefail; install -d -o root -g root -m 0700 /etc/majestic-government; install -o root -g root -m 0600 /tmp/majestic-groq.env /etc/majestic-government/groq.env; rm -f /tmp/majestic-groq.env; chmod 700 /tmp/install-nginx.sh && /tmp/install-nginx.sh'
+
+      - name: Verify SambaNova GPT-OSS inference directly from the VDS when configured
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          cat > "$RUNNER_TEMP/majestic-sambanova-vds-smoke.py" <<'PY'
+          import json, os, sys, urllib.error, urllib.request
+
+          key = os.environ.get("MAJESTIC_SAMBANOVA_API_KEY", "").strip()
+          if not key:
+              print("SAMBANOVA_VDS_INFERENCE_SMOKE=skipped_not_configured")
+              raise SystemExit(0)
+
+          payload = {
+              "model": "gpt-oss-120b",
+              "messages": [{"role": "user", "content": 'Return exactly this JSON object: {"vds_ready": true}'}],
+              "response_format": {"type": "json_object"},
+              "max_completion_tokens": 256,
+              "reasoning_effort": "low",
+              "temperature": 0.2,
+          }
+          request = urllib.request.Request(
+              "https://api.sambanova.ai/v1/chat/completions",
+              data=json.dumps(payload).encode("utf-8"),
+              headers={
+                  "Authorization": "Bearer " + key,
+                  "Content-Type": "application/json",
+                  "Accept": "application/json",
+                  "User-Agent": "MAJESTIC-GOVERNMENT/1.0 (+https://gov.cobaltinc.ru; server-to-server API client)",
+              },
+              method="POST",
+          )
+          try:
+              with urllib.request.urlopen(request, timeout=60) as response:
+                  result = json.loads(response.read(1_000_000).decode("utf-8"))
+              answer = json.loads(result["choices"][0]["message"]["content"])
+              if answer.get("vds_ready") is not True:
+                  raise RuntimeError("SambaNova returned an unexpected model response.")
+          except urllib.error.HTTPError as exc:
+              print("::error::SambaNova VDS inference rejected: HTTP " + str(exc.code))
+              raise SystemExit(1)
+          except Exception as exc:
+              print("::error::SambaNova VDS inference failed: " + type(exc).__name__)
+              raise SystemExit(1)
+          print("SAMBANOVA_VDS_INFERENCE_SMOKE=ok MODEL=gpt-oss-120b")
+          PY
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e scp -P "$VPS_SSH_PORT" \\
+            -o StrictHostKeyChecking=yes \\
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \\
+            -o PreferredAuthentications=password \\
+            -o PubkeyAuthentication=no \\
+            -o ConnectTimeout=10 -o LogLevel=ERROR \\
+            "$RUNNER_TEMP/majestic-sambanova-vds-smoke.py" \\
+            "root@$VPS_HOST:/tmp/majestic-sambanova-vds-smoke.py"
+          sshpass -e ssh -p "$VPS_SSH_PORT" \\
+            -o StrictHostKeyChecking=yes \\
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \\
+            -o PreferredAuthentications=password \\
+            -o PubkeyAuthentication=no \\
+            -o ConnectTimeout=10 -o LogLevel=ERROR \\
+            "root@$VPS_HOST" 'set -Eeuo pipefail; trap "rm -f /tmp/majestic-sambanova-vds-smoke.py" EXIT; test -r /etc/majestic-government/groq.env; set -a; . /etc/majestic-government/groq.env; set +a; python3 /tmp/majestic-sambanova-vds-smoke.py'
 
       - name: Verify retirement on the VDS and the gov site
         shell: bash
