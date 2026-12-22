@@ -528,6 +528,34 @@ systemctl is-active --quiet majestic-government.service || {
   systemctl status majestic-government.service --no-pager -l || true
   exit 30
 }
+# Report only whether AI configuration exists; never print credentials or endpoint values.
+python3 - <<'PY'
+import subprocess
+
+pid_result = subprocess.run(
+    ["systemctl", "show", "majestic-government.service", "--property=MainPID", "--value"],
+    capture_output=True, text=True, check=True,
+)
+pid = int(pid_result.stdout.strip() or "0")
+environment = {}
+if pid > 1:
+    with open(f"/proc/{pid}/environ", "rb") as source:
+        for entry in source.read().split(b"\\0"):
+            if b"=" in entry:
+                key, value = entry.split(b"=", 1)
+                environment[key.decode("ascii", "ignore")] = value.decode("utf-8", "ignore")
+
+api_key = bool(environment.get("MAJESTIC_AI_API_KEY", "").strip())
+chat_model = bool(environment.get("MAJESTIC_AI_MODEL", "").strip())
+chat_url = environment.get(
+    "MAJESTIC_AI_API_URL",
+    "https://api.openai.com/v1/chat/completions",
+).strip().rstrip("/")
+transcription_url = environment.get("MAJESTIC_AI_TRANSCRIPTION_URL", "").strip()
+transcription_ready = bool(transcription_url) or chat_url.endswith("/chat/completions")
+print("MAJESTIC_AI_CHAT_CONFIGURED=" + ("yes" if api_key and chat_model else "no"))
+print("MAJESTIC_AI_TRANSCRIPTION_CONFIGURED=" + ("yes" if api_key and transcription_ready else "no"))
+PY
 python3 - "$API_DATA/app.sqlite3" <<'PY'
 import sqlite3
 import sys
