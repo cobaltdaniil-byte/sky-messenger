@@ -259,6 +259,8 @@ DETENTION_LEGAL_REFERENCES = (
     ("usss", USSS_LAW_TITLE, "9"),
     ("usss", USSS_LAW_TITLE, "10"),
     ("usss", USSS_LAW_TITLE, "13"),
+    ("criminal", CRIMINAL_LAW_TITLE, "5.9"),
+    ("criminal", CRIMINAL_LAW_TITLE, "5.13"),
 )
 
 
