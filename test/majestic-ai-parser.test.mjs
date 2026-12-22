@@ -190,6 +190,13 @@ test("deduplicates repeated recipient names from the notification list", () => {
   );
 });
 
+test("deduplicates OCR names when one occurrence loses spaces or uses Cyrillic lookalikes", () => {
+  assert.deepEqual(
+    deduplicateRecipients(["Nari Carderono", "NariCarderono", "Narі Carderono"]),
+    ["Nari Carderono"]
+  );
+});
+
 test("deduplicates repeated recipient names before generating messages", () => {
   const source = "ОПРЕДЕЛИЛ: 1. Уведомить гражданина Nari Cardero. " +
     "2. Уведомить Nari Cardero и прокурора Nari Cardero.";
