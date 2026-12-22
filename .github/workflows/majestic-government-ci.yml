@@ -79,7 +79,7 @@ jobs:
           required_home = [
               'id="authScreen"', 'id="registerForm"', 'id="loginForm"',
               'id="registerFirstName"', 'id="registerLastName"',
-    'id="registerRpName"', 'id="registerStaticId"',
+              'id="registerRpName"', 'id="registerStaticId"',
               'id="registerUsername"', 'id="registerPasswordConfirm"',
               'data-view="usss"', 'data-view="criminal"',
               'data-view="administrative"', 'data-view="assistant"',
