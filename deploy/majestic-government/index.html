@@ -1393,7 +1393,23 @@
           $('aiStatus').textContent = file.name + ': страница ' + pageNumber + '/' + maxPages;
           const page = await pdf.getPage(pageNumber);
           const content = await page.getTextContent();
-          const pageText = content.items.map(item => item.str || '').join(' ').trim();
+          // Preserve PDF text-line boundaries: bilingual captions place a party name
+          // and its Plaintiff/Defendant label on separate visual lines.
+          const pageParts = [];
+          let previousY = null;
+          for (const item of content.items) {
+            const itemText = String(item.str || "").trim();
+            if (!itemText) continue;
+            const y = Number(item.transform?.[5]);
+            if (pageParts.length) {
+              const lineBreak = Number.isFinite(y) && Number.isFinite(previousY) &&
+                Math.abs(y - previousY) > 2.5;
+              pageParts.push(lineBreak ? "\n" : " ");
+            }
+            pageParts.push(itemText);
+            if (Number.isFinite(y)) previousY = y;
+          }
+          const pageText = pageParts.join("").replace(/[ \t]+/g, " ").replace(/ *\n */g, "\n").trim();
           if (pageText.length > 60) {
             allText += '\n' + pageText;
             pagesWithTextLayer.push({ page, pageNumber });
