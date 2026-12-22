@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
-import { parseCourtDocuments, deduplicateRecipients, splitRecipientInput } from "../deploy/majestic-government/majestic-ai.js";
+import { parseCourtDocuments, deduplicateRecipients, splitRecipientInput, extractNamedRecipients } from "../deploy/majestic-government/majestic-ai.js";
 
 const pageOne =
   "ОКРУЖНОЙ СУД ШТАТА САН-АНДРЕАС\n" +
@@ -540,4 +540,29 @@ test("does not turn a shortened General Prosecutor Office OCR caption into a per
     "Офис Генеральной прокуратуры штата San-Andreas.";
   const result = parseCourtDocuments(source);
   assert.ok(!result.recipients.some(name => /офис|генеральной|прокуратур/i.test(name)));
+});
+
+
+test("extracts names from task descriptions and merges duplicates across sources", () => {
+  const documentRecipients = parseCourtDocuments(
+    "Исковое заявление №830 Lin Fox (211225) против Jared Orlov (249239). " +
+    "ОПРЕДЕЛИЛ: 1. Обязать USSS уведомить Nero Cardero."
+  ).recipients;
+  const descriptionRecipients = extractNamedRecipients(
+    "Дополнительно уведомить Nero Cardero и Lin Fox. Направить копию Jared Orlov."
+  );
+  const instructionRecipients = extractNamedRecipients(
+    "В дополнительной инструкции указать Lin Fox и нового адресата Max Stone."
+  );
+  assert.deepEqual(
+    deduplicateRecipients([...documentRecipients, ...descriptionRecipients, ...instructionRecipients]),
+    ["Lin Fox", "Jared Orlov", "Nero Cardero", "Max Stone"]
+  );
+});
+
+test("does not interpret institution and court labels as people in free-form descriptions", () => {
+  assert.deepEqual(extractNamedRecipients(
+    "Офис Генеральной прокуратуры штата San-Andreas. " +
+    "Секретная Служба США. Окружной Суд. Дополнительное Задание."
+  ), []);
 });
