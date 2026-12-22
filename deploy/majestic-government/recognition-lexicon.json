@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "language": "ru",
-  "description": "Local phrase and synonym lexicon for MAJESTIC GOVERNMENT intent classification. Phrase matches never establish a legal violation by themselves.",
+  "description": "Local phrase and synonym lexicon for MAJESTIC GOVERNMENT intent classification. Phrase matches never establish a legal violation by themselves. Includes Russian phonetic renderings of English department acronyms and staff role titles.",
   "matching": {
     "normalization": [
       "lowercase",
@@ -9,7 +9,7 @@
       "unicode punctuation removal",
       "whitespace collapse"
     ],
-    "policy": "Refusal, lawful demand, location and actual interference are evaluated as separate signals. Lack of a stated visit purpose is never enough to infer an offence."
+    "policy": "Refusal, lawful demand, location and actual interference are evaluated as separate signals. Lack of a stated visit purpose is never enough to infer an offence. PD is not silently expanded to LSPD; FIB and FBI are separate entities; position titles never establish legal authority by themselves."
   },
   "concepts": {
     "government_building": {
@@ -509,6 +509,223 @@
         "без причин",
         "не назвал цель",
         "не объяснил цель"
+      ]
+    },
+    "department_lspd": {
+      "phrases": [
+        "lspd",
+        "l s p d",
+        "l.s.p.d.",
+        "лспд",
+        "лс пд",
+        "эл эс пи ди",
+        "эль эс пи ди",
+        "эл эс пэ дэ",
+        "эль эс пэ дэ",
+        "элэсэпэде",
+        "лспиди",
+        "лэсэпиди",
+        "лос сантос полис департмент",
+        "los santos police department",
+        "сотрудник лспд",
+        "офицер лспд",
+        "агент лспд",
+        "департамент лспд",
+        "полицейский лспд"
+      ],
+      "prefixes": [
+        "лспд"
+      ]
+    },
+    "department_pd": {
+      "phrases": [
+        "pd",
+        "p d",
+        "p.d.",
+        "пд",
+        "пи ди",
+        "пэ ди",
+        "пэ дэ",
+        "пиди",
+        "пэди",
+        "пэде",
+        "police department",
+        "police dept",
+        "полис департмент",
+        "полицейский департамент",
+        "сотрудник пд",
+        "офицер пд",
+        "агент пд",
+        "глава смены пд"
+      ],
+      "prefixes": [
+        "сотрудник пд",
+        "офицер пд"
+      ]
+    },
+    "department_fib": {
+      "phrases": [
+        "fib",
+        "f i b",
+        "f.i.b.",
+        "фиб",
+        "эф ай би",
+        "эф-ай-би",
+        "эфайби",
+        "эф а й би",
+        "файби",
+        "сотрудник фиб",
+        "агент фиб",
+        "офицер фиб",
+        "сотрудник фиба",
+        "агент фиба",
+        "федеральное бюро расследований",
+        "federal investigation bureau"
+      ],
+      "prefixes": [
+        "сотрудник фиб",
+        "агент фиб",
+        "офицер фиб"
+      ]
+    },
+    "department_fbi": {
+      "phrases": [
+        "fbi",
+        "f b i",
+        "f.b.i.",
+        "фби",
+        "эф би ай",
+        "эф-би-ай",
+        "эфбиай",
+        "эф би-ай",
+        "фибиай",
+        "федеральное бюро расследований сша",
+        "federal bureau of investigation"
+      ],
+      "prefixes": [
+        "сотрудник фби",
+        "агент фби"
+      ]
+    },
+    "department_lscsd": {
+      "phrases": [
+        "lscsd",
+        "l s c s d",
+        "эл эс си эс ди",
+        "эль эс си эс ди",
+        "лсксд",
+        "лссд",
+        "департамент шерифа округа",
+        "los santos county sheriff department",
+        "los santos county sheriff's department",
+        "сотрудник lscsd",
+        "сотрудник лсксд",
+        "шериф округа"
+      ],
+      "prefixes": [
+        "сотрудник лсксд",
+        "сотрудник lscsd"
+      ]
+    },
+    "department_usss": {
+      "phrases": [
+        "usss",
+        "u s s s",
+        "u.s.s.s.",
+        "ю эс эс эс",
+        "ю-эс-эс-эс",
+        "юэсэсэс",
+        "юссс",
+        "ссс",
+        "секретная служба",
+        "сотрудник usss",
+        "сотрудник эсэсэс",
+        "агент usss",
+        "ess",
+        "e s s",
+        "эсс",
+        "есс"
+      ],
+      "prefixes": [
+        "сотрудник usss",
+        "сотрудник эсс",
+        "агент usss"
+      ]
+    },
+    "shift_leadership": {
+      "phrases": [
+        "глава смены",
+        "глава своей смены",
+        "начальник смены",
+        "старший смены",
+        "руководитель смены",
+        "командир смены",
+        "главный по смене",
+        "старший дежурный",
+        "дежурный начальник",
+        "руководитель наряда",
+        "старший наряда",
+        "старший патруля",
+        "начальник дежурной смены",
+        "супервайзер смены",
+        "supervisor",
+        "shift supervisor",
+        "shift lead",
+        "руководитель подразделения",
+        "начальник подразделения",
+        "глава подразделения",
+        "заместитель начальника",
+        "зам начальника",
+        "зам главы"
+      ],
+      "prefixes": [
+        "глава смен",
+        "начальник смен",
+        "старший смен",
+        "руководитель смен",
+        "командир смен",
+        "старший наряд",
+        "супервайзер"
+      ]
+    },
+    "officer_roles": {
+      "phrases": [
+        "сотрудник",
+        "офицер",
+        "агент",
+        "полицейский",
+        "патрульный",
+        "детектив",
+        "инспектор",
+        "сержант",
+        "старший сержант",
+        "лейтенант",
+        "капитан",
+        "шериф",
+        "заместитель шерифа",
+        "командир",
+        "супервайзер",
+        "старший офицер",
+        "действующий сотрудник",
+        "представитель департамента",
+        "сотрудник департамента",
+        "полицейский офицер",
+        "служащий департамента",
+        "начальник отдела",
+        "руководитель отдела"
+      ],
+      "prefixes": [
+        "сотрудник",
+        "офицер",
+        "агент",
+        "полицейск",
+        "патрульн",
+        "детектив",
+        "сержант",
+        "лейтенант",
+        "капитан",
+        "шериф",
+        "супервайзер"
       ]
     }
   }
