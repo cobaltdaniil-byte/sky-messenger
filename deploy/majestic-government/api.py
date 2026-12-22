@@ -4224,7 +4224,7 @@ class Handler(BaseHTTPRequestHandler):
         quick_reply = primary_spoken_reply(situation, answer, model_spoken_reply)
 
         action_plan = ensure_miranda_step(action_plan, context)
-        action_plan, notification_contacts = ensure_notification_contacts(action_plan, answer)
+        action_plan, notification_contacts = ensure_notification_contacts(action_plan, answer + "\n" + situation)
         action_steps = attach_action_step_legal_basis(situation, action_plan["steps"], matches)
         selected_rows = model_result["selected_references"] if model_result else None
         semantic_scores = _semantic_retrieval_scores(situation, matches)
