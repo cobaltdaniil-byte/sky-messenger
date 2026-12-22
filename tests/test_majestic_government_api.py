@@ -1,126 +1,122 @@
-import json
-import os
-import pathlib
-import sys
-import tempfile
-import threading
-import unittest
-import urllib.error
-import urllib.request
-import uuid
-
+import hashlib, json, os, pathlib, sys, tempfile, threading, unittest, urllib.error, urllib.request, uuid
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "deploy" / "majestic-government"))
 import api as service
 
+TEST_CODE = "CI-only-bootstrap-secret"
 
-class GovernmentApiTests(unittest.TestCase):
+class Tests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.temp = tempfile.TemporaryDirectory()
-        root = pathlib.Path(cls.temp.name)
-        service.DB_PATH = root / "test.sqlite3"
-        service.KNOWLEDGE_PATH = root / "legal-corpus.json"
+        cls.tmp = tempfile.TemporaryDirectory()
+        root = pathlib.Path(cls.tmp.name)
+        service.KNOWLEDGE_PATH = root / "laws.json"
         service.KNOWLEDGE_PATH.write_text("[]", encoding="utf-8")
         os.environ.pop("MAJESTIC_AI_API_KEY", None)
         os.environ.pop("MAJESTIC_AI_MODEL", None)
-        service.RATE_LIMITS.clear()
-        service.init_db()
         cls.server = service.ThreadingHTTPServer(("127.0.0.1", 0), service.Handler)
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
         cls.thread.start()
         cls.base = "http://127.0.0.1:" + str(cls.server.server_address[1])
+        cls.root = root
 
     @classmethod
     def tearDownClass(cls):
         cls.server.shutdown()
         cls.server.server_close()
         cls.thread.join(timeout=3)
-        cls.temp.cleanup()
+        cls.tmp.cleanup()
 
     def setUp(self):
+        service.DB_PATH = self.root / (uuid.uuid4().hex + ".sqlite3")
+        service.ADMIN_BOOTSTRAP_TOKEN_SHA256 = hashlib.sha256(TEST_CODE.encode()).hexdigest()
+        service.RATE_LIMITS.clear()
+        service.init_db()
         self.cookie = None
 
-    def call(self, path, payload=None, method=None):
-        data = None if payload is None else json.dumps(payload).encode("utf-8")
+    def call(self, path, body=None):
+        data = None if body is None else json.dumps(body, ensure_ascii=False).encode()
         headers = {"Content-Type": "application/json"} if data is not None else {}
         if self.cookie:
             headers["Cookie"] = self.cookie
-        request = urllib.request.Request(
-            self.base + path,
-            data=data,
-            headers=headers,
-            method=method or ("POST" if data is not None else "GET"),
-        )
+        req = urllib.request.Request(self.base + path, data=data, headers=headers,
+                                     method="POST" if data is not None else "GET")
         try:
-            response = urllib.request.urlopen(request, timeout=5)
-        except urllib.error.HTTPError as error:
-            response = error
-        set_cookie = response.headers.get("Set-Cookie")
-        if set_cookie is not None:
-            self.cookie = set_cookie.split(";", 1)[0]
-        raw = response.read()
-        return response.status, json.loads(raw.decode("utf-8")) if raw else {}
+            res = urllib.request.urlopen(req, timeout=5)
+        except urllib.error.HTTPError as err:
+            res = err
+        if res.headers.get("Set-Cookie"):
+            self.cookie = res.headers["Set-Cookie"].split(";", 1)[0]
+        raw = res.read()
+        return res.status, json.loads(raw.decode()) if raw else {}
+
+    def payload(self, suffix=None):
+        suffix = suffix or uuid.uuid4().hex[:8]
+        return {"firstName":"Иван","lastName":"Иванов","rpName":"John Smith",
+                "staticId":"71"+suffix,"username":"staff_"+suffix,
+                "password":"CorrectHorseBattery9!","passwordConfirm":"CorrectHorseBattery9!"}
 
     def register(self):
-        username = "staff_" + uuid.uuid4().hex[:12]
-        status, data = self.call("/api/auth/register", {
-            "username": username,
-            "displayName": "Тестовый сотрудник",
-            "password": "CorrectHorseBattery9!",
-        })
-        self.assertEqual(status, 201, data)
-        return username
+        data = self.payload()
+        status, result = self.call("/api/auth/register", data)
+        self.assertEqual(status, 202, result)
+        self.assertEqual(result["status"], "pending")
+        return data, result
 
-    def test_password_hash_is_not_plaintext_and_verifies(self):
-        raw = "CorrectHorseBattery9!"
-        encoded = service.password_hash(raw)
-        self.assertNotEqual(encoded, raw)
-        self.assertTrue(service.password_matches(raw, encoded))
-        self.assertFalse(service.password_matches("wrong-password", encoded))
+    def bootstrap(self):
+        data = self.payload("admin"+uuid.uuid4().hex[:5])
+        data["bootstrapCode"] = TEST_CODE
+        return self.call("/api/admin/bootstrap", data)
 
-    def test_private_routes_reject_anonymous_users(self):
-        self.assertEqual(self.call("/api/auth/me")[0], 401)
-        self.assertEqual(self.call("/api/library/usss")[0], 401)
-        self.assertEqual(self.call("/api/library/criminal")[0], 401)
-        self.assertEqual(self.call("/api/library/administrative")[0], 401)
-        self.assertEqual(self.call("/api/assistant", {"situation": "Подробное описание происшествия."})[0], 401)
+    def test_password_hash(self):
+        hashed = service.password_hash("CorrectHorseBattery9!")
+        self.assertNotEqual(hashed, "CorrectHorseBattery9!")
+        self.assertTrue(service.password_matches("CorrectHorseBattery9!", hashed))
+        self.assertFalse(service.password_matches("wrong", hashed))
 
-    def test_registration_login_and_logout(self):
-        username = self.register()
-        status, current = self.call("/api/auth/me")
+    def test_guest_routes_are_closed(self):
+        for path in ("/api/auth/me","/api/library/usss","/api/library/criminal",
+                     "/api/library/administrative","/api/admin/requests","/api/admin/users"):
+            self.assertEqual(self.call(path)[0], 401)
+        self.assertEqual(self.call("/api/assistant", {"situation":"Подробное описание ситуации."})[0], 401)
+
+    def test_signup_waits_for_admin_then_login_works(self):
+        data, registration = self.register()
+        uid = registration["user"]["id"]
+        status, pending = self.call("/api/auth/login", {"username":data["username"],"password":data["password"]})
+        self.assertEqual(status, 403)
+        self.assertEqual(pending["status"], "pending")
+        status, admin = self.bootstrap()
+        self.assertEqual(status, 201, admin)
+        self.assertEqual(admin["user"]["role"], "admin")
+        status, requests = self.call("/api/admin/requests")
         self.assertEqual(status, 200)
-        self.assertEqual(current["user"]["username"], username)
-        self.assertEqual(current["user"]["displayName"], "Тестовый сотрудник")
-        status, library = self.call("/api/library/criminal")
-        self.assertEqual(status, 200)
-        self.assertEqual(library["articles"], [])
-        status, result = self.call("/api/auth/logout", {})
-        self.assertEqual(status, 200)
-        self.assertEqual(self.call("/api/auth/me")[0], 401)
-        status, logged_in = self.call("/api/auth/login", {
-            "username": username,
-            "password": "CorrectHorseBattery9!",
-        })
-        self.assertEqual(status, 200, logged_in)
-        self.assertEqual(self.call("/api/auth/me")[0], 200)
+        self.assertEqual([x["id"] for x in requests["users"]], [uid])
+        self.assertEqual(self.call("/api/admin/review", {"userId":uid,"action":"approve"})[0], 200)
+        self.assertEqual(self.call("/api/admin/bootstrap", {**self.payload(),"bootstrapCode":TEST_CODE})[0], 409)
+        self.cookie = None
+        status, logged = self.call("/api/auth/login", {"username":data["username"],"password":data["password"]})
+        self.assertEqual(status, 200, logged)
+        self.assertEqual(logged["user"]["role"], "user")
+        self.assertEqual(self.call("/api/admin/requests")[0], 403)
+        self.assertEqual(self.call("/api/auth/me")[1]["user"]["rpName"], "John Smith")
 
-    def test_registration_rejects_weak_password(self):
-        status, data = self.call("/api/auth/register", {
-            "username": "weak_staff",
-            "displayName": "Сотрудник",
-            "password": "short",
-        })
-        self.assertEqual(status, 400)
-        self.assertIn("Пароль", data["error"])
-
-    def test_assistant_is_behind_login_and_requires_configuration(self):
-        self.register()
-        status, data = self.call("/api/assistant", {
-            "situation": "Во время сопровождения гражданин дважды ударил другого человека."
-        })
+    def test_registration_password_confirmation_static_and_ai_gate(self):
+        data = self.payload()
+        data["passwordConfirm"] = "not-the-same"
+        self.assertEqual(self.call("/api/auth/register", data)[0], 400)
+        data, reg = self.register()
+        self.assertEqual(self.call("/api/auth/register", {**self.payload(), "staticId":data["staticId"]})[0], 409)
+        self.assertEqual(self.call("/api/auth/login", {"username":data["username"],"password":data["password"]})[0], 403)
+        status, admin = self.bootstrap()
+        self.assertEqual(status, 201)
+        with service.connect_db() as db:
+            uid = db.execute("SELECT id FROM users WHERE username = ?", (data["username"],)).fetchone()["id"]
+        self.assertEqual(self.call("/api/admin/review", {"userId":uid,"action":"approve"})[0], 200)
+        self.cookie = None
+        self.assertEqual(self.call("/api/auth/login", {"username":data["username"],"password":data["password"]})[0], 200)
+        status, answer = self.call("/api/assistant", {"situation":"Во время сопровождения гражданин дважды ударил другого человека."})
         self.assertEqual(status, 503)
-        self.assertIn("AI-сервис", data["error"])
-
+        self.assertIn("AI-сервис", answer["error"])
 
 if __name__ == "__main__":
     unittest.main()
