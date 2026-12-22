@@ -1103,7 +1103,29 @@ def _article_candidate_is_applicable(
         )
         return context["mission"] == "court_order_execution" and non_execution and score > 0
     if category == "administrative":
-        return score > 0
+        explicit_hint = any(
+            _has_positive_action(situation, re.escape(hint))
+            for hint in ADMIN_ARTICLE_HINTS.get(article, ())
+        )
+        if explicit_hint:
+            return True
+        document_text = _normalized_text(
+            str(row["law_title"]) + " " + str(row["title"]) + " " + str(row["body"])
+        )
+        concept_match = any(
+            _positive_concept_present(situation, concept)
+            and any(_normalized_text(term) in document_text for term in terms)
+            for concept, terms in SEMANTIC_CONCEPT_GROUPS.items()
+        )
+        if concept_match and score >= 3.0:
+            return True
+        context = interpret_situation_context(situation)
+        general_admin = {"1.4", "1.5", "1.6", "1.7", "1.13"}
+        if context["key"] != "general" and article in general_admin:
+            return True
+        if context["key"] == "detention" and article == "1.14":
+            return True
+        return False
     if score > 0:
         return True
     return (category, article) in _context_required_reference_keys(situation)
@@ -1169,7 +1191,7 @@ def interpret_situation_context(value: str) -> dict:
         actions.append("отказ покинуть помещение после требования")
     if has(r"(меша\w*|препятств\w*|вмешива\w*|блокиру\w*|не исполня\w*|не подчиня\w*)") or _positive_concept_present(value, "obstruction") or _positive_concept_present(value, "noncompliance"):
         actions.append("возможное воспрепятствование / неповиновение")
-    if has(r"(напал\w*|нападени\w*|удар\w*|избил\w*|оружи\w*|выстрел\w*|угрожа\w*)") or _positive_concept_present(value, "physical_assault") or _positive_concept_present(value, "weapon_threat") or _positive_concept_present(value, "injury"):
+    if has(r"(напал\w*|нападени\w*|удар\w*|избил\w*|оружи\w*|ствол\w*|пушк\w*|выстрел\w*|угрожа\w*)") or _positive_concept_present(value, "physical_assault") or _positive_concept_present(value, "weapon_threat") or _positive_concept_present(value, "injury"):
         actions.append("насилие / угроза / оружие")
     if has(r"(ордер\w*|постановлен\w*|решени\w* суда|судебн\w*\s+(?:решени|приказ)|приказ\w*|распоряж\w*|предписан\w*)") or _positive_concept_present(value, "official_documents"):
         actions.append("исполнение официального документа или распоряжения")
@@ -1239,15 +1261,6 @@ def interpret_situation_context(value: str) -> dict:
     elif has(r"(обыск\w*|досмотр\w*|провер\w* вещ\w*|изъят\w*)") or _positive_concept_present(value, "search_and_seizure"):
         scenario = "search"
         label = "Обыск, досмотр или изъятие"
-    elif has(r"(напал\w*|нападени\w*|удар\w*|избил\w*|оружи\w*|выстрел\w*|угрожа\w*)") or any(_positive_concept_present(value, concept) for concept in ("physical_assault", "weapon_threat", "injury")):
-        scenario = "violence_or_threat"
-        label = "Насилие, угроза или оружие"
-    elif has(r"(материл\w*|ругал\w* матом|нецензурн\w* бран\w*|дебош|хулиган\w*|нарушал\w* общественн\w* поряд\w*)") or _positive_concept_present(value, "public_disorder"):
-        scenario = "public_disorder"
-        label = "Нарушение общественного порядка"
-    elif has(r"(ордер\w*|постановлен\w*|решени\w* суда|приказ\w*|распоряж\w*|предписан\w*)") or _positive_concept_present(value, "official_documents"):
-        scenario = "official_document"
-        label = "Исполнение официального документа или распоряжения"
     elif _positive_concept_present(value, "property_damage"):
         scenario = "property_damage"
         label = "Повреждение или уничтожение имущества"
@@ -1257,6 +1270,15 @@ def interpret_situation_context(value: str) -> dict:
     elif _positive_concept_present(value, "vehicle_incident"):
         scenario = "vehicle_incident"
         label = "Дорожное происшествие или нарушение правил движения"
+    elif has(r"(напал\w*|нападени\w*|удар\w*|избил\w*|оружи\w*|ствол\w*|пушк\w*|выстрел\w*|угрожа\w*)") or any(_positive_concept_present(value, concept) for concept in ("physical_assault", "weapon_threat", "injury")):
+        scenario = "violence_or_threat"
+        label = "Насилие, угроза или оружие"
+    elif has(r"(материл\w*|ругал\w* матом|нецензурн\w* бран\w*|дебош|хулиган\w*|нарушал\w* общественн\w* поряд\w*)") or _positive_concept_present(value, "public_disorder"):
+        scenario = "public_disorder"
+        label = "Нарушение общественного порядка"
+    elif has(r"(ордер\w*|постановлен\w*|решени\w* суда|приказ\w*|распоряж\w*|предписан\w*)") or _positive_concept_present(value, "official_documents"):
+        scenario = "official_document"
+        label = "Исполнение официального документа или распоряжения"
     elif (_positive_concept_present(value, "noncompliance") and has(r"(требован\w*|приказ\w*|распоряж\w*|сотрудник\w*|офицер\w*|агент\w*)")) or _positive_concept_present(value, "obstruction"):
         scenario = "possible_obstruction"
         label = "Возможное воспрепятствование или неповиновение"
@@ -1505,7 +1527,7 @@ def is_usss_lobby_refusal_case(value: str) -> bool:
 SEMANTIC_CONCEPT_GROUPS = {
     # Everyday wording -> legal language used in statute titles and article text.
     "physical_assault": (
-        "ударил", "удар", "бил", "избил", "побил", "дрался", "напал",
+        "ударил", "удар", "избил", "побил", "дрался", "напал",
         "причинил физическую боль", "нанес боль", "нанёс боль", "побои",
         "физическое насилие", "вмазал", "дал по лицу", "приложил", "махач",
     ),
@@ -1532,9 +1554,9 @@ SEMANTIC_CONCEPT_GROUPS = {
         "разрушил", "царапал автомобиль", "покорежил", "покоцал", "повреждение имущества",
     ),
     "weapon_threat": (
-        "пистолет", "огнестрельное оружие", "холодное оружие", "стрелял",
+        "пистолет", "огнестрельное оружие", "холодное оружие", "ствол", "пушка", "стрелял",
         "выстрелил", "угрожал оружием", "направил оружие", "вооруженное нападение",
-        "вооружённое нападение",
+        "вооружённое нападение", "достал ствол", "направил ствол",
     ),
     "search_and_seizure": (
         "обыск", "досмотр", "проверить сумку", "проверить вещи", "личные вещи",
@@ -1547,7 +1569,7 @@ SEMANTIC_CONCEPT_GROUPS = {
         "закрыли в кпз", "взяли под стражу", "посадили в изолятор",
     ),
     "controlled_substances": (
-        "наркотики", "наркотическое вещество", "психотропное вещество",
+        "наркотики", "наркотическое вещество", "психотропное вещество", "закладка", "закладку", "порошок", "пакет с порошком",
         "запрещенные вещества", "запрещённые вещества", "хранение наркотиков",
     ),
     "official_documents": (
