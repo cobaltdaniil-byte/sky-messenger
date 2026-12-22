@@ -3,6 +3,7 @@
 # Remote inference order: Gemini Flash-Lite, SambaNova GPT-OSS, Groq, then local model.
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
 import ipaddress
@@ -43,6 +44,8 @@ GEMINI_API_KEY = os.environ.get("MAJESTIC_GEMINI_API_KEY", "").strip()
 GEMINI_ENABLED = os.environ.get("MAJESTIC_GEMINI_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
 GEMINI_API_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
 GEMINI_MODEL = os.environ.get("MAJESTIC_GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
+GEMINI_ASR_MODEL = os.environ.get("MAJESTIC_GEMINI_ASR_MODEL", "gemini-transcribe-1").strip()
+GEMINI_ASR_TIMEOUT = min(110, max(20, int(os.environ.get("MAJESTIC_GEMINI_ASR_TIMEOUT", "95"))))
 GEMINI_TIMEOUT = min(90, max(15, int(os.environ.get("MAJESTIC_GEMINI_TIMEOUT", "75"))))
 # SambaNova is the primary VDS-reachable remote provider; its free model quota is limited.
 SAMBANOVA_API_KEY = os.environ.get("MAJESTIC_SAMBANOVA_API_KEY", "").strip()
@@ -99,8 +102,110 @@ def _load_vosk_model():
     return VOSK_MODEL
 
 
-def transcribe_recording(audio_path: Path) -> str:
-    """Convert a browser recording to 16 kHz mono PCM and transcribe it locally."""
+def _gemini_transcribe_wav(wav_path: Path) -> str:
+    """Transcribe Russian staff audio with Gemini's dedicated ASR model via the saved SOCKS5 route."""
+    if not (GEMINI_ENABLED and GEMINI_API_KEY):
+        raise SpeechRecognitionUnavailable("Gemini speech recognition is not configured.")
+    model = GEMINI_ASR_MODEL
+    if not re.fullmatch(r"[A-Za-z0-9._-]{3,100}", model):
+        raise SpeechRecognitionUnavailable("The configured Gemini transcription model name is invalid.")
+    custom_vocabulary = [
+        "ЕСС", "USSS", "ОСПД", "PD", "LSPD", "FIB", "ФИБ", "FBI", "LSCSD",
+        "Сан-Андреас", "штат Сан-Андреас", "Миранда", "боло-розыск",
+        "Генеральный прокурор", "Министерство юстиции", "Национальная гвардия",
+        "процессуальный кодекс", "Уголовный кодекс", "Административный кодекс",
+        "служебное удостоверение", "наручники", "задержание", "допрос",
+        "обыск", "досмотр", "сотрудник прокуратуры", "департамент шерифа",
+        "штаб-квартира FIB", "правоохранительные органы", "защитная миссия",
+        "государственная служба", "оперативное мероприятие", "судебный ордер",
+        "видеофиксация", "адвокат", "КПЗ", "Офис генеральной прокуратуры",
+    ]
+    payload = {
+        "contents": [{
+            "role": "user",
+            "parts": [{
+                "inlineData": {
+                    "mimeType": "audio/wav",
+                    "data": base64.b64encode(wav_path.read_bytes()).decode("ascii"),
+                }
+            }]
+        }],
+        "generationConfig": {
+            "audioTranscriptionConfig": {
+                "languageCodes": ["ru-RU"],
+                "customVocabulary": custom_vocabulary,
+                "mode": "VERBATIM",
+                "wordTimestamp": True,
+            },
+            "maxOutputTokens": 8192,
+        },
+    }
+    request = urllib.request.Request(
+        "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent",
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "x-goog-api-key": GEMINI_API_KEY,
+            "User-Agent": "MAJESTIC-GOVERNMENT-ASR/1.0 (+https://gov.cobaltinc.ru)",
+        },
+        method="POST",
+    )
+    with _open_provider_request(request, GEMINI_ASR_TIMEOUT, "gemini") as response:
+        envelope = json.loads(response.read(12_000_000).decode("utf-8"))
+    segments = []
+    for candidate in envelope.get("candidates", []):
+        content = candidate.get("content", {}) if isinstance(candidate, dict) else {}
+        for part in content.get("parts", []) if isinstance(content, dict) else []:
+            if not isinstance(part, dict):
+                continue
+            transcription = part.get("audioTranscription")
+            text_value = transcription.get("text", "") if isinstance(transcription, dict) else ""
+            if not text_value:
+                text_value = part.get("text", "")
+            if str(text_value).strip():
+                segments.append(str(text_value).strip())
+        if segments:
+            break
+    transcript = re.sub(r"\s+", " ", " ".join(segments)).strip()
+    if not transcript:
+        raise ValueError("Gemini не вернул текст расшифровки.")
+    return transcript
+
+
+def _transcribe_with_vosk(wav_path: Path) -> str:
+    """Fallback Russian transcription with the installed lightweight Vosk model."""
+    try:
+        with wave.open(str(wav_path), "rb") as audio:
+            if audio.getnchannels() != 1 or audio.getsampwidth() != 2 or audio.getframerate() != 16000:
+                raise ValueError("Не удалось подготовить аудио для распознавания.")
+            if audio.getnframes() > 16000 * MAX_AUDIO_SECONDS:
+                raise ValueError("Максимальная длительность голосового сообщения — 10 минут.")
+            model = _load_vosk_model()
+            from vosk import KaldiRecognizer
+            recognizer = KaldiRecognizer(model, audio.getframerate())
+            phrases = []
+            while True:
+                frames = audio.readframes(8000)
+                if not frames:
+                    break
+                if recognizer.AcceptWaveform(frames):
+                    phrase = json.loads(recognizer.Result()).get("text", "").strip()
+                    if phrase:
+                        phrases.append(phrase)
+            final_phrase = json.loads(recognizer.FinalResult()).get("text", "").strip()
+            if final_phrase:
+                phrases.append(final_phrase)
+    except (wave.Error, EOFError) as exc:
+        raise ValueError("Аудиозапись повреждена или имеет неподдерживаемый формат.") from exc
+    transcript = re.sub(r"\s+", " ", " ".join(phrases)).strip()
+    if not transcript:
+        raise ValueError("Речь не распознана ни основной, ни резервной моделью.")
+    return transcript
+
+
+def transcribe_recording(audio_path: Path) -> tuple[str, str]:
+    """Convert audio once, then use Gemini ASR first and local Vosk only as a fallback."""
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         raise SpeechRecognitionUnavailable("На сервере не установлен ffmpeg для обработки аудиозаписи.")
@@ -118,40 +223,28 @@ def transcribe_recording(audio_path: Path) -> str:
             raise ValueError("Обработка аудиозаписи заняла слишком много времени. Запишите сообщение короче.") from exc
         if converted.returncode != 0 or not wav_path.is_file() or wav_path.stat().st_size < 48:
             raise ValueError("Сервер не смог прочитать аудиозапись. Попробуйте записать её ещё раз.")
-        try:
-            with wave.open(str(wav_path), "rb") as audio:
-                if audio.getnchannels() != 1 or audio.getsampwidth() != 2 or audio.getframerate() != 16000:
-                    raise ValueError("Не удалось подготовить аудио для распознавания.")
-                if audio.getnframes() > 16000 * MAX_AUDIO_SECONDS:
-                    raise ValueError("Максимальная длительность голосового сообщения — 10 минут.")
-                model = _load_vosk_model()
-                from vosk import KaldiRecognizer
-                recognizer = KaldiRecognizer(model, audio.getframerate())
-                phrases = []
-                while True:
-                    frames = audio.readframes(8000)
-                    if not frames:
-                        break
-                    if recognizer.AcceptWaveform(frames):
-                        phrase = json.loads(recognizer.Result()).get("text", "").strip()
-                        if phrase:
-                            phrases.append(phrase)
-                final_phrase = json.loads(recognizer.FinalResult()).get("text", "").strip()
-                if final_phrase:
-                    phrases.append(final_phrase)
-        except (wave.Error, EOFError) as exc:
-            raise ValueError("Аудиозапись повреждена или имеет неподдерживаемый формат.") from exc
-
-    transcript = re.sub(r"\s+", " ", " ".join(phrases)).strip()
+        if wav_path.stat().st_size > 24 * 1024 * 1024:
+            raise ValueError("Подготовленная аудиозапись слишком большая. Сократите запись и попробуйте снова.")
+        transcript = ""
+        engine = "vosk-local-ru"
+        if GEMINI_ENABLED and GEMINI_API_KEY:
+            try:
+                transcript = _gemini_transcribe_wav(wav_path)
+                engine = GEMINI_ASR_MODEL
+            except Exception as exc:
+                detail = "HTTP_" + str(exc.code) if isinstance(exc, urllib.error.HTTPError) else type(exc).__name__
+                print("MAJESTIC_GEMINI_ASR_FALLBACK=" + detail, flush=True)
+        if not transcript:
+            transcript = _transcribe_with_vosk(wav_path)
+    transcript = re.sub(r"\s+", " ", transcript).strip()
     if not transcript:
-        raise ValueError("Речь не распознана. Попробуйте говорить ближе к микрофону и без фонового шума.")
+        raise ValueError("Речь не распознана. Попробуйте записать сообщение ещё раз.")
     transcript = transcript[0].upper() + transcript[1:]
     if transcript[-1] not in ".!?":
         transcript += "."
     if len(transcript) > 12000:
         raise ValueError("Распознанный текст слишком длинный. Разделите сообщение на несколько частей.")
-    return transcript
-
+    return transcript, engine
 
 def connect_db() -> sqlite3.Connection:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -1122,11 +1215,11 @@ def _model_candidates(matches: list[sqlite3.Row], situation: str) -> list[dict]:
             "legal_role": _legal_role_label(str(row["category"]), str(row["article"])),
         }
         size = len(json.dumps(item, ensure_ascii=False))
-        if total_chars + size > 12000:
+        if total_chars + size > 9000:
             break
         candidates.append(item)
         total_chars += size
-        if len(candidates) >= 18:
+        if len(candidates) >= 12:
             break
     return candidates
 
@@ -1147,61 +1240,75 @@ def _call_local_language_model(situation: str, context: dict, matches: list[sqli
     candidates = _model_candidates(matches, situation)
     entities = recognize_rp_entities(situation)
     system_prompt = (
-        "Ты — практический помощник сотрудника MAJESTIC GOVERNMENT в игровом мире. Отвечай только по-русски, "
-        "понимай разговорную речь, жаргон, опечатки и произнесённые русскими буквами английские аббревиатуры. "
-        "Различай PD и LSPD, FIB и FBI. Не путай говорящего сотрудника, граждан, свидетелей и других сотрудников. "
-        "Сначала пойми, что произошло фактически, что отрицается, что подтверждено и какую задачу выполняет сотрудник. "
-        "Не превращай предположение в факт и не считай само по себе присутствие, отказ или спор правонарушением. "
-        "Это игровая правовая система MAJESTIC GOVERNMENT: используй только переданный локальный корпус законов. "
-        "Не применяй реальные законы США, не выдумывай статьи, полномочия, сроки или процедуры. "
-        "Главная цель — дать сотруднику понятный и выполнимый ответ прямо сейчас, а не лекцию. "
-        "Сначала сформулируй готовую короткую реплику, затем не более трёх конкретных действий по порядку, "
-        "затем назови только действительно относящиеся к ситуации статьи. "
-        "Для каждой статьи простыми словами объясни: что она регулирует, почему относится к этим фактам "
-        "и какое обязательное условие ещё нужно проверить. Не перечисляй нормы просто на всякий случай. "
-        "Если точное основание ещё не подтверждено, прямо назови статью условной и укажи недостающий факт. "
-        "Внутренний приказ ведомства сам по себе не создаёт обязанностей для граждан; учитывай верховенство Конституции. "
-        "Не предлагай задержание, обыск, силу или ограничение свободы без установленного в корпусе самостоятельного основания. "
-        "Статью 17.6 УК упоминай только при фактическом неповиновении законному требованию или воспрепятствовании. "
-        "Статью 16.10.1 УК не применяй к обычному исполнению ордера: нужен подтверждённый злостный отказ или препятствие. "
-        "Не задавай встречных вопросов: неизвестные факты перечисли как короткую проверку на месте. "
-        "Тон уверенный, деловой, без канцелярских вступлений, длинных повторов и общих рассуждений. "
-        "Верни только корректный JSON по заданной схеме, без Markdown и текста вне JSON."
+        "Ты — практический оперативный помощник сотрудника ЕСС (USSS) в игровом мире MAJESTIC. "
+        "Пиши только по-русски, называй подразделение ЕСС так, как его назвал сотрудник. "
+        "Понимай разговорную речь, жаргон, ошибки диктовки и аббревиатуры: ЕСС/USSS, ОСПД, PD, LSPD, FIB/ФИБ, FBI. "
+        "Не путай ПД с LSPD, ФИБ с FBI, сотрудника ЕСС с задержанным, свидетелем, прокурором или сотрудником другого ведомства. "
+        "Сначала восстанови факты и роли; явно учитывай отрицания («не сопротивлялся», «не было нападения»), "
+        "не превращай предположения и чужие слова в установленные факты. "
+        "Используй только локальные законы MAJESTIC. Не применяй реальные законы и не придумывай статьи, "
+        "полномочия, места доставки, обязанности или обстоятельства. "
+        "Тебе нужен не юридический доклад, а инструкция сотруднику: что сделать сейчас, что сказать человеку, "
+        "когда надеть наручники, что зачитать, куда доставить и кому передать. "
+        "Если описано законное задержание, распиши порядок из статьи 17 Процессуального кодекса по шагам: "
+        "сначала проверь наличие хотя бы одного основания из статьи 16; только после этого начинай задержание. "
+        "Далее следуй процедуре: наручники; представиться; зачитать Миранду; назвать конкретную фактическую причину "
+        "и статью; первичный обыск только по усмотрению сотрудника и при наличии правового основания; доставка; "
+        "проверка личности/статуса; необходимые процессуальные действия; реализация прав. "
+        "Укажи обязательную видеофиксацию и, если задержан госслужащий, уведомление руководства и прокуратуры. "
+        "Если сотрудник называет ОСПД как своё подразделение приёма процессуальных задержанных, включи его как "
+        "операционное место передачи и напиши, кому передать материалы. Не утверждай, что ОСПД прямо назван в законе: "
+        "статья 17 перечисляет полицейский участок, департамент шерифа или штаб-квартиру FIB; "
+        "для региональных преступлений статья 13 Закона о USSS предусматривает передачу PD или департаменту шерифа. "
+        "Если нет ни одного подтверждённого основания из статьи 16, прямо напиши: НЕ ЗАДЕРЖИВАТЬ, НЕ НАДЕВАТЬ НАРУЧНИКИ; "
+        "вместо этого укажи, что зафиксировать и что проверить. "
+        "Для физической силы, спецсредств, обыска и досмотра требуй отдельное основание; не назначай их автоматически. "
+        "Пользовательский ответ должен быть очень коротким: одна готовая реплика; затем 4–8 конкретных действий "
+        "по хронологии; затем максимум две статьи с объяснением одной строкой. "
+        "Не добавляй смежные статьи, теоретические обзоры, историю закона, повторные выводы или длинные предостережения. "
+        "Если важного факта не хватает, помести максимум два пункта в «Проверь перед действием». "
+        "Никаких встречных вопросов. Верни только корректный JSON по заданной схеме, без Markdown."
     )
     user_payload = {
         "situation_as_written": situation,
         "recognized_context_from_local_parser": context,
         "recognized_department_and_role_aliases": entities,
         "candidate_legal_articles": candidates,
-        "active_legal_relationships": build_legal_relationship_groups(situation, matches)[:3],
+        "active_legal_relationships": build_legal_relationship_groups(situation, matches)[:2],
         "output_schema": {
-            "quick_reply": "1–2 коротких готовых предложения, которые сотрудник может сказать прямо сейчас",
-            "summary": "один короткий вывод по ситуации",
-            "mission_label": "краткая служебная задача или пустая строка",
-            "incident_label": "краткое описание конкретного инцидента",
-            "steps": [{"title": "конкретное действие", "detail": "что именно сделать и в какой последовательности"}],
-            "checks_to_verify": ["не более 3 критически важных фактов для проверки на месте"],
-            "legal_analysis": "2–4 простых предложения: почему выбранные нормы подходят к фактам и каких условий не хватает",
-            "selected_references": [{"category": "usss|criminal|administrative|constitution|procedural|ethics", "article": "точный номер из candidate_legal_articles", "reason": "простое объяснение применения этой статьи к ситуации"}],
-            "important_nuance": "один важный запрет или условие, если оно действительно нужно, иначе пустая строка",
+            "quick_reply": "1–2 предложения, готовые для произнесения задержанному; если основания нет — короткая фраза без объявления задержания",
+            "summary": "не более 180 символов: что делать сотруднику",
+            "mission_label": "короткая служебная задача или пустая строка",
+            "incident_label": "короткий вид происшествия",
+            "steps": [{"title": "одно конкретное действие", "detail": "точное действие/реплика/порядок; максимум 320 символов"}],
+            "checks_to_verify": ["не более двух обязательных проверок"],
+            "legal_analysis": "не более 350 символов: почему применяются выбранные нормы",
+            "selected_references": [{"category": "usss|criminal|administrative|constitution|procedural|ethics", "article": "точный номер из candidate_legal_articles", "reason": "одна простая строка: что норма разрешает/требует здесь"}],
+            "important_nuance": "одно критически важное условие или пустая строка",
             "recognized_departments": ["LSPD", "PD", "FIB", "FBI", "LSCSD", "USSS"],
             "recognized_positions": ["точно распознанная должность или роль"]
         },
         "rules": [
-            "Верни 2–3 действия, максимум 3; каждое действие должно быть выполнимым, а не общей рекомендацией.",
-            "Выбери не более 4 статей. Лучше 1–3 точных нормы, чем длинный список.",
-            "Каждую выбранную статью объясни именно применительно к описанным фактам; не копируй её заголовок вместо объяснения.",
-            "Номера статей и категории должны дословно совпадать с candidate_legal_articles.",
-            "Не цитируй статью, если не подтверждены её обязательные признаки; при нехватке фактов отметь условие.",
-            "Не повторяй один и тот же закон в quick_reply, summary, legal_analysis и steps.",
-            "Не пиши длинный пересказ закона: полный точный текст статьи сайт покажет отдельно из локальной базы.",
-            "Если подходящей нормы нет среди кандидатов, так и скажи; не подставляй похожую статью.",
-            "Не выдумывай имена, участников, обстоятельства, статусы, полномочия или содержание документов.",
-            "Различай фактическое наблюдение, слова участника, предположение и подтверждённый документ.",
-            "«ПД» сохраняй как PD, если пользователь прямо не сказал LSPD; «ФИБ» и «эф-ай-би» распознавай как FIB, не FBI.",
+            "Верни 4–8 шагов, если это процесс задержания; не сжимай законную процедуру до трёх общих советов.",
+            "Для задержания обязательно проверь статью 16 Процессуального кодекса: назови конкретное подтверждённое основание (задержание с поличным, явные следы, 3 независимых свидетеля, фото/видео, ордер, требование прокурора, ориентировка или боло-розыск).",
+            "Если конкретное основание не описано, не сочиняй его: напиши, что задержание пока не начинать, наручники не надевать, сначала зафиксировать и проверить факты.",
+            "Если основание есть, соблюдай статью 17 по шагам и дай короткую готовую формулировку: «Вы задержаны по подозрению в ... на основании ... статьи ...». Не называй человека виновным.",
+            "Укажи наручники только после проверки основания задержания. Не добавляй применение силы, если нет необходимости и отдельного правового основания.",
+            "Миранду приведи в коротком виде по статье 17 части 4: право молчать; сказанное может быть использовано в суде; один телефонный звонок; право на частного/государственного адвоката; спроси, ясны ли права.",
+            "Первичный обыск по статье 17 части 1 пункту 4 — на усмотрение проводящего задержание, не обязательный автоматический шаг; не смешивай его с досмотром или обыском жилища/транспорта.",
+            "Видеозапись обязательна по статье 23. При задержании госслужащего сразу укажи уведомление его руководства и прокуратуры по статье 19.",
+            "Для регионального преступления укажи передачу PD или департаменту шерифа по юрисдикции; не перечисляй все варианты без нужды.",
+            "Если в ситуации названо ОСПД, используй ОСПД как пункт внутренней передачи и напиши «передай уполномоченному процессуальному сотруднику ОСПД». Не приписывай ОСПД тексту статьи 17.",
+            "Выбери максимум две статьи. В обычном задержании приоритет — статья 16 (основание) и статья 17 (порядок); статью 13 Закона о USSS упоминай только когда решается передача регионального преступления.",
+            "Не перечисляй ссылки на связанные/смежные нормы. Не повторяй статьи в каждом шаге.",
+            "Номера статей и категории должны точно совпадать с candidate_legal_articles.",
+            "Не выдумывай факты, показания, содержание ордера, документы, должности и полномочия.",
+            "Различай факты, слова участника, предположения и отрицания.",
+            "Называй подразделения так, как сказано пользователем: ПД/PD не превращай в LSPD, ФИБ/FIB не превращай в FBI.",
             "Никаких встречных вопросов пользователю."
         ]
     }
+
     for provider, request_url, request_model, request_timeout, request_api_key in providers:
         request_payload = {
             "model": request_model,
@@ -1292,15 +1399,15 @@ def _validate_local_model_result(result: dict, matches: list[sqlite3.Row], recog
         title = str(item.get("title", "")).strip()
         detail = str(item.get("detail", "")).strip()
         if title and detail:
-            steps.append({"title": title[:90], "detail": detail[:420]})
-        if len(steps) >= 3:
+            steps.append({"title": title[:90], "detail": detail[:340]})
+        if len(steps) >= 8:
             break
     raw_checks = result.get("checks_to_verify", [])
     checks = [
         str(item).strip()[:240]
         for item in (raw_checks if isinstance(raw_checks, list) else [])
         if str(item).strip()
-    ][:3]
+    ][:2]
     trusted_entities = recognized_entities if isinstance(recognized_entities, dict) else {}
     recognized_departments = [
         str(item.get("code", "")).strip()
@@ -1319,8 +1426,8 @@ def _validate_local_model_result(result: dict, matches: list[sqlite3.Row], recog
         "summary": clean_text("summary", 450),
         "mission_label": clean_text("mission_label", 120),
         "incident_label": clean_text("incident_label", 120),
-        "legal_analysis": clean_text("legal_analysis", 1100),
-        "important_nuance": clean_text("important_nuance", 400),
+        "legal_analysis": clean_text("legal_analysis", 450),
+        "important_nuance": clean_text("important_nuance", 220),
         "steps": steps,
         "checks_to_verify": checks,
         "selected_references": selected,
@@ -1328,32 +1435,30 @@ def _validate_local_model_result(result: dict, matches: list[sqlite3.Row], recog
         "recognized_departments": recognized_departments,
         "recognized_positions": positions,
     }
-    validated["selected_references"] = selected[:4]
+    validated["selected_references"] = selected[:2]
     return validated if validated["quick_reply"] and steps else None
 
 
 def _model_grounded_answer(result: dict) -> tuple[str, list[str]]:
-    """Compose a short plain-language assessment; exact article text is shown once in its own card."""
+    """Compose a compact legal basis; operational actions remain the primary answer."""
     lines = []
-    if result["summary"]:
-        lines.extend(["ВЫВОД", result["summary"]])
-    if result["legal_analysis"]:
-        lines.extend(["", "ПОЧЕМУ ЭТИ НОРМЫ", result["legal_analysis"]])
+    if result.get("summary"):
+        lines.append(result["summary"])
+    if result.get("legal_analysis"):
+        lines.append(result["legal_analysis"])
     refs = []
-    if result["selected_references"]:
-        lines.extend(["", "ПРИМЕНИМЫЕ СТАТЬИ"])
-        for selected in result["selected_references"][:4]:
-            row = selected["row"]
-            ref = _article_reference(row)
-            refs.append(ref)
-            reason = str(selected.get("reason", "")).strip()
-            lines.append("• " + ref + (": " + reason if reason else ""))
-    else:
-        lines.extend(["", "ПРАВОВАЯ ОСНОВА", "Среди найденных норм нет статьи, которую можно уверенно применить к установленным фактам. Необходимо проверить основание по локальной базе вручную."])
-    if result["important_nuance"]:
-        lines.extend(["", "ВАЖНО", result["important_nuance"]])
+    for selected in result.get("selected_references", [])[:2]:
+        row = selected["row"]
+        ref = _article_reference(row)
+        refs.append(ref)
+        reason = str(selected.get("reason", "")).strip()
+        if reason:
+            lines.append(ref + " — " + reason)
+    if not refs and not lines:
+        lines.append("Законное основание пока не подтверждено. Принудительные меры не начинать.")
+    if result.get("important_nuance"):
+        lines.append("Важно: " + result["important_nuance"])
     return "\n".join(lines), refs
-
 
 
 
@@ -1977,7 +2082,7 @@ def interpret_situation_context(value: str) -> dict:
 def primary_spoken_reply(situation: str, answer: str) -> str:
     """Pick a phrase the employee can say immediately; keep it separate from the memo."""
     context = interpret_situation_context(situation)
-    agency = "USSS"
+    agency = "ЕСС"
     incident_keys = {item["key"] for item in context.get("incidents", [])}
     if "violence_or_threat" in incident_keys:
         if context["mission"] == "protective_escort":
@@ -2628,6 +2733,22 @@ def employee_action_plan(situation: str) -> dict:
         _positive_concept_present(situation, concept)
         for concept in ("physical_assault", "weapon_threat", "injury")
     )
+
+    if context["key"] == "detention":
+        return {
+            "steps": [
+                {"title": "1. Подтверди основание", "detail": "До ограничения свободы проверь одно конкретное основание из статьи 16 Процессуального кодекса: задержание с поличным, явные следы, три независимых свидетеля, фото/видео, действующий ордер, требование прокурора, ориентировка или боло-розыск. Если ни одного основания нет — не задерживай и не надевай наручники."},
+                {"title": "2. Начни задержание и включи видеозапись", "detail": "Только после подтверждения основания надень наручники по статье 17 ч. 1 п. 1 и непрерывно фиксируй процедуру на видео по статье 23. Не применяй силу автоматически: спецсредства и физическая сила требуют собственных условий."},
+                {"title": "3. Представься и зачитай права", "detail": "Назови имя, должность и ЕСС, предъяви служебное удостоверение; затем чётко зачитай Миранду по статье 17 ч. 4: право хранить молчание, использование сказанного в суде, один звонок и право на государственного или частного адвоката."},
+                {"title": "4. Объяви причину задержания", "detail": "Скажи человеку, какое именно действие ему вменяется и по какой статье: «Вы задержаны по подозрению в [факт/событие] на основании [конкретное основание] и статьи [номер]». Не называй его виновным и не подменяй факты предположениями."},
+                {"title": "5. Выполни первичные действия и доставь", "detail": "Первичный обыск — только по усмотрению сотрудника в рамках статьи 17; не проводи автоматически обыск жилища или транспорта. Доставь в ОСПД, если это установленное место приёма и процессуального оформления; статья 17 прямо называет полицейский участок, департамент шерифа или штаб-квартиру FIB."},
+                {"title": "6. Передай дело процессуальному сотруднику", "detail": "Передай уполномоченному сотруднику ОСПД основания и материалы, видеозапись, данные свидетелей и изъятое в установленном порядке. На месте проверь документы/фоторобот, проведи необходимые процессуальные действия, обеспечь адвоката и звонок до 3 минут. Если задержан госслужащий — сразу уведомь руководство и прокуратуру по статье 19."}
+            ],
+            "checks_to_verify": [
+                "Есть ли конкретное и подтверждённое основание задержания из статьи 16; совпадает ли человек с ордером, ориентировкой или записью розыска.",
+                "ОСПД действительно принимает этот вид задержанных; если дело региональное, кому по юрисдикции передать лицо — PD или департаменту шерифа."
+            ]
+        }
 
     if is_usss_lobby_refusal_case(situation):
         repeated = bool(re.search(r"(\bдва\b|\bдве\b|дважды|втор\w*\s+требован|повторн\w*\s+требован)", text))
@@ -3657,7 +3778,7 @@ class Handler(BaseHTTPRequestHandler):
             with tempfile.TemporaryDirectory(prefix="majestic-upload-") as directory:
                 audio_path = Path(directory) / ("recording" + suffix)
                 audio_path.write_bytes(payload)
-                transcript = transcribe_recording(audio_path)
+                transcript, transcription_engine = transcribe_recording(audio_path)
         except SpeechRecognitionUnavailable as exc:
             self.send_json(503, {"error": str(exc)})
             return
@@ -3670,7 +3791,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.send_json(200, {
             "transcript": transcript,
-            "engine": "vosk-local-ru",
+            "engine": transcription_engine,
             "storage": "temporary-server-processing-only",
         })
 
@@ -3721,12 +3842,12 @@ class Handler(BaseHTTPRequestHandler):
             item for item in matches
             if _article_candidate_is_applicable(situation, item, semantic_scores)
         ]
-        legal_articles = build_legal_window_articles(situation, matches, selected_rows=selected_rows, limit=4)
+        legal_articles = build_legal_window_articles(situation, matches, selected_rows=selected_rows, limit=2)
         conditional_candidates = sum(
             1 for item in applicable_candidates
             if (review := _article_specific_review(situation, item)) and review["status"] == "conditional"
         )
-        relationship_groups = build_legal_relationship_groups(situation, matches)
+        relationship_groups = []
         legal_validation = {
             "checked_candidates": len(matches),
             "applicable_candidates": len(applicable_candidates),
@@ -3747,7 +3868,7 @@ class Handler(BaseHTTPRequestHandler):
         legal_window = {
             "title": "Разбор законодательства",
             "explanation": answer,
-            "relationships": relationship_groups[:2],
+            "relationships": [],
             "articles": legal_articles,
         }
         self.send_json(200, {
