@@ -94,7 +94,7 @@ jobs:
               'Локальный русскоязычный помощник на VDS', 'понимает свободную разговорную речь', 'готовую реплику для посетителя',
               'id="assistantStop"', 'id="assistantAudioPlayer"', 'id="assistantSendAudio"',
               'id="assistantQuickReply"', 'id="assistantQuickReplyText"', 'id="assistantQuickCopy"',
-              'id="assistantActionWindow"', 'id="assistantLegalWindow"', 'КОНКРЕТНЫЕ ДЕЙСТВИЯ', 'РАЗБОР ЗАКОНОДАТЕЛЬСТВА',
+              'id="assistantActionWindow"', 'id="assistantLegalWindow"', 'КОНКРЕТНЫЕ ДЕЙСТВИЯ', 'РАЗБОР ЗАКОНОДАТЕЛЬСТВА', 'Сначала показаны готовая реплика и конкретные действия', 'правовые основания каждого шага',
               'id="assistantActionPlan"', 'id="assistantActionSteps"', 'ПЛАН ДЕЙСТВИЙ СОТРУДНИКА USSS', 'id="assistantChecks"', 'id="assistantCheckList"', 'БЕЗ ДОПОЛНИТЕЛЬНЫХ ВОПРОСОВ',
               'СНАЧАЛА СКАЖИ ЭТО', 'data.ai_mode',
               'MediaRecorder', '/api/assistant/transcribe',
