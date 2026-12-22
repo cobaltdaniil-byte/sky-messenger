@@ -402,7 +402,7 @@ test("creates separate notices for the saved General Prosecutor, FIB director, a
     "директора ФИБов и Генерального прокурора о настоящем определении."
   );
   assert.deepEqual(
-    contacts.map(contact => [contact.name, contact.number]),
+    JSON.parse(JSON.stringify(contacts)).map(contact => [contact.name, contact.number]),
     [
       ["Kez Orlov", "27913542"],
       ["Nik Morn", "12221222"],
@@ -423,7 +423,7 @@ test("recognizes formal FIB and General Prosecutor aliases in a court notificati
     "ПОСТАНОВИЛ: Поручить USSS направить уведомление руководителю Федерального бюро расследований " +
     "и генпрокурору."
   );
-  assert.deepEqual(contacts.map(contact => contact.name), ["Kez Orlov", "Nik Morn"]);
+  assert.deepEqual(JSON.parse(JSON.stringify(contacts)).map(contact => contact.name), ["Kez Orlov", "Nik Morn"]);
 });
 
 test("does not create agency notices for negated notification instructions or mere mentions", () => {
@@ -435,14 +435,14 @@ test("does not create agency notices for negated notification instructions or me
   const matcherSource = page.slice(start + startMarker.length, end) + "\nextractCourtNoticeContacts";
   const extractCourtNoticeContacts = runInNewContext(matcherSource);
   assert.deepEqual(
-    extractCourtNoticeContacts(
+    JSON.parse(JSON.stringify(extractCourtNoticeContacts(
       "Не требуется уведомлять администрацию губернатора. " +
       "Директора ФИБов не нужно оповещать. Генерального прокурора не следует уведомлять."
-    ),
+    ))),
     []
   );
   assert.deepEqual(
-    extractCourtNoticeContacts("Администрация губернатора указана в деле, а FIB упоминается в приложении."),
+    JSON.parse(JSON.stringify(extractCourtNoticeContacts("Администрация губернатора указана в деле, а FIB упоминается в приложении."))),
     []
   );
 });
