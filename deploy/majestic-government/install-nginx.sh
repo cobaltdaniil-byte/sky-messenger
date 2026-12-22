@@ -576,7 +576,7 @@ if [[ "$ARCH" == "x86_64" || "$ARCH" == "aarch64" ]]; then
   elif (( MEM_TOTAL_GIB >= 6 && MEM_AVAILABLE_GIB >= 3 && DISK_FREE_GIB >= 2 )); then
     MODEL_REPO="ggml-org/Qwen3-1.7B-GGUF"
     MODEL_TIER="qwen3-1.7b"
-    MODEL_CONTEXT=6144
+    MODEL_CONTEXT=8192
   fi
 fi
 
@@ -585,15 +585,18 @@ if [[ -n "$MODEL_REPO" ]]; then
   echo "MAJESTIC_LOCAL_LLM_TIER=$MODEL_TIER"
   install -d -m 0750 -o majestic-government -g majestic-government "$LLM_HOME"
   if [[ ! -x "$LLAMA_BIN" ]]; then
-    curl --fail --location --retry 3 --connect-timeout 15 --max-time 180 \
-      "https://llama.app/install.sh" -o /tmp/majestic-llama-install.sh
-    chmod 0644 /tmp/majestic-llama-install.sh
-    if ! runuser -u majestic-government -- env \
-      HOME="$LLM_HOME" SKIP_CUDA=1 SKIP_ROCM=1 SKIP_VULKAN=1 \
-      bash /tmp/majestic-llama-install.sh; then
-      echo "llama.cpp CPU runtime installation failed; rules fallback remains enabled." >&2
+    if curl --fail --location --retry 3 --connect-timeout 15 --max-time 180 \
+      "https://llama.app/install.sh" -o /tmp/majestic-llama-install.sh; then
+      chmod 0644 /tmp/majestic-llama-install.sh
+      if ! runuser -u majestic-government -- env \
+        HOME="$LLM_HOME" SKIP_CUDA=1 SKIP_ROCM=1 SKIP_VULKAN=1 \
+        bash /tmp/majestic-llama-install.sh; then
+        echo "llama.cpp CPU runtime installation failed; rules fallback remains enabled." >&2
+      fi
+      rm -f /tmp/majestic-llama-install.sh
+    else
+      echo "Could not download llama.cpp installer; rules fallback remains enabled." >&2
     fi
-    rm -f /tmp/majestic-llama-install.sh
   fi
 
   if [[ -x "$LLAMA_BIN" ]]; then
@@ -660,6 +663,7 @@ UNIT
     fi
   else
     echo "llama.cpp runtime binary is unavailable; rules fallback remains enabled." >&2
+    systemctl disable --now majestic-government-llm.service 2>/dev/null || true
   fi
 else
   echo "MAJESTIC_LOCAL_LLM_TIER=rules-fallback"
