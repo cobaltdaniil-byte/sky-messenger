@@ -590,6 +590,226 @@ def _local_model_ready() -> bool:
         return False
 
 
+def _safe_model_json(content: str) -> dict | None:
+    text = str(content or "").strip()
+    fence = chr(96) * 3
+    if text.startswith(fence):
+        text = re.sub(r"^" + re.escape(fence) + r"(?:json)?\s*", "", text, flags=re.I)
+        text = re.sub(r"\s*" + re.escape(fence) + r"$", "", text)
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end <= start:
+        return None
+    try:
+        result = json.loads(text[start:end + 1])
+    except (ValueError, TypeError):
+        return None
+    return result if isinstance(result, dict) else None
+
+
+def _model_candidates(matches: list[sqlite3.Row]) -> list[dict]:
+    candidates = []
+    total_chars = 0
+    for row in matches:
+        item = {
+            "category": str(row["category"]),
+            "law_title": str(row["law_title"]),
+            "article": str(row["article"]),
+            "title": str(row["title"]),
+            "body": str(row["body"] or "").strip()[:1250],
+        }
+        size = len(json.dumps(item, ensure_ascii=False))
+        if total_chars + size > 26000:
+            break
+        candidates.append(item)
+        total_chars += size
+        if len(candidates) >= 24:
+            break
+    return candidates
+
+
+def _call_local_language_model(situation: str, context: dict, matches: list[sqlite3.Row]) -> dict | None:
+    """Use the on-VDS Russian-capable model; its legal citations are restricted to supplied corpus rows."""
+    if not LOCAL_LLM_ENABLED:
+        return None
+    candidates = _model_candidates(matches)
+    entities = recognize_rp_entities(situation)
+    system_prompt = (
+        "Ты — русскоязычный интеллектуальный помощник сотрудников MAJESTIC GOVERNMENT в ролевом игровом мире. "
+        "Ты работаешь на локальной модели внутри VDS. Все пользователи говорят по-русски, часто разговорно: "
+        "сокращают слова, используют жаргон, сленг, английские аббревиатуры, произносят их русскими названиями букв, "
+        "делают опечатки и ошибки голосовой диктовки. Понимай смысл фразы по контексту, а не только по точному совпадению слов. "
+        "Различай LSPD и общее PD; FIB и FBI — разные аббревиатуры; произнесённые «эл-эс-пи-ди», «эф-ай-би», "
+        "«эф-би-ай», «пи-ди» распознавай как соответствующие английские буквы. «Глава смены», «старший смены», "
+        "«начальник смены» — должностные роли, а не названия организаций и не автоматическое доказательство полномочий. "
+        "Не смешивай говорящего сотрудника, других сотрудников, граждан и свидетелей. "
+        "Отдельно определи служебную миссию и конкретный инцидент: выездная операция может одновременно включать задержание, "
+        "сопровождение, обыск, угрозу или другое событие. Учитывай отрицания, условные фразы, цитаты, последовательность событий "
+        "и различие между тем, что человек видел, что ему сообщили и что он предполагает. "
+        "Не задавай пользователю уточняющих вопросов. Если данных не хватает, дай рабочий предварительный план и перечисли "
+        "конкретные факты, которые сотрудник должен проверить на месте. "
+        "Правовой корпус ниже — единственный источник права для ответа. Не используй реальные законы США, интернет-знания "
+        "или вымышленные нормы. Выбирай ссылки только из переданных статей. Не придумывай сроки, процедуры, полномочия, "
+        "санкции или содержание отсутствующего Процессуального кодекса. Если подходящей статьи среди источников нет, "
+        "честно укажи это. Сам факт присутствия, странное поведение, отсутствие цели визита, спор или отказ без проверки "
+        "законности требования не превращай автоматически в состав преступления. Удостоверение подтверждает личность, "
+        "но не создаёт полномочий. Не предлагай силу или задержание без самостоятельного основания. "
+        "Ответ должен быть конкретным и лаконичным. Сначала сформулируй готовую реплику, которую сотрудник может произнести "
+        "сейчас; затем 3–5 последовательных действий; затем правовую оценку и важный нюанс. "
+        "Не раскрывай внутренние рассуждения. Верни только корректный JSON, без Markdown и без текста до/после JSON."
+    )
+    user_payload = {
+        "situation_as_written": situation,
+        "recognized_context_from_local_parser": context,
+        "recognized_department_and_role_aliases": entities,
+        "candidate_legal_articles": candidates,
+        "output_schema": {
+            "quick_reply": "string: ready-to-say Russian phrase, no invented article numbers",
+            "summary": "string: one concise conclusion",
+            "mission_label": "string",
+            "incident_label": "string",
+            "steps": [{"title": "string", "detail": "string"}],
+            "checks_to_verify": ["string"],
+            "legal_analysis": "string: reasoned assessment; do not write article numbers here",
+            "selected_references": [{"category": "usss|criminal|administrative", "article": "string", "reason": "string"}],
+            "important_nuance": "string",
+            "recognized_departments": ["LSPD", "PD", "FIB", "FBI", "LSCSD", "USSS"],
+            "recognized_positions": ["string"]
+        },
+        "rules": [
+            "Никаких встречных вопросов пользователю.",
+            "Не выдумывай участников, обстоятельства или полномочия.",
+            "Выбранные selected_references должны дословно совпадать по category и article с candidate_legal_articles.",
+            "Если статья не подходит, не включай её только ради количества.",
+            "Для неизвестных фактов используй checks_to_verify, а не вопросы.",
+            "quick_reply должна быть готовой фразой от лица того сотрудника, чью роль можно уверенно установить; при неясности используй нейтральную реплику.",
+            "Не пиши номера статей внутри quick_reply и legal_analysis: ссылки будут добавлены программно из проверенного корпуса.",
+            "Не называй лицо виновным: давай предварительную правовую оценку по установленным признакам.",
+            "Если фраза содержит PD, не заменяй её на LSPD. Если содержит FIB, не заменяй на FBI."
+        ]
+    }
+    request_payload = {
+        "model": LOCAL_LLM_MODEL,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
+        ],
+        "temperature": 0.15,
+        "top_p": 0.85,
+        "max_tokens": 1350,
+        "response_format": {"type": "json_object"},
+    }
+    try:
+        request = urllib.request.Request(
+            LOCAL_LLM_URL,
+            data=json.dumps(request_payload, ensure_ascii=False).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Accept": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(request, timeout=LOCAL_LLM_TIMEOUT) as response:
+            envelope = json.loads(response.read(2_000_000).decode("utf-8"))
+        content = envelope["choices"][0]["message"]["content"]
+        parsed = _safe_model_json(content)
+        if not parsed:
+            return None
+        return _validate_local_model_result(parsed, matches)
+    except Exception as exc:
+        print("MAJESTIC_LOCAL_LLM_ERROR=" + type(exc).__name__, flush=True)
+        return None
+
+
+def _validate_local_model_result(result: dict, matches: list[sqlite3.Row]) -> dict | None:
+    """Drop ungrounded law references and malformed fields before presenting model output."""
+    allowed = {
+        (str(row["category"]), str(row["article"])): row
+        for row in matches
+    }
+    selected = []
+    seen = set()
+    raw_references = result.get("selected_references", [])
+    for item in raw_references if isinstance(raw_references, list) else []:
+        if not isinstance(item, dict):
+            continue
+        key = (str(item.get("category", "")).strip(), str(item.get("article", "")).strip())
+        if key not in allowed or key in seen:
+            continue
+        seen.add(key)
+        selected.append({
+            "row": allowed[key],
+            "reason": str(item.get("reason", "")).strip()[:500],
+        })
+    steps = []
+    raw_steps = result.get("steps", [])
+    for item in raw_steps if isinstance(raw_steps, list) else []:
+        if not isinstance(item, dict):
+            continue
+        title = str(item.get("title", "")).strip()
+        detail = str(item.get("detail", "")).strip()
+        if title and detail:
+            steps.append({"title": title[:110], "detail": detail[:950]})
+        if len(steps) >= 5:
+            break
+    raw_checks = result.get("checks_to_verify", [])
+    checks = [
+        str(item).strip()[:500]
+        for item in (raw_checks if isinstance(raw_checks, list) else [])
+        if str(item).strip()
+    ][:8]
+    raw_departments = result.get("recognized_departments", [])
+    recognized_departments = [
+        code for code in raw_departments if code in RP_DEPARTMENT_CONCEPTS
+    ] if isinstance(raw_departments, list) else []
+    raw_positions = result.get("recognized_positions", [])
+    positions = [
+        str(item).strip()[:100]
+        for item in (raw_positions if isinstance(raw_positions, list) else [])
+        if str(item).strip()
+    ][:6]
+    def clean_text(key: str, limit: int) -> str:
+        return str(result.get(key, "")).strip()[:limit]
+    validated = {
+        "quick_reply": clean_text("quick_reply", 1400),
+        "summary": clean_text("summary", 1800),
+        "mission_label": clean_text("mission_label", 120),
+        "incident_label": clean_text("incident_label", 120),
+        "legal_analysis": clean_text("legal_analysis", 3000),
+        "important_nuance": clean_text("important_nuance", 1800),
+        "steps": steps,
+        "checks_to_verify": checks,
+        "selected_references": selected,
+        "recognized_departments": recognized_departments,
+        "recognized_positions": positions,
+    }
+    return validated if validated["quick_reply"] and steps else None
+
+
+def _model_grounded_answer(result: dict) -> tuple[str, list[str]]:
+    """Compose the memo from model reasoning plus exact article identifiers/text from the legal DB."""
+    lines = ["КРАТКИЙ ВЫВОД", result["summary"] or "Оценка сформирована локальной языковой моделью по переданным фактам."]
+    if result["legal_analysis"]:
+        prose = result["legal_analysis"]
+        prose = re.sub(r"стать[яеию]\s+\d+(?:\.\d+)*", "соответствующая норма", prose, flags=re.I)
+        lines.extend(["", "ПРАВОВАЯ ОЦЕНКА", prose])
+    refs = []
+    if result["selected_references"]:
+        lines.extend(["", "ПРАВОВАЯ ОСНОВА"])
+        for selected in result["selected_references"]:
+            row = selected["row"]
+            ref = _article_reference(row)
+            refs.append(ref)
+            lines.append("• " + ref + (": " + selected["reason"] if selected["reason"] else ""))
+            body = str(row["body"]).strip()
+            if body:
+                lines.append("  Текст источника: " + body[:850])
+    else:
+        lines.extend(["", "ПРАВОВАЯ ОСНОВА", "По переданным кандидату статьям модель не выбрала норму, которую можно уверенно применить. Проверьте раздел законодательства вручную; выдумывать статью нельзя."])
+    if result["important_nuance"]:
+        lines.extend(["", "ВАЖНЫЙ НЮАНС", result["important_nuance"]])
+    if result["checks_to_verify"]:
+        lines.extend(["", "ПРОВЕРЬ НА МЕСТЕ"])
+        lines.extend("• " + item for item in result["checks_to_verify"])
+    return "\n".join(lines), refs
+
+
 def interpret_situation_context(value: str) -> dict:
     """Infer mission and incident together on the first description; never ask follow-up questions."""
     text = _normalized_text(value)
