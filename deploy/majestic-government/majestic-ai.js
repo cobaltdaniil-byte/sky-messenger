@@ -304,19 +304,19 @@ export function parseCourtDocuments(sourceText) {
     ? dateMatch[3] + "-" + dateMatch[2].padStart(2, "0") + "-" + dateMatch[1].padStart(2, "0")
     : "";
 
-  // The issuing court is identified from the first ten non-empty OCR lines
-  // of the primary source document. Ignore filename separators inserted when
-  // files are combined; never infer the issuing court from the document body.
+  // Prefer an explicit court caption in the first ten non-empty OCR lines.
+  // If the caption is missing or OCR moved it deeper into the document, inspect
+  // the complete OCR text and distinguish the issuing court from courts merely
+  // mentioned as prior, lower, higher, or appellate courts.
   const courtTypePatterns = [
     [/(?:окружн[а-яё]*\s+суд[а-яё]*|district\s+court)/iu, "Окружной"],
     [/(?:апелляционн[а-яё]*\s+суд[а-яё]*|appellate\s+court)/iu, "Апелляционный"],
     [/(?:верховн[а-яё]*\s+суд[а-яё]*|supreme\s+court)/iu, "Верховный"]
   ];
-  const documentHeaderLines = partyCaptionSource.split("\n")
+  const documentLines = partyCaptionSource.split("\n")
     .map(line => line.trim())
     .filter(Boolean)
-    .filter(line => !/^[-—–=]{2,}\s*.+?\s*[-—–=]{2,}$/u.test(line))
-    .slice(0, 10);
+    .filter(line => !/^[-—–=]{2,}\s*.+?\s*[-—–=]{2,}$/u.test(line));
   const findCourtType = value => courtTypePatterns
     .map(([pattern, label]) => {
       const match = pattern.exec(value);
@@ -324,7 +324,77 @@ export function parseCourtDocuments(sourceText) {
     })
     .filter(Boolean)
     .sort((left, right) => left.index - right.index)[0]?.label || "";
-  const court = documentHeaderLines.map(findCourtType).find(Boolean) || "";
+  const headerCourt = documentLines.slice(0, 10).map(findCourtType).find(Boolean) || "";
+
+  const inferIssuingCourtFromFullDocument = () => {
+    const fullDocument = partyCaptionSource;
+    const candidates = [];
+    const issuingAction = /(?:рассмотрев|рассмотрел[аои]?|рассматривал[аои]?|постановил[аои]?|определил[аои]?|решил[аои]?|установил[аои]?|вынес[а-яё]*|принял[а-яё]*|принимает|отменил[аои]?|изменил[аои]?|оставил[а-яё]*|удовлетворил[а-яё]*|отказал[а-яё]*|heard|considered|reviewed|issued|ruled|ordered|determined|decided|reversed|affirmed|denied|granted)\b/iu;
+    const historicalReference = /(?:ранее|прежн[а-яё]*|предыдущ[а-яё]*|нижестоящ[а-яё]*|вышестоящ[а-яё]*|обжалуем[а-яё]*|обжалован[а-яё]*|в\s+порядке\s+апелляц[а-яё]*|передан[а-яё]*\s+из|направлен[а-яё]*\s+из|решени[ея]\s+другого|судом\s+первой\s+инстанции)/iu;
+    const standaloneCourtLine = /^(?:(?:окружн[а-яё]*|апелляционн[а-яё]*|верховн[а-яё]*)\s+суд[а-яё]*|district\s+court|appellate\s+court|supreme\s+court)(?:\s+(?:(?:штата|state)\s+)?(?:сан[-\s]?андреас(?:а)?|san[-\s]?andreas))?[.!:;]?\s*$/iu;
+    for (const [pattern, label] of courtTypePatterns) {
+      const globalPattern = new RegExp(pattern.source, pattern.flags.includes("g") ? pattern.flags : pattern.flags + "g");
+      for (const match of fullDocument.matchAll(globalPattern)) {
+        const endOfMatch = match.index + match[0].length;
+        const before = fullDocument.slice(Math.max(0, match.index - 110), match.index);
+        const after = fullDocument.slice(endOfMatch, Math.min(fullDocument.length, endOfMatch + 190));
+        const lineStart = fullDocument.lastIndexOf("\n", match.index - 1) + 1;
+        const lineEndIndex = fullDocument.indexOf("\n", endOfMatch);
+        const line = fullDocument.slice(lineStart, lineEndIndex < 0 ? fullDocument.length : lineEndIndex).trim();
+
+        let score = 0;
+        // An isolated court caption repeated on a later scanned page is strong evidence.
+        if (standaloneCourtLine.test(line)) score += 14;
+
+        // A court named as the grammatical subject of the operative judicial action
+        // is much more likely to be the issuer than another court cited in the history.
+        const afterCourtName = after.replace(
+          /^\s*(?:(?:штата|state)\s+)?(?:сан[-\s]?андреас(?:а)?|san[-\s]?andreas)?\s*/iu,
+          ""
+        );
+        const immediateAction = afterCourtName.match(/^\s*[,;:—-]?\s*/u)?.[0] ?? "";
+        const actionOffset = afterCourtName.slice(immediateAction.length).search(issuingAction);
+        if (actionOffset >= 0 && actionOffset <= 105 &&
+            !/[.!?]/u.test(afterCourtName.slice(0, immediateAction.length + actionOffset))) {
+          score += Math.max(8, 18 - Math.floor(actionOffset / 12));
+        }
+
+        // Court names in a signature/heading context are useful even when OCR
+        // places them below the first page header.
+        if (/(?:председательствующ[а-яё]*|судь[яи]|состав\s+суда|именем\s+штата)\s*$/iu.test(before)) {
+          score += 8;
+        }
+
+        // Penalize references that explicitly describe another stage or an earlier
+        // court decision; they should not override the court issuing this document.
+        if (historicalReference.test(before.slice(-105)) || historicalReference.test(after.slice(0, 105))) {
+          score -= 22;
+        }
+
+        // Mentions framed as a comparison or as the source of an appealed decision
+        // are references, not an issuing-court caption.
+        if (/(?:решени[ея]|определени[ея]|постановлени[ея]|приговор[а-яё]*)\s+(?:этого\s+|указанного\s+)?$/iu.test(before)) {
+          score -= 5;
+        }
+
+        candidates.push({ label, score, index: match.index });
+      }
+    }
+
+    if (!candidates.length) return "";
+    const bestScore = Math.max(...candidates.map(candidate => candidate.score));
+    if (bestScore > 0) {
+      return candidates
+        .filter(candidate => candidate.score === bestScore)
+        .sort((left, right) => left.index - right.index)[0].label;
+    }
+
+    // With no strong contextual clue, only infer a type when the entire document
+    // contains one unambiguous, non-contradicted court type. Otherwise stay blank.
+    const uncontradicted = new Set(candidates.filter(candidate => candidate.score >= 0).map(candidate => candidate.label));
+    return uncontradicted.size === 1 ? [...uncontradicted][0] : "";
+  };
+  const court = headerCourt || inferIssuingCourtFromFullDocument();
 
   // The notice describes the underlying case, not the type of the published judicial act.
   let caseType = "";
