@@ -198,6 +198,62 @@ class Tests(unittest.TestCase):
         self.assertEqual(result["storage"], "temporary-server-processing-only")
 
 
+    def test_prosecutor_escort_stopped_by_ospd_gets_practical_script_and_conditional_authority(self):
+        rows = [
+            ("usss", service.USSS_LAW_TITLE, "4", "Защитная миссия",
+             "Другие лица могут быть взяты под государственную охрану по приказу Генерального прокурора или Министра национальной безопасности. При сопровождении объекта защитной миссии сотрудники вправе находиться на территории, где вправе находиться сопровождаемое лицо по его приглашению.",
+             "Тестовый закон"),
+            ("usss", service.USSS_LAW_TITLE, "6", "Права USSS",
+             "Секретная служба имеет права в целях выполнения возложенных обязанностей.", "Тестовый закон"),
+            ("usss", service.USSS_LAW_TITLE, "7", "Обязанности USSS",
+             "Обеспечивать сопровождение объектов защитной миссии и поддерживать общественный порядок.", "Тестовый закон"),
+            ("usss", service.USSS_LAW_TITLE, "8", "Физическая сила",
+             "Физическая сила применяется, если ненасильственные способы не обеспечивают исполнение обязанностей.", "Тестовый закон"),
+            ("usss", service.USSS_LAW_TITLE, "10", "Специальные средства",
+             "Специальные средства применяются только в предусмотренных законом целях.", "Тестовый закон"),
+            ("usss", service.USSS_LAW_TITLE, "14", "Правовая защита",
+             "Законные требования сотрудников USSS обязательны. Для задержания и обыска есть прямо установленные исключения.", "Тестовый закон"),
+            ("criminal", service.CRIMINAL_LAW_TITLE, "17.6", "Неповиновение законному требованию",
+             "Неповиновение законному распоряжению или требованию правомочного лица либо воспрепятствование исполнению им служебных обязанностей.", "Тестовый кодекс"),
+            ("criminal", service.CRIMINAL_LAW_TITLE, "16.10.1", "Злостное неисполнение судебных актов",
+             "Злостное неисполнение судебного акта, постановления прокуратуры или ордера либо воспрепятствование их исполнению сотрудником государственной структуры.", "Тестовый кодекс"),
+        ]
+        with service.connect_db() as db:
+            db.executemany(
+                """INSERT INTO legal_articles
+                   (category, law_title, article, title, body, source, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(category, law_title, article) DO UPDATE SET
+                     title=excluded.title, body=excluded.body,
+                     source=excluded.source, updated_at=excluded.updated_at""",
+                [(cat, law, number, title, body, source, 1)
+                 for cat, law, number, title, body, source in rows],
+            )
+        situation = "Я сотрудник ESS, сопровождаю прокурора, и сотрудник ОСПД пытается меня остановить. Что мне делать?"
+        self.assertTrue(service.is_prosecutor_escort_interference_case(situation))
+        matches = service.legal_matches(situation)
+        found = {(r["category"], r["article"]) for r in matches}
+        for key in (("usss", "4"), ("usss", "7"), ("usss", "14"),
+                    ("criminal", "17.6"), ("criminal", "16.10.1")):
+            self.assertIn(key, found)
+        answer = service.local_legal_analysis(situation, matches)
+        self.assertIn("ГОТОВЫЕ ФРАЗЫ", answer)
+        self.assertIn("требуете остановиться мне, сопровождаемому прокурору или всей группе", answer)
+        self.assertIn("статье 4, части 3, пункт", answer)
+        self.assertIn("не является объектом защитной миссии", answer.lower())
+        self.assertIn("сам факт того, что сотрудник ОСПД произнёс требование", answer.lower())
+        self.assertIn("не задерживай сотрудника ОСПД", answer.lower())
+        self.assertIn("отдельного закона или регламента ОСПД нет", answer.lower())
+        self.assertNotIn("примечание к статье 4 ч. 3 отдельно предусматривает особый порядок ограничения числа", answer)
+
+        general = "Я сотрудник ESS, сопровождаю Генерального прокурора, и ОСПД пытается остановить меня."
+        general_answer = service.local_legal_analysis(general, service.legal_matches(general))
+        self.assertIn("Генеральный прокурор", general_answer)
+        self.assertIn("особый порядок ограничения числа сопровождающих", general_answer)
+
+        not_a_stop = "Я сопровождаю прокурора, сотрудник ОСПД проверяет документы, но не останавливает проход."
+        self.assertFalse(service.is_prosecutor_escort_interference_case(not_a_stop))
+
     def test_usss_lobby_interference_produces_two_orders_article_and_cautious_detention(self):
         rows = [
             ("criminal", service.CRIMINAL_LAW_TITLE, "17.6", "Неповиновение законному требованию",
