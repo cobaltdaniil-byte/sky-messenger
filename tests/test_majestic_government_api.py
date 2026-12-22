@@ -355,7 +355,8 @@ class Tests(unittest.TestCase):
         self.assertIn("сопровождение / охрана", context["actions"])
         escort_answer = service.local_legal_analysis(escort, service.legal_matches(escort))
         spoken = service.primary_spoken_reply(escort, escort_answer)
-        self.assertIn("Я сотрудник ESS", spoken)
+        self.assertIn("Я сотрудник USSS", spoken)
+        self.assertNotIn("Я сотрудник ESS", spoken)
         self.assertIn("на каком правовом основании", spoken.lower())
 
         detention = "Я сотрудник USSS. Мне нужно задержать гражданина, который напал на посетителя."
