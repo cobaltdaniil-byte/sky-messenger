@@ -4048,7 +4048,7 @@ class Handler(BaseHTTPRequestHandler):
             if _article_candidate_is_applicable(situation, item, semantic_scores)
         ]
         legal_articles = build_legal_window_articles(situation, matches, selected_rows=selected_rows, limit=1 if context["key"] == "escort_ospd_presence" else 2)
-        # Article cards are the single source of legal citations in the UI. Do not also
+        # The final article cards are the sole legal-citation list shown in the UI. Do not also
         # emit every retrieved candidate as a second, sprawling "checked provisions" list.
         refs = []
         conditional_candidates = sum(
