@@ -477,6 +477,7 @@ def _normalized_text(value: str) -> str:
     return re.sub(r"\s+", " ", value).strip()
 
 
+# Scenario-first legal answers: protectee status, jurisdiction, exact dialogue, and proportionality.
 def is_prosecutor_escort_interference_case(value: str) -> bool:
     """Recognize a concrete attempt to stop an officer while escorting a prosecutor."""
     text = _normalized_text(value)
