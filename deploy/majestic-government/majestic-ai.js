@@ -262,9 +262,19 @@ export function parseCourtDocuments(sourceText) {
     }
   }
 
+  // Court documents can name the same USSS assignment by role instead of acronym:
+  // "судебным приставам", "агентам Секретной службы", "сотрудникам Секретной службы".
+  // Match inflected verbs because operative clauses vary across court templates.
+  const usssAssigneePattern =
+    /\bUSSS\b|секретн[а-яё]*\s+служб[а-яё]*|судебн[а-яё]*\s+пристав[а-яё]*/iu;
+  const usssActionPattern =
+    /обяз\w*|поруч\w*|предпис\w*|возлож\w*|обеспеч\w*|уведом\w*|извест\w*|оповест\w*|сообщ\w*|направ\w*|перед\w*|предостав\w*|подготов\w*|провед\w*|организ\w*|представ\w*|сопровод\w*|достав\w*|запрос\w*|исполн\w*/iu;
+  const usssNegativeActionPattern =
+    /\bне\s+(?:обяз\w*|поруч\w*|предпис\w*|возлож\w*|обеспеч\w*|уведом\w*|извест\w*|оповест\w*|сообщ\w*|направ\w*|перед\w*|предостав\w*|подготов\w*|провед\w*|организ\w*|представ\w*|сопровод\w*|достав\w*|запрос\w*|исполн\w*)/iu;
   const usssInstructions = operativePoints.filter(point =>
-    /\bUSSS\b|секретн[а-яё]*\s+служб|сотрудник[а-яё]*\s+USSS/i.test(point) &&
-    /обязать|поручить|предписать|возложить|обеспечить|уведомить|предоставить|направить|передать|подготовить|провести|организовать|представить|сопроводить|доставить|запросить/i.test(point)
+    usssAssigneePattern.test(point) &&
+    usssActionPattern.test(point) &&
+    !usssNegativeActionPattern.test(point)
   ).join("\n");
 
   const participantClarifications = operativePoints.filter(point =>
