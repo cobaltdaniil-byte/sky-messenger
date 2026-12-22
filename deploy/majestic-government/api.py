@@ -4037,6 +4037,12 @@ class Handler(BaseHTTPRequestHandler):
                 contacts.append(item)
                 seen.add(key)
 
+        # A recognized institutional party is delivered to its saved named
+        # representative; never address the message to a truncated office caption.
+        for contact in contacts:
+            if contact["name"] not in recipients:
+                recipients.append(contact["name"])
+
         raw_source_documents = raw.get("sourceDocuments", [])
         if not isinstance(raw_source_documents, list) or len(raw_source_documents) > MAX_TASK_FILES:
             raise ValueError("Архив распознанных документов некорректен.")
