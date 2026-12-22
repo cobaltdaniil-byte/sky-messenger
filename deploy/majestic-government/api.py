@@ -2858,12 +2858,11 @@ def employee_action_plan(situation: str) -> dict:
     text = _normalized_text(situation)
     scenario = context["key"]
     mission = context["mission"]
-    immediate_risk = _has_positive_action(
     if context["key"] == "escort_ospd_presence":
         return {
             "steps": [
                 {
-                    "title": "1. Кратко объясни, зачем ты здесь",
+                    "title": "1. Объясни цель присутствия",
                     "detail": "Ответь: «Я сотрудник USSS. Нахожусь в ОСПД при исполнении и сопровождаю лицо в рамках служебного задания. Готов предъявить удостоверение и подтвердить основание сопровождения. Подскажите, действует ли здесь конкретное ограничение на нахождение сопровождаемого лица?»"
                 },
                 {
@@ -2881,6 +2880,7 @@ def employee_action_plan(situation: str) -> dict:
             ]
         }
 
+    immediate_risk = _has_positive_action(
         situation,
         r"(оружи\w*|выстрел\w*|стрел\w*|напал\w*|нападени\w*|драка|избил\w*|ударил\w*|"
         r"угрожа\w*|кровотеч\w*|без сознани\w*|ранен\w*)",
