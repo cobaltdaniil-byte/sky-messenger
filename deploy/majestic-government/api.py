@@ -4621,12 +4621,28 @@ class Handler(BaseHTTPRequestHandler):
                 if not assignment:
                     self.send_json(404, {"error": "Задание не найдено или не назначено вам."})
                     return
-                if assignment["completed_at"] is None:
-                    db.execute(
-                        "UPDATE staff_task_assignments SET completed_at = ? WHERE task_id = ? AND user_id = ? AND completed_at IS NULL",
-                        (now, task_id, int(user["id"])),
-                    )
-            self.send_json(200, {"ok": True, "task_id": task_id, "completed_at": now})
+                # A task is shared by everyone it was assigned to. The first
+                # assigned employee who marks it complete closes every assignment.
+                # Preserve earlier completion timestamps for legacy partially-completed tasks.
+                db.execute(
+                    "UPDATE staff_task_assignments SET completed_at = COALESCE(completed_at, ?) WHERE task_id = ?",
+                    (now, task_id),
+                )
+                completed_count = int(db.execute(
+                    "SELECT COUNT(*) FROM staff_task_assignments WHERE task_id = ? AND completed_at IS NOT NULL",
+                    (task_id,),
+                ).fetchone()[0])
+                completed_at = db.execute(
+                    "SELECT MAX(completed_at) FROM staff_task_assignments WHERE task_id = ?",
+                    (task_id,),
+                ).fetchone()[0] or now
+            self.send_json(200, {
+                "ok": True,
+                "task_id": task_id,
+                "completed_at": int(completed_at),
+                "completed_count": completed_count,
+                "message": "Задание закрыто для всех назначенных сотрудников и перенесено в историю.",
+            })
             return
         if path == "/api/people/numbers/lookup":
             user = self.require_user()

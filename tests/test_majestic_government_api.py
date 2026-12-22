@@ -1858,6 +1858,69 @@ class Tests(unittest.TestCase):
         self.assertIn("addEventListener('blur', () => { void lookupPersonNumbers(recipients()); });", page)
 
 
+    def test_one_assignee_completes_shared_task_for_all_assignees(self):
+        employee_one, _ = self.register()
+        employee_two, _ = self.register()
+        admin_status, admin = self.bootstrap()
+        self.assertEqual(admin_status, 201, admin)
+        admin_cookie = self.cookies.get("mg_admin_session")
+        one_id = self.approve_registered_user(employee_one)
+        self.approve_registered_user(employee_two)
+
+        source = b"%PDF-1.4\\n% Shared task completion test\\n%%EOF"
+        status, created = self.call("/api/admin/tasks", {
+            "title": "Общее поручение для двух сотрудников",
+            "description": "Достаточно одного выполнения.",
+            "documentName": "shared-task.pdf",
+            "fileBase64": base64.b64encode(source).decode("ascii"),
+            "assignToAll": True,
+            "userIds": [],
+        })
+        self.assertEqual(status, 201, created)
+        task_id = created["task"]["id"]
+        self.assertEqual(created["task"]["assigned_count"], 2)
+
+        self.cookies = {}
+        status, login_one = self.call("/api/auth/login", {
+            "username": employee_one["username"], "password": employee_one["password"]
+        })
+        self.assertEqual(status, 200, login_one)
+        status, inbox_one = self.call("/api/tasks")
+        self.assertEqual(status, 200, inbox_one)
+        self.assertEqual(inbox_one["pending_count"], 1)
+
+        status, completed = self.call(f"/api/tasks/{task_id}/complete", {})
+        self.assertEqual(status, 200, completed)
+        self.assertEqual(completed["completed_count"], 2)
+        status, inbox_one_after = self.call("/api/tasks")
+        self.assertEqual(status, 200, inbox_one_after)
+        self.assertEqual(inbox_one_after["pending_count"], 0)
+        self.assertEqual(len(inbox_one_after["tasks"]), 1)
+        self.assertIsNotNone(inbox_one_after["tasks"][0]["completed_at"])
+
+        self.cookies = {"mg_admin_session": admin_cookie}
+        status, admin_tasks = self.call("/api/admin/tasks")
+        self.assertEqual(status, 200, admin_tasks)
+        self.assertEqual(admin_tasks["tasks"][0]["assigned_count"], 2)
+        self.assertEqual(admin_tasks["tasks"][0]["completed_count"], 2)
+
+        self.cookies = {}
+        status, login_two = self.call("/api/auth/login", {
+            "username": employee_two["username"], "password": employee_two["password"]
+        })
+        self.assertEqual(status, 200, login_two)
+        status, inbox_two = self.call("/api/tasks")
+        self.assertEqual(status, 200, inbox_two)
+        self.assertEqual(inbox_two["pending_count"], 0)
+        self.assertEqual(len(inbox_two["tasks"]), 1)
+        self.assertIsNotNone(inbox_two["tasks"][0]["completed_at"])
+
+        # A second click is safe and cannot reopen or duplicate the shared task.
+        status, repeated = self.call(f"/api/tasks/{task_id}/complete", {})
+        self.assertEqual(status, 200, repeated)
+        self.assertEqual(repeated["completed_count"], 2)
+
+
 
 if __name__ == "__main__":
     unittest.main()

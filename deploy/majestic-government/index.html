@@ -589,7 +589,7 @@
 
     <div class="view-panel" id="view-tasks" data-view-panel="tasks" hidden>
       <section class="task-page-head">
-        <div><div class="library-kicker">ЗАДАНИЯ СОТРУДНИКУ USSS</div><h1 class="task-page-title">Уведомления и задания</h1><p class="task-page-description">Здесь находятся документы и поручения, назначенные вам администратором. Открытие документа не закрывает уведомление: оно пропадёт из новых только после вашей отметки «Выполнено». Все завершённые задания сохраняются в истории.</p></div>
+        <div><div class="library-kicker">ЗАДАНИЯ СОТРУДНИКУ USSS</div><h1 class="task-page-title">Уведомления и задания</h1><p class="task-page-description">Здесь находятся общие документы и поручения, назначенные сотрудникам. Достаточно, чтобы один из назначенных сотрудников отметил задание «Выполнено»: оно исчезнет из новых у всех и сохранится в истории.</p></div>
         <button class="task-refresh" id="taskRefreshButton" type="button">Обновить задания</button>
       </section>
       <div class="task-columns">
@@ -876,6 +876,7 @@
         else if(view!=="builder"&&view!=="assistant")loadLibrary(view);
       }
       const taskDocumentUrls = new Map();
+      let taskListSignature = "";
       function taskDate(timestamp) {
         if (!timestamp) return "";
         return new Date(Number(timestamp) * 1000).toLocaleString("ru-RU", { dateStyle:"short", timeStyle:"short" });
@@ -1069,6 +1070,9 @@
         try {
           const data = await api("/api/tasks");
           const tasks = data.tasks || [];
+          taskListSignature = tasks
+            .map(task => String(task.id) + ":" + String(task.completed_at || ""))
+            .join("|");
           const pending = tasks.filter(task => !task.completed_at);
           const completed = tasks.filter(task => !!task.completed_at);
           setTaskBadge(data.pending_count ?? pending.length);
@@ -1102,7 +1106,17 @@
         if (!document.body.classList.contains("has-session")) return;
         try {
           const data = await api("/api/tasks");
+          const tasks = data.tasks || [];
+          const nextSignature = tasks
+            .map(task => String(task.id) + ":" + String(task.completed_at || ""))
+            .join("|");
           setTaskBadge(data.pending_count || 0);
+          const tasksView = $("view-tasks");
+          if (tasksView && !tasksView.hidden && nextSignature !== taskListSignature) {
+            await loadTaskCenter();
+          } else {
+            taskListSignature = nextSignature;
+          }
         } catch (error) {}
       }
       $("taskRefreshButton").addEventListener("click",loadTaskCenter);
@@ -1348,7 +1362,7 @@
           $("assistantRetake").disabled=false;$("assistantDiscard").disabled=false;
         }
       });
-      setInterval(refreshTaskBadge, 60000);
+      setInterval(refreshTaskBadge, 15000);
       (async()=>{try{const data=await api("/api/auth/me");if(data.user.status!=="approved")throw new Error("Аккаунт ещё ожидает подтверждения администратора.");show(data.user);}
       catch(e){loginView();const errorMessage=String(e.message);if(errorMessage.includes("страницу /admin"))message(errorMessage);else if(!errorMessage.includes("войти в аккаунт")&&!errorMessage.includes("подтверждён"))message("Сервис авторизации пока недоступен. Обновите страницу позднее.");}})();
     })();
