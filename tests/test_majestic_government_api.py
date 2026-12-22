@@ -1190,5 +1190,66 @@ class Tests(unittest.TestCase):
         self.assertIn("досмотр", search.lower())
         self.assertNotIn("Уточните, пожалуйста", search)
 
+    def test_groq_provider_uses_gpt_oss_and_hidden_reasoning_json_mode(self):
+        response = mock.MagicMock()
+        response.__enter__.return_value.read.return_value = json.dumps(
+            {"choices": [{"message": {"content": "{}"}}]}
+        ).encode()
+        validated = {
+            "quick_reply": "Проверяю обстоятельства.",
+            "steps": [],
+            "checks_to_verify": [],
+        }
+        with (
+            mock.patch.object(service, "GROQ_API_KEY", "gsk-test-only-not-a-real-key"),
+            mock.patch.object(service, "LOCAL_LLM_ENABLED", False),
+            mock.patch.object(service, "_validate_local_model_result", return_value=validated),
+            mock.patch.object(service.urllib.request, "urlopen", return_value=response) as urlopen,
+        ):
+            result = service._call_local_language_model(
+                "Я сотрудник USSS. Нужно проверить обстоятельства задержания.", {}, []
+            )
+        self.assertIsNotNone(result)
+        self.assertEqual(result["_provider"], "groq")
+        request = urlopen.call_args.args[0]
+        self.assertEqual(request.full_url, "https://api.groq.com/openai/v1/chat/completions")
+        self.assertEqual(request.get_header("Authorization"), "Bearer gsk-test-only-not-a-real-key")
+        payload = json.loads(request.data.decode("utf-8"))
+        self.assertEqual(payload["model"], "openai/gpt-oss-120b")
+        self.assertEqual(payload["reasoning_effort"], "medium")
+        self.assertEqual(payload["reasoning_format"], "hidden")
+        self.assertEqual(payload["response_format"], {"type": "json_object"})
+        self.assertIn("candidate_legal_articles", payload["messages"][1]["content"])
+
+    def test_groq_provider_failure_falls_back_to_rule_engine(self):
+        with (
+            mock.patch.object(service, "GROQ_API_KEY", "gsk-test-only-not-a-real-key"),
+            mock.patch.object(service, "LOCAL_LLM_ENABLED", False),
+            mock.patch.object(
+                service.urllib.request, "urlopen",
+                side_effect=urllib.error.HTTPError(
+                    "https://api.groq.com/openai/v1/chat/completions", 429,
+                    "rate limit", {}, None
+                ),
+            ),
+        ):
+            result = service._call_local_language_model(
+                "Я сотрудник USSS. Нужно проверить обстоятельства задержания.", {}, []
+            )
+        self.assertIsNone(result)
+
+    def test_health_reports_groq_enabled_without_exposing_api_key(self):
+        secret = "gsk-test-only-not-a-real-key"
+        with (
+            mock.patch.object(service, "GROQ_API_KEY", secret),
+            mock.patch.object(service, "_local_model_ready", return_value=False),
+        ):
+            status, health = self.call("/api/health")
+        self.assertEqual(status, 200)
+        self.assertTrue(health["groq_enabled"])
+        self.assertEqual(health["language_model_provider"], "groq")
+        self.assertNotIn(secret, json.dumps(health))
+
+
 if __name__ == "__main__":
     unittest.main()
