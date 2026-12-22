@@ -1753,5 +1753,81 @@ class Tests(unittest.TestCase):
             self.assertEqual(cipher.decrypt(encrypted), b"proxy password")
 
 
+    def test_default_notification_contacts_are_added_only_for_requested_leadership(self):
+        cases = [
+            ("general_prosecutor", "Уведомить Генерального прокурора о результате."),
+            ("fib_leadership", "Доложить руководству FIB о ходе мероприятия."),
+            ("governor_administration", "Направить уведомление в Администрацию губернатора."),
+        ]
+        for key, instruction in cases:
+            with self.subTest(key=key):
+                plan, contacts = service.ensure_notification_contacts(
+                    {"steps": [{"title": instruction, "detail": "После завершения действия."}], "checks_to_verify": []}
+                )
+                expected = service.NOTIFICATION_CONTACTS[key]
+                self.assertEqual(len(contacts), 1)
+                self.assertEqual(contacts[0]["name"], expected["name"])
+                self.assertEqual(contacts[0]["number"], expected["number"])
+                self.assertIn(expected["name"], plan["steps"][0]["detail"])
+                self.assertIn(expected["number"], plan["steps"][0]["detail"])
+
+        negative, contacts = service.ensure_notification_contacts({
+            "steps": [{"title": "Не уведомлять Администрацию губернатора.", "detail": "Не требуется сообщать."}],
+            "checks_to_verify": [],
+        })
+        self.assertEqual(contacts, [])
+        self.assertNotIn("Leon Cardero", json.dumps(negative, ensure_ascii=False))
+
+    def test_person_number_directory_persists_and_finds_by_normalized_name(self):
+        employee, registration = self.register()
+        status, admin = self.bootstrap()
+        self.assertEqual(status, 201, admin)
+        with service.connect_db() as db:
+            user_id = db.execute(
+                "SELECT id FROM users WHERE username = ?", (employee["username"],)
+            ).fetchone()["id"]
+        self.assertEqual(self.call("/api/admin/review", {"userId": user_id, "action": "approve"})[0], 200)
+
+        self.cookies.clear()
+        status, signed_in = self.call("/api/auth/login", {
+            "username": employee["username"], "password": employee["password"]
+        })
+        self.assertEqual(status, 200, signed_in)
+
+        status, saved = self.call("/api/people/numbers/save", {
+            "name": "Nero Cardero", "number": "27913542"
+        })
+        self.assertEqual(status, 200, saved)
+        self.assertEqual(saved["person"]["number"], "27913542")
+
+        self.cookies.clear()
+        status, login = self.call("/api/auth/login", {
+            "username": employee["username"], "password": employee["password"]
+        })
+        self.assertEqual(status, 200, login)
+        status, lookup = self.call("/api/people/numbers/lookup", {
+            "names": ["  nero   cardero ", "Unknown Person"]
+        })
+        self.assertEqual(status, 200, lookup)
+        self.assertEqual(lookup["people"], [{"name": "nero cardero", "number": "27913542"}])
+
+    def test_person_number_directory_is_not_available_to_guests(self):
+        self.assertEqual(self.call("/api/people/numbers/save", {
+            "name": "Nero Cardero", "number": "27913542"
+        })[0], 401)
+        self.assertEqual(self.call("/api/people/numbers/lookup", {
+            "names": ["Nero Cardero"]
+        })[0], 401)
+
+    def test_notice_builder_has_per_recipient_number_editor_and_database_lookup(self):
+        page = (pathlib.Path(__file__).resolve().parents[1] / "deploy" / "majestic-government" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("person-number-input", page)
+        self.assertIn("person-number-save", page)
+        self.assertIn("/api/people/numbers/lookup", page)
+        self.assertIn("/api/people/numbers/save", page)
+        self.assertIn("void lookupPersonNumbers(names)", page)
+
+
+
 if __name__ == "__main__":
     unittest.main()
