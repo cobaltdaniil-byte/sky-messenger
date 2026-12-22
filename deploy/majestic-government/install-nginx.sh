@@ -570,7 +570,7 @@ if [[ "$ARCH" == "x86_64" || "$ARCH" == "aarch64" ]]; then
     MODEL_TIER="gigachat3.1-10b-russian"
     MODEL_CONTEXT=8192
   elif (( MEM_TOTAL_GIB >= 8 && MEM_AVAILABLE_GIB >= 5 && DISK_FREE_GIB >= 4 )); then
-    MODEL_REPO="Qwen/Qwen3-4B-GGUF"
+    MODEL_REPO="ggml-org/Qwen3-4B-GGUF"
     MODEL_TIER="qwen3-4b"
     MODEL_CONTEXT=8192
   elif (( MEM_TOTAL_GIB >= 6 && MEM_AVAILABLE_GIB >= 3 && DISK_FREE_GIB >= 2 )); then
@@ -601,10 +601,13 @@ if [[ -n "$MODEL_REPO" ]]; then
 
   if [[ -x "$LLAMA_BIN" ]]; then
     chown -R majestic-government:majestic-government "$LLM_HOME/.local" 2>/dev/null || true
-    LLM_UNIT="/etc/systemd/system/majestic-government-llm.service"
-    cat > "$LLM_UNIT.new" <<UNIT
+    ROUTER_UNIT="/etc/systemd/system/majestic-government-llm.service"
+    MODEL_UNIT="/etc/systemd/system/majestic-government-model.service"
+
+    # Keep the HTTP router in the foreground for systemd.
+    cat > "$ROUTER_UNIT.new" <<UNIT
 [Unit]
-Description=MAJESTIC GOVERNMENT private local language model
+Description=MAJESTIC GOVERNMENT local llama.cpp router
 After=network-online.target
 Wants=network-online.target
 
@@ -617,7 +620,41 @@ Environment=HOME=$LLM_HOME
 Environment=PATH=$LLM_HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 Environment=HF_HOME=$LLM_HOME/.cache/huggingface
 Environment=LLAMA_CACHE=$LLM_HOME/.cache/llama.cpp
-ExecStart=$LLAMA_BIN serve -hf $MODEL_REPO:$MODEL_QUANT --alias majestic-gov --host 127.0.0.1 --port 9931 --ctx-size $MODEL_CONTEXT --n-predict 1350
+ExecStart=$LLAMA_BIN service run --host 127.0.0.1 --port 9931 --models-max 1
+Restart=on-failure
+RestartSec=10
+TimeoutStartSec=0
+KillMode=control-group
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=$LLM_HOME
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+    # Load and hold the selected model as a separate unit attached to the router.
+    cat > "$MODEL_UNIT.new" <<UNIT
+[Unit]
+Description=MAJESTIC GOVERNMENT Russian legal assistant model
+After=majestic-government-llm.service
+Requires=majestic-government-llm.service
+BindsTo=majestic-government-llm.service
+
+[Service]
+Type=simple
+User=majestic-government
+Group=majestic-government
+WorkingDirectory=$LLM_HOME
+Environment=HOME=$LLM_HOME
+Environment=PATH=$LLM_HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=HF_HOME=$LLM_HOME/.cache/huggingface
+Environment=LLAMA_CACHE=$LLM_HOME/.cache/llama.cpp
+ExecStart=$LLAMA_BIN serve -hf $MODEL_REPO:$MODEL_QUANT --alias majestic-gov --host 127.0.0.1 --port 9931 --ctx-size $MODEL_CONTEXT --n-predict 1100
 Restart=on-failure
 RestartSec=10
 TimeoutStartSec=0
@@ -633,41 +670,50 @@ RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 [Install]
 WantedBy=multi-user.target
 UNIT
-    chmod 0644 "$LLM_UNIT.new"
-    mv -f "$LLM_UNIT.new" "$LLM_UNIT"
+
+    chmod 0644 "$ROUTER_UNIT.new" "$MODEL_UNIT.new"
+    mv -f "$ROUTER_UNIT.new" "$ROUTER_UNIT"
+    mv -f "$MODEL_UNIT.new" "$MODEL_UNIT"
     systemctl daemon-reload
 
-    if systemctl enable --now majestic-government-llm.service; then
+    if systemctl enable --now majestic-government-llm.service \
+      && systemctl enable --now majestic-government-model.service; then
       LLM_READY=0
-      for attempt in $(seq 1 240); do
-        if curl --fail --silent --max-time 3 http://127.0.0.1:9931/health >/dev/null 2>&1; then
+      for attempt in $(seq 1 360); do
+        if curl --fail --silent --max-time 3 http://127.0.0.1:9931/v1/models \
+          | grep -Eq '"id"[[:space:]]*:[[:space:]]*"majestic-gov"'; then
           LLM_READY=1
           break
         fi
-        if ! systemctl is-active --quiet majestic-government-llm.service; then
+        if ! systemctl is-active --quiet majestic-government-model.service; then
           break
         fi
         sleep 2
       done
       if [[ "$LLM_READY" == "1" ]]; then
         LLM_ENABLED=1
-        echo "MAJESTIC_LOCAL_LLM_READY=1"
+        echo "MAJESTIC_LOCAL_LLM_READY=1 MODEL=$MODEL_TIER"
       else
-        echo "Local language model did not become ready; rules fallback remains enabled." >&2
+        echo "The local model did not load within the deployment window; rules fallback remains enabled." >&2
+        systemctl disable --now majestic-government-model.service 2>/dev/null || true
         systemctl disable --now majestic-government-llm.service 2>/dev/null || true
-        systemctl status majestic-government-llm.service --no-pager -l || true
+        systemctl status majestic-government-model.service --no-pager -l || true
       fi
     else
-      echo "Local language model service failed to start; rules fallback remains enabled." >&2
+      echo "Local model router or model service failed to start; rules fallback remains enabled." >&2
+      systemctl disable --now majestic-government-model.service 2>/dev/null || true
       systemctl disable --now majestic-government-llm.service 2>/dev/null || true
     fi
   else
     echo "llama.cpp runtime binary is unavailable; rules fallback remains enabled." >&2
+    systemctl disable --now majestic-government-model.service 2>/dev/null || true
     systemctl disable --now majestic-government-llm.service 2>/dev/null || true
   fi
+
 else
   echo "MAJESTIC_LOCAL_LLM_TIER=rules-fallback"
   echo "VDS resource check: RAM=$MEM_TOTAL_GIB GiB available=$MEM_AVAILABLE_GIB GiB disk_free=$DISK_FREE_GIB GiB arch=$ARCH"
+  systemctl disable --now majestic-government-model.service 2>/dev/null || true
   systemctl disable --now majestic-government-llm.service 2>/dev/null || true
 fi
 cat > "$API_UNIT.new" <<UNIT
@@ -750,7 +796,9 @@ test -s "$API_DATA/models/vosk-model-small-ru-0.22/am/final.mdl"
 runuser -u majestic-government -- "$API_DIR/venv/bin/python" -c 'import vosk; print("MAJESTIC_ASR_RUNTIME=vosk-local-ru")'
 if [[ "$LLM_ENABLED" == "1" ]]; then
   systemctl is-active --quiet majestic-government-llm.service
+  systemctl is-active --quiet majestic-government-model.service
   curl --fail --silent --max-time 5 http://127.0.0.1:9931/health >/dev/null
+  curl --fail --silent --max-time 5 http://127.0.0.1:9931/v1/models | grep -Eq '"id"[[:space:]]*:[[:space:]]*"majestic-gov"'
   echo "MAJESTIC_LOCAL_LLM_HEALTH=ok"
 else
   echo "MAJESTIC_LOCAL_LLM_HEALTH=rules-fallback"
