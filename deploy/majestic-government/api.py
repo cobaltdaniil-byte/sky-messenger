@@ -460,10 +460,10 @@ class Handler(BaseHTTPRequestHandler):
         username = str(data.get("username", "")).strip()
         password = str(data.get("password", ""))
         password_confirm = str(data.get("passwordConfirm", ""))
-        if not first_name or len(first_name) > 50:
-            raise ValueError("Укажите имя (до 50 символов).")
-        if not last_name or len(last_name) > 50:
-            raise ValueError("Укажите фамилию (до 50 символов).")
+        # Staff signup uses only the in-game name; civil name fields remain optional
+        # for the first administrator and for backward-compatible existing records.
+        if len(first_name) > 50 or len(last_name) > 50:
+            raise ValueError("Имя и фамилия не должны превышать 50 символов.")
         if not rp_name or len(rp_name) > 70:
             raise ValueError("Укажите игровое имя (до 70 символов).")
         if not re.fullmatch(r"[A-Za-z0-9._-]{1,24}", static_id):
@@ -474,7 +474,7 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("Пароль должен содержать от 10 до 128 символов.")
         if password != password_confirm:
             raise ValueError("Пароли не совпадают.")
-        display_name = f"{first_name} {last_name}"
+        display_name = f"{first_name} {last_name}".strip() or rp_name
         return {
             "first_name": first_name,
             "last_name": last_name,
