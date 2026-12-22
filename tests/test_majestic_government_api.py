@@ -989,6 +989,16 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.call("/api/admin/requests")[0], 401)
         self.assertEqual(self.call("/api/auth/me")[1]["user"]["rpName"], "John Smith")
 
+    def test_notice_builder_refreshes_sender_profile_after_each_login(self):
+        page = (pathlib.Path(__file__).resolve().parents[1] / "deploy" / "majestic-government" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('window.dispatchEvent(new CustomEvent("majestic:staff-session-ready"', page)
+        self.assertIn('window.addEventListener("majestic:staff-session-ready"', page)
+        self.assertIn('window.addEventListener("majestic:staff-session-cleared"', page)
+        self.assertIn("applyStaffProfile(existingProfile)", page)
+        self.assertIn("const senderName = rpName || fullName || displayName;", page)
+        self.assertIn('const staticId = String(profile.staticId || "").trim();', page)
+        self.assertIn("if (id === 'agent' || id === 'staticId') return;", page)
+
     def test_registration_password_confirmation_and_local_assistant(self):
         data = self.payload()
         data["passwordConfirm"] = "not-the-same"
