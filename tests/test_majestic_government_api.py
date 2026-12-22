@@ -77,6 +77,66 @@ class Tests(unittest.TestCase):
         self.admin_credentials = data
         return self.call("/api/admin/bootstrap", data)
 
+    def test_usss_and_criminal_articles_are_separate_and_retrievable(self):
+        # An unrelated legal document already in the database must survive a corpus refresh.
+        service.KNOWLEDGE_PATH.write_text(json.dumps([
+            {"category": "laws", "law_title": "Общий закон штата", "article": "1",
+             "title": "Сохранённый источник", "body": "Эта запись не должна удаляться.",
+             "source": "Ранее загруженный закон"}
+        ], ensure_ascii=False), encoding="utf-8")
+        service.import_knowledge_file()
+
+        def article(category, number, title, body):
+            return {
+                "category": category,
+                "law_title": service.USSS_LAW_TITLE if category == "usss" else service.CRIMINAL_LAW_TITLE,
+                "article": number, "title": title, "body": body,
+                "source": "Исходный игровой закон",
+            }
+
+        corpus = [
+            article("usss", "1", "Статус USSS", "Федеральная юрисдикция и правовая основа Секретной службы."),
+            article("usss", "4", "Защитная миссия", "Защита охраняемых лиц и объектов."),
+            article("usss", "6", "Права USSS", "Сотрудники вправе задерживать и доставлять подозреваемых в предусмотренных законом случаях."),
+            article("usss", "7", "Обязанности USSS", "USSS действует в пределах защитной и охранно-следственной миссий."),
+            article("usss", "8", "Физическая сила", "Физическая сила применяется только в законных необходимых случаях."),
+            article("usss", "9", "Оружие", "Применение оружия допускается только в предусмотренных законом целях."),
+            article("usss", "10", "Специальные средства", "Специальные средства применяются в установленных законом обстоятельствах."),
+            article("usss", "13", "Передача региональных дел", "По региональным преступлениям задержанные передаются LSPD или LSCSD по юрисдикции."),
+            article("criminal", "1", "Основание ответственности", "1.8.1 Ответственность возможна при наличии всех признаков состава преступления."),
+            article("criminal", "2", "Понятие преступления", "2.1 Преступление — виновно совершённое общественно опасное деяние."),
+            article("criminal", "4", "Вред при задержании", "4.2.1 Вред при задержании допустим только при необходимости и без превышения мер."),
+            article("criminal", "5", "Виды наказаний", "5.2.2 Арест или уголовный штраф после задержания допустимы только при достаточных допустимых доказательствах; порядок регулируется Процессуальным кодексом. 5.2.3 Сотрудник не подменяет суд."),
+            article("criminal", "5.9", "Сроки давности", "5.9.1 Проверка сроков давности и условий освобождения от ответственности."),
+            article("criminal", "5.13", "Приоритет розыска", "5.13.3 Приоритет розыска определяется соответствующей статьёй и не увеличивается произвольно."),
+            article("criminal", "16.4", "Незаконное задержание", "Ответственность за незаконное задержание в случаях, предусмотренных этой статьёй."),
+        ]
+        service.KNOWLEDGE_PATH.write_text(json.dumps(corpus, ensure_ascii=False), encoding="utf-8")
+        service.import_knowledge_file()
+
+        with service.connect_db() as db:
+            rows = db.execute(
+                "SELECT category, law_title, article FROM legal_articles"
+            ).fetchall()
+        found = {(row["category"], row["law_title"], row["article"]) for row in rows}
+        self.assertIn(("laws", "Общий закон штата", "1"), found)
+        self.assertIn(("usss", service.USSS_LAW_TITLE, "6"), found)
+        self.assertIn(("criminal", service.CRIMINAL_LAW_TITLE, "5"), found)
+
+        matches = service.legal_matches(
+            "Нужно задержать подозреваемого, проверить доказательства и передать его по региональной юрисдикции."
+        )
+        match_keys = {(row["category"], row["law_title"], row["article"]) for row in matches}
+        for number in ("6", "7", "8", "9", "10", "13"):
+            self.assertIn(("usss", service.USSS_LAW_TITLE, number), match_keys)
+        for number in ("1", "2", "4", "5", "5.9", "5.13", "16.4"):
+            self.assertIn(("criminal", service.CRIMINAL_LAW_TITLE, number), match_keys)
+
+        prompt = service.assistant_system_prompt()
+        self.assertIn("экспертный старший сотрудник", prompt)
+        self.assertIn("нужна сверка с Процессуальным кодексом", prompt)
+        self.assertIn("Что делать дальше", prompt)
+
     def test_password_hash(self):
         hashed = service.password_hash("CorrectHorseBattery9!")
         self.assertNotEqual(hashed, "CorrectHorseBattery9!")
