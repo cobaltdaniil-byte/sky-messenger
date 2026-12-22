@@ -43,15 +43,35 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           import re
+          import json
           page = Path("deploy/majestic-government/index.html").read_text(encoding="utf-8")
           admin = Path("deploy/majestic-government/admin.html").read_text(encoding="utf-8")
           installer = Path("deploy/majestic-government/install-nginx.sh").read_text(encoding="utf-8")
+          corpus = json.loads(Path("docs/majestic-legal-corpus.json").read_text(encoding="utf-8"))
+          counts = {}
+          for item in corpus:
+              counts[item["category"]] = counts.get(item["category"], 0) + 1
+              if not item.get("title") or not item.get("body") or not item.get("source"):
+                  raise SystemExit("Legal corpus contains an incomplete article: " + repr(item.get("article")))
+          if counts != {"usss": 16, "criminal": 160}:
+              raise SystemExit("Legal corpus article counts mismatch: " + repr(counts))
+          refs = {(item["category"], item["article"]) for item in corpus}
+          required_refs = {
+              ("usss", "6"), ("usss", "7"), ("usss", "8"),
+              ("usss", "9"), ("usss", "10"), ("usss", "13"),
+              ("criminal", "1"), ("criminal", "2"), ("criminal", "4"),
+              ("criminal", "5"), ("criminal", "5.9"), ("criminal", "5.13"),
+              ("criminal", "16.4"),
+          }
+          if not required_refs.issubset(refs):
+              raise SystemExit("Legal corpus is missing detention-related legal articles: " + repr(required_refs - refs))
           required_home = [
               'id="authScreen"', 'id="registerForm"', 'id="loginForm"',
               'id="registerRpName"', 'id="registerStaticId"',
               'id="registerUsername"', 'id="registerPasswordConfirm"',
               'data-view="usss"', 'data-view="criminal"',
               'data-view="administrative"', 'data-view="assistant"',
+              'экспертный помощник USSS', 'Закон о USSS и Уголовный кодекс',
               'api("/api/auth/me")', 'api("/api/assistant"',
               'button.addEventListener("click", () => mode(button.dataset.authMode))',
           ]
