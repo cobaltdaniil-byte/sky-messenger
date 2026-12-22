@@ -797,6 +797,121 @@ class Tests(unittest.TestCase):
         connection.close()
 
 
+    def test_article_specific_guardrails_respect_elements_and_statutory_exceptions(self):
+        import sqlite3
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.execute(
+            "CREATE TABLE legal_articles (category TEXT, law_title TEXT, article TEXT, title TEXT, body TEXT)"
+        )
+        connection.executemany(
+            "INSERT INTO legal_articles VALUES (?, ?, ?, ?, ?)",
+            [
+                ("criminal", service.CRIMINAL_LAW_TITLE, "17.6", "Неповиновение",
+                 "Неповиновение законному распоряжению или требованию правомочного лица либо воспрепятствование исполнению обязанностей."),
+                ("criminal", service.CRIMINAL_LAW_TITLE, "16.10.1", "Злостное неисполнение",
+                 "Злостное неисполнение вступивших в законную силу судебных актов и ордеров."),
+                ("administrative", service.ADMIN_LAW_TITLE, "2.5", "Побои",
+                 "Причинение физической боли без вреда здоровью."),
+                ("administrative", service.ADMIN_LAW_TITLE, "3.12", "Воспрепятствование журналисту",
+                 "Незаконное ограничение законной профессиональной деятельности журналиста."),
+                ("procedural", service.PROCEDURAL_LAW_TITLE, "28", "Личный обыск и личный досмотр",
+                 "Личный досмотр допускается только в прямо предусмотренных настоящей статьёй случаях."),
+                ("procedural", service.PROCEDURAL_LAW_TITLE, "29", "Осмотр и обыск транспорта",
+                 "Визуальный осмотр не допускает вскрытия закрытых отсеков без отдельного основания."),
+            ],
+        )
+        rows = {
+            (row["category"], row["article"]): row
+            for row in connection.execute("SELECT * FROM legal_articles").fetchall()
+        }
+        try:
+            peaceful_lobby = "Посетитель спокойно ждёт приёма в холле правительства. Внутренний приказ ведомства висит на стене."
+            self.assertEqual(service._article_specific_review(peaceful_lobby, rows[("criminal", "17.6")])["status"], "excluded")
+
+            refusal = "Я сотрудник USSS. В холле правительства посетитель не выходит после того, как я дважды потребовал покинуть помещение."
+            review = service._article_specific_review(refusal, rows[("criminal", "17.6")])
+            self.assertEqual(review["status"], "conditional")
+            self.assertIn("законным", review["note"])
+            self.assertTrue(service._article_candidate_is_applicable(refusal, rows[("criminal", "17.6")]))
+
+            ordinary_order_execution = "Я сотрудник USSS, исполняю судебный ордер на задержание; отказа от исполнения и воспрепятствования нет."
+            self.assertEqual(service._article_specific_review(
+                ordinary_order_execution, rows[("criminal", "16.10.1")]
+            )["status"], "excluded")
+
+            beating_without_injury = "Парень вмазал посетителю, тот жаловался на физическую боль, травм не было."
+            self.assertEqual(service._article_specific_review(
+                beating_without_injury, rows[("administrative", "2.5")]
+            )["status"], "applicable")
+            beating_with_injury = "Парень ударил посетителя и причинил вред здоровью, у потерпевшего перелом."
+            self.assertEqual(service._article_specific_review(
+                beating_with_injury, rows[("administrative", "2.5")]
+            )["status"], "excluded")
+
+            journalist_filming = "Журналист Weazel News спокойно снимает холл на камеру."
+            self.assertEqual(service._article_specific_review(
+                journalist_filming, rows[("administrative", "3.12")]
+            )["status"], "excluded")
+            journalist_obstructed = "Сотрудник запретил журналисту Weazel News вести съёмку и отобрал камеру."
+            self.assertEqual(service._article_specific_review(
+                journalist_obstructed, rows[("administrative", "3.12")]
+            )["status"], "conditional")
+
+            ordinary_lobby_search = "Сотрудник USSS прошмонал сумку посетителя в обычном холле правительства."
+            self.assertEqual(service._article_specific_review(
+                ordinary_lobby_search, rows[("procedural", "28")]
+            )["status"], "excluded")
+            capitol_search = "Сотрудник USSS провёл личный досмотр посетителя в здании Капитолия."
+            self.assertEqual(service._article_specific_review(
+                capitol_search, rows[("procedural", "28")]
+            )["status"], "conditional")
+
+            car_compartment = "Сотрудник визуально осмотрел автомобиль и открыл закрытый багажник без ордера Car Search."
+            self.assertEqual(service._article_specific_review(
+                car_compartment, rows[("procedural", "29")]
+            )["status"], "conditional")
+        finally:
+            connection.close()
+
+    def test_legal_relationship_matrix_groups_authority_procedure_and_rights(self):
+        situation = "Я сотрудник USSS. В холле правительства посетитель не выходит после двух требований покинуть помещение."
+        groups = service._active_legal_relationship_groups(situation)
+        group_keys = {key for key, _ in groups}
+        self.assertIn("lobby_refusal", group_keys)
+        with service.connect_db() as db:
+            rows = db.execute(
+                "SELECT category, law_title, article, title, body, source FROM legal_articles"
+            ).fetchall()
+        payload = service.build_legal_relationship_groups(situation, rows)
+        self.assertTrue(payload)
+        lobby = next(item for item in payload if item["key"] == "lobby_refusal")
+        self.assertTrue(any("17.6" in ref for ref in lobby["references"]))
+        self.assertTrue(any("123" in ref for ref in lobby["references"]))
+
+        candidate = next(
+            row for row in rows
+            if row["category"] == "criminal" and row["article"] == "17.6"
+        )
+        metadata = service._article_relationship_metadata(situation, candidate, rows)
+        self.assertEqual(metadata["legal_role"], "Возможная ответственность")
+        self.assertEqual(metadata["applicability_status"], "conditional")
+        self.assertIn(lobby["title"], metadata["relationship_groups"])
+
+    def test_relationship_matrix_separates_personal_search_from_vehicle_inspection(self):
+        personal_search = "Сотрудник USSS прошмонал карманы посетителя в обычном холле."
+        vehicle_inspection = "Сотрудник USSS визуально осматривает автомобиль по ориентировке."
+        self.assertIn("search", {key for key, _ in service._active_legal_relationship_groups(personal_search)})
+        self.assertIn("search", {key for key, _ in service._active_legal_relationship_groups(vehicle_inspection)})
+        self.assertEqual(
+            service._legal_role_label("procedural", "28"),
+            "Пределы личного досмотра и обыска",
+        )
+        self.assertEqual(
+            service._legal_role_label("procedural", "29"),
+            "Пределы осмотра и обыска транспорта",
+        )
+
     def test_password_hash(self):
         hashed = service.password_hash("CorrectHorseBattery9!")
         self.assertNotEqual(hashed, "CorrectHorseBattery9!")
