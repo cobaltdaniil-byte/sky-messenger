@@ -361,6 +361,19 @@ export function parseCourtDocuments(sourceText) {
     /(?:разъяснить|довести\s+до\s+сведения|указать|сообщить|предупредить)\s+(?:всем\s+)?участник[а-яё]*/i.test(point)
   ).join("\n");
 
+  // A named person mentioned in an operative USSS assignment is also a notice
+  // recipient, even when the court lists that person only in an additional task.
+  const excludedInstructionNames = new Set([
+    "Секретная Служба", "Secret Service", "United States", "State Of", "San Andreas"
+  ]);
+  const instructionRecipients = [];
+  for (const match of usssInstructions.matchAll(new RegExp(personNamePattern, "gu"))) {
+    const candidate = validPersonName(match[0]);
+    if (candidate && !excludedInstructionNames.has(candidate)) {
+      instructionRecipients.push(candidate);
+    }
+  }
+
   return {
     caseType,
     documentType,
@@ -372,8 +385,10 @@ export function parseCourtDocuments(sourceText) {
     actNumber,
     // Keep document order so the first clean occurrence is the displayed name.
     recipients: deduplicateRecipients(
-      [...recipients, ...prosecutors].map(name => repairAttachedOcrPreposition(name, text))
+      [...recipients, ...prosecutors, ...instructionRecipients]
+        .map(name => repairAttachedOcrPreposition(name, text))
     ),
+    instructionRecipients: deduplicateRecipients(instructionRecipients),
     // A court's institutional defendant is mapped to a saved representative contact
     // by the local notice composer; it is not mislabelled as a personal RP name.
     sourceLength: text.length
