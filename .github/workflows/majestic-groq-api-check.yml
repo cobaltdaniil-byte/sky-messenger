@@ -1,4 +1,5 @@
 name: Validate MAJESTIC Groq API access
+# VDS-side smoke verification after protected groq.env newline fix.
 
 on:
   push:
