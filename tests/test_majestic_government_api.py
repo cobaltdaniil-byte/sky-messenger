@@ -4,6 +4,7 @@ import api as service
 
 TEST_CODE = "CI-only-bootstrap-secret"
 
+
 class Tests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -31,29 +32,37 @@ class Tests(unittest.TestCase):
         service.ADMIN_BOOTSTRAP_TOKEN_SHA256 = hashlib.sha256(TEST_CODE.encode()).hexdigest()
         service.RATE_LIMITS.clear()
         service.init_db()
-        self.cookie = None
+        self.cookies = {}
+        self.admin_credentials = None
 
     def call(self, path, body=None):
         data = None if body is None else json.dumps(body, ensure_ascii=False).encode()
         headers = {"Content-Type": "application/json"} if data is not None else {}
-        if self.cookie:
-            headers["Cookie"] = self.cookie
+        if self.cookies:
+            headers["Cookie"] = "; ".join(f"{name}={value}" for name, value in self.cookies.items())
         req = urllib.request.Request(self.base + path, data=data, headers=headers,
                                      method="POST" if data is not None else "GET")
         try:
             res = urllib.request.urlopen(req, timeout=5)
         except urllib.error.HTTPError as err:
             res = err
-        if res.headers.get("Set-Cookie"):
-            self.cookie = res.headers["Set-Cookie"].split(";", 1)[0]
+        set_cookie = res.headers.get("Set-Cookie")
+        if set_cookie:
+            parsed = service.http.cookies.SimpleCookie()
+            parsed.load(set_cookie)
+            for name, morsel in parsed.items():
+                if morsel["max-age"] == "0" or not morsel.value:
+                    self.cookies.pop(name, None)
+                else:
+                    self.cookies[name] = morsel.value
         raw = res.read()
         return res.status, json.loads(raw.decode()) if raw else {}
 
     def payload(self, suffix=None):
         suffix = suffix or uuid.uuid4().hex[:8]
-        return {"rpName":"John Smith",
-                "staticId":"71"+suffix,"username":"staff_"+suffix,
-                "password":"CorrectHorseBattery9!","passwordConfirm":"CorrectHorseBattery9!"}
+        return {"rpName": "John Smith",
+                "staticId": "71" + suffix, "username": "staff_" + suffix,
+                "password": "CorrectHorseBattery9!", "passwordConfirm": "CorrectHorseBattery9!"}
 
     def register(self):
         data = self.payload()
@@ -63,8 +72,9 @@ class Tests(unittest.TestCase):
         return data, result
 
     def bootstrap(self):
-        data = self.payload("admin"+uuid.uuid4().hex[:5])
+        data = self.payload("admin" + uuid.uuid4().hex[:5])
         data["bootstrapCode"] = TEST_CODE
+        self.admin_credentials = data
         return self.call("/api/admin/bootstrap", data)
 
     def test_password_hash(self):
@@ -74,30 +84,34 @@ class Tests(unittest.TestCase):
         self.assertFalse(service.password_matches("wrong", hashed))
 
     def test_guest_routes_are_closed(self):
-        for path in ("/api/auth/me","/api/library/usss","/api/library/criminal",
-                     "/api/library/administrative","/api/admin/requests","/api/admin/users"):
+        for path in ("/api/auth/me", "/api/library/usss", "/api/library/criminal",
+                     "/api/library/administrative", "/api/admin/auth/me",
+                     "/api/admin/requests", "/api/admin/users"):
             self.assertEqual(self.call(path)[0], 401)
-        self.assertEqual(self.call("/api/assistant", {"situation":"Подробное описание ситуации."})[0], 401)
+        self.assertEqual(self.call("/api/assistant", {"situation": "Подробное описание ситуации."})[0], 401)
+        self.assertEqual(self.call("/api/admin/auth/logout", {})[0], 401)
 
     def test_signup_waits_for_admin_then_login_works(self):
         data, registration = self.register()
         uid = registration["user"]["id"]
-        status, pending = self.call("/api/auth/login", {"username":data["username"],"password":data["password"]})
+        status, pending = self.call("/api/auth/login", {"username": data["username"], "password": data["password"]})
         self.assertEqual(status, 403)
         self.assertEqual(pending["status"], "pending")
         status, admin = self.bootstrap()
         self.assertEqual(status, 201, admin)
         self.assertEqual(admin["user"]["role"], "admin")
+        self.assertIn("mg_admin_session", self.cookies)
+        self.assertNotIn("mg_session", self.cookies)
         status, requests = self.call("/api/admin/requests")
         self.assertEqual(status, 200)
         self.assertEqual([x["id"] for x in requests["users"]], [uid])
-        self.assertEqual(self.call("/api/admin/review", {"userId":uid,"action":"approve"})[0], 200)
-        self.assertEqual(self.call("/api/admin/bootstrap", {**self.payload(),"bootstrapCode":TEST_CODE})[0], 409)
-        self.cookie = None
-        status, logged = self.call("/api/auth/login", {"username":data["username"],"password":data["password"]})
+        self.assertEqual(self.call("/api/admin/review", {"userId": uid, "action": "approve"})[0], 200)
+        self.assertEqual(self.call("/api/admin/bootstrap", {**self.payload(), "bootstrapCode": TEST_CODE})[0], 409)
+        self.cookies.clear()
+        status, logged = self.call("/api/auth/login", {"username": data["username"], "password": data["password"]})
         self.assertEqual(status, 200, logged)
         self.assertEqual(logged["user"]["role"], "user")
-        self.assertEqual(self.call("/api/admin/requests")[0], 403)
+        self.assertEqual(self.call("/api/admin/requests")[0], 401)
         self.assertEqual(self.call("/api/auth/me")[1]["user"]["rpName"], "John Smith")
 
     def test_registration_password_confirmation_static_and_ai_gate(self):
@@ -105,18 +119,84 @@ class Tests(unittest.TestCase):
         data["passwordConfirm"] = "not-the-same"
         self.assertEqual(self.call("/api/auth/register", data)[0], 400)
         data, reg = self.register()
-        self.assertEqual(self.call("/api/auth/register", {**self.payload(), "staticId":data["staticId"]})[0], 409)
-        self.assertEqual(self.call("/api/auth/login", {"username":data["username"],"password":data["password"]})[0], 403)
+        self.assertEqual(self.call("/api/auth/register", {**self.payload(), "staticId": data["staticId"]})[0], 409)
+        self.assertEqual(self.call("/api/auth/login", {"username": data["username"], "password": data["password"]})[0], 403)
         status, admin = self.bootstrap()
         self.assertEqual(status, 201)
         with service.connect_db() as db:
             uid = db.execute("SELECT id FROM users WHERE username = ?", (data["username"],)).fetchone()["id"]
-        self.assertEqual(self.call("/api/admin/review", {"userId":uid,"action":"approve"})[0], 200)
-        self.cookie = None
-        self.assertEqual(self.call("/api/auth/login", {"username":data["username"],"password":data["password"]})[0], 200)
-        status, answer = self.call("/api/assistant", {"situation":"Во время сопровождения гражданин дважды ударил другого человека."})
+        self.assertEqual(self.call("/api/admin/review", {"userId": uid, "action": "approve"})[0], 200)
+        self.cookies.clear()
+        self.assertEqual(self.call("/api/auth/login", {"username": data["username"], "password": data["password"]})[0], 200)
+        status, answer = self.call("/api/assistant", {"situation": "Во время сопровождения гражданин дважды ударил другого человека."})
         self.assertEqual(status, 503)
         self.assertIn("AI-сервис", answer["error"])
+
+    def test_admin_and_staff_sessions_are_independent_across_tabs(self):
+        staff, registration = self.register()
+        admin_status, admin = self.bootstrap()
+        self.assertEqual(admin_status, 201, admin)
+        admin_cookie = self.cookies.get("mg_admin_session")
+        self.assertTrue(admin_cookie)
+        with service.connect_db() as db:
+            staff_id = db.execute("SELECT id FROM users WHERE username = ?", (staff["username"],)).fetchone()["id"]
+        self.assertEqual(self.call("/api/admin/review", {"userId": staff_id, "action": "approve"})[0], 200)
+
+        # A staff login in another tab must add mg_session without replacing mg_admin_session.
+        staff_status, staff_result = self.call("/api/auth/login", {
+            "username": staff["username"], "password": staff["password"]
+        })
+        self.assertEqual(staff_status, 200, staff_result)
+        staff_cookie = self.cookies.get("mg_session")
+        self.assertTrue(staff_cookie)
+        self.assertEqual(self.cookies.get("mg_admin_session"), admin_cookie)
+        self.assertNotEqual(staff_cookie, admin_cookie)
+        self.assertEqual(self.call("/api/admin/auth/me")[1]["user"]["role"], "admin")
+        self.assertEqual(self.call("/api/auth/me")[1]["user"]["role"], "user")
+        self.assertEqual(self.call("/api/admin/requests")[0], 200)
+        self.assertEqual(self.call("/api/library/usss")[0], 200)
+
+        # Admin credentials are rejected by the normal-user login route.
+        admin_login_on_staff, error = self.call("/api/auth/login", {
+            "username": self.admin_credentials["username"],
+            "password": self.admin_credentials["password"]
+        })
+        self.assertEqual(admin_login_on_staff, 403, error)
+        self.assertEqual(self.cookies.get("mg_session"), staff_cookie)
+        self.assertEqual(self.call("/api/auth/me")[1]["user"]["role"], "user")
+
+        # Logging out of one portal clears only its own cookie and server session.
+        self.assertEqual(self.call("/api/admin/auth/logout", {})[0], 200)
+        self.assertNotIn("mg_admin_session", self.cookies)
+        self.assertIn("mg_session", self.cookies)
+        self.assertEqual(self.call("/api/auth/me")[1]["user"]["role"], "user")
+        self.assertEqual(self.call("/api/admin/auth/me")[0], 401)
+
+        # Re-entering the admin portal must not disturb the already signed-in staff tab.
+        re_login, result = self.call("/api/admin/auth/login", {
+            "username": self.admin_credentials["username"],
+            "password": self.admin_credentials["password"]
+        })
+        self.assertEqual(re_login, 200, result)
+        self.assertIn("mg_admin_session", self.cookies)
+        self.assertIn("mg_session", self.cookies)
+        self.assertEqual(self.call("/api/admin/auth/me")[1]["user"]["role"], "admin")
+        self.assertEqual(self.call("/api/auth/me")[1]["user"]["role"], "user")
+        self.assertEqual(self.call("/api/auth/logout", {})[0], 200)
+        self.assertNotIn("mg_session", self.cookies)
+        self.assertIn("mg_admin_session", self.cookies)
+        self.assertEqual(self.call("/api/admin/auth/me")[1]["user"]["role"], "admin")
+
+    def test_legacy_admin_cookie_cannot_enter_staff_portal(self):
+        admin_status, admin = self.bootstrap()
+        self.assertEqual(admin_status, 201, admin)
+        token = self.cookies["mg_admin_session"]
+        self.cookies = {"mg_session": token}
+        status, error = self.call("/api/auth/me")
+        self.assertEqual(status, 403, error)
+        self.assertIn("/admin", error["error"])
+        self.assertNotIn("mg_session", self.cookies)
+
 
 if __name__ == "__main__":
     unittest.main()

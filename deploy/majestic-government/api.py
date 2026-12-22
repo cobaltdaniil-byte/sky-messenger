@@ -306,20 +306,28 @@ class Handler(BaseHTTPRequestHandler):
         ip = self.headers.get("X-Real-IP") or self.client_address[0]
         return ip + ":" + suffix
 
-    def cookie_token(self) -> str | None:
+    def cookie_token(self, name: str = "mg_session") -> str | None:
         raw = self.headers.get("Cookie", "")
         cookie = http.cookies.SimpleCookie()
         try:
             cookie.load(raw)
         except http.cookies.CookieError:
             return None
-        morsel = cookie.get("mg_session")
+        morsel = cookie.get(name)
         return morsel.value if morsel else None
 
     def require_user(self):
-        user = user_from_session(self.cookie_token())
+        token = self.cookie_token("mg_session")
+        user = user_from_session(token)
         if not user:
             self.send_json(401, {"error": "Для доступа необходимо войти в аккаунт."})
+            return None
+        if user["role"] != "user":
+            self.send_json(403, {
+                "error": "Для входа администратора используйте отдельную страницу /admin."
+            }, {
+                "Set-Cookie": "mg_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict",
+            })
             return None
         if user["status"] != "approved":
             message = "Заявка на доступ ещё ожидает подтверждения администратора."
@@ -330,11 +338,15 @@ class Handler(BaseHTTPRequestHandler):
         return user
 
     def require_admin(self):
-        user = self.require_user()
+        user = user_from_session(self.cookie_token("mg_admin_session"))
         if not user:
+            self.send_json(401, {"error": "Для доступа необходимо войти в аккаунт администратора."})
             return None
         if user["role"] != "admin":
             self.send_json(403, {"error": "Этот раздел доступен только администратору."})
+            return None
+        if user["status"] != "approved":
+            self.send_json(403, {"error": "Учётная запись администратора не активна.", "status": user["status"]})
             return None
         return user
 
@@ -362,6 +374,11 @@ class Handler(BaseHTTPRequestHandler):
         path = urllib.parse.urlparse(self.path).path
         if path == "/api/health":
             self.send_json(200, {"ok": True})
+            return
+        if path == "/api/admin/auth/me":
+            user = self.require_admin()
+            if user:
+                self.send_json(200, {"user": clean_user(user)})
             return
         if path == "/api/admin/bootstrap-status":
             self.send_json(200, {"available": not self.admin_exists()})
@@ -404,6 +421,23 @@ class Handler(BaseHTTPRequestHandler):
         path = urllib.parse.urlparse(self.path).path
         if not self.request_origin_valid():
             self.send_json(403, {"error": "Запрос отклонён проверкой источника."})
+            return
+        if path == "/api/admin/auth/login":
+            if not limited(self.client_key("admin-login"), 10):
+                self.send_json(429, {"error": "Слишком много попыток входа администратора. Повторите позже."})
+                return
+            self.login(expected_role="admin", cookie_name="mg_admin_session")
+            return
+        if path == "/api/admin/auth/logout":
+            admin = self.require_admin()
+            if not admin:
+                return
+            token = self.cookie_token("mg_admin_session")
+            with connect_db() as db:
+                db.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash(token),))
+            self.send_json(200, {"ok": True}, {
+                "Set-Cookie": "mg_admin_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict",
+            })
             return
         if path == "/api/admin/bootstrap":
             if not limited(self.client_key("admin-bootstrap"), 5):
@@ -553,7 +587,7 @@ class Handler(BaseHTTPRequestHandler):
             "user": clean_user(row),
             "message": "Первый администратор создан. Одноразовая настройка теперь закрыта.",
         }, {
-            "Set-Cookie": f"mg_session={token}; Path=/; Max-Age={SESSION_TTL}; HttpOnly; Secure; SameSite=Strict",
+            "Set-Cookie": f"mg_admin_session={token}; Path=/; Max-Age={SESSION_TTL}; HttpOnly; Secure; SameSite=Strict",
         })
 
     def review_user(self, admin):
@@ -579,7 +613,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
         self.send_json(200, {"ok": True, "status": new_status})
 
-    def login(self):
+    def login(self, expected_role: str = "user", cookie_name: str = "mg_session"):
         try:
             data = self.read_json()
         except ValueError as exc:
@@ -595,6 +629,13 @@ class Handler(BaseHTTPRequestHandler):
         if not row or not password_matches(password, row["password_hash"]):
             self.send_json(401, {"error": "Неверный логин или пароль."})
             return
+        if row["role"] != expected_role:
+            if row["role"] == "admin":
+                message = "Для входа администратора используйте отдельную страницу /admin."
+            else:
+                message = "Для входа в административную панель нужна учётная запись администратора."
+            self.send_json(403, {"error": message})
+            return
         if row["status"] == "pending":
             self.send_json(403, {"error": "Аккаунт ещё не подтверждён администратором.", "status": "pending"})
             return
@@ -603,7 +644,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         token = create_session(row["id"])
         self.send_json(200, {"user": clean_user(row)}, {
-            "Set-Cookie": f"mg_session={token}; Path=/; Max-Age={SESSION_TTL}; HttpOnly; Secure; SameSite=Strict",
+            "Set-Cookie": f"{cookie_name}={token}; Path=/; Max-Age={SESSION_TTL}; HttpOnly; Secure; SameSite=Strict",
         })
 
     def ask_assistant(self):

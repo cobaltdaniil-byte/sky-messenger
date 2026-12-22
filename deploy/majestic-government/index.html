@@ -566,7 +566,7 @@
         catch(err){$("assistantStatus").textContent=err.message;}finally{b.disabled=false;}
       });
       (async()=>{try{const data=await api("/api/auth/me");if(data.user.status!=="approved")throw new Error("Аккаунт ещё ожидает подтверждения администратора.");show(data.user);}
-      catch(e){loginView();if(!String(e.message).includes("войти в аккаунт")&&!String(e.message).includes("подтверждён"))message("Сервис авторизации пока недоступен. Обновите страницу позднее.");}})();
+      catch(e){loginView();const errorMessage=String(e.message);if(errorMessage.includes("страницу /admin"))message(errorMessage);else if(!errorMessage.includes("войти в аккаунт")&&!errorMessage.includes("подтверждён"))message("Сервис авторизации пока недоступен. Обновите страницу позднее.");}})();
     })();
   </script>
 
