@@ -923,41 +923,59 @@
           role: 'Генеральный прокурор',
           name: 'Kez Orlov',
           number: '27913542',
-          pattern: /(?:генеральн[а-яё]*\s+прокурор[а-яё]*|генпрокурор[а-яё]*)/iu
+          pattern: /(?:генеральн[а-яё]*\s+прокурор[а-яё]*|генпрокурор[а-яё]*|офис\s+генеральн[а-яё]*\s+прокуратур[а-яё]*)/iu,
+          partyPattern: /(?:офис\s+генеральн[а-яё]*\s+прокуратур[а-яё]*|office\s+of\s+the\s+general\s+prosecutor)[\s\S]{0,100}(?:defendant|ответчик[а-яё]*)/iu
         },
         {
           role: 'Руководство FIB',
           name: 'Nik Morn',
           number: '12221222',
-          pattern: /(?:\bFIB\b|\bFBI\b|Ф[ИI]Б[А-ЯЁ]*|федеральн[а-яё]*\s+бюр[а-яё]*(?:\s+расследован[а-яё]*)?)/iu
+          pattern: /(?:\bFIB\b|\bFBI\b|Ф[ИI]Б[А-ЯЁ]*|федеральн[а-яё]*\s+бюр[а-яё]*(?:\s+расследован[а-яё]*)?)/iu,
+          partyPattern: /(?:\bFIB\b|\bFBI\b|Ф[ИI]Б[А-ЯЁ]*|федеральн[а-яё]*\s+бюр[а-яё]*(?:\s+расследован[а-яё]*)?)[\s\S]{0,100}(?:defendant|ответчик[а-яё]*)/iu
         },
         {
           role: 'Администрация губернатора',
           name: 'Leon Cardero',
           number: '55668603',
-          pattern: /(?:администрац[а-яё]*\s+(?:губернатор[а-яё]*|губернаторск[а-яё]*)|губернаторск[а-яё]*\s+администрац[а-яё]*|администрац[а-яё]*\s+при\s+губернатор[а-яё]*)/iu
+          pattern: /(?:администрац[а-яё]*\s+(?:губернатор[а-яё]*|губернаторск[а-яё]*)|губернаторск[а-яё]*\s+администрац[а-яё]*|администрац[а-яё]*\s+при\s+губернатор[а-яё]*)/iu,
+          partyPattern: /(?:администрац[а-яё]*\s+(?:губернатор[а-яё]*|губернаторск[а-яё]*)|губернаторск[а-яё]*\s+администрац[а-яё]*)[\s\S]{0,100}(?:defendant|ответчик[а-яё]*)/iu
         }
       ];
 
       function extractCourtNoticeContacts(sourceText) {
-        const sentences = String(sourceText || '')
+        const normalizedSource = String(sourceText || '')
           .normalize('NFKC')
           .replace(/\u00a0/g, ' ')
-          .replace(/\s+/g, ' ')
-          .split(/[.!?;]+/u);
+          .replace(/\s+/g, ' ');
+        const sentences = normalizedSource.split(/[.!?;]+/u);
+        const operativeStart = normalizedSource.search(/(?:ОПРЕДЕЛИЛ|ПОСТАНОВИЛ|РЕШИЛ)\s*:?/iu);
+        const operativeText = operativeStart >= 0 ? normalizedSource.slice(operativeStart) : normalizedSource;
+        // Generic "notify the parties / serve the defendant's leadership" language
+        // must be linked back to a named institutional defendant in the case caption.
+        const partyNoticeNegative = /(?:не\s+(?:(?:нужно|следует|требуется|надо|стоит)\s+)?уведом[а-яё]*\s+(?:всех\s+)?сторон[а-яё]*|без\s+уведомлен[а-яё]*)/iu;
+        const partyNoticeRequested =
+          /(?:уведом[а-яё]*\s+(?:(?:всех|обеих|указанных)\s+)?сторон[а-яё]*|вруч[а-яё]*[\s\S]{0,100}(?:руководств[а-яё]*\s+ответчик[а-яё]*|ответчик[а-яё]*[\s\S]{0,30}копи[а-яё]*)|копи[а-яё]*[\s\S]{0,60}вруч[а-яё]*[\s\S]{0,60}руководств[а-яё]*\s+ответчик[а-яё]*)/iu.test(operativeText) &&
+          !partyNoticeNegative.test(operativeText);
         const requestedAction = /(?:обяз[а-яё]*|поруч[а-яё]*|предпис[а-яё]*|возлож[а-яё]*|обеспеч[а-яё]*|уведом[а-яё]*|оповещ[а-яё]*|извест[а-яё]*|сообщ[а-яё]*|долож[а-яё]*|информир[а-яё]*|направ[а-яё]*|перед[а-яё]*|связ[а-яё]*|довест[а-яё]*\s+до\s+сведен[а-яё]*)/iu;
         const negativeBefore = /(?:^|[^а-яё])не\s+(?:(?:нужно|следует|требуется|надо|стоит|должно|должен)\s+)?(?:обяз[а-яё]*|поруч[а-яё]*|предпис[а-яё]*|возлож[а-яё]*|уведом[а-яё]*|оповещ[а-яё]*|извест[а-яё]*|сообщ[а-яё]*|долож[а-яё]*|информир[а-яё]*|направ[а-яё]*|перед[а-яё]*)|без\s+(?:уведомлен[а-яё]*|оповещен[а-яё]*|информирован[а-яё]*)/iu;
         const negativeAfter = /(?:уведом[а-яё]*|оповещ[а-яё]*|извест[а-яё]*|сообщ[а-яё]*|долож[а-яё]*|информир[а-яё]*)\s+не\s+(?:нужно|следует|требуется|надо|стоит|должно|должен)/iu;
 
         return courtNoticeContacts
           .map(contact => {
-            const matchIndex = sentences.findIndex(sentence =>
+            const directMatchIndex = sentences.findIndex(sentence =>
               contact.pattern.test(sentence) &&
               requestedAction.test(sentence) &&
               !negativeBefore.test(sentence) &&
               !negativeAfter.test(sentence)
             );
-            return matchIndex < 0 ? null : { ...contact, matchIndex };
+            const partyCaptionMatch =
+              Boolean(contact.partyPattern?.test(normalizedSource)) &&
+              partyNoticeRequested;
+            if (directMatchIndex < 0 && !partyCaptionMatch) return null;
+            return {
+              ...contact,
+              matchIndex: directMatchIndex >= 0 ? directMatchIndex : sentences.length + 1
+            };
           })
           .filter(Boolean)
           .sort((left, right) => left.matchIndex - right.matchIndex)
