@@ -411,7 +411,10 @@ class Tests(unittest.TestCase):
         }
         try:
             trusted_entities = {"departments": [{"code": "LSPD"}], "positions": ["старший смены"]}
-            validated = service._validate_local_model_result(model_output, rows, trusted_entities)
+            validated = service._validate_local_model_result(
+                model_output, rows, trusted_entities,
+                situation="В холле правительства гражданин не исполняет законное требование USSS и мешает работать сотрудникам."
+            )
             self.assertEqual(len(validated["selected_references"]), 1)
             self.assertEqual(validated["selected_references"][0]["row"]["article"], "17.6")
             self.assertEqual(validated["recognized_departments"], ["LSPD"])
@@ -724,6 +727,75 @@ class Tests(unittest.TestCase):
         articles = service.build_legal_window_articles(situation, matches)
         self.assertTrue(any(item["article"] == "123" for item in articles))
         self.assertTrue(any(item["article"] == "16" for item in articles))
+
+
+    def test_negated_events_do_not_create_false_incident_or_detention_classification(self):
+        safe_descriptions = [
+            "Гражданин не ударил посетителя и не угрожал оружием; конфликта не было.",
+            "Задержание не проводили, обыск не выполняли, человека сразу отпустили.",
+            "В холле человек спокойно ждёт приёма, не мешает сотрудникам и не отказывается выполнять требования.",
+            "Ордер не выдавали, судебное решение не исполняли и задерживать никого не нужно.",
+        ]
+        for situation in safe_descriptions:
+            with self.subTest(situation=situation):
+                context = service.interpret_situation_context(situation)
+                self.assertNotIn(
+                    context["key"],
+                    {"violence_or_threat", "detention", "search", "court_order_execution"},
+                )
+                self.assertFalse(service._positive_concept_present(situation, "physical_assault"))
+                self.assertFalse(service._positive_concept_present(situation, "weapon_threat"))
+
+        positive = "Посетитель ударил сотрудника и направил на него оружие."
+        self.assertEqual(service.interpret_situation_context(positive)["key"], "violence_or_threat")
+        self.assertTrue(service._positive_concept_present(positive, "physical_assault"))
+
+    def test_semantic_retrieval_understands_russian_colloquial_word_families(self):
+        with service.connect_db() as db:
+            db.execute(
+                """INSERT INTO legal_articles
+                   (category, law_title, article, title, body, source, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(category, law_title, article) DO UPDATE SET
+                     title=excluded.title, body=excluded.body, source=excluded.source""",
+                ("administrative", service.ADMIN_LAW_TITLE, "2.5", "Побои",
+                 "Нанесение побоев или иных насильственных действий, причинивших физическую боль, но не повлекших вреда здоровью.",
+                 "Тестовый кодекс", 1),
+            )
+        situation = "Парень вмазал посетителю, после чего тот жаловался на боль, но травм не было."
+        rows = service.legal_matches(situation)
+        keys = {(row["category"], row["article"]) for row in rows}
+        self.assertIn(("administrative", "2.5"), keys)
+        scores = service._semantic_retrieval_scores(situation, rows)
+        article = next(row for row in rows if row["category"] == "administrative" and row["article"] == "2.5")
+        self.assertGreater(scores.get(("administrative", service.ADMIN_LAW_TITLE, "2.5"), 0), 0)
+        self.assertTrue(service._article_candidate_is_applicable(situation, article, scores))
+
+    def test_article_applicability_gate_rejects_denied_offences(self):
+        import sqlite3
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.execute(
+            "CREATE TABLE legal_articles (category TEXT, law_title TEXT, article TEXT, title TEXT, body TEXT)"
+        )
+        connection.executemany(
+            "INSERT INTO legal_articles VALUES (?, ?, ?, ?, ?)",
+            [
+                ("criminal", service.CRIMINAL_LAW_TITLE, "17.6", "Неповиновение",
+                 "Неповиновение законному требованию правомочного лица или воспрепятствование исполнению обязанностей."),
+                ("administrative", service.ADMIN_LAW_TITLE, "2.5", "Побои",
+                 "Побои, причинившие физическую боль, но не повлекшие вреда здоровью."),
+                ("constitution", service.CONSTITUTION_LAW_TITLE, "123", "Внутренние правила",
+                 "Внутренние правила государственных органов распространяются только на сотрудников и не применяются к гражданам."),
+            ],
+        )
+        rows = connection.execute("SELECT * FROM legal_articles").fetchall()
+        safe = "Внутренние правила государственного ведомства сами по себе не создают требований для гражданина, который спокойно ждёт приёма."
+        self.assertFalse(service._article_candidate_is_applicable(safe, rows[0]))
+        self.assertFalse(service._article_candidate_is_applicable(safe, rows[1]))
+        self.assertTrue(service._article_candidate_is_applicable(safe, rows[2]))
+        connection.close()
+
 
     def test_password_hash(self):
         hashed = service.password_hash("CorrectHorseBattery9!")
