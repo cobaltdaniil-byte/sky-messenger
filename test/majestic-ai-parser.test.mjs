@@ -467,8 +467,8 @@ test("inserts required saved agency contacts into the NOTICE recipient list with
 
 
 const districtCourtSlashFormatSample =
-  "DC/829/01 - 22.12.2026 / Order\n" +
   "DISTRICT COURT for the State of San Andreas\n" +
+  "DC/829/01 - 22.12.2026 / Order\n" +
   "Itto Divine\nPlaintiff\n" +
   "Офис Генеральной прокуратуры штата San-Andreas\nDefendant\n" +
   "Case No. DC/829/01\n" +
@@ -625,9 +625,9 @@ test("does not use a court mentioned later when the first document line has no c
 
 test("rebuilds the court shown for saved task analyses from the primary OCR document", () => {
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
-  assert.match(page, /function courtFromPrimaryDocument\\(sourceDocuments\\)/);
-  assert.match(page, /const authoritativeCourt = courtFromPrimaryDocument\\(sourceDocuments\\)/);
-  assert.match(page, /parsed\\.court = courtFromPrimaryDocument\\(sourceDocuments\\)/);
+  assert.match(page, /function courtFromPrimaryDocument\(sourceDocuments\)/);
+  assert.match(page, /const authoritativeCourt = courtFromPrimaryDocument\(sourceDocuments\)/);
+  assert.match(page, /parsed\.court = courtFromPrimaryDocument\(sourceDocuments\)/);
   assert.match(page, /archiveOnly: true/);
   assert.match(page, /Однократно восстанавливаем архив текста документа/);
 });
