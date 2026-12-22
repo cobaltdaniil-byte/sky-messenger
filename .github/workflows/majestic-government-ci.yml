@@ -78,7 +78,7 @@ jobs:
               raise SystemExit("Legal corpus is missing detention-related legal articles: " + repr(required_refs - refs))
           required_home = [
               'id="authScreen"', 'id="registerForm"', 'id="loginForm"',
-              'id="registerRpName"', 'id="registerStaticId"',
+              'id="registerFirstName"', 'id="registerLastName"',\n    'id="registerRpName"', 'id="registerStaticId"',
               'id="registerUsername"', 'id="registerPasswordConfirm"',
               'data-view="usss"', 'data-view="criminal"',
               'data-view="administrative"', 'data-view="assistant"',
@@ -91,7 +91,7 @@ jobs:
               'button.addEventListener("click", () => mode(button.dataset.authMode))',
           ]
           forbidden_home = [
-              'registerFirstName', 'registerLastName', 'bootstrapForm',
+              'bootstrapForm',
               'adminSetupLink', 'adminNavButton', 'data-view="admin"',
               '/api/assistant/audio', 'MAJESTIC_AI_API_KEY', 'SpeechRecognition',
           ]
