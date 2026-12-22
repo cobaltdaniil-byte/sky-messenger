@@ -78,7 +78,17 @@ jobs:
               if model not in available:
                   raise RuntimeError("Configured model is not available to this API key.")
           except urllib.error.HTTPError as exc:
-              print("::error::Groq API rejected the key or model request (HTTP " + str(exc.code) + ").")
+              details = {}
+              try:
+                  details = json.loads(exc.read().decode("utf-8"))
+              except Exception:
+                  pass
+              error = details.get("error", {}) if isinstance(details, dict) else {}
+              code = str(error.get("code", "") or "")
+              message = str(error.get("message", "") or "").replace(key, "[redacted]")[:500]
+              print("::error::Groq API rejected the key/model request (HTTP " + str(exc.code) + ", code=" + (code or "not-provided") + ").")
+              if message:
+                  print("Groq detail: " + message)
               sys.exit(1)
           except Exception as exc:
               print("::error::Groq key/model validation failed (" + type(exc).__name__ + ").")
