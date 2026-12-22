@@ -86,7 +86,10 @@ function validPersonName(value) {
   const name = clean(value).replace(/[.,;:]+$/, "");
   const words = name.split(" ");
   if (words.length < 2 || words.length > 3) return null;
-  if (words.some(word => !/^[A-ZА-ЯЁ][\p{L}'-]{1,}$/u.test(word))) return null;
+  if (words.some(word =>
+    !/^[A-ZА-ЯЁ][\p{L}'-]{1,}$/u.test(word) ||
+    (/[А-ЯЁ]/.test(word) && !/[a-z]/i.test(word) && word === word.toLocaleUpperCase("ru-RU"))
+  )) return null;
   const excluded = new Set(["Окружной Суд", "Верховный Суд", "Апелляционный Суд", "San Andreas"]);
   if (excluded.has(name)) return null;
   return name;
@@ -208,14 +211,36 @@ export function parseCourtDocuments(sourceText) {
   else if (/уголовн[а-яё]*\s+дел/i.test(text)) caseType = "уголовное дело";
 
   const recipients = [];
-  const rolePattern = /(?:прокурор[а-яё]{0,8}|гражданин[а-яё]{0,8}|гражданк[а-яё]{0,8}|заявител[ья]|истец[а-яё]*|ответчик[а-яё]*|потерпевш[а-яё]*|свидетел[ья])\s*(?:[:—-]\s*)?([A-ZА-ЯЁ][\p{L}'-]{1,}\s+[A-ZА-ЯЁ][\p{L}'-]{1,}(?:\s+[A-ZА-ЯЁ][\p{L}'-]{1,})?)/giu;
+  const personTokenPattern = "[A-ZА-ЯЁ][\\p{L}'-]{1,}";
+  const personNamePattern = personTokenPattern + "(?:\\s+" + personTokenPattern + "){1,2}";
+  const personEntryPattern = personNamePattern + "(?:\\s*\\(\\s*\\d{3,}\\s*\\))?";
+  const personListPattern = personEntryPattern + "(?:\\s*(?:,|;|и|&|/)\\s*" + personEntryPattern + ")*";
+  const rolePattern = new RegExp(
+    "(?:прокурор[а-яё]*|гражданин[а-яё]*|гражданк[а-яё]*|заявител[а-яё]*|ист(?:ец|цы|ца|цов|цам|цами|це)|ответчик[а-яё]*|потерпевш[а-яё]*|свидетел[а-яё]*|представител[а-яё]*|участник[а-яё]*|сторон[а-яё]*|треть[а-яё]*\\s+лиц[а-яё]*)\\s*(?:(?:процесс|дел)[а-яё]*\\s*)?(?:[:—-]\\s*)?(" + personListPattern + ")",
+    "giu"
+  );
   for (const match of text.matchAll(rolePattern)) {
-    const name = extractedPersonName(match[1]);
-    if (name) recipients.push(name);
+    const names = match[1].match(new RegExp(personNamePattern, "gu")) ?? [];
+    for (const candidate of names) {
+      const name = extractedPersonName(candidate);
+      if (name) recipients.push(name);
+    }
   }
 
-  const lawsuitPattern = /№\s*\d{1,8}\s+([A-Z][A-Za-z'-]+\s+[A-Z][A-Za-z'-]+)\s*\(\d{3,}\)\s+против\s+([A-Z][A-Za-z'-]+\s+[A-Z][A-Za-z'-]+)\s*\(\d{3,}\)/giu;
+  const lawsuitPattern = /№\\s*\\d{1,8}\\s+([A-Z][A-Za-z'-]+\\s+[A-Z][A-Za-z'-]+)\\s*\\(\\d{3,}\\)\\s+против\\s+([A-Z][A-Za-z'-]+\\s+[A-Z][A-Za-z'-]+)\\s*\\(\\d{3,}\\)/giu;
   for (const match of text.matchAll(lawsuitPattern)) {
+    for (const candidate of [match[1], match[2]]) {
+      const name = validPersonName(candidate);
+      if (name) recipients.push(name);
+    }
+  }
+
+  // Some court templates omit the leading "№ 123" before the plaintiff/defendant pair.
+  const namedPartyPattern = new RegExp(
+    "(" + personNamePattern + ")\\s*\\(\\s*\\d{3,}\\s*\\)\\s*(?:против|vs\\.?)\\s*(" + personNamePattern + ")\\s*\\(\\s*\\d{3,}\\s*\\)",
+    "giu"
+  );
+  for (const match of text.matchAll(namedPartyPattern)) {
     for (const candidate of [match[1], match[2]]) {
       const name = validPersonName(candidate);
       if (name) recipients.push(name);
@@ -251,13 +276,21 @@ export function parseCourtDocuments(sourceText) {
     return operativeText.slice(start, end).trim();
   }).map(removeSignatureAndOcrNoise).filter(Boolean);
 
-  // A recipient can be written directly after the notification verb, without a role:
-  // "уведомить Ник Мун". Scan operative clauses as well as a non-numbered fallback.
-  const notificationTargets = operativePoints.length ? operativePoints : [text];
-  const directRecipientPattern = /(?:уведомить|известить|оповестить|сообщить|поставить\s+в\s+известность|направить\s+уведомление)\s+(?:(?:гражданин[а-яё]{0,8}|гражданк[а-яё]{0,8}|прокурор[а-яё]{0,8}|заявител[ья])\s+)?([A-ZА-ЯЁ][\p{L}'-]{1,}\s+[A-ZА-ЯЁ][\p{L}'-]{1,}(?:\s+[A-ZА-ЯЁ][\p{L}'-]{1,})?)/giu;
-  for (const point of notificationTargets) {
-    for (const match of point.matchAll(directRecipientPattern)) {
-      const name = extractedPersonName(match[1]);
+  // Scan the full document, not only numbered operative clauses: recipients are often
+  // listed in a separate participant section or in an unnumbered sentence.
+  const notificationLeadPattern = new RegExp(
+    "(?:уведом[а-яё]*|извест[а-яё]*|оповест[а-яё]*|сообщ[а-яё]*|поставить\\s+в\\s+известность|направ[а-яё]*\\s+уведомлен[а-яё]*)\\s+(?:(?:всех|каждого|следующих|указанных|перечисленных)\\s+)?(?:(?:прокурор[а-яё]*|гражданин[а-яё]*|гражданк[а-яё]*|заявител[а-яё]*|ист(?:ец|цы|ца|цов|цам|цами|це)|ответчик[а-яё]*|потерпевш[а-яё]*|свидетел[а-яё]*|представител[а-яё]*|участник[а-яё]*|сторон[а-яё]*|лиц[а-яё]*)(?:\\s+(?:процесс|дел)[а-яё]*)?\\s*)?(?:[:—-]\\s*)?",
+    "giu"
+  );
+  const directNameListPattern = new RegExp("^(" + personListPattern + ")", "u");
+  for (const match of text.matchAll(notificationLeadPattern)) {
+    const start = match.index + match[0].length;
+    const tail = text.slice(start);
+    const list = tail.match(directNameListPattern);
+    if (!list) continue;
+    const names = list[1].match(new RegExp(personNamePattern, "gu")) ?? [];
+    for (const candidate of names) {
+      const name = extractedPersonName(candidate);
       if (name) recipients.push(name);
     }
   }
