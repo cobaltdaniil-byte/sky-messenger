@@ -81,7 +81,7 @@ jobs:
               data = json.dumps(payload).encode("utf-8") if payload is not None else None
               req = urllib.request.Request(
                   url, data=data,
-                  headers={"Authorization": "Bearer " + key, "Content-Type": "application/json", "Accept": "application/json"},
+                  headers={"Authorization": "Bearer " + key, "Content-Type": "application/json", "Accept": "application/json", "User-Agent": "MAJESTIC-GOVERNMENT/1.0 (+https://gov.cobaltinc.ru; server-to-server API client)"},
                   method=method,
               )
               return urllib.request.urlopen(req, timeout=45)
