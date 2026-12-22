@@ -240,7 +240,7 @@ class Tests(unittest.TestCase):
         self.assertIn("ГОТОВЫЕ ФРАЗЫ", answer)
         self.assertIn("требуете остановиться мне, сопровождаемому прокурору или всей группе", answer)
         self.assertIn("статье 4, части 3, пункт", answer)
-        self.assertIn("не является объектом защитной миссии", answer.lower())
+        self.assertIn("не заявляй автоматически", answer.lower())
         self.assertIn("сам факт того, что сотрудник ОСПД произнёс требование", answer.lower())
         self.assertIn("не задерживай сотрудника ОСПД", answer.lower())
         self.assertIn("отдельного закона или регламента ОСПД нет", answer.lower())
