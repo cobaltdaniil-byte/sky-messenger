@@ -1161,7 +1161,6 @@
           card.append(head, body, actions);
           list.appendChild(card);
         });
-        void lookupPersonNumbers(names);
         renderSharedActions();
       }
 
@@ -1393,6 +1392,7 @@
           if (parsed.actDate) $('actDate').value = parsed.actDate;
           if (parsed.actNumber) $('actNumber').value = parsed.actNumber;
           render();
+          void lookupPersonNumbers(uniqueRecipients);
 
           const missing = [];
           if (!parsed.recipients.length) missing.push('участники');
@@ -1417,6 +1417,7 @@
       });
 
       ids.forEach(id => $(id).addEventListener('input', render));
+      $('recipient').addEventListener('blur', () => { void lookupPersonNumbers(recipients()); });
       $('copySharedActions').addEventListener('click', () => {
         const parts = [];
         if (value('usssInstructions')) parts.push('Дополнительные поручения USSS:\n' + value('usssInstructions'));
