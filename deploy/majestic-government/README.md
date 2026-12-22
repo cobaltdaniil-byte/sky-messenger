@@ -75,3 +75,54 @@ accepted as an identifier.
 Favicon: the page embeds a small SVG site icon directly in the HTML head. It matches
 the pink-to-red rounded-square brand mark with a white capital M; no separate server
 asset or additional Nginx route is required.
+
+## Staff registration and private legal workspace
+
+The site now has a public sign-in/registration screen and a protected staff workspace.
+Self-registration uses a display name, a unique Latin-character username, and a password
+of at least 10 characters. Passwords are stored as salted scrypt hashes; the browser
+receives only a seven-day HttpOnly, Secure, SameSite=Strict session cookie.
+Login and registration attempts are rate-limited.
+
+The staff workspace contains the existing document constructor plus four private
+reference sections: general laws, the USSS law, the Criminal Code, and the Administrative
+Code. The separate AI assistant accepts text and browser-supported Russian speech input.
+Every library endpoint and assistant request is checked server-side against the session;
+hiding navigation buttons is not the security boundary.
+
+The standard-library Python API runs as the dedicated majestic-government system user
+on 127.0.0.1:8765, supervised by majestic-government.service. Its SQLite database and
+legal corpus are outside the public web root:
+- Database: /var/lib/majestic-government/app.sqlite3
+- Legal corpus: /var/lib/majestic-government/legal-corpus.json
+- Private service environment: /etc/majestic-government/environment (root-owned, mode 0600)
+
+The legal corpus is deliberately empty until the owner supplies the exact in-game laws.
+Each entry uses this JSON structure:
+```json
+[
+  {
+    "category": "usss",
+    "law_title": "Закон о USSS",
+    "article": "1.1",
+    "title": "Название статьи",
+    "body": "Полный проверенный текст положения",
+    "source": "Название или версия исходного документа"
+  }
+]
+```
+Allowed categories are laws, usss, criminal, and administrative. The service loads the
+corpus into its private database at startup. The assistant does not infer a legal article
+when the supplied corpus does not support one.
+
+The AI endpoint is OpenAI-compatible and remains disabled until MAJESTIC_AI_API_KEY
+and MAJESTIC_AI_MODEL are configured in the private environment file. The optional
+MAJESTIC_AI_API_URL may override the default chat-completions endpoint. API credentials
+must never be put in HTML, JavaScript, or repository files. Once the law documents and
+AI provider are configured, restart the service with:
+```bash
+systemctl restart majestic-government
+```
+
+The VDS installer proxies /api/ to the loopback-only service and checks that /api/health
+works while anonymous /api/auth/me and /api/library/criminal requests return HTTP 401.
