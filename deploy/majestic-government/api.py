@@ -483,7 +483,7 @@ def _normalized_text(value: str) -> str:
 
 
 def interpret_situation_context(value: str) -> dict:
-    """Infer the officer's mission and the incident from the first description."""
+    """Infer mission and incident together on the first description; never ask follow-up questions."""
     text = _normalized_text(value)
 
     roles = []
