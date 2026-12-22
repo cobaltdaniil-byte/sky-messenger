@@ -430,6 +430,39 @@ class Tests(unittest.TestCase):
                 [],
             ))
 
+    def test_colloquial_russian_incidents_drive_scenario_and_legal_candidate_retrieval(self):
+        cases = [
+            ("Посетитель вмазал другому человеку.", "violence_or_threat"),
+            ("Парень устроил махач и отправил второго в нокаут.", "violence_or_threat"),
+            ("Посетитель достал ствол и направил его на сотрудника.", "violence_or_threat"),
+            ("Гражданина повязали и увезли в участок.", "detention"),
+            ("Сотрудник прошмонал сумку посетителя.", "search"),
+            ("Мужчина разбил окно и покорёжил машину.", "property_damage"),
+            ("В холле дебошит и орёт матом.", "public_disorder"),
+            ("В машине нашли закладку и пакет с порошком.", "controlled_substances"),
+            ("Водитель скрылся с места ДТП после того, как сбил пешехода.", "vehicle_incident"),
+        ]
+        for situation, expected in cases:
+            with self.subTest(situation=situation):
+                self.assertEqual(service.interpret_situation_context(situation)["key"], expected)
+
+        with service.connect_db() as db:
+            db.execute(
+                """INSERT INTO legal_articles
+                   (category, law_title, article, title, body, source, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(category, law_title, article) DO UPDATE SET
+                     title=excluded.title, body=excluded.body, source=excluded.source""",
+                ("administrative", service.ADMIN_LAW_TITLE, "2.5", "Побои",
+                 "Побои, причинившие физическую боль, но не повлекшие вреда здоровью.",
+                 "Тестовый кодекс", 1),
+            )
+        matches = service.legal_matches("Гражданин вмазал посетителю и причинил ему физическую боль.")
+        self.assertIn(
+            ("administrative", service.ADMIN_LAW_TITLE, "2.5"),
+            {(row["category"], row["law_title"], row["article"]) for row in matches},
+        )
+
     def test_local_legal_engine_does_not_need_external_ai_configuration(self):
         os.environ.pop("MAJESTIC_AI_API_KEY", None)
         os.environ.pop("MAJESTIC_AI_MODEL", None)
