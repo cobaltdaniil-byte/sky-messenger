@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
 import { parseCourtDocuments, deduplicateRecipients, splitRecipientInput } from "../deploy/majestic-government/majestic-ai.js";
 
 const pageOne =
@@ -385,3 +386,71 @@ test("finds direct notification names in the full document outside numbered oper
   assert.deepEqual(result.recipients, ["Walis Makleon", "Lin Fox"]);
 });
 
+
+
+test("creates separate notices for the saved General Prosecutor, FIB director, and Governor's Administration contacts", () => {
+  const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
+  const startMarker = "// COURT_NOTICE_CONTACTS_BEGIN";
+  const endMarker = "// COURT_NOTICE_CONTACTS_END";
+  const start = page.indexOf(startMarker);
+  const end = page.indexOf(endMarker, start);
+  assert.ok(start >= 0 && end > start, "local court-notice matcher must be present");
+  const matcherSource = page.slice(start + startMarker.length, end) + "\nextractCourtNoticeContacts";
+  const extractCourtNoticeContacts = runInNewContext(matcherSource);
+  const contacts = extractCourtNoticeContacts(
+    "ОПРЕДЕЛИЛ: 1. Обязать сотрудников USSS уведомить администрацию губернатора, " +
+    "директора ФИБов и Генерального прокурора о настоящем определении."
+  );
+  assert.deepEqual(
+    contacts.map(contact => [contact.name, contact.number]),
+    [
+      ["Kez Orlov", "27913542"],
+      ["Nik Morn", "12221222"],
+      ["Leon Cardero", "55668603"]
+    ]
+  );
+});
+
+test("recognizes formal FIB and General Prosecutor aliases in a court notification order", () => {
+  const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
+  const startMarker = "// COURT_NOTICE_CONTACTS_BEGIN";
+  const endMarker = "// COURT_NOTICE_CONTACTS_END";
+  const start = page.indexOf(startMarker);
+  const end = page.indexOf(endMarker, start);
+  const matcherSource = page.slice(start + startMarker.length, end) + "\nextractCourtNoticeContacts";
+  const extractCourtNoticeContacts = runInNewContext(matcherSource);
+  const contacts = extractCourtNoticeContacts(
+    "ПОСТАНОВИЛ: Поручить USSS направить уведомление руководителю Федерального бюро расследований " +
+    "и генпрокурору."
+  );
+  assert.deepEqual(contacts.map(contact => contact.name), ["Kez Orlov", "Nik Morn"]);
+});
+
+test("does not create agency notices for negated notification instructions or mere mentions", () => {
+  const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
+  const startMarker = "// COURT_NOTICE_CONTACTS_BEGIN";
+  const endMarker = "// COURT_NOTICE_CONTACTS_END";
+  const start = page.indexOf(startMarker);
+  const end = page.indexOf(endMarker, start);
+  const matcherSource = page.slice(start + startMarker.length, end) + "\nextractCourtNoticeContacts";
+  const extractCourtNoticeContacts = runInNewContext(matcherSource);
+  assert.deepEqual(
+    extractCourtNoticeContacts(
+      "Не требуется уведомлять администрацию губернатора. " +
+      "Директора ФИБов не нужно оповещать. Генерального прокурора не следует уведомлять."
+    ),
+    []
+  );
+  assert.deepEqual(
+    extractCourtNoticeContacts("Администрация губернатора указана в деле, а FIB упоминается в приложении."),
+    []
+  );
+});
+
+test("inserts required saved agency contacts into the NOTICE recipient list with their numbers", () => {
+  const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
+  assert.ok(page.includes("const officeContacts = extractCourtNoticeContacts(sourceText);"));
+  assert.ok(page.includes("...officeContacts.map(contact => contact.name)"));
+  assert.ok(page.includes("personNumberCache.set(key, contact.number);"));
+  assert.ok(page.includes("personNumberLookupDone.add(key);"));
+});
