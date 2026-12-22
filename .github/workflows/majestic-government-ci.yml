@@ -138,8 +138,17 @@ jobs:
           from pathlib import Path
           import re
           import json
+          import subprocess
+          import tempfile
           page = Path("deploy/majestic-government/index.html").read_text(encoding="utf-8")
           admin = Path("deploy/majestic-government/admin.html").read_text(encoding="utf-8")
+          module_scripts = re.findall(r'<script\\s+type=["\\']module["\\']>([\\s\\S]*?)</script>', page, re.IGNORECASE)
+          if len(module_scripts) != 1:
+              raise SystemExit("Expected exactly one staff-page JavaScript module.")
+          with tempfile.NamedTemporaryFile("w", suffix=".mjs", encoding="utf-8") as script_file:
+              script_file.write(module_scripts[0])
+              script_file.flush()
+              subprocess.run(["node", "--check", script_file.name], check=True)
           api_source = Path("deploy/majestic-government/api.py").read_text(encoding="utf-8")
           installer = Path("deploy/majestic-government/install-nginx.sh").read_text(encoding="utf-8")
           corpus = json.loads(Path("docs/majestic-legal-corpus.json").read_text(encoding="utf-8"))
@@ -252,6 +261,9 @@ jobs:
               'files: preparedFiles', 'multiple required', 'id="taskBellButton"',
               'id="taskFileSelection"', 'Отметить выполненным',
               'task.documents', '/documents/',
+              'От: Директор USSS', 'task-notice-panel',
+              'window.__majesticAnalyzeTaskCard', 'parseCourtDocuments(sourceText)',
+              'Копировать все уведомления', 'taskAnalysisQueue',
           ]
           missing_task_attachments = [
               marker for marker in required_task_attachments
