@@ -890,16 +890,21 @@ class Tests(unittest.TestCase):
             rows = db.execute(
                 "SELECT category, law_title, article, title, body, source FROM legal_articles"
             ).fetchall()
-        payload = service.build_legal_relationship_groups(situation, rows)
-        self.assertTrue(payload)
-        lobby = next(item for item in payload if item["key"] == "lobby_refusal")
-        self.assertTrue(any("17.6" in ref for ref in lobby["references"]))
-        self.assertTrue(any("123" in ref for ref in lobby["references"]))
-
         candidate = next(
             row for row in rows
             if row["category"] == "criminal" and row["article"] == "17.6"
         )
+        self.assertTrue(service.is_usss_interference_case(situation), "general lobby detector did not activate")
+        self.assertTrue(service.is_usss_lobby_refusal_case(situation), "specific lobby detector did not activate")
+        self.assertEqual(service._article_specific_review(situation, candidate)["status"], "conditional")
+        self.assertGreater(service._row_relevance_score(situation, candidate), 0)
+        self.assertTrue(service._article_candidate_is_applicable(situation, candidate), "final 17.6 gate rejected the article")
+        payload = service.build_legal_relationship_groups(situation, rows)
+        self.assertTrue(payload)
+        lobby = next(item for item in payload if item["key"] == "lobby_refusal")
+        self.assertTrue(any("17.6" in ref for ref in lobby["references"]), f"relationship references omitted 17.6: {lobby['references']!r}")
+        self.assertTrue(any("123" in ref for ref in lobby["references"]))
+
         metadata = service._article_relationship_metadata(situation, candidate, rows)
         self.assertEqual(metadata["legal_role"], "Возможная ответственность")
         self.assertEqual(metadata["applicability_status"], "conditional")
