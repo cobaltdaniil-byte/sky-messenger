@@ -142,7 +142,7 @@ jobs:
           import tempfile
           page = Path("deploy/majestic-government/index.html").read_text(encoding="utf-8")
           admin = Path("deploy/majestic-government/admin.html").read_text(encoding="utf-8")
-          module_scripts = re.findall(r'<script\\s+type=["\\']module["\\']>([\\s\\S]*?)</script>', page, re.IGNORECASE)
+          module_scripts = re.findall(r"""<script\s+type=["']module["']>([\s\S]*?)</script>""", page, re.IGNORECASE)
           if len(module_scripts) != 1:
               raise SystemExit("Expected exactly one staff-page JavaScript module.")
           with tempfile.NamedTemporaryFile("w", suffix=".mjs", encoding="utf-8") as script_file:
