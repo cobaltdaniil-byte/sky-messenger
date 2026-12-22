@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from functools import lru_cache
 import hmac
 import http.cookies
 import json
@@ -510,6 +511,7 @@ def _load_recognition_lexicon() -> dict:
     return payload
 
 
+@lru_cache(maxsize=8192)
 def _lexicon_contains(value: str, concept: str) -> bool:
     """Match spoken or typed wording against curated phrases and word-family prefixes."""
     text = _lexicon_normalize(value)
@@ -1253,6 +1255,14 @@ SEMANTIC_CONCEPT_GROUPS = {
         "наркотики", "наркотическое вещество", "психотропное вещество",
         "запрещенные вещества", "запрещённые вещества", "хранение наркотиков",
     ),
+    "official_documents": (
+        "ордер", "постановление", "приказ", "судебный акт", "предписание",
+        "повестка", "протокол", "решение суда", "вступил в силу",
+    ),
+    "vehicle_incident": (
+        "дтп", "авария", "сбил человека", "угнал автомобиль", "погоня",
+        "опасное вождение", "пьяный за рулём", "пьяный за рулем",
+    ),
 }
 
 
@@ -1282,7 +1292,7 @@ def _row_relevance_score(situation: str, row) -> int:
     )
     title = _normalized_text(row["title"])
     for concept_terms in SEMANTIC_CONCEPT_GROUPS.values():
-        situation_has_concept = any(_normalized_text(term) in text for term in concept_terms)
+        situation_has_concept = _lexicon_contains(situation, next((name for name, terms in SEMANTIC_CONCEPT_GROUPS.items() if terms is concept_terms), "")) or any(_normalized_text(term) in text for term in concept_terms)
         if not situation_has_concept:
             continue
         article_has_concept = any(_normalized_text(term) in searchable for term in concept_terms)
