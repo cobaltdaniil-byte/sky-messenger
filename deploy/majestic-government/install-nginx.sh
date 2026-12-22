@@ -502,6 +502,8 @@ Environment=MAJESTIC_PORT=8765
 Environment=MAJESTIC_DB_PATH=/var/lib/majestic-government/app.sqlite3
 Environment=MAJESTIC_KNOWLEDGE_PATH=/var/lib/majestic-government/legal-corpus.json
 EnvironmentFile=-/etc/majestic-government/environment
+# These two paths are owned by this deployment; ignore stale overrides from the private env file.
+UnsetEnvironment=MAJESTIC_DB_PATH MAJESTIC_KNOWLEDGE_PATH
 ExecStart=/usr/bin/python3 /opt/majestic-government/api.py
 Restart=on-failure
 RestartSec=3
