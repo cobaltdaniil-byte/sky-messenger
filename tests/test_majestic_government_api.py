@@ -1193,7 +1193,7 @@ class Tests(unittest.TestCase):
     def test_groq_provider_uses_gpt_oss_and_hidden_reasoning_json_mode(self):
         response = mock.MagicMock()
         response.__enter__.return_value.read.return_value = json.dumps(
-            {"choices": [{"message": {"content": "{}"}}]}
+            {"choices": [{"message": {"content": "{\\"model_test\\": true}"}}]}
         ).encode()
         validated = {
             "quick_reply": "Проверяю обстоятельства.",
