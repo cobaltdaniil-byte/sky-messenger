@@ -421,6 +421,26 @@ class Tests(unittest.TestCase):
         finally:
             connection.close()
 
+    def test_local_model_ready_requires_expected_loaded_model_alias(self):
+        class FakeResponse:
+            def __init__(self, payload, status=200):
+                self.payload = payload
+                self.status = status
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def read(self, size=-1):
+                return json.dumps(self.payload).encode("utf-8")
+
+        loaded = {"data": [{"id": "majestic-gov", "object": "model"}]}
+        unloaded = {"data": [{"id": "another-model", "object": "model"}]}
+        with mock.patch.object(service, "LOCAL_LLM_ENABLED", True):
+            with mock.patch.object(service.urllib.request, "urlopen", return_value=FakeResponse(loaded)):
+                self.assertTrue(service._local_model_ready())
+            with mock.patch.object(service.urllib.request, "urlopen", return_value=FakeResponse(unloaded)):
+                self.assertFalse(service._local_model_ready())
+
     def test_local_model_is_disabled_without_local_runtime_configuration(self):
         with mock.patch.object(service, "LOCAL_LLM_ENABLED", False):
             self.assertFalse(service._local_model_ready())
