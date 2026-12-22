@@ -183,6 +183,19 @@ test("uses the current user's RP name and static ID, without hard-coded employee
   assert.doesNotMatch(page, /Cobalt Majestic|Alexa Majestic|agent-preset|data-agent-preset/);
 });
 
+test("strips attached Cyrillic 'по' from an English surname without merging other people", () => {
+  const source = "ОПРЕДЕЛИЛ: 1. Уведомить гражданина Nero Carderoпо делу DC-828. " +
+    "2. Уведомить прокурора Lin Fox о настоящем определении.";
+  const result = parseCourtDocuments(source);
+  assert.deepEqual(result.recipients, ["Nero Cardero", "Lin Fox"]);
+});
+
+test("does not strip the Latin letters 'po' from a real English surname", () => {
+  const source = "ОПРЕДЕЛИЛ: 1. Уведомить гражданина Nero Carderopo о настоящем определении.";
+  const result = parseCourtDocuments(source);
+  assert.deepEqual(result.recipients, ["Nero Carderopo"]);
+});
+
 test("keeps similar-looking names as separate recipients and creates one entry per line", () => {
   assert.deepEqual(
     splitRecipientInput("Nero Carderono\\nNero Cardero\\nLin Fox\\nJared Orlov"),
