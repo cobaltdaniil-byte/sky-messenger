@@ -227,7 +227,9 @@ export function parseCourtDocuments(sourceText) {
     "giu"
   );
   for (const match of text.matchAll(rolePattern)) {
-    recipients.push(...extractListedPersonNames(match[1]));
+    const afterRole = text.slice(match.index + match[0].length).trim();
+    const continuation = afterRole.match(/^(?:делу|дела|делом|вопросу|настоящему|этому|иску|определению|решению|постановлению|ходатайству|заявлению|суду)\\b/iu)?.[0] ?? "";
+    recipients.push(...extractListedPersonNames(match[1] + (continuation ? " " + continuation : "")));
   }
 
   const lawsuitPattern = /№\s*\d{1,8}\s+([A-Z][A-Za-z'-]+\s+[A-Z][A-Za-z'-]+)\s*\(\d{3,}\)\s+против\s+([A-Z][A-Za-z'-]+\s+[A-Z][A-Za-z'-]+)\s*\(\d{3,}\)/giu;
