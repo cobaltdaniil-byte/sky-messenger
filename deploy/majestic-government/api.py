@@ -42,6 +42,7 @@ VOSK_MODEL_PATH = Path(os.environ.get("MAJESTIC_VOSK_MODEL_PATH", "/var/lib/maje
 VOSK_MODEL = None
 VOSK_MODEL_LOCK = threading.Lock()
 CATEGORIES = {"laws", "usss", "criminal", "administrative", "constitution", "procedural", "ethics"}
+# The private legal corpus also contains the supplied Constitution, Processual Code and Ethics Code.
 RATE_LIMITS: dict[str, list[float]] = {}
 RATE_LOCK = threading.Lock()
 ADMIN_BOOTSTRAP_TOKEN_SHA256 = "19890d33761bd80f90d48d733fa5a487abae411741988a9dbd5f211f2da85c02"
