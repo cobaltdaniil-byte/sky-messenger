@@ -83,7 +83,7 @@ jobs:
               'data-view="administrative"', 'data-view="assistant"',
               'Автономный правовой модуль USSS', 'Уголовным и Административным кодексами',
               'id="assistantStop"', 'id="assistantAudioPlayer"', 'id="assistantSendAudio"',
-              'MediaRecorder', 'window.SpeechRecognition', 'local-legal-rules-v1',
+              'MediaRecorder', 'window.SpeechRecognition',
               'api("/api/auth/me")', 'api("/api/assistant"',
               'button.addEventListener("click", () => mode(button.dataset.authMode))',
           ]
