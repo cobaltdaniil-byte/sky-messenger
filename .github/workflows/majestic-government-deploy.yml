@@ -19,7 +19,7 @@ jobs:
   deploy:
     name: Publish MAJESTIC GOVERNMENT and its new HTTPS domain on the existing VDS
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     env:
       VPS_HOST: "194.147.114.241"
       VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT || '22' }}
@@ -154,7 +154,7 @@ jobs:
             -o PreferredAuthentications=password \
             -o PubkeyAuthentication=no \
             -o ConnectTimeout=10 -o LogLevel=ERROR \
-            "root@$VPS_HOST" 'set -Eeuo pipefail; test -s /var/www/majestic-government/index.html; test -s /var/www/majestic-government/admin.html; test -s /var/www/majestic-government/majestic-ai.js; test -s /opt/majestic-government/api.py; test -s /opt/majestic-government/recognition-lexicon.json; test -s /var/lib/majestic-government/models/vosk-model-small-ru-0.22/am/final.mdl; test -x /opt/majestic-government/venv/bin/python; /opt/majestic-government/venv/bin/python -c "import vosk"; systemctl is-active --quiet majestic-government.service; nginx -t >/dev/null; OLD_STATUS="$(curl -k -sS --max-time 15 --resolve avito.cobaltinc.ru:443:127.0.0.1 -o /tmp/majestic-retired-local.html -w "%{http_code}" https://avito.cobaltinc.ru/Majestic)"; test "$OLD_STATUS" = "410"; if grep -q "MAJESTIC GOVERNMENT" /tmp/majestic-retired-local.html; then echo "Former MAJESTIC page is still served on Avito domain." >&2; exit 1; fi; curl -kfsSL --max-time 15 --resolve gov.cobaltinc.ru:443:127.0.0.1 https://gov.cobaltinc.ru/ -o /tmp/majestic-gov-local.html; grep -q "MAJESTIC GOVERNMENT" /tmp/majestic-gov-local.html; curl -kfsSL --max-time 15 --resolve gov.cobaltinc.ru:443:127.0.0.1 https://gov.cobaltinc.ru/admin -o /tmp/majestic-admin-local.html; grep -q "Панель администратора" /tmp/majestic-admin-local.html; curl -kfsSL --max-time 15 --resolve gov.cobaltinc.ru:443:127.0.0.1 https://gov.cobaltinc.ru/majestic-ai.js -o /tmp/majestic-gov-local.js; grep -q "parseCourtDocuments" /tmp/majestic-gov-local.js; echo "AVITO_MAJESTIC_RETIRED=410"; echo "GOV_SITE_AND_PARSER_CHECK=ok"'
+             "root@$VPS_HOST" 'set -Eeuo pipefail; test -s /var/www/majestic-government/index.html; test -s /var/www/majestic-government/admin.html; test -s /var/www/majestic-government/majestic-ai.js; test -s /opt/majestic-government/api.py; test -s /opt/majestic-government/recognition-lexicon.json; test -s /var/lib/majestic-government/models/vosk-model-small-ru-0.22/am/final.mdl; test -x /opt/majestic-government/venv/bin/python; /opt/majestic-government/venv/bin/python -c "import vosk"; systemctl is-active --quiet majestic-government.service; if systemctl is-active --quiet majestic-government-llm.service; then test -x /var/lib/majestic-government/.local/bin/llama; curl --fail --silent --max-time 10 http://127.0.0.1:9931/health >/dev/null; echo "MAJESTIC_LOCAL_LLM_HEALTH=ok"; else echo "MAJESTIC_LOCAL_LLM_HEALTH=rules-fallback"; fi; nginx -t >/dev/null; OLD_STATUS="$(curl -k -sS --max-time 15 --resolve avito.cobaltinc.ru:443:127.0.0.1 -o /tmp/majestic-retired-local.html -w "%{http_code}" https://avito.cobaltinc.ru/Majestic)"; test "$OLD_STATUS" = "410"; if grep -q "MAJESTIC GOVERNMENT" /tmp/majestic-retired-local.html; then echo "Former MAJESTIC page is still served on Avito domain." >&2; exit 1; fi; curl -kfsSL --max-time 15 --resolve gov.cobaltinc.ru:443:127.0.0.1 https://gov.cobaltinc.ru/ -o /tmp/majestic-gov-local.html; grep -q "MAJESTIC GOVERNMENT" /tmp/majestic-gov-local.html; curl -kfsSL --max-time 15 --resolve gov.cobaltinc.ru:443:127.0.0.1 https://gov.cobaltinc.ru/admin -o /tmp/majestic-admin-local.html; grep -q "Панель администратора" /tmp/majestic-admin-local.html; curl -kfsSL --max-time 15 --resolve gov.cobaltinc.ru:443:127.0.0.1 https://gov.cobaltinc.ru/majestic-ai.js -o /tmp/majestic-gov-local.js; grep -q "parseCourtDocuments" /tmp/majestic-gov-local.js; echo "AVITO_MAJESTIC_RETIRED=410"; echo "GOV_SITE_AND_PARSER_CHECK=ok"'
       - name: Verify the old Avito URL is gone
         shell: bash
         run: |
@@ -176,7 +176,11 @@ jobs:
           curl --noproxy '*' -4 -fsSL --max-time 25 https://gov.cobaltinc.ru/admin -o "$RUNNER_TEMP/majestic-admin-public.html"
           grep -q "Панель администратора" "$RUNNER_TEMP/majestic-admin-public.html"
           curl --noproxy '*' -4 -fsSL --max-time 25 https://gov.cobaltinc.ru/majestic-ai.js | grep -q "parseCourtDocuments"
-          curl --noproxy '*' -4 -fsS --max-time 15 https://gov.cobaltinc.ru/api/health | grep -q '"ok":true'
+           HEALTH_JSON="$(curl --noproxy '*' -4 -fsS --max-time 15 https://gov.cobaltinc.ru/api/health)"
+           grep -q '"ok":true' <<<"$HEALTH_JSON"
+           grep -q '"local_llm_enabled":' <<<"$HEALTH_JSON"
+           grep -q '"local_llm_ready":' <<<"$HEALTH_JSON"
+           echo "$HEALTH_JSON"
           AUTH_STATUS="$(curl --noproxy '*' -4 -sS --max-time 15 -o "$RUNNER_TEMP/majestic-auth-unauth.json" -w "%{http_code}" https://gov.cobaltinc.ru/api/auth/me)"
           test "$AUTH_STATUS" = "401"
           LIBRARY_STATUS="$(curl --noproxy '*' -4 -sS --max-time 15 -o "$RUNNER_TEMP/majestic-library-unauth.json" -w "%{http_code}" https://gov.cobaltinc.ru/api/library/criminal)"
