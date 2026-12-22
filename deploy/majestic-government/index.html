@@ -2025,6 +2025,7 @@
           };
         }
         const parsed = parseCourtDocuments(sourceText);
+        parsed.court = courtFromPrimaryDocument(sourceDocuments);
         const officeContacts = extractCourtNoticeContacts(sourceText);
         officeContacts.forEach(contact => {
           const key = normalizePersonKey(contact.name);
@@ -2232,6 +2233,13 @@
         return data;
       }
 
+      function courtFromPrimaryDocument(sourceDocuments) {
+        const primary = Array.isArray(sourceDocuments)
+          ? sourceDocuments.find(item => String(item?.text || "").trim())
+          : null;
+        return primary ? (parseCourtDocuments(String(primary.text)).court || "") : "";
+      }
+
       async function analyzeTaskCard(task, panel) {
         const documents = Array.isArray(task.documents) ? task.documents : [];
         const cacheKey = String(task.id) + ":" + documents.map(item => String(item.id || item.document_name || "")).join("|");
@@ -2243,28 +2251,57 @@
             const saved = await taskNoticeApi(task.id, "GET");
             if (saved.analysis) {
               const savedParsed = saved.analysis.parsed || {};
-              const archivedText = (Array.isArray(saved.analysis.sourceDocuments) ? saved.analysis.sourceDocuments : [])
-                .map(item => String(item?.text || "")).join("\\n");
-              const archivedParsed = archivedText ? parseCourtDocuments(archivedText) : {};
+              let sourceDocuments = Array.isArray(saved.analysis.sourceDocuments)
+                ? saved.analysis.sourceDocuments : [];
+
+              // Legacy cached analyses may not contain the OCR archive. Read those
+              // source files once, save the archive, and use it for all later refreshes.
+              if (!sourceDocuments.some(item => String(item?.text || "").trim())) {
+                status.textContent = "Однократно восстанавливаем архив текста документа…";
+                try {
+                  const refreshedArchive = await buildTaskAnalysis(task, status, { archiveOnly: true });
+                  if (refreshedArchive.documentsRead > 0 && refreshedArchive.sourceDocuments.length) {
+                    sourceDocuments = refreshedArchive.sourceDocuments;
+                    await taskNoticeApi(task.id, "POST", {
+                      ...saved.analysis,
+                      documentsRead: refreshedArchive.documentsRead,
+                      documentsTotal: Math.max(1, refreshedArchive.documentsTotal),
+                      failures: refreshedArchive.failures || [],
+                      sourceDocuments
+                    });
+                  }
+                } catch (archiveError) {
+                  // Keep the task usable, but never fall back to a possibly wrong cached court.
+                  status.dataset.archiveWarning = archiveError?.message || "Не удалось восстановить OCR-архив.";
+                }
+              }
+
+              const authoritativeCourt = courtFromPrimaryDocument(sourceDocuments);
+              const restoredParsed = {
+                ...savedParsed,
+                // The court label is rebuilt from the first line of the archived
+                // source document, not reused from a previously incorrect cache.
+                court: authoritativeCourt
+              };
               const extraSavedNames = extractNamedRecipients([
                 task.description || "",
                 task.instructions || "",
                 savedParsed.usssInstructions || "",
                 savedParsed.participantClarifications || "",
                 ...(savedParsed.instructionRecipients || [])
-              ].join("\\n"));
+              ].join("\n"));
               const restoredRecipients = deduplicateRecipients([
                 ...(saved.analysis.recipients || []),
-                ...(archivedParsed.recipients || []),
+                ...sourceDocuments.flatMap(item => parseCourtDocuments(String(item?.text || "")).recipients || []),
                 ...extraSavedNames
               ]);
               return {
                 ...saved.analysis,
+                parsed: restoredParsed,
                 recipients: restoredRecipients,
-                // Legacy records contain the saved notice data but not the OCR
-                // archive. Never re-read files on refresh just to fill that gap.
-                sourceDocuments: Array.isArray(saved.analysis.sourceDocuments)
-                  ? saved.analysis.sourceDocuments : [],
+                // The archive is persisted once and reused; a routine page refresh
+                // does not reopen or OCR the attached files.
+                sourceDocuments,
                 persisted: true,
                 persistedAt: saved.created_at
               };

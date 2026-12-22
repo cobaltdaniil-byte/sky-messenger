@@ -93,15 +93,15 @@ test("removes seal watermark and judge signature OCR noise from the last operati
   assert.doesNotMatch(result.usssInstructions, /E OF|AON|Dobrynya Hatred|Окружной Судья/i);
 });
 
-test("keeps unknown fields empty instead of inventing data", () => {
-  const result = parseCourtDocuments("В документе упоминается Dobrynya Hatred и Окружной суд.");
+test("does not infer the issuing court from a later body-text mention", () => {
+  const result = parseCourtDocuments("В документе упоминается Dobrynya Hatred.\nПозже его направили в Апелляционный суд.");
   assert.equal(result.caseNumber, "");
   assert.equal(result.documentType, "");
   assert.equal(result.usssInstructions, "");
   assert.equal(result.participantClarifications, "");
   assert.equal(result.actNumber, "");
   assert.equal(result.actDate, "");
-  assert.equal(result.court, "Окружной");
+  assert.equal(result.court, "");
   assert.deepEqual(result.recipients, []);
 });
 
@@ -593,4 +593,41 @@ test("includes a one-word participant name such as Walis in court notices", () =
   const result = parseCourtDocuments(source);
   assert.ok(result.recipients.includes("Walis"), "the one-word participant must receive a notice");
   assert.equal(result.recipients.filter(name => name === "Walis").length, 1, "the notice recipient must be deduplicated");
+});
+
+
+test("takes the court only from the first document line and ignores later mentions", () => {
+  const variants = [
+    ["ОКРУЖНОЙ СУД ШТАТА САН-АНДРЕАС", "Окружной"],
+    ["ВЕРХОВНЫЙ СУД ШТАТА САН-АНДРЕАС", "Верховный"],
+    ["АПЕЛЛЯЦИОННЫЙ СУД ШТАТА САН-АНДРЕАС", "Апелляционный"]
+  ];
+  for (const [heading, expected] of variants) {
+    const source = heading + "\nОПРЕДЕЛЕНИЕ\n" +
+      "Позже документ ссылается на Апелляционный суд и Верховный суд.";
+    assert.equal(parseCourtDocuments(source).court, expected, heading);
+  }
+});
+
+test("ignores a combined-file separator but still reads the first line of the document", () => {
+  const source = "--- court-order-829.pdf ---\n" +
+    "ОКРУЖНОЙ СУД ШТАТА САН-АНДРЕАС\n" +
+    "ОПРЕДЕЛЕНИЕ\n" +
+    "Дело ранее направлялось в Апелляционный суд.";
+  assert.equal(parseCourtDocuments(source).court, "Окружной");
+});
+
+test("does not use a court mentioned later when the first document line has no court", () => {
+  const source = "ОПРЕДЕЛЕНИЕ ОТ 22.12.2026\n" +
+    "По делу упоминается Апелляционный суд штата San Andreas.";
+  assert.equal(parseCourtDocuments(source).court, "");
+});
+
+test("rebuilds the court shown for saved task analyses from the primary OCR document", () => {
+  const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
+  assert.match(page, /function courtFromPrimaryDocument\\(sourceDocuments\\)/);
+  assert.match(page, /const authoritativeCourt = courtFromPrimaryDocument\\(sourceDocuments\\)/);
+  assert.match(page, /parsed\\.court = courtFromPrimaryDocument\\(sourceDocuments\\)/);
+  assert.match(page, /archiveOnly: true/);
+  assert.match(page, /Однократно восстанавливаем архив текста документа/);
 });
