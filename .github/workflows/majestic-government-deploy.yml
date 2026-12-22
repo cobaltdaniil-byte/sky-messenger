@@ -24,7 +24,6 @@ jobs:
       VPS_HOST: "194.147.114.241"
       VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT || '22' }}
       VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
-      MAJESTIC_GROQ_API_KEY: ${{ secrets.MAJESTIC_GROQ_API_KEY }}
     steps:
       - name: Checkout deployment files
         uses: actions/checkout@v4
@@ -49,6 +48,8 @@ jobs:
           echo "Existing SKY VDS root credential is available; its value will not be printed."
 
       - name: Validate Groq API key and GPT-OSS model access
+        env:
+          MAJESTIC_GROQ_API_KEY: ${{ secrets.MAJESTIC_GROQ_API_KEY }}
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -153,6 +154,8 @@ jobs:
             "root@$VPS_HOST" 'chmod 700 /tmp/majestic-diagnose-local-ai.sh && /tmp/majestic-diagnose-local-ai.sh'
 
       - name: Upload the standalone page and installer
+        env:
+          MAJESTIC_GROQ_API_KEY: ${{ secrets.MAJESTIC_GROQ_API_KEY }}
         shell: bash
         run: |
           set -Eeuo pipefail
