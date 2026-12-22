@@ -1292,7 +1292,11 @@ def _article_specific_review(situation: str, row: sqlite3.Row) -> dict | None:
         return {"status": status, "note": note}
 
     if category == "criminal" and article == "17.6":
-        if not (is_usss_interference_case(situation) or is_prosecutor_escort_interference_case(situation)):
+        if not (
+            is_usss_interference_case(situation)
+            or is_usss_lobby_refusal_case(situation)
+            or is_prosecutor_escort_interference_case(situation)
+        ):
             return result("excluded", "Нет подтверждённого описания неповиновения законному требованию или фактического воспрепятствования.")
         return result(
             "conditional",
@@ -1970,7 +1974,11 @@ def _row_relevance_score(
     score = 0.0
 
     if category == "criminal" and article == "17.6":
-        if is_usss_interference_case(situation) or is_prosecutor_escort_interference_case(situation):
+        if (
+            is_usss_interference_case(situation)
+            or is_usss_lobby_refusal_case(situation)
+            or is_prosecutor_escort_interference_case(situation)
+        ):
             # Refusal phrases often begin with a grammatical negation ("не выходит").
             # Their meaning is verified by the dedicated scenario detector, not by
             # _has_positive_action(), which intentionally suppresses negated events.
