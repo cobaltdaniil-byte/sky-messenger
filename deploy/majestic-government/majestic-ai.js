@@ -227,7 +227,7 @@ export function parseCourtDocuments(sourceText) {
     }
   }
 
-  const lawsuitPattern = /№\\s*\\d{1,8}\\s+([A-Z][A-Za-z'-]+\\s+[A-Z][A-Za-z'-]+)\\s*\\(\\d{3,}\\)\\s+против\\s+([A-Z][A-Za-z'-]+\\s+[A-Z][A-Za-z'-]+)\\s*\\(\\d{3,}\\)/giu;
+  const lawsuitPattern = /№\s*\d{1,8}\s+([A-Z][A-Za-z'-]+\s+[A-Z][A-Za-z'-]+)\s*\(\d{3,}\)\s+против\s+([A-Z][A-Za-z'-]+\s+[A-Z][A-Za-z'-]+)\s*\(\d{3,}\)/giu;
   for (const match of text.matchAll(lawsuitPattern)) {
     for (const candidate of [match[1], match[2]]) {
       const name = validPersonName(candidate);
