@@ -564,9 +564,22 @@ RP_DEPARTMENT_CONCEPTS = {
 
 def recognize_rp_entities(value: str) -> dict:
     """Recognize department acronyms as spoken in Russian and explicit staff positions."""
+    normalized = _lexicon_normalize(value)
     departments = []
+    lspd_present = _lexicon_contains(value, "department_lspd")
+    explicit_pd = bool(re.search(r"\b(?:pd|пд)\b", normalized))
+    for match in re.finditer(r"\b(?:пи\s+ди|пэ\s+дэ)\b", normalized):
+        before = normalized[max(0, match.start() - 24):match.start()]
+        if not re.search(r"(?:эл|эль)\s+эс\s*$", before):
+            explicit_pd = True
+            break
     for code, (concept, full_name) in RP_DEPARTMENT_CONCEPTS.items():
-        if _lexicon_contains(value, concept):
+        found = _lexicon_contains(value, concept)
+        # The spoken spelling of LSPD ends with "пи-ди". Do not count this suffix
+        # as an independently named PD unless PD is spoken/named separately too.
+        if code == "PD" and lspd_present and not explicit_pd:
+            found = False
+        if found:
             departments.append({"code": code, "name": full_name})
     positions = []
     if _lexicon_contains(value, "shift_leadership"):
