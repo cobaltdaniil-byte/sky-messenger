@@ -3425,7 +3425,7 @@ class Handler(BaseHTTPRequestHandler):
             },
             "references": refs,
             "engine": engine,
-            "ai_mode": "local-language-model" if model_result else "local-rules-fallback",
+            "ai_mode": ("groq-language-model" if model_result.get("_provider") == "groq" else "local-language-model") if model_result else "local-rules-fallback",
             "sources": ["constitution", "procedural", "ethics", "usss", "criminal", "administrative"],
         })
 
