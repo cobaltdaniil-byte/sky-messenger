@@ -115,7 +115,7 @@ The language model receives the original Russian situation, trusted local role/d
 
 The assistant is configured as an expert USSS roleplay staff adviser. Its first result window is «Конкретные действия»: a ready-to-say phrase, a numbered immediate action plan, per-step legal references and an on-scene checklist. The second window is «Разбор законодательства»: exact source citations and quoted text with plain-language explanation. It gives a preliminary qualification, checks USSS authority and jurisdiction, For detention-related requests it includes the legal basis, evidence threshold, permitted force boundaries, limitations/release checks, priority rules, and hand-off for regional matters, using only the supplied texts.
 
-The local legal corpus now includes the supplied Processual Code (76 indexed article entries) and Ethics Code (34 indexed article entries), plus the full Constitution (130 numbered articles and six supplementary subarticles, 136 indexed entries) used for rights, limits of authority, inter-agency competence and legal hierarchy. Categories include `constitution`, `procedural`, and `ethics` alongside `laws`, `usss`, `criminal`, and `administrative`. Article numbering gaps in the source documents are preserved; missing articles are not fabricated.
+The local legal corpus now includes the supplied Processual Code (76 indexed article entries) and Ethics Code (34 indexed article entries), plus the full Constitution (130 numbered articles and six supplementary subarticles, 136 indexed entries) used for rights, limits of authority, inter-agency competence and legal hierarchy. The visible legal library uses dedicated Constitution, Processual Code, Ethics Code, USSS Law, Criminal Code and Administrative Code sections; the empty general «Законы» tab is not published. Article numbering gaps in the source documents are preserved; missing articles are not fabricated.
 
 No external AI API key is required or supported for the staff assistant. The model endpoint is private and bound to loopback; model files and inference run on the VDS. If model capacity is unavailable, the deterministic local rules engine remains the fallback. No AI API credentials or staff case descriptions are sent to a third-party inference service.
 
@@ -131,10 +131,10 @@ Validation deployment trigger: this update publishes the current authenticated s
 
 The legal assistant is being evolved in layers while retaining the existing local-only VDS deployment and approved-staff access gate:
 
-1. Strengthen deterministic scenario extraction and legal-article ranking, with explicit negative/exception handling and regression tests.
-2. Add semantic retrieval over the supplied legal corpus. Retrieved passages must retain exact article identifiers and source text; no law or authority may be invented.
-3. Add a locally hosted language model only after measuring the VDS CPU, RAM, storage and (if available) GPU. No external AI API or third-party transmission of staff case descriptions is permitted. The model drafts explanations; the local legal corpus remains authoritative. CI checks required first-name/last-name registration fields and profile-based notice sender integration.
-4. Do not ask the user follow-up questions. Put qualification-critical unknowns into a short, concrete on-scene verification checklist rather than filling gaps with assumptions.
-5. Run a separate validation stage over every proposed article: check source existence, required elements, exceptions, relevance to the described person/action, and remove unrelated articles. If validation fails, show uncertainty instead of a confident legal conclusion.
+1. Completed: deterministic scenario extraction suppresses explicitly denied events such as «не ударил», «задержание не проводили» and «обыск не выполняли», while preserving positive events and the separate mission/incident model.
+2. Completed: local BM25-style semantic retrieval uses Russian word-family normalization, curated colloquial aliases, field weighting and inverse-document-frequency ranking over the supplied corpus. Exact article identifiers and source text remain attached to every result.
+3. Preserved: the Russian-capable model remains VDS-local and bound to loopback. Its draft is subordinate to the legal corpus; citations are filtered through a separate local source-and-fact gate. No external AI API receives staff case descriptions.
+4. Preserved: no follow-up questions are asked. Qualification-critical unknowns are presented as an on-scene checklist.
+5. Completed: every proposed model citation is checked for an exact source row, non-empty article text, offence elements, mission context, explicit negation and relevance. Unsupported citations are removed, and the staff UI shows counts of checked, applicable and rejected candidates.
 
 The existing browser-based court-document OCR and notification generator are preserved. Sender identity is taken from the authenticated user profile, not OCR text.
