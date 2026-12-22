@@ -4,8 +4,6 @@ on:
   push:
     branches:
       - majestic-government-auth-ai
-    paths:
-      - .github/workflows/majestic-groq-api-check.yml
   workflow_dispatch:
 
 permissions:
