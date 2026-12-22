@@ -114,7 +114,7 @@ def _gemini_transcribe_audio(audio_path: Path) -> str:
         raise SpeechRecognitionUnavailable("На сервере не установлен ffmpeg для подготовки голосовой записи.")
 
     vocabulary = [
-        "ЕСС", "USSS", "ОСПД", "PD", "LSPD", "FIB", "ФИБ", "FBI", "LSCSD",
+        "USSS", "Ю-Эс-Эс-Эс", "ОСПД", "PD", "LSPD", "FIB", "ФИБ", "FBI", "LSCSD",
         "Сан-Андреас", "штат Сан-Андреас", "Миранда", "боло-розыск",
         "Генеральный прокурор", "Министерство юстиции", "Национальная гвардия",
         "процессуальный кодекс", "Уголовный кодекс", "Административный кодекс",
@@ -1276,10 +1276,10 @@ def _call_local_language_model(situation: str, context: dict, matches: list[sqli
     candidates = _model_candidates(matches, situation)
     entities = recognize_rp_entities(situation)
     system_prompt = (
-        "Ты — практический оперативный помощник сотрудника ЕСС (USSS) в игровом мире MAJESTIC. "
-        "Пиши только по-русски, называй подразделение ЕСС так, как его назвал сотрудник. "
-        "Понимай разговорную речь, жаргон, ошибки диктовки и аббревиатуры: ЕСС/USSS, ОСПД, PD, LSPD, FIB/ФИБ, FBI. "
-        "Не путай ПД с LSPD, ФИБ с FBI, сотрудника ЕСС с задержанным, свидетелем, прокурором или сотрудником другого ведомства. "
+        "Ты — практический оперативный помощник сотрудника USSS в игровом мире MAJESTIC. "
+        "Пиши только по-русски, всегда называй подразделение USSS; не используй обозначение «ЕСС». "
+        "Понимай разговорную речь, жаргон, ошибки диктовки и аббревиатуры: USSS, ОСПД, PD, LSPD, FIB/ФИБ, FBI. "
+        "Не путай ПД с LSPD, ФИБ с FBI, сотрудника USSS с задержанным, свидетелем, прокурором или сотрудником другого ведомства. "
         "Сначала восстанови факты и роли; явно учитывай отрицания («не сопротивлялся», «не было нападения»), "
         "не превращай предположения и чужие слова в установленные факты. "
         "Используй только локальные законы MAJESTIC. Не применяй реальные законы и не придумывай статьи, "
@@ -1936,7 +1936,7 @@ def interpret_situation_context(value: str) -> dict:
 
     roles = []
     role_patterns = (
-        ("сотрудник USSS / ESS", r"(?:\busss\b|\bess\b|сотрудник\w*\s+секретн\w*\s+служб\w*)"),
+        ("сотрудник USSS", r"(?:\busss\b|ю\s*эс\s*эс\s*эс|сотрудник\w*\s+секретн\w*\s+служб\w*)"),
         ("сотрудник ОСПД", r"(?:оспд|о\s*с\s*п\s*д)"),
         ("прокурор", r"(?:прокурор\w*)"),
         ("Генеральный прокурор", r"(?:генеральн\w*\s+прокурор\w*)"),
@@ -2045,14 +2045,25 @@ def interpret_situation_context(value: str) -> dict:
         r"допрос\w*|опрос\w*|розыскн\w*\s+мероприяти\w*)"
     )
 
+    ospd_present = bool(re.search(r"(?:\bоспд\b|о\s*с\s*п\s*д)", text))
+    ospd_presence_question = ospd_present and bool(re.search(
+        r"(?:что\s+(?:я|ты|вы)\s+(?:тут|здесь)\s+дела\w*|"
+        r"что\s+дела\w*\s+(?:я|ты|вы)\s+(?:тут|здесь)|"
+        r"зачем\s+(?:я|ты|вы)\s+(?:тут|здесь)|"
+        r"почему\s+(?:я|ты|вы)\s+(?:тут|здесь)|"
+        r"что\s+вы\s+делаете\s+(?:тут|здесь)|"
+        r"на\s+каком\s+основани\w*\s+(?:я|ты|вы)\s+(?:тут|здесь))",
+        text,
+    ))
+
     # Mission and incident are separate dimensions: a field operation may include
     # a search, detention, escort or response to violence at the same time.
     if court_order_execution:
         mission = "court_order_execution"
         mission_label = "Исполнение судебного решения / ордера"
-    elif escort and protectee:
+    elif escort and (protectee or ospd_present):
         mission = "protective_escort"
-        mission_label = "Сопровождение охраняемого лица"
+        mission_label = "Сопровождение в ОСПД" if ospd_present else "Сопровождение охраняемого лица"
     elif field_operation:
         mission = "field_operation"
         mission_label = "Выездное / оперативное мероприятие"
@@ -2066,7 +2077,10 @@ def interpret_situation_context(value: str) -> dict:
         mission = "general"
         mission_label = "Служебная задача определяется по обстоятельствам"
 
-    if is_prosecutor_escort_interference_case(value):
+    if mission == "protective_escort" and ospd_presence_question:
+        scenario = "escort_ospd_presence"
+        label = "Вопрос о присутствии USSS при сопровождении в ОСПД"
+    elif is_prosecutor_escort_interference_case(value):
         scenario = "prosecutor_escort_stop"
         label = "Остановка сотрудника во время сопровождения прокурора"
     elif has(r"(задерж\w*|арест\w*|наручник\w*|достав\w*|не отпуска\w*)") or _positive_concept_present(value, "detention"):
@@ -2160,7 +2174,14 @@ def ensure_miranda_step(action_plan: dict, context: dict) -> dict:
 def primary_spoken_reply(situation: str, answer: str) -> str:
     """Pick a phrase the employee can say immediately; keep it separate from the memo."""
     context = interpret_situation_context(situation)
-    agency = "ЕСС"
+    agency = "USSS"
+    if context["key"] == "escort_ospd_presence":
+        return (
+            "Я сотрудник USSS. Нахожусь в ОСПД при исполнении и сопровождаю лицо в рамках служебного задания. "
+            "Готов предъявить удостоверение и подтвердить основание сопровождения. "
+            "Подскажите, пожалуйста, действует ли здесь конкретное ограничение на нахождение сопровождаемого лица "
+            "и каким распоряжением или нормой оно установлено?"
+        )
     incident_keys = {item["key"] for item in context.get("incidents", [])}
     if "violence_or_threat" in incident_keys:
         if context["mission"] == "protective_escort":
@@ -2195,6 +2216,12 @@ def primary_spoken_reply(situation: str, answer: str) -> str:
             f"и сообщу руководству {agency}."
         )
 
+    if context["key"] == "escort_ospd_presence":
+        return (
+            "Я сотрудник USSS, нахожусь в ОСПД при исполнении и сопровождаю лицо в рамках служебного задания. "
+            "Готов предъявить удостоверение и подтвердить основание сопровождения. "
+            "Подскажите, действует ли конкретное ограничение на нахождение сопровождаемого лица?"
+        )
     if context["key"] == "detention" and context["mission"] != "court_order_execution":
         return (
             f"Я сотрудник {agency}. Сейчас проверяю фактическое основание и законность возможного задержания. "
@@ -2650,6 +2677,15 @@ def _plain_article_explanation(row, situation: str) -> str:
 
 def _action_step_legal_basis(situation: str, step: dict, matches: list[sqlite3.Row]) -> list[str]:
     """Attach only exact references present in the retrieved legal corpus."""
+    context = interpret_situation_context(situation)
+    if context["key"] == "escort_ospd_presence":
+        title = _normalized_text(str(step.get("title", "")))
+        if "уточни основание вопроса" not in title:
+            return []
+        for row in matches:
+            if row["category"] == "usss" and row["article"] == "4":
+                return [_article_reference(row)]
+        return []
     text = _normalized_text(str(step.get("title", "")) + " " + str(step.get("detail", "")))
     available = {(str(row["category"]), str(row["article"])): row for row in matches}
     semantic_scores = _semantic_retrieval_scores(situation, matches)
@@ -2750,6 +2786,25 @@ def _article_relationship_metadata(
 
 def build_legal_window_articles(situation: str, matches: list[sqlite3.Row], selected_rows=None, limit: int = 12) -> list[dict]:
     """Return exact source text plus a bounded plain-language application note."""
+    context = interpret_situation_context(situation)
+    if context["key"] == "escort_ospd_presence":
+        row = next((item for item in matches if item["category"] == "usss" and item["article"] == "4"), None)
+        if row is None:
+            return []
+        return [{
+            "law_title": str(row["law_title"]),
+            "article": str(row["article"]),
+            "title": str(row["title"]),
+            "reference": _article_reference(row),
+            "source": str(row["source"]),
+            "text": str(row["body"]),
+            "explanation": "Статья 4 ч. 3 п. «е» разрешает не более чем двум сотрудникам USSS сопровождать объект защитной миссии на территории, где сам сопровождаемый вправе находиться, по его приглашению. Это не даёт безусловного доступа в закрытые помещения ОСПД.",
+            "legal_role": "Условия сопровождения",
+            "applicability_status": "conditional",
+            "applicability_note": "Сначала подтверди, что сопровождаемый имеет статус объекта защитной миссии и вправе находиться в ОСПД.",
+            "relationship_groups": [],
+            "related_references": [],
+        }]
     semantic_scores = _semantic_retrieval_scores(situation, matches)
     ranked = []
     seen = set()
@@ -2804,6 +2859,28 @@ def employee_action_plan(situation: str) -> dict:
     scenario = context["key"]
     mission = context["mission"]
     immediate_risk = _has_positive_action(
+    if context["key"] == "escort_ospd_presence":
+        return {
+            "steps": [
+                {
+                    "title": "1. Кратко объясни, зачем ты здесь",
+                    "detail": "Ответь: «Я сотрудник USSS. Нахожусь в ОСПД при исполнении и сопровождаю лицо в рамках служебного задания. Готов предъявить удостоверение и подтвердить основание сопровождения. Подскажите, действует ли здесь конкретное ограничение на нахождение сопровождаемого лица?»"
+                },
+                {
+                    "title": "2. Подтверди личность и задачу",
+                    "detail": "Предъяви служебное удостоверение. Назови, кого сопровождаешь и цель присутствия в объёме, который разрешено раскрыть. Если требуется подтверждение приказа или статуса охраняемого лица — свяжись с руководителем USSS."
+                },
+                {
+                    "title": "3. Уточни основание вопроса ОСПД",
+                    "detail": "Спокойно попроси сотрудника назвать конкретное ограничение доступа или распоряжение и уточнить, распространяется ли оно на сопровождаемое лицо. Не спорь о полномочиях и не мешай работе ОСПД; до выяснения согласуй дальнейшие действия с руководителем и не оставляй охраняемое лицо без необходимого сопровождения."
+                }
+            ],
+            "checks_to_verify": [
+                "Подтверждён ли статус сопровождаемого лица как объекта защитной миссии по статье 4 ч. 2 Закона о USSS или отдельным приказом.",
+                "Вправе ли сопровождаемое лицо находиться в ОСПД: право сотрудников USSS следовать за ним по статье 4 ч. 3 п. «е» действует только на территории, где вправе находиться сам сопровождаемый."
+            ]
+        }
+
         situation,
         r"(оружи\w*|выстрел\w*|стрел\w*|напал\w*|нападени\w*|драка|избил\w*|ударил\w*|"
         r"угрожа\w*|кровотеч\w*|без сознани\w*|ранен\w*)",
@@ -2817,7 +2894,7 @@ def employee_action_plan(situation: str) -> dict:
             "steps": [
                 {"title": "1. Подтверди основание", "detail": "До ограничения свободы проверь по статье 16 Процессуального кодекса одно конкретное основание: задержание с поличным, явные следы, три независимых свидетеля, фото/видео, действующий ордер, требование прокурора, ориентировка или боло-розыск. Если ни одного основания нет — не задерживай и не надевай наручники. Если дело квалифицируется как административное, отдельно проверь основания и порядок по статье 1.14 Административного кодекса: это другой вид кратковременного задержания, а не замена уголовной процедуре."},
                 {"title": "2. Начни задержание и включи видеозапись", "detail": "Только после подтверждения основания надень наручники по статье 17 ч. 1 п. 1 и непрерывно фиксируй процедуру на видео по статье 23. Не применяй силу автоматически: спецсредства и физическая сила требуют собственных условий."},
-                {"title": "3. Представься и зачитай Миранду дословно", "detail": "Назови имя, должность и ЕСС, предъяви служебное удостоверение. Затем произнеси без пересказа: «Вы имеете право хранить молчание. Всё, что вы скажете, может и будет использовано против Вас в суде. Вы имеете право на один телефонный звонок. Также Вы имеете право на частного либо государственного адвоката. Если вам необходим адвокат, он будет для Вас запрошен. Вам ясны Ваши права?» Зачитай чётко и умеренным темпом. При первом отказе воспринимать права зачитай их повторно; при последующих отказах повторять не требуется (ст. 17 ч. 4). "},
+                {"title": "3. Представься и зачитай Миранду дословно", "detail": "Назови имя, должность и USSS, предъяви служебное удостоверение. Затем произнеси без пересказа: «Вы имеете право хранить молчание. Всё, что вы скажете, может и будет использовано против Вас в суде. Вы имеете право на один телефонный звонок. Также Вы имеете право на частного либо государственного адвоката. Если вам необходим адвокат, он будет для Вас запрошен. Вам ясны Ваши права?» Зачитай чётко и умеренным темпом. При первом отказе воспринимать права зачитай их повторно; при последующих отказах повторять не требуется (ст. 17 ч. 4). "},
                 {"title": "4. Объяви причину задержания", "detail": "Скажи человеку, какое именно действие ему вменяется и по какой статье: «Вы задержаны по подозрению в [факт/событие] на основании [конкретное основание] и статьи [номер]». Не называй его виновным и не подменяй факты предположениями."},
                 {"title": "5. Выполни первичные действия и доставь", "detail": "Первичный обыск — только по усмотрению сотрудника в рамках статьи 17; не проводи автоматически обыск жилища или транспорта. Доставь в ОСПД, если это установленное место приёма и процессуального оформления; статья 17 прямо называет полицейский участок, департамент шерифа или штаб-квартиру FIB."},
                 {"title": "6. Передай дело процессуальному сотруднику", "detail": "Передай уполномоченному сотруднику ОСПД основания и материалы, видеозапись, данные свидетелей и изъятое в установленном порядке. На месте проверь документы/фоторобот, проведи необходимые процессуальные действия, обеспечь адвоката и звонок до 3 минут. Если задержан госслужащий — сразу уведомь руководство и прокуратуру по статье 19."}
@@ -3155,6 +3232,13 @@ def local_usss_lobby_refusal_analysis(situation: str) -> str:
 
 def local_legal_analysis(situation: str, matches: list[sqlite3.Row]) -> str:
     context = interpret_situation_context(situation)
+    if context["key"] == "escort_ospd_presence":
+        return (
+            "Ты находишься в ОСПД при исполнении и выполняешь задачу сопровождения. "
+            "Спокойно представься, объясни цель присутствия и предъяви удостоверение. "
+            "Уточни, какое именно ограничение мешает сопровождению. "
+            "Правовая основа — статья 4 ч. 3 п. «е» Закона о USSS: она действует, только если сопровождаемый является объектом защитной миссии и сам вправе находиться на этой территории."
+        )
     if is_usss_lobby_refusal_case(situation):
         return local_usss_lobby_refusal_analysis(situation)
     if context["mission"] == "court_order_execution":
@@ -3885,7 +3969,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         context = interpret_situation_context(situation)
         matches = legal_matches(situation)
-        model_result = _call_local_language_model(situation, context, matches)
+        model_result = None if context["key"] == "escort_ospd_presence" else _call_local_language_model(situation, context, matches)
         if model_result:
             answer, refs = _model_grounded_answer(model_result)
             quick_reply = model_result["quick_reply"]
@@ -3913,6 +3997,8 @@ class Handler(BaseHTTPRequestHandler):
                 if ref not in refs:
                     refs.append(ref)
             engine = "local-legal-rules-v4-lexicon-context"
+            if context["key"] == "escort_ospd_presence":
+                refs = []
         action_plan = ensure_miranda_step(action_plan, context)
         action_steps = attach_action_step_legal_basis(situation, action_plan["steps"], matches)
         selected_rows = model_result["selected_references"] if model_result else None
@@ -3921,7 +4007,7 @@ class Handler(BaseHTTPRequestHandler):
             item for item in matches
             if _article_candidate_is_applicable(situation, item, semantic_scores)
         ]
-        legal_articles = build_legal_window_articles(situation, matches, selected_rows=selected_rows, limit=2)
+        legal_articles = build_legal_window_articles(situation, matches, selected_rows=selected_rows, limit=1 if context["key"] == "escort_ospd_presence" else 2)
         conditional_candidates = sum(
             1 for item in applicable_candidates
             if (review := _article_specific_review(situation, item)) and review["status"] == "conditional"
