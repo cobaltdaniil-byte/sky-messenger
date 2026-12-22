@@ -484,13 +484,17 @@ def is_prosecutor_escort_interference_case(value: str) -> bool:
     escort = bool(re.search(r"(сопровожд\w*|охраня\w*|эскорт\w*)", text))
     prosecutor = bool(re.search(r"(прокурор\w*|генеральн\w* прокурор\w*)", text))
     ospd = bool(re.search(r"(оспд|о\s*с\s*п\s*д)", text))
+    explicit_no_stop = bool(re.search(
+        r"(?:не|но не)\s+(?:останавлива\w*|остановил\w*|препятств\w*|блокиру\w*)",
+        text,
+    ))
     stop = bool(re.search(
         r"(останавлива\w*|остановил\w*|остановить|не пропуска\w*|перекры\w*|"
         r"не да\w* пройти|требу\w*.{0,50}останов|препятств\w*|"
         r"запреща\w*.{0,40}проход|блокиру\w*)",
         text,
     ))
-    return escort and prosecutor and ospd and stop
+    return escort and prosecutor and ospd and stop and not explicit_no_stop
 
 
 def local_prosecutor_escort_analysis(situation: str) -> str:
