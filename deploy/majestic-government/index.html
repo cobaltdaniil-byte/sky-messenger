@@ -288,7 +288,7 @@
     <div class="auth-card">
       <div class="auth-brand"><div class="brand-mark">M</div><div><div class="brand-name">MAJESTIC GOVERNMENT</div><div class="brand-sub">ЗАКРЫТЫЙ РАБОЧИЙ КАБИНЕТ</div></div></div>
       <h1 class="auth-heading" id="authHeading">Вход в систему</h1>
-      <p class="auth-lead">Для входа используйте отдельный логин и пароль. Новые сотрудники проходят подтверждение администратора.</p>
+      <p class="auth-lead">Для регистрации укажите свои игровые данные и отдельный логин. После отправки заявки дождитесь подтверждения администратора.</p>
       <div class="auth-tabs" role="tablist"><button type="button" class="active" data-auth-mode="login" aria-selected="true">Вход</button><button type="button" data-auth-mode="register" aria-selected="false">Регистрация</button></div>
       <form class="auth-form" id="loginForm">
         <div class="field"><label for="loginUsername">Логин</label><input id="loginUsername" autocomplete="username" required maxlength="32" placeholder="Ваш отдельный логин"></div>
@@ -307,22 +307,7 @@
         <div class="field"><label for="registerPasswordConfirm">Повторите пароль</label><input id="registerPasswordConfirm" type="password" autocomplete="new-password" required minlength="10" maxlength="128" placeholder="Повторите пароль"></div>
         <button class="auth-submit" type="submit">Отправить заявку</button>
       </form>
-      <form class="auth-form" id="bootstrapForm" hidden>
-        <div class="pending-note">Одноразовая первичная настройка. После создания первого администратора эта регистрация будет автоматически и навсегда закрыта.</div>
-        <div class="field"><label for="bootstrapCode">Одноразовый код</label><input id="bootstrapCode" type="password" autocomplete="off" required placeholder="Код первичной настройки"></div>
-        <div class="two-fields">
-          <div class="field"><label for="bootstrapFirstName">Имя</label><input id="bootstrapFirstName" required maxlength="50" placeholder="Имя"></div>
-          <div class="field"><label for="bootstrapLastName">Фамилия</label><input id="bootstrapLastName" required maxlength="50" placeholder="Фамилия"></div>
-        </div>
-        <div class="field"><label for="bootstrapRpName">Игровое имя</label><input id="bootstrapRpName" required maxlength="70" placeholder="Игровое имя"></div>
-        <div class="field"><label for="bootstrapStaticId">Игровой статик</label><input id="bootstrapStaticId" required maxlength="24" placeholder="Игровой статик"></div>
-        <div class="field"><label for="bootstrapUsername">Логин администратора</label><input id="bootstrapUsername" autocomplete="username" required minlength="3" maxlength="32" pattern="[A-Za-z0-9._-]{3,32}" placeholder="Отдельный логин"></div>
-        <div class="field"><label for="bootstrapPassword">Пароль администратора</label><input id="bootstrapPassword" type="password" autocomplete="new-password" required minlength="10" maxlength="128" placeholder="Минимум 10 символов"></div>
-        <div class="field"><label for="bootstrapPasswordConfirm">Повторите пароль</label><input id="bootstrapPasswordConfirm" type="password" autocomplete="new-password" required minlength="10" maxlength="128" placeholder="Повторите пароль"></div>
-        <button class="auth-submit" type="submit">Создать администратора</button>
-        <button class="auth-back" type="button" id="bootstrapBack">Вернуться ко входу</button>
-      </form>
-      <button class="auth-setup-link" id="adminSetupLink" type="button" hidden>Одноразовая регистрация администратора</button>
+/form>
       <p class="auth-feedback" id="authFeedback" role="status" aria-live="polite"></p>
       <p class="auth-footnote">Кабинет предназначен для сотрудников USSS на Majestic RP. Электронная почта не требуется. Не используйте пароли от других сервисов.</p>
     </div>
@@ -359,7 +344,7 @@
     </header>
 
       <nav class="member-nav" aria-label="Разделы кабинета">
-        <button type="button" class="active" data-view="builder">Конструктор</button><button type="button" data-view="laws">Законы</button><button type="button" data-view="usss">Закон о USSS</button><button type="button" data-view="criminal">Уголовный кодекс</button><button type="button" data-view="administrative">Административный кодекс</button><button type="button" data-view="assistant">ИИ-помощник</button><button type="button" data-view="admin" id="adminNavButton" hidden>Администрирование</button>
+        <button type="button" class="active" data-view="builder">Конструктор</button><button type="button" data-view="laws">Законы</button><button type="button" data-view="usss">Закон о USSS</button><button type="button" data-view="criminal">Уголовный кодекс</button><button type="button" data-view="administrative">Административный кодекс</button><button type="button" data-view="assistant">ИИ-помощник</button>
       </nav>
 
     <div class="view-panel" id="view-builder" data-view-panel="builder">
@@ -532,14 +517,6 @@
     </section>
 
 
-    <section class="view-panel" id="view-admin" data-view-panel="admin" hidden>
-      <div class="library-head"><div class="library-kicker">STAFF ACCESS CONTROL</div><h2 class="library-title">Администрирование</h2><p class="library-description">Проверяйте игровые данные сотрудников и подтверждайте заявки на доступ к рабочему кабинету.</p></div>
-      <div class="admin-grid">
-        <section class="admin-card"><h3>Ожидают подтверждения</h3><div class="admin-list" id="adminPendingList"><div class="admin-empty">Загружаем заявки…</div></div></section>
-        <section class="admin-card"><h3>Сотрудники и статусы</h3><div class="admin-list" id="adminUsersList"><div class="admin-empty">Загружаем пользователей…</div></div></section>
-      </div>
-    </section>
-
     <footer class="footer"><b>MAJESTIC GOVERNMENT</b> · Инструмент для внутриигрового отыгрыша.<br />Не связан с реальной Секретной службой США, судами или государственными порталами.</footer>
   </main>
 
@@ -556,122 +533,45 @@
         return data;
       }
       function mode(value) {
-        const isLogin=value==="login", isRegister=value==="register", isBootstrap=value==="bootstrap";
-        $("loginForm").hidden=!isLogin; $("registerForm").hidden=!isRegister; $("bootstrapForm").hidden=!isBootstrap;
-        $("authHeading").textContent=isLogin?"Вход в систему":isRegister?"Регистрация сотрудника":"Первичная регистрация администратора";
+        const register = value === "register";
+        $("loginForm").hidden = register; $("registerForm").hidden = !register;
+        $("authHeading").textContent = register ? "Регистрация сотрудника" : "Вход в систему";
         document.querySelectorAll("[data-auth-mode]").forEach(b=>{const yes=b.dataset.authMode===value;b.classList.toggle("active",yes);b.setAttribute("aria-selected",yes?"true":"false");});
-        $("adminSetupLink").hidden=isBootstrap || !bootstrapAvailable;
         message("");
-      }
-      let bootstrapAvailable=false;
-      async function refreshBootstrapAvailability(){
-        try{
-          const data=await api("/api/admin/bootstrap-status");
-          bootstrapAvailable=!!data.available;
-          $("adminSetupLink").hidden=!bootstrapAvailable || document.body.classList.contains("has-session");
-        }catch(e){bootstrapAvailable=false;$("adminSetupLink").hidden=true;}
       }
       function show(user) {
         document.body.classList.add("has-session");
-        $("accountName").textContent=user.displayName || user.username;
-        $("accountBox").hidden=false; $("authScreen").hidden=true;
-        $("adminNavButton").hidden=user.role!=="admin";
-        setView(user.role==="admin"?"admin":"builder");
+        $("accountName").textContent=user.displayName||user.username;
+        $("accountBox").hidden=false;$("authScreen").hidden=true;setView("builder");
       }
-      function loginView() { document.body.classList.remove("has-session"); $("accountBox").hidden=true; $("authScreen").hidden=false; $("adminNavButton").hidden=true; mode("login"); refreshBootstrapAvailability(); }
+      function loginView() { document.body.classList.remove("has-session");$("accountBox").hidden=true;$("authScreen").hidden=false;mode("login"); }
       function setView(view) {
-        if(view==="admin" && $("adminNavButton").hidden) view="builder";
         document.querySelectorAll("[data-view-panel]").forEach(p=>p.hidden=p.dataset.viewPanel!==view);
         document.querySelectorAll("[data-view]").forEach(b=>{const yes=b.dataset.view===view;b.classList.toggle("active",yes);b.setAttribute("aria-current",yes?"page":"false");});
-        if(view==="admin") loadAdmin();
-        else if(view!=="builder" && view!=="assistant") loadLibrary(view);
+        if(view!=="builder"&&view!=="assistant")loadLibrary(view);
       }
       async function loadLibrary(category) {
-        if(loaded.has(category)) return;
-        const list=$("library-"+category); if(!list) return;
-        list.replaceChildren(); const loading=document.createElement("div");loading.className="library-empty";loading.textContent="Загружаем документы…";list.append(loading);
-        try {
-          const data=await api("/api/library/"+encodeURIComponent(category)); list.replaceChildren();
+        if(loaded.has(category))return;
+        const list=$("library-"+category);if(!list)return;
+        list.replaceChildren();const loading=document.createElement("div");loading.className="library-empty";loading.textContent="Загружаем документы…";list.append(loading);
+        try{
+          const data=await api("/api/library/"+encodeURIComponent(category));list.replaceChildren();
           if(!data.articles?.length){const empty=document.createElement("div");empty.className="library-empty";empty.textContent="Документы ещё не добавлены. После получения и проверки исходных законов статьи появятся в этом разделе.";list.append(empty);}
           else data.articles.forEach(a=>{const card=document.createElement("article");card.className="article-card";const title=document.createElement("h3");title.textContent=a.law_title+" · статья "+a.article+(a.title?" — "+a.title:"");const body=document.createElement("p");body.textContent=a.body;card.append(title,body);if(a.source){const source=document.createElement("div");source.className="article-source";source.textContent="Источник: "+a.source;card.append(source);}list.append(card);});
           loaded.add(category);
-        } catch(e){list.replaceChildren();const fail=document.createElement("div");fail.className="library-empty";fail.textContent=e.message;list.append(fail);}
+        }catch(e){list.replaceChildren();const fail=document.createElement("div");fail.className="library-empty";fail.textContent=e.message;list.append(fail);}
       }
-      function userCard(user,pending){
-        const card=document.createElement("article");card.className="admin-user";
-        const title=document.createElement("div");title.className="admin-user-title";title.textContent=[user.first_name,user.last_name].filter(Boolean).join(" ")||user.display_name||user.username;
-        const meta=document.createElement("div");meta.className="admin-user-meta";
-        meta.textContent="Игровое имя: "+(user.rp_name||"—")+" · Статик: "+(user.static_id||"—")+" · Логин: "+user.username+" · Статус: "+user.status;
-        card.append(title,meta);
-        if(pending){
-          const actions=document.createElement("div");actions.className="admin-user-actions";
-          const approve=document.createElement("button");approve.className="admin-approve";approve.type="button";approve.textContent="Подтвердить";approve.addEventListener("click",()=>reviewUser(user.id,"approve"));
-          const reject=document.createElement("button");reject.className="admin-reject";reject.type="button";reject.textContent="Отклонить";reject.addEventListener("click",()=>reviewUser(user.id,"reject"));
-          actions.append(approve,reject);card.append(actions);
-        }
-        return card;
-      }
-      async function loadAdmin(){
-        const pendingList=$("adminPendingList"), usersList=$("adminUsersList");
-        pendingList.replaceChildren();usersList.replaceChildren();
-        const pLoading=document.createElement("div");pLoading.className="admin-empty";pLoading.textContent="Загружаем заявки…";pendingList.append(pLoading);
-        const uLoading=document.createElement("div");uLoading.className="admin-empty";uLoading.textContent="Загружаем пользователей…";usersList.append(uLoading);
-        try{
-          const [pending,all]=await Promise.all([api("/api/admin/requests"),api("/api/admin/users")]);
-          pendingList.replaceChildren();usersList.replaceChildren();
-          if(!pending.users.length){const empty=document.createElement("div");empty.className="admin-empty";empty.textContent="Новых заявок нет.";pendingList.append(empty);}
-          else pending.users.forEach(user=>pendingList.append(userCard(user,true)));
-          if(!all.users.length){const empty=document.createElement("div");empty.className="admin-empty";empty.textContent="Пользователей пока нет.";usersList.append(empty);}
-          else all.users.forEach(user=>usersList.append(userCard(user,false)));
-        }catch(e){
-          for(const list of [pendingList,usersList]){list.replaceChildren();const fail=document.createElement("div");fail.className="admin-empty";fail.textContent=e.message;list.append(fail);}
-        }
-      }
-      async function reviewUser(userId,action){
-        try{
-          await api("/api/admin/review",{method:"POST",body:JSON.stringify({userId,action})});
-          await loadAdmin();
-        }catch(e){message(e.message);}
-      }
-      function registrationPayload(prefix){
-        return {
-          firstName:$(prefix+"FirstName").value.trim(),
-          lastName:$(prefix+"LastName").value.trim(),
-          rpName:$(prefix+"RpName").value.trim(),
-          staticId:$(prefix+"StaticId").value.trim(),
-          username:$(prefix+"Username").value.trim(),
-          password:$(prefix+"Password").value,
-          passwordConfirm:$(prefix+"PasswordConfirm").value
-        };
-      }
-      async function submitRegistration(formId,prefix,endpoint,extra={}){
-        const form=$(formId), button=form.querySelector("button[type=submit]");
-        const payload=registrationPayload(prefix);
-        if(payload.password!==payload.passwordConfirm){message("Пароли не совпадают.");return;}
-        button.disabled=true;message("Отправляем данные…");
-        try{
-          const result=await api(endpoint,{method:"POST",body:JSON.stringify({...payload,...extra})});
-          form.reset();
-          if(result.user){show(result.user);}
-          else{mode("login");message(result.message||"Заявка отправлена. Дождитесь подтверждения администратора.");}
-        }catch(e){message(e.message);}
-        finally{button.disabled=false;}
-      }
-      document.querySelectorAll("[data-auth-mode]").forEach(b=>b.addEventListener("click",()=>mode(b.dataset.authMode)));
-      $("adminSetupLink").addEventListener("click",()=>mode("bootstrap"));
-      $("bootstrapBack").addEventListener("click",()=>mode("login"));
       $("loginForm").addEventListener("submit",async e=>{
         e.preventDefault();const b=$("loginForm").querySelector("button[type=submit]");b.disabled=true;message("Проверяем данные…");
         try{const data=await api("/api/auth/login",{method:"POST",body:JSON.stringify({username:$("loginUsername").value.trim(),password:$("loginPassword").value})});$("loginPassword").value="";show(data.user);}
-        catch(err){message(err.message);}
-        finally{b.disabled=false;}
+        catch(err){message(err.message);}finally{b.disabled=false;}
       });
-      $("registerForm").addEventListener("submit",e=>{e.preventDefault();submitRegistration("registerForm","register","/api/auth/register");});
-      $("bootstrapForm").addEventListener("submit",e=>{
-        e.preventDefault();
-        const password=$("bootstrapPassword").value, confirm=$("bootstrapPasswordConfirm").value;
-        if(password!==confirm){message("Пароли не совпадают.");return;}
-        submitRegistration("bootstrapForm","bootstrap","/api/admin/bootstrap",{bootstrapCode:$("bootstrapCode").value});
+      $("registerForm").addEventListener("submit",async e=>{
+        e.preventDefault();const payload={firstName:$("registerFirstName").value.trim(),lastName:$("registerLastName").value.trim(),rpName:$("registerRpName").value.trim(),staticId:$("registerStaticId").value.trim(),username:$("registerUsername").value.trim(),password:$("registerPassword").value,passwordConfirm:$("registerPasswordConfirm").value};
+        if(payload.password!==payload.passwordConfirm){message("Пароли не совпадают.");return;}
+        const b=$("registerForm").querySelector("button[type=submit]");b.disabled=true;message("Отправляем заявку…");
+        try{const data=await api("/api/auth/register",{method:"POST",body:JSON.stringify(payload)});$("registerForm").reset();mode("login");message(data.message||"Заявка отправлена. Дождитесь подтверждения администратора.");}
+        catch(err){message(err.message);}finally{b.disabled=false;}
       });
       $("logoutButton").addEventListener("click",async()=>{try{await api("/api/auth/logout",{method:"POST",body:"{}"});}catch(e){}loaded.clear();$("loginPassword").value="";loginView();});
       document.querySelectorAll("[data-view]").forEach(b=>b.addEventListener("click",()=>setView(b.dataset.view)));
@@ -690,10 +590,10 @@
         const situation=$("assistantSituation").value.trim();if(situation.length<8){$("assistantStatus").textContent="Опишите ситуацию подробнее.";return;}
         const b=$("assistantSend");b.disabled=true;$("assistantAnswer").hidden=true;$("assistantReferences").hidden=true;$("assistantStatus").textContent="Сопоставляем обстоятельства с законодательной базой…";
         try{const data=await api("/api/assistant",{method:"POST",body:JSON.stringify({situation})});$("assistantAnswer").textContent=data.answer||"Помощник не вернул ответ.";$("assistantAnswer").hidden=false;if(data.references?.length){$("assistantReferences").textContent="Проверенные положения: "+data.references.join("; ");$("assistantReferences").hidden=false;}$("assistantStatus").textContent="Разбор готов. Проверьте факты и ссылки на статьи перед использованием.";}
-        catch(err){$("assistantStatus").textContent=err.message;}
-        finally{b.disabled=false;}
+        catch(err){$("assistantStatus").textContent=err.message;}finally{b.disabled=false;}
       });
-      (async()=>{try{const data=await api("/api/auth/me");show(data.user);}catch(e){loginView();if(!String(e.message).includes("войти в аккаунт")&&!String(e.message).includes("подтверждён"))message("Сервис авторизации пока недоступен. Обновите страницу позднее.");}})();
+      (async()=>{try{const data=await api("/api/auth/me");if(data.user.status!=="approved")throw new Error("Аккаунт ещё ожидает подтверждения администратора.");show(data.user);}
+      catch(e){loginView();if(!String(e.message).includes("войти в аккаунт")&&!String(e.message).includes("подтверждён"))message("Сервис авторизации пока недоступен. Обновите страницу позднее.");}})();
     })();
   </script>
 
