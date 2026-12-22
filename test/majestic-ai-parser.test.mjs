@@ -183,6 +183,13 @@ test("uses the current user's RP name and static ID, without hard-coded employee
   assert.doesNotMatch(page, /Cobalt Majestic|Alexa Majestic|agent-preset|data-agent-preset/);
 });
 
+test("deduplicates repeated recipient names from the notification list", () => {
+  assert.deepEqual(
+    deduplicateRecipients(["Nari Cardero", "Nari Cardero", "  nari   cardero  "]),
+    ["Nari Cardero"]
+  );
+});
+
 test("deduplicates repeated recipient names before generating messages", () => {
   const source = "ОПРЕДЕЛИЛ: 1. Уведомить гражданина Nari Cardero. " +
     "2. Уведомить Nari Cardero и прокурора Nari Cardero.";
