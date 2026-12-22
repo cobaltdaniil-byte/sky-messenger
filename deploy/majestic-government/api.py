@@ -24,11 +24,6 @@ DB_PATH = Path(os.environ.get("MAJESTIC_DB_PATH", "/var/lib/majestic-government/
 KNOWLEDGE_PATH = Path(os.environ.get("MAJESTIC_KNOWLEDGE_PATH", "/var/lib/majestic-government/legal-corpus.json"))
 SESSION_TTL = 7 * 24 * 60 * 60
 MAX_BODY = 64 * 1024
-AUDIO_MAX_BODY = 18 * 1024 * 1024
-AUDIO_CONTENT_TYPES = {
-    "audio/webm", "audio/mp4", "audio/ogg", "audio/wav",
-    "audio/mpeg", "audio/aac", "audio/3gpp",
-}
 CATEGORIES = {"laws", "usss", "criminal", "administrative"}
 RATE_LIMITS: dict[str, list[float]] = {}
 RATE_LOCK = threading.Lock()
@@ -247,6 +242,7 @@ def user_from_session(token: str | None):
 
 USSS_LAW_TITLE = "Закон о USSS штата Сан-Андреас"
 CRIMINAL_LAW_TITLE = "Уголовный кодекс штата Сан-Андреас"
+ADMIN_LAW_TITLE = "Административный кодекс штата Сан-Андреас"
 
 BASE_LEGAL_REFERENCES = (
     ("usss", USSS_LAW_TITLE, "1"),
@@ -269,8 +265,109 @@ DETENTION_LEGAL_REFERENCES = (
 )
 
 
-def legal_matches(situation: str, limit: int = 18) -> list[sqlite3.Row]:
-    terms = set(re.findall(r"[a-zа-яё0-9]{3,}", situation.lower()))
+ADMIN_BASE_REFERENCES = (
+    ("administrative", ADMIN_LAW_TITLE, "1.4"),
+    ("administrative", ADMIN_LAW_TITLE, "1.5"),
+    ("administrative", ADMIN_LAW_TITLE, "1.6"),
+    ("administrative", ADMIN_LAW_TITLE, "1.7"),
+    ("administrative", ADMIN_LAW_TITLE, "1.13"),
+    ("administrative", ADMIN_LAW_TITLE, "1.14"),
+)
+
+ADMIN_ARTICLE_HINTS = {
+    "2.1": ("хулиган", "нецензур", "бран", "мат", "курен", "курил", "драк",
+            "пристав", "размах", "шум", "музык", "агитац", "провокац"),
+    "2.2": ("опьян", "алкогол", "пьян", "наркот", "без верхней одежды",
+            "без одежды", "распивал", "распит"),
+    "2.3": ("митинг", "собрани", "публичное мероприятие", "пикет"),
+    "2.4": ("спортивн инвентар", "хозяйственно-быт", "не по назначению"),
+    "2.5": ("побо", "физическ бол", "удар", "избил", "бил граждан", "насильствен",
+            "причинил боль", "толкнул"),
+    "2.6": ("сенат", "сенатор", "оскорбил участника сената", "неуважение к сенату"),
+    "3.1": ("дискриминац", "неравное отношение по национальност", "расов",
+            "полу дискриминац", "религиозной принадлежност"),
+    "3.2": ("дискриминац на работе", "дискриминац в сфере труда", "трудовых правах",
+            "отказ в работе из-за", "преимуществ в зависимости от пола"),
+    "3.3": ("охрана труда", "техника безопасности на работе", "нарушение требований охраны труда"),
+    "3.4": ("телефонный террор", "преследован", "сталкин", "у места жительства",
+            "неприкосновенност частной жизни"),
+    "3.5": ("разжиган", "ненавист", "вражд", "унижение чести", "унижение достоинства",
+            "публичная ненавист"),
+    "3.6": ("повредил имуществ", "сломал чуж", "разбил чуж", "поцарапал чуж",
+            "уничтожил имуществ", "испортила имуществ", "испортил имуществ"),
+    "3.7": ("воспрепятствовал медицин", "мешал врачу", "мешал медику",
+            "препятствовал оказанию медицин", "не дал оказать медицин"),
+    "3.7.1": ("не оказал помощь больному", "неоказание помощи больному",
+              "отказался помогать пациенту", "не оказал медицинскую помощь"),
+    "3.8": ("обеденный перерыв", "не дал обед", "лишил отпуска", "не предоставил отпуск"),
+    "3.9": ("правила внутреннего трудового распорядка", "внутренний трудовой распорядок"),
+    "3.10": ("личная тайна", "семейная тайна", "сведения о частной жизни",
+             "распространил личные данные", "слил персональные данные"),
+    "3.11": ("проник в жилище", "вошел в дом против воли", "вошёл в дом против воли",
+             "незаконное проникновение в жилище"),
+    "3.12": ("журналист", "препятствовал журналист", "мешал журналист",
+             "запретил снимать журналист"),
+    "4.1": ("незаконная рыбал", "незаконное рыболов", "браконьер", "незаконная охот"),
+    "5.1": ("ложный вызов прокурор", "отвлек прокурор", "отвлёк прокурор"),
+    "5.2": ("мешал задержанию", "вмешался в задержание", "воспрепятствовал задержанию",
+            "мешал аресту", "вмешательство в процесс задержания", "препятствовал разбирательству"),
+    "5.3": ("не явился на проверку прокуратур", "необеспечение явки на проверку",
+            "плановая проверка генерального прокурора"),
+    "6.1": ("клевета публично", "клевета в сми", "клевета со служебным положением"),
+    "6.2": ("ложно обвинил в преступлен", "клевета с обвинением в преступлен"),
+    "6.3": ("ложные сведения о гражданине", "распространил ложные сведения",
+            "порочащие сведения", "клевета"),
+    "6.4": ("оскорб", "унижал человека", "унижение чести и достоинства",
+            "нецензурная форма", "обматерил", "обозвал"),
+    "7.2": ("медицинская справка", "нет медсправки", "недействительная медицинская справка"),
+    "7.3": ("режим повышенной готовности", "правила поведения при повышенной готовности"),
+    "7.4": ("отказ от проверки санитар", "отказ проверить санитарные нормы"),
+    "7.5": ("отказ от проведения санитарной проверки", "не провели санитарную проверку"),
+    "7.6": ("ems многократно отказал санитар", "повторный отказ ems санитар"),
+    "7.7": ("многократный отказ от санитарной проверки", "повторно отказались проходить санитар"),
+    "7.8": ("неудовлетворительная оценка санитар", "плохая оценка санитарных норм"),
+    "7.9": ("халатность санитар", "опасные санитарные условия", "санитарная безопасность"),
+    "7.10": ("халатность пожарной проверки", "предвзятая пожарная проверка",
+             "халатность санитарной проверки"),
+    "7.11": ("уклонение от санитарной проверки", "не явились на санитарную проверку"),
+    "7.12": ("многократное уклонение от санитарной проверки", "повторно уклонились от санитарной"),
+    "7.13": ("отказ проверки пожарной безопасности", "отказ от пожарной проверки"),
+    "7.14": ("неудовлетворительная оценка пожарной безопасности", "плохая пожарная безопасность"),
+    "7.15": ("отказ от проведения пожарной проверки", "не провели пожарную проверку"),
+    "7.16": ("отказ от медицинской проверки", "отказ пройти медпроверку"),
+    "7.17": ("отказ от проведения медицинской проверки", "не провели медицинскую проверку"),
+    "7.18": ("многократный отказ ems медицинской проверки", "повторный отказ ems медпроверки"),
+    "7.19": ("министр финансов", "недостоверная финансовая информация",
+             "непредставление финансовой информации"),
+    "7.20": ("нарушение финансового законодательства", "нарушение в финансовой сфере"),
+    "7.21": ("без лицензии", "без регистрации", "лицензия организации",
+             "заморожена лицензия", "недействительная регистрация"),
+    "7.22": ("государственная волна", "госволна", "нарушил правила подачи волны",
+             "неправильно подал волну"),
+    "8.1": ("меньше 5 грамм", "менее 5 граммов", "хранение наркот", "хранение психотроп",
+            "наркотики до 5 грамм", "наркотическое вещество"),
+}
+
+ADMIN_CORE = {article for _, _, article in ADMIN_BASE_REFERENCES}
+
+def _normalized_text(value: str) -> str:
+    value = str(value or "").lower().replace("ё", "е")
+    return re.sub(r"\s+", " ", value).strip()
+
+def _row_relevance_score(situation: str, row) -> int:
+    text = _normalized_text(situation)
+    category = row["category"]
+    article = row["article"]
+    score = 0
+
+    if category == "administrative":
+        for hint in ADMIN_ARTICLE_HINTS.get(article, ()):
+            if _normalized_text(hint) in text:
+                score += 12
+        if score:
+            return score
+
+    tokens = set(re.findall(r"[a-zа-яё0-9]{3,}", text))
     stop = {
         "когда", "если", "который", "которая", "которые", "чтобы", "после",
         "перед", "этого", "этим", "также", "очень", "просто", "сейчас",
@@ -278,7 +375,21 @@ def legal_matches(situation: str, limit: int = 18) -> list[sqlite3.Row]:
         "мне", "надо", "нужно", "сделать", "произошло", "ситуация",
         "the", "and", "that", "with", "from",
     }
-    terms -= stop
+    tokens -= stop
+    searchable = _normalized_text(
+        row["law_title"] + " " + row["article"] + " " + row["title"] + " " + row["body"]
+    )
+    title = _normalized_text(row["title"])
+    for token in tokens:
+        if token in searchable:
+            score += 4 if token in title else 1
+        elif len(token) >= 5:
+            stem = token[:5]
+            if any(word.startswith(stem) for word in re.findall(r"[a-zа-яё0-9]{3,}", searchable)):
+                score += 3 if any(word.startswith(stem) for word in re.findall(r"[a-zа-яё0-9]{3,}", title)) else 1
+    return score
+
+def legal_matches(situation: str, limit: int = 28) -> list[sqlite3.Row]:
     detention_request = bool(re.search(
         r"задерж|арест|достав|обыск|досмотр|сопротив|наруч|спецсредств|оружи|применени[ея]\s+сил",
         situation,
@@ -295,7 +406,7 @@ def legal_matches(situation: str, limit: int = 18) -> list[sqlite3.Row]:
         (row["category"], row["law_title"], row["article"]): row
         for row in rows
     }
-    required = list(BASE_LEGAL_REFERENCES)
+    required = list(BASE_LEGAL_REFERENCES) + list(ADMIN_BASE_REFERENCES)
     if detention_request:
         required.extend(DETENTION_LEGAL_REFERENCES)
 
@@ -309,16 +420,7 @@ def legal_matches(situation: str, limit: int = 18) -> list[sqlite3.Row]:
 
     scored = []
     for row in rows:
-        searchable = (
-            row["law_title"] + " " + row["article"] + " "
-            + row["title"] + " " + row["body"]
-        ).lower()
-        title = row["title"].lower()
-        score = 0
-        for term in terms:
-            occurrences = searchable.count(term)
-            if occurrences:
-                score += min(occurrences, 5) * (4 if term in title else 1)
+        score = _row_relevance_score(situation, row)
         if score:
             key = (row["category"], row["law_title"], row["article"])
             scored.append((score, key, row))
@@ -333,122 +435,109 @@ def legal_matches(situation: str, limit: int = 18) -> list[sqlite3.Row]:
         selected_keys.add(key)
     return selected
 
+def _article_reference(row) -> str:
+    title = row["law_title"] + ", статья " + row["article"]
+    if row["title"]:
+        title += " — " + row["title"]
+    return title
 
-def assistant_system_prompt() -> str:
-    return (
-        "Ты — экспертный старший сотрудник Секретной службы штата Сан-Андреас (USSS) "
-        "и внутренний правовой аналитик для сотрудников в ролевом мире Majestic RP. "
-        "Работай как опытный сотрудник: быстро оценивай ситуацию, выбирай только применимые "
-        "нормы, указывай точные статьи/части и давай конкретный план дальнейших действий. "
-        "Это вымышленная игровая юрисдикция, не реальная Секретная служба США. "
-        "Используй исключительно факты пользователя и переданные ниже тексты законов. "
-        "Не привлекай реальные законы, внешние знания или неподтверждённые инструкции. "
-        "Не выдумывай статьи, части, санкции, полномочия, сроки или основания для задержания. "
-        "Не смешивай Закон о USSS и Уголовный кодекс: называй документ и норму точно. "
-        "Внутри статьи указывай пункт/часть как пункт 5.2.2 статьи 5 либо часть 1 статьи 6, "
-        "а не называй подпункт самостоятельной статьёй. "
-        "Не объявляй лицо виновным: формулируй предварительную квалификацию и отдельно "
-        "перечисляй факты, которые подтверждают или пока не подтверждают состав. "
-        "Не предлагай задержание автоматически: сначала проверь основания, миссию USSS, "
-        "юрисдикцию и соразмерность мер. "
-        "Если запрос касается задержания, дай короткий последовательный алгоритм: "
-        "1) установить факты, возможный состав и допустимые доказательства; "
-        "2) проверить основание и полномочия USSS по конкретной миссии; "
-        "3) указать законные пределы физической силы и специальных средств; "
-        "4) задержать и доставить только в пределах прямо предоставленных полномочий; "
-        "5) проверить сроки давности, основания освобождения, приоритет розыска и "
-        "условия применения ареста или уголовного штрафа; "
-        "6) определить ведомство передачи по федеральной/региональной юрисдикции и "
-        "назвать следующий шаг сотрудника. "
-        "Для региональных преступлений проверь обязанность передачи в LSPD или LSCSD "
-        "по статье 13 Закона о USSS. Не назначай приоритет розыска произвольно. "
-        "Учитывай, что пункт 5.2.2 статьи 5 УК разрешает арест или уголовный штраф "
-        "после задержания только при достаточных допустимых доказательствах признаков "
-        "состава и отсутствии законных оснований для освобождения; пункт 5.2.3 статьи 5 "
-        "запрещает сотруднику подменять суд и указывает, что порядок мер регулируется "
-        "Процессуальным кодексом. "
-        "Процессуальный кодекс в текущей базе не загружен: если для полного оформления "
-        "нужны не приведённые в источниках сроки, уведомления, протоколы или подробная "
-        "последовательность действий, прямо пометь этап как «нужна сверка с Процессуальным "
-        "кодексом» и не придумывай его. "
-        "Отвечай по-русски, кратко и предметно. Структура ответа: "
-        "«Вывод»; «Квалификация и нормы» (документ, статья, точная часть/пункт, "
-        "почему подходит и что ещё нужно подтвердить); «Полномочия USSS»; "
-        "«Что делать дальше» (нумерованные шаги, если требуется задержание — от основания "
-        "до передачи/оформления); «Что уточнить» (только действительно необходимые пробелы). "
-        "В каждом шаге укажи правовую опору. Если подходящей статьи нет в переданных "
-        "положениях, прямо скажи об этом и не подбирай её по аналогии."
-    )
+def _administrative_sanctions(row) -> list[str]:
+    result = []
+    for line in row["body"].splitlines():
+        stripped = line.strip()
+        if re.search(r"наказание|штраф", stripped, re.I):
+            result.append(stripped)
+    return result[:4]
 
-
-def transcribe_audio(audio: bytes, content_type: str, filename: str) -> str:
-    """Send an in-memory browser recording to an OpenAI-compatible transcription API."""
-    api_key = os.environ.get("MAJESTIC_AI_API_KEY", "").strip()
-    if not api_key:
-        raise PermissionError("Голосовая расшифровка AI не настроена на сервере.")
-
-    transcription_url = os.environ.get("MAJESTIC_AI_TRANSCRIPTION_URL", "").strip()
-    if not transcription_url:
-        chat_url = os.environ.get(
-            "MAJESTIC_AI_API_URL",
-            "https://api.openai.com/v1/chat/completions",
-        ).strip().rstrip("/")
-        suffix = "/chat/completions"
-        if not chat_url.endswith(suffix):
-            raise PermissionError(
-                "Для голосовой расшифровки задайте MAJESTIC_AI_TRANSCRIPTION_URL."
-            )
-        transcription_url = chat_url[:-len(suffix)] + "/audio/transcriptions"
-
-    model = os.environ.get("MAJESTIC_AI_TRANSCRIPTION_MODEL", "whisper-1").strip()
-    if not model:
-        model = "whisper-1"
-
-    safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", filename)[:100] or "recording.webm"
-    boundary = "----MajesticAudio" + secrets.token_hex(16)
-    delimiter = boundary.encode("ascii")
-    parts = [
-        b"--" + delimiter + b"\r\n" +
-        b'Content-Disposition: form-data; name="model"\r\n\r\n'
-        + model.encode("utf-8") + b"\r\n",
-        b"--" + delimiter + b"\r\n" +
-        b'Content-Disposition: form-data; name="language"\r\n\r\nru\r\n',
-        b"--" + delimiter + b"\r\n"
-        + (
-            'Content-Disposition: form-data; name="file"; filename="'
-            + safe_name + '"\r\n'
-        ).encode("ascii")
-        + ("Content-Type: " + content_type + "\r\n\r\n").encode("ascii")
-        + audio + b"\r\n",
-        b"--" + delimiter + b"--\r\n",
+def local_legal_analysis(situation: str, matches: list[sqlite3.Row]) -> str:
+    detention = bool(re.search(
+        r"задерж|арест|достав|наруч|обыск|досмотр|ограничил свободу|не отпуск",
+        situation, re.I
+    ))
+    text = _normalized_text(situation)
+    relevant = [
+        row for row in matches
+        if _row_relevance_score(situation, row) > 0
+        and not (row["category"] == "administrative" and row["article"] in ADMIN_CORE)
     ]
-    request = urllib.request.Request(
-        transcription_url,
-        data=b"".join(parts),
-        headers={
-            "Authorization": "Bearer " + api_key,
-            "Content-Type": "multipart/form-data; boundary=" + boundary,
-        },
-        method="POST",
+    relevant.sort(
+        key=lambda row: (
+            -_row_relevance_score(situation, row),
+            0 if row["category"] == "administrative" else 1,
+            row["law_title"], row["article"]
+        )
     )
-    try:
-        with urllib.request.urlopen(request, timeout=90) as response:
-            result = json.loads(response.read(2 * 1024 * 1024).decode("utf-8"))
-        transcript = result.get("text", "")
-        if not isinstance(transcript, str) or not transcript.strip():
-            raise ValueError("The transcription service returned no text.")
-        return transcript.strip()
-    except urllib.error.HTTPError as exc:
-        print("MAJESTIC_AUDIO_TRANSCRIPTION_HTTP_STATUS=" + str(exc.code), flush=True)
-        raise RuntimeError(
-            "Сервис распознавания не принял аудиозапись. Проверьте настройки голосовой модели."
-        ) from exc
-    except (urllib.error.URLError, TimeoutError, UnicodeError, json.JSONDecodeError, ValueError, KeyError) as exc:
-        print("MAJESTIC_AUDIO_TRANSCRIPTION_ERROR=" + type(exc).__name__, flush=True)
-        raise RuntimeError(
-            "Не удалось расшифровать запись. Попробуйте ещё раз или опишите ситуацию текстом."
-        ) from exc
+    administrative = [row for row in relevant if row["category"] == "administrative"][:5]
+    criminal = [row for row in relevant if row["category"] == "criminal"][:3]
+    usss = [row for row in relevant if row["category"] == "usss"][:2]
 
+    lines = []
+    if administrative:
+        lines.append("ВЫВОД")
+        lines.append("По описанию есть признаки следующих административных составов. Это предварительная квалификация, а не вывод о виновности: каждый элемент состава и обстоятельства нужно подтвердить.")
+    elif criminal:
+        lines.append("ВЫВОД")
+        lines.append("По описанию найдено возможное совпадение с положениями Уголовного кодекса. Административную квалификацию по имеющимся фактам локальный модуль пока не подтверждает.")
+    else:
+        lines.append("ВЫВОД")
+        lines.append("По имеющемуся описанию локальный правовой модуль не нашёл достаточно точного совпадения с конкретным составом. Необходимо уточнить действия, место, последствия и доказательства; статью по аналогии назначать нельзя.")
+
+    lines.append("")
+    lines.append("КВАЛИФИКАЦИЯ И НОРМЫ")
+    if administrative:
+        for row in administrative:
+            lines.append("• " + _article_reference(row))
+            sanctions = _administrative_sanctions(row)
+            if sanctions:
+                lines.append("  Санкция по тексту кодекса: " + " / ".join(sanctions))
+    if criminal:
+        for row in criminal:
+            lines.append("• Возможная уголовно-правовая проверка: " + _article_reference(row))
+            lines.append("  Административный кодекс отличает правонарушение от преступления по статье 1.2; оцените степень вреда и остальные обстоятельства.")
+    if not administrative and not criminal:
+        lines.append("• Административный кодекс: статья 1.4 определяет административное правонарушение; конкретная статья по описанию пока не установлена.")
+    lines.append("• Общие условия: статья 1.6 Административного кодекса — форма вины; статья 1.7 — пределы наказания, малозначительность и запрет повторного наказания за то же деяние; статьи 1.8 и 1.9 — смягчающие и отягчающие обстоятельства; статья 1.13 — срок давности 72 часа, если лицо намеренно не скрывалось.")
+
+    lines.append("")
+    lines.append("ПОЛНОМОЧИЯ USSS")
+    lines.append("• Статья 1.5 ч. 1 Административного кодекса прямо включает USSS в перечень должностных лиц, уполномоченных привлекать к административной ответственности.")
+    lines.append("• Статьи 6 и 7 Закона о USSS закрепляют полномочия и обязанности Секретной службы; конкретные действия должны оставаться в пределах её миссий и законных оснований.")
+    if detention:
+        lines.append("• Статья 1.14 Административного кодекса допускает только кратковременное административное задержание для пресечения правонарушения, установления личности или составления протокола. В статье прямо описано ограничение свободы через законное требование следовать за должностным лицом, оставаться в месте или не покидать место события.")
+        lines.append("• Перечень лиц, имеющих право на административное задержание, отсылает к статье 1.5 ч. 1. Статья 6 Закона о USSS также содержит полномочие задерживать и доставлять подозреваемых в предусмотренных законом случаях.")
+    else:
+        lines.append("• Административное задержание не следует применять автоматически: статья 1.14 устанавливает для него специальные цели и кратковременный характер.")
+
+    lines.append("")
+    lines.append("ЧТО ДЕЛАТЬ ДАЛЬШЕ")
+    lines.append("1. Зафиксировать точные действия, время, место, участников, потерпевшего и последствия; сохранить видео, аудио, документы и показания.")
+    lines.append("2. Проверить обязательные признаки найденной статьи. Особо установить место события, форму вины и размер/характер вреда; для статей 2.5 и 3.6 важна граница между административным составом и признаками более тяжкого деяния.")
+    lines.append("3. Проверить полномочия конкретного сотрудника по статье 1.5 ч. 1 Административного кодекса и связь действий с задачами USSS.")
+    if detention:
+        lines.append("4. Использовать административное задержание только при необходимости и только для целей статьи 1.14; не превращать кратковременное ограничение свободы в неопределённое содержание.")
+    else:
+        lines.append("4. Не ограничивать свободу автоматически. Если достаточно пресечь нарушение, установить обстоятельства и оформить материалы в пределах полномочий, не добавлять задержание без основания.")
+    lines.append("5. Определить вид и размер меры только в рамках санкции конкретной статьи. Учесть статью 1.7, смягчающие обстоятельства по статье 1.8 и отягчающие по статье 1.9; при нескольких самостоятельных нарушениях проверить статью 1.11.")
+    lines.append("6. Проверить срок давности по статье 1.13. Не назначать административную ответственность дважды за одно и то же правонарушение (статья 1.7 ч. 5).")
+    lines.append("7. Сверить форму протокола, уведомления, сроки отдельных процессуальных действий и порядок обжалования с Процессуальным кодексом: в загруженной базе его нет, поэтому эти детали нельзя достоверно дополнять.")
+    if re.search(r"региональн|город|округ|lspd|lscsd|шериф", text) and criminal:
+        lines.append("8. Если выявленное деяние относится к региональным преступлениям, проверить передачу задержанного в LSPD или LSCSD по юрисдикции — статья 13 Закона о USSS.")
+
+    lines.append("")
+    lines.append("ЧТО УТОЧНИТЬ")
+    missing = []
+    if not re.search(r"где|место|улиц|публичн|обществен", text):
+        missing.append("точное место события и было ли оно общественным")
+    if not re.search(r"доказ|видео|аудио|свидетел|запис|фото", text):
+        missing.append("какие доказательства и свидетели имеются")
+    if not re.search(r"вред|ущерб|травм|боль|повреж|грамм|количеств", text):
+        missing.append("последствия и размер причинённого вреда")
+    if not re.search(r"намер|умышлен|случайн|неосторож|предупрежд", text):
+        missing.append("что подтверждает форму вины и было ли требование прекратить действия")
+    lines.append("• " + ("; ".join(missing) + "." if missing else "Сопоставить изложенные факты с доказательствами и проверить отсутствие обстоятельств, исключающих ответственность."))
+    lines.append("")
+    lines.append("РЕЖИМ РАБОТЫ: автономный правовой модуль на локальной базе законов; внешний AI API не используется.")
+    return "\n".join(lines)
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "MajesticGovernmentAPI/1.0"
@@ -489,29 +578,6 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(data, dict):
             raise ValueError("Ожидался объект JSON.")
         return data
-
-    def read_audio(self) -> tuple[bytes, str, str]:
-        raw_length = self.headers.get("Content-Length")
-        if raw_length is None:
-            raise ValueError("Аудиозапись не получена.")
-        try:
-            length = int(raw_length)
-        except ValueError as exc:
-            raise ValueError("Некорректный размер аудиозаписи.") from exc
-        if length < 1 or length > AUDIO_MAX_BODY:
-            raise ValueError("Запись пустая или превышает допустимый размер 18 МБ.")
-
-        content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
-        if content_type not in AUDIO_CONTENT_TYPES:
-            raise ValueError("Формат записи браузера не поддерживается. Запишите аудио ещё раз.")
-        audio = self.rfile.read(length)
-        if len(audio) != length:
-            raise ValueError("Аудиозапись передана не полностью.")
-        if len(audio) < 256:
-            raise ValueError("Запись слишком короткая или пустая.")
-
-        filename = self.headers.get("X-Audio-Filename", "recording.webm")
-        return audio, content_type, filename
 
     def request_origin_valid(self) -> bool:
         origin = self.headers.get("Origin")
@@ -705,15 +771,6 @@ class Handler(BaseHTTPRequestHandler):
                 "Set-Cookie": "mg_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict",
             })
             return
-        if path == "/api/assistant/audio":
-            user = self.require_user()
-            if not user:
-                return
-            if not limited("assistant-audio-user:" + str(user["id"]), 6):
-                self.send_json(429, {"error": "Лимит голосовых записей: 6 в минуту."})
-                return
-            self.transcribe_assistant_audio()
-            return
         if path == "/api/assistant":
             user = self.require_user()
             if not user:
@@ -904,22 +961,6 @@ class Handler(BaseHTTPRequestHandler):
             "Set-Cookie": f"{cookie_name}={token}; Path=/; Max-Age={SESSION_TTL}; HttpOnly; Secure; SameSite=Strict",
         })
 
-    def transcribe_assistant_audio(self):
-        try:
-            audio, content_type, filename = self.read_audio()
-        except ValueError as exc:
-            self.send_json(400, {"error": str(exc)})
-            return
-        try:
-            transcript = transcribe_audio(audio, content_type, filename)
-        except PermissionError as exc:
-            self.send_json(503, {"error": str(exc)})
-            return
-        except RuntimeError as exc:
-            self.send_json(502, {"error": str(exc)})
-            return
-        self.send_json(200, {"transcript": transcript})
-
     def ask_assistant(self):
         try:
             data = self.read_json()
@@ -930,56 +971,19 @@ class Handler(BaseHTTPRequestHandler):
         if len(situation) < 8 or len(situation) > 12000:
             self.send_json(400, {"error": "Опишите ситуацию подробнее (от 8 до 12 000 символов)."})
             return
-        api_key = os.environ.get("MAJESTIC_AI_API_KEY", "").strip()
-        api_url = os.environ.get("MAJESTIC_AI_API_URL", "https://api.openai.com/v1/chat/completions").strip()
-        model = os.environ.get("MAJESTIC_AI_MODEL", "").strip()
-        if not api_key or not model:
-            self.send_json(503, {"error": "Закон о USSS и Уголовный кодекс загружены. Для ответа требуется настроенное защищённое подключение AI-сервиса."})
-            return
         matches = legal_matches(situation)
-        if not matches:
-            self.send_json(200, {
-                "answer": "В загруженной базе пока не найдено положений, которые можно уверенно сопоставить с описанием. Уточните действия, участников, обстоятельства и имеющиеся доказательства.",
-                "references": [],
-            })
-            return
-        excerpts = []
+        answer = local_legal_analysis(situation, matches)
         refs = []
         for item in matches:
-            ref = f'{item["law_title"]}, статья {item["article"]}'
-            if item["title"]:
-                ref += f' — {item["title"]}'
-            refs.append(ref)
-            excerpts.append(
-                f'[{item["category"].upper()}] {ref}\n'
-                f'Источник: {item["source"] or "предоставленный корпус законов"}\n'
-                f'{item["body"]}'
-            )
-        system_prompt = assistant_system_prompt()
-        payload = {
-            "model": model,
-            "temperature": 0.1,
-            "messages": [
-                {"role": "system", "content": system_prompt + "\n\nПОЛОЖЕНИЯ ИЗ БАЗЫ:\n" + "\n\n---\n\n".join(excerpts)},
-                {"role": "user", "content": situation},
-            ],
-        }
-        request = urllib.request.Request(
-            api_url,
-            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-            headers={"Authorization": "Bearer " + api_key, "Content-Type": "application/json"},
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(request, timeout=45) as response:
-                result = json.loads(response.read(2 * 1024 * 1024).decode("utf-8"))
-            answer = result["choices"][0]["message"]["content"]
-            if not isinstance(answer, str) or not answer.strip():
-                raise ValueError("Empty model response")
-        except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, ValueError, KeyError, IndexError, UnicodeError, json.JSONDecodeError):
-            self.send_json(502, {"error": "Не удалось получить ответ AI-сервиса. Попробуйте ещё раз позже."})
-            return
-        self.send_json(200, {"answer": answer.strip(), "references": refs})
+            ref = _article_reference(item)
+            if ref not in refs:
+                refs.append(ref)
+        self.send_json(200, {
+            "answer": answer,
+            "references": refs,
+            "engine": "local-legal-rules-v1",
+            "sources": ["usss", "criminal", "administrative"],
+        })
 
     def do_OPTIONS(self):
         self.send_json(405, {"error": "Метод не поддерживается."})
