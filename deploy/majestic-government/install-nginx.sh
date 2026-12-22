@@ -421,7 +421,7 @@ except (OSError, UnicodeError, json.JSONDecodeError) as exc:
 if not isinstance(incoming, list):
     raise SystemExit("Deployment stopped: legal corpus must be a JSON array.")
 
-expected = {"usss": 16, "criminal": 160}
+expected = {"usss": 16, "criminal": 160, "administrative": 65}
 counts = {}
 managed = set()
 for item in incoming:
@@ -440,7 +440,7 @@ for item in incoming:
     managed.add((category, law_title))
 
 if counts != expected or len(incoming) != sum(expected.values()):
-    raise SystemExit("Deployment stopped: expected 16 USSS and 160 Criminal Code entries; got " + repr(counts))
+    raise SystemExit("Deployment stopped: expected 16 USSS, 160 Criminal Code, and 65 Administrative Code entries; got " + repr(counts))
 
 if os.path.exists(target_path):
     try:
@@ -563,7 +563,7 @@ db = sqlite3.connect(sys.argv[1])
 counts = dict(db.execute(
     "SELECT category, COUNT(*) FROM legal_articles GROUP BY category"
 ).fetchall())
-expected = {"usss": 16, "criminal": 160}
+expected = {"usss": 16, "criminal": 160, "administrative": 65}
 missing = {
     key: (counts.get(key, 0), count)
     for key, count in expected.items()
@@ -571,7 +571,7 @@ missing = {
 }
 if missing:
     raise SystemExit("Deployment stopped: private legal database failed verification: " + repr(missing))
-print("MAJESTIC_LEGAL_DATABASE_VERIFIED=usss:16,criminal:160")
+print("MAJESTIC_LEGAL_DATABASE_VERIFIED=usss:16,criminal:160,administrative:65")
 PY
 
 GOV_CERT="/etc/letsencrypt/live/$GOV_DOMAIN/fullchain.pem"
