@@ -1970,12 +1970,12 @@ def _row_relevance_score(
     score = 0.0
 
     if category == "criminal" and article == "17.6":
-        if not (is_usss_interference_case(situation) or is_prosecutor_escort_interference_case(situation)):
-            return 0.0
-        for hint in CRIMINAL_ARTICLE_HINTS["17.6"]:
-            if _has_positive_action(situation, _phrase_pattern(hint)):
-                score += 15.0
-        return score
+        if is_usss_interference_case(situation) or is_prosecutor_escort_interference_case(situation):
+            # Refusal phrases often begin with a grammatical negation ("не выходит").
+            # Their meaning is verified by the dedicated scenario detector, not by
+            # _has_positive_action(), which intentionally suppresses negated events.
+            return 15.0
+        return 0.0
 
     if category == "criminal" and article == "16.10.1":
         context = interpret_situation_context(situation)
