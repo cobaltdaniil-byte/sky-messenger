@@ -64,7 +64,9 @@ _RECOGNITION_LEXICON_CACHE: dict | None = None
 SESSION_TTL = 7 * 24 * 60 * 60
 MAX_BODY = 64 * 1024
 MAX_TASK_FILE_BYTES = 12 * 1024 * 1024
-MAX_TASK_REQUEST_BODY = 18 * 1024 * 1024
+MAX_TASK_TOTAL_BYTES = 40 * 1024 * 1024
+MAX_TASK_FILES = 10
+MAX_TASK_REQUEST_BODY = 56 * 1024 * 1024
 TASK_DOCUMENTS_PATH = Path(os.environ.get("MAJESTIC_TASK_DOCUMENTS_PATH", "/var/lib/majestic-government/task-documents"))
 TASK_FILE_TYPES = {
     ".pdf": ("application/pdf", True),
@@ -590,7 +592,31 @@ def init_db() -> None:
                 ON staff_task_assignments(user_id, completed_at, assigned_at);
             CREATE INDEX IF NOT EXISTS staff_tasks_created
                 ON staff_tasks(created_at DESC, id DESC);
+            CREATE TABLE IF NOT EXISTS staff_task_documents (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                task_id INTEGER NOT NULL REFERENCES staff_tasks(id) ON DELETE CASCADE,
+                document_name TEXT NOT NULL,
+                document_storage_name TEXT NOT NULL UNIQUE,
+                document_mime_type TEXT NOT NULL,
+                document_size INTEGER NOT NULL,
+                created_at INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS staff_task_documents_task
+                ON staff_task_documents(task_id, id);
             """
+        )
+        # Migrate attachments from the original single-file task format without changing
+        # any existing assignments, completion timestamps, or stored document bytes.
+        db.execute(
+            """INSERT OR IGNORE INTO staff_task_documents
+               (task_id, document_name, document_storage_name, document_mime_type, document_size, created_at)
+               SELECT t.id, t.document_name, t.document_storage_name, t.document_mime_type,
+                      t.document_size, t.created_at
+               FROM staff_tasks t
+               WHERE t.document_storage_name <> ''
+                 AND NOT EXISTS (
+                     SELECT 1 FROM staff_task_documents d WHERE d.task_id = t.id
+                 )"""
         )
         # Safe in-place migration for accounts created by the earlier login version.
         existing = {row["name"] for row in db.execute("PRAGMA table_info(users)").fetchall()}
@@ -3659,22 +3685,46 @@ class Handler(BaseHTTPRequestHandler):
 
 
 
-    def send_task_file(self, task_id: int, user_id: int | None = None):
+    def send_task_file(
+        self, task_id: int, user_id: int | None = None, document_id: int | None = None
+    ):
         with connect_db() as db:
             if user_id is None:
-                row = db.execute(
-                    """SELECT document_name, document_storage_name, document_mime_type
-                       FROM staff_tasks WHERE id = ?""",
-                    (task_id,),
-                ).fetchone()
+                access_join = ""
+                access_filter = "WHERE t.id = ?"
+                params = [task_id]
             else:
-                row = db.execute(
-                    """SELECT t.document_name, t.document_storage_name, t.document_mime_type
-                       FROM staff_tasks t
-                       JOIN staff_task_assignments a ON a.task_id = t.id
-                       WHERE t.id = ? AND a.user_id = ?""",
-                    (task_id, user_id),
-                ).fetchone()
+                access_join = "JOIN staff_task_assignments a ON a.task_id = t.id"
+                access_filter = "WHERE t.id = ? AND a.user_id = ?"
+                params = [task_id, user_id]
+
+            document_filter = " AND d.id = ?" if document_id is not None else ""
+            if document_id is not None:
+                params.append(document_id)
+            row = db.execute(
+                """SELECT d.document_name, d.document_storage_name, d.document_mime_type
+                   FROM staff_task_documents d
+                   JOIN staff_tasks t ON t.id = d.task_id
+                   """ + access_join + " " + access_filter + document_filter + " ORDER BY d.id LIMIT 1",
+                params,
+            ).fetchone()
+
+            # Backward compatibility for a pre-migration database or an older task record.
+            if row is None and document_id is None:
+                if user_id is None:
+                    row = db.execute(
+                        "SELECT document_name, document_storage_name, document_mime_type "
+                        "FROM staff_tasks WHERE id = ?",
+                        (task_id,),
+                    ).fetchone()
+                else:
+                    row = db.execute(
+                        """SELECT t.document_name, t.document_storage_name, t.document_mime_type
+                           FROM staff_tasks t
+                           JOIN staff_task_assignments a ON a.task_id = t.id
+                           WHERE t.id = ? AND a.user_id = ?""",
+                        (task_id, user_id),
+                    ).fetchone()
         if not row:
             self.send_json(404, {"error": "Документ задания не найден или недоступен."})
             return
@@ -3699,6 +3749,21 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
+    def task_documents_for_ids(self, db, task_ids: list[int]) -> dict[int, list[dict]]:
+        if not task_ids:
+            return {}
+        placeholders = ",".join("?" for _ in task_ids)
+        rows = db.execute(
+            """SELECT id, task_id, document_name, document_mime_type, document_size
+               FROM staff_task_documents WHERE task_id IN (""" + placeholders + """)
+               ORDER BY task_id, id""",
+            task_ids,
+        ).fetchall()
+        documents: dict[int, list[dict]] = {}
+        for row in rows:
+            documents.setdefault(int(row["task_id"]), []).append(dict(row))
+        return documents
+
     def user_task_rows(self, user_id: int):
         with connect_db() as db:
             rows = db.execute(
@@ -3714,7 +3779,10 @@ class Handler(BaseHTTPRequestHandler):
                             t.created_at DESC, t.id DESC""",
                 (user_id,),
             ).fetchall()
-        tasks = [dict(row) for row in rows]
+            tasks = [dict(row) for row in rows]
+            documents = self.task_documents_for_ids(db, [int(task["id"]) for task in tasks])
+            for task in tasks:
+                task["documents"] = documents.get(int(task["id"]), [])
         return tasks, sum(1 for task in tasks if task["completed_at"] is None)
 
     def admin_task_rows(self):
@@ -3731,7 +3799,11 @@ class Handler(BaseHTTPRequestHandler):
                    GROUP BY t.id
                    ORDER BY t.created_at DESC, t.id DESC"""
             ).fetchall()
-        return [dict(row) for row in rows]
+            tasks = [dict(row) for row in rows]
+            documents = self.task_documents_for_ids(db, [int(task["id"]) for task in tasks])
+            for task in tasks:
+                task["documents"] = documents.get(int(task["id"]), [])
+        return tasks
 
     def create_staff_task(self, admin: dict, data: dict):
         title = str(data.get("title") or "").strip()
@@ -3741,22 +3813,47 @@ class Handler(BaseHTTPRequestHandler):
         if len(description) > 10000:
             raise ValueError("Описание задания не должно превышать 10 000 символов.")
 
-        document_name = str(data.get("documentName") or "").replace("\\", "/").split("/")[-1].strip()
-        if not document_name or len(document_name) > 180:
-            raise ValueError("Укажите название загруженного документа (до 180 символов).")
-        extension = Path(document_name).suffix.lower()
-        file_type = TASK_FILE_TYPES.get(extension)
-        if not file_type:
-            raise ValueError("Поддерживаются только PDF, PNG, JPG, WEBP и TXT.")
-        raw_base64 = str(data.get("fileBase64") or "").strip()
-        if not raw_base64 or len(raw_base64) > ((MAX_TASK_FILE_BYTES + 2) // 3) * 4 + 8:
-            raise ValueError("Файл пустой или превышает ограничение 12 МБ.")
-        try:
-            document_bytes = base64.b64decode(raw_base64, validate=True)
-        except (ValueError, base64.binascii.Error) as exc:
-            raise ValueError("Не удалось прочитать содержимое документа.") from exc
-        if not document_bytes or len(document_bytes) > MAX_TASK_FILE_BYTES:
-            raise ValueError("Размер документа должен быть от 1 байта до 12 МБ.")
+        raw_files = data.get("files")
+        if raw_files is None:
+            # Accept the previous single-document request format for compatibility.
+            raw_files = [{
+                "documentName": data.get("documentName"),
+                "fileBase64": data.get("fileBase64"),
+            }]
+        if not isinstance(raw_files, list) or not 1 <= len(raw_files) <= MAX_TASK_FILES:
+            raise ValueError("К одному заданию можно прикрепить от 1 до 10 файлов.")
+
+        prepared_files = []
+        total_size = 0
+        for index, raw_file in enumerate(raw_files, start=1):
+            if not isinstance(raw_file, dict):
+                raise ValueError("Некорректное описание файла №" + str(index) + ".")
+            document_name = str(raw_file.get("documentName") or "").replace("\\", "/").split("/")[-1].strip()
+            if not document_name or len(document_name) > 180:
+                raise ValueError("Укажите корректное название файла №" + str(index) + ".")
+            extension = Path(document_name).suffix.lower()
+            file_type = TASK_FILE_TYPES.get(extension)
+            if not file_type:
+                raise ValueError("Файл «" + document_name + "»: поддерживаются только PDF, PNG, JPG, WEBP и TXT.")
+            raw_base64 = str(raw_file.get("fileBase64") or "").strip()
+            if not raw_base64 or len(raw_base64) > ((MAX_TASK_FILE_BYTES + 2) // 3) * 4 + 8:
+                raise ValueError("Файл «" + document_name + "» пустой или превышает ограничение 12 МБ.")
+            try:
+                document_bytes = base64.b64decode(raw_base64, validate=True)
+            except (ValueError, base64.binascii.Error) as exc:
+                raise ValueError("Не удалось прочитать файл «" + document_name + "».") from exc
+            if not document_bytes or len(document_bytes) > MAX_TASK_FILE_BYTES:
+                raise ValueError("Размер файла «" + document_name + "» должен быть от 1 байта до 12 МБ.")
+            total_size += len(document_bytes)
+            if total_size > MAX_TASK_TOTAL_BYTES:
+                raise ValueError("Общий размер всех вложений не должен превышать 40 МБ.")
+            prepared_files.append({
+                "name": document_name,
+                "mime_type": file_type[0],
+                "size": len(document_bytes),
+                "bytes": document_bytes,
+                "extension": extension,
+            })
 
         assign_to_all = bool(data.get("assignToAll", True))
         raw_ids = data.get("userIds", [])
@@ -3771,65 +3868,89 @@ class Handler(BaseHTTPRequestHandler):
             if user_id not in selected_ids:
                 selected_ids.append(user_id)
 
-        with connect_db() as db:
-            if assign_to_all:
-                recipients = db.execute(
-                    "SELECT id FROM users WHERE role = 'user' AND status = 'approved' ORDER BY id"
-                ).fetchall()
-            else:
-                if not selected_ids:
-                    raise ValueError("Выберите хотя бы одного сотрудника для задания.")
-                placeholders = ",".join("?" for _ in selected_ids)
-                recipients = db.execute(
-                    "SELECT id FROM users WHERE role = 'user' AND status = 'approved' "
-                    "AND id IN (" + placeholders + ") ORDER BY id",
-                    selected_ids,
-                ).fetchall()
-                if len(recipients) != len(selected_ids):
-                    raise ValueError("Список содержит неактивного или неизвестного сотрудника.")
-            recipient_ids = [int(row["id"]) for row in recipients]
-            if not recipient_ids:
-                raise ValueError("Нет активных сотрудников, которым можно назначить задание.")
-
-            TASK_DOCUMENTS_PATH.mkdir(parents=True, exist_ok=True, mode=0o700)
-            storage_name = secrets.token_hex(24) + extension
-            descriptor, temporary_path = tempfile.mkstemp(prefix=".task-upload-", dir=str(TASK_DOCUMENTS_PATH))
-            try:
-                with os.fdopen(descriptor, "wb") as stream:
-                    stream.write(document_bytes)
-                    stream.flush()
-                    os.fsync(stream.fileno())
-                final_path = TASK_DOCUMENTS_PATH / storage_name
-                os.replace(temporary_path, final_path)
+        TASK_DOCUMENTS_PATH.mkdir(parents=True, exist_ok=True, mode=0o700)
+        stored_files = []
+        final_paths = []
+        try:
+            for document in prepared_files:
+                storage_name = secrets.token_hex(24) + document["extension"]
+                descriptor, temporary_path = tempfile.mkstemp(prefix=".task-upload-", dir=str(TASK_DOCUMENTS_PATH))
                 try:
-                    created_at = int(time.time())
-                    cursor = db.execute(
-                        """INSERT INTO staff_tasks
-                           (title, description, document_name, document_storage_name,
-                            document_mime_type, document_size, created_by, created_at)
-                           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                        (title, description, document_name, storage_name,
-                         file_type[0], len(document_bytes), admin["id"], created_at),
-                    )
-                    task_id = int(cursor.lastrowid)
-                    db.executemany(
-                        """INSERT INTO staff_task_assignments
-                           (task_id, user_id, assigned_at) VALUES (?, ?, ?)""",
-                        [(task_id, user_id, created_at) for user_id in recipient_ids],
-                    )
-                except Exception:
-                    final_path.unlink(missing_ok=True)
-                    raise
-            finally:
-                Path(temporary_path).unlink(missing_ok=True)
+                    with os.fdopen(descriptor, "wb") as stream:
+                        stream.write(document["bytes"])
+                        stream.flush()
+                        os.fsync(stream.fileno())
+                    final_path = TASK_DOCUMENTS_PATH / storage_name
+                    os.replace(temporary_path, final_path)
+                    final_paths.append(final_path)
+                finally:
+                    Path(temporary_path).unlink(missing_ok=True)
+                stored_files.append({
+                    "name": document["name"],
+                    "storage_name": storage_name,
+                    "mime_type": document["mime_type"],
+                    "size": document["size"],
+                })
+
+            first = stored_files[0]
+            with connect_db() as db:
+                if assign_to_all:
+                    recipients = db.execute(
+                        "SELECT id FROM users WHERE role = 'user' AND status = 'approved' ORDER BY id"
+                    ).fetchall()
+                else:
+                    if not selected_ids:
+                        raise ValueError("Выберите хотя бы одного сотрудника для задания.")
+                    placeholders = ",".join("?" for _ in selected_ids)
+                    recipients = db.execute(
+                        "SELECT id FROM users WHERE role = 'user' AND status = 'approved' "
+                        "AND id IN (" + placeholders + ") ORDER BY id",
+                        selected_ids,
+                    ).fetchall()
+                    if len(recipients) != len(selected_ids):
+                        raise ValueError("Список содержит неактивного или неизвестного сотрудника.")
+                recipient_ids = [int(row["id"]) for row in recipients]
+                if not recipient_ids:
+                    raise ValueError("Нет активных сотрудников, которым можно назначить задание.")
+
+                created_at = int(time.time())
+                cursor = db.execute(
+                    """INSERT INTO staff_tasks
+                       (title, description, document_name, document_storage_name,
+                        document_mime_type, document_size, created_by, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (title, description, first["name"], first["storage_name"],
+                     first["mime_type"], first["size"], admin["id"], created_at),
+                )
+                task_id = int(cursor.lastrowid)
+                db.executemany(
+                    """INSERT INTO staff_task_documents
+                       (task_id, document_name, document_storage_name,
+                        document_mime_type, document_size, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?)""",
+                    [(task_id, item["name"], item["storage_name"], item["mime_type"], item["size"], created_at)
+                     for item in stored_files],
+                )
+                db.executemany(
+                    """INSERT INTO staff_task_assignments
+                       (task_id, user_id, assigned_at) VALUES (?, ?, ?)""",
+                    [(task_id, user_id, created_at) for user_id in recipient_ids],
+                )
+        except Exception:
+            for final_path in final_paths:
+                final_path.unlink(missing_ok=True)
+            raise
 
         return {
             "id": task_id,
             "title": title,
             "assigned_count": len(recipient_ids),
-            "document_name": document_name,
+            "documents": [{"name": item["name"], "size": item["size"]} for item in stored_files],
+            "document_count": len(stored_files),
+            "total_size": total_size,
             "created_at": created_at,
         }
+
 
     def admin_proxy_test(self):
         settings = admin_proxy_settings()
@@ -3906,6 +4027,15 @@ class Handler(BaseHTTPRequestHandler):
             tasks, pending_count = self.user_task_rows(int(user["id"]))
             self.send_json(200, {"tasks": tasks, "pending_count": pending_count})
             return
+        task_attachment_match = re.fullmatch(r"/api/tasks/(\d+)/documents/(\d+)", path)
+        if task_attachment_match:
+            user = self.require_user()
+            if not user:
+                return
+            self.send_task_file(
+                int(task_attachment_match.group(1)), int(user["id"]), int(task_attachment_match.group(2))
+            )
+            return
         task_document_match = re.fullmatch(r"/api/tasks/(\d+)/document", path)
         if task_document_match:
             user = self.require_user()
@@ -3917,6 +4047,14 @@ class Handler(BaseHTTPRequestHandler):
             if not self.require_admin():
                 return
             self.send_json(200, {"tasks": self.admin_task_rows()})
+            return
+        admin_task_attachment_match = re.fullmatch(r"/api/admin/tasks/(\d+)/documents/(\d+)", path)
+        if admin_task_attachment_match:
+            if not self.require_admin():
+                return
+            self.send_task_file(
+                int(admin_task_attachment_match.group(1)), None, int(admin_task_attachment_match.group(2))
+            )
             return
         admin_task_document_match = re.fullmatch(r"/api/admin/tasks/(\d+)/document", path)
         if admin_task_document_match:
