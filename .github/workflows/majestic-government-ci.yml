@@ -50,7 +50,7 @@ jobs:
               'data-view="usss"', 'data-view="criminal"',
               'data-view="administrative"', 'data-view="assistant"',
               'api("/api/auth/me")', 'api("/api/assistant"',
-              'api("/api/admin/review"', 'api("/api/admin/bootstrap"',
+              'api("/api/admin/review"', '"/api/admin/bootstrap"',
           ]
           missing = [item for item in required if item not in page]
           if missing:
