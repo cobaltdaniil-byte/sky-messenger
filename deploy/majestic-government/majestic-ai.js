@@ -94,9 +94,20 @@ function validPersonName(value) {
 
 function extractedPersonName(value) {
   const words = clean(value).split(" ").filter(Boolean);
-  // A case-insensitive role regex can accidentally include a short following
-  // preposition ("по", "на") as a third name token. Prefer the longest valid
-  // two- or three-part name and discard that trailing prose token.
+
+  // RP names are written in English. OCR may attach the next Russian word
+  // "по" directly to the English surname: "Nero Carderoпо делу".
+  // Strip only those exact Cyrillic letters from an English final name token;
+  // do not fuzzy-match similar-looking surnames such as Cardero/Carderono.
+  if (words.length >= 2) {
+    const last = words[words.length - 1];
+    const attachedRussianPreposition = last.match(/^([A-Z][A-Za-z'-]{2,})по$/u);
+    if (attachedRussianPreposition) words[words.length - 1] = attachedRussianPreposition[1];
+  }
+
+  // A case-insensitive role regex can accidentally include short following
+  // prose tokens ("по", "на") as an extra name part. Prefer the longest valid
+  // two- or three-part English name and discard trailing prose.
   for (let count = Math.min(3, words.length); count >= 2; count -= 1) {
     const candidate = validPersonName(words.slice(0, count).join(" "));
     if (candidate) return candidate;
