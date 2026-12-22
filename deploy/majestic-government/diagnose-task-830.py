@@ -3,7 +3,7 @@ import json
 import sqlite3
 from pathlib import Path
 
-db_path = Path("/var/lib/majestic-government/app.sqlite3")
+print("TASK_830_DIAGNOSTIC_VERSION=2")\ndb_path = Path("/var/lib/majestic-government/app.sqlite3")
 if not db_path.is_file():
     raise SystemExit("MAJESTIC_DB_NOT_FOUND")
 db = sqlite3.connect("file:" + str(db_path) + "?mode=ro", uri=True)
