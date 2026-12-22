@@ -63,7 +63,7 @@ jobs:
               counts[item["category"]] = counts.get(item["category"], 0) + 1
               if not item.get("title") or not item.get("body") or not item.get("source"):
                   raise SystemExit("Legal corpus contains an incomplete article: " + repr(item.get("article")))
-          if counts != {"usss": 16, "criminal": 160, "administrative": 65, "constitution": 63, "procedural": 76, "ethics": 34}:
+          if counts != {"usss": 16, "criminal": 160, "administrative": 65, "constitution": 136, "procedural": 76, "ethics": 34}:
               raise SystemExit("Legal corpus article counts mismatch: " + repr(counts))
           refs = {(item["category"], item["article"]) for item in corpus}
           required_refs = {
