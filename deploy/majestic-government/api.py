@@ -1542,65 +1542,78 @@ SEMANTIC_CONCEPT_GROUPS = {
 }
 
 
-def _row_relevance_score(situation: str, row) -> int:
+def _row_relevance_score(
+    situation: str,
+    row: sqlite3.Row,
+    semantic_scores: dict[tuple[str, str, str], float] | None = None,
+) -> float:
     text = _normalized_text(situation)
-    category = row["category"]
-    article = row["article"]
-    score = 0
+    category = str(row["category"])
+    article = str(row["article"])
+    score = 0.0
 
     if category == "criminal" and article == "17.6":
+        if not (is_usss_interference_case(situation) or is_prosecutor_escort_interference_case(situation)):
+            return 0.0
         for hint in CRIMINAL_ARTICLE_HINTS["17.6"]:
-            if _normalized_text(hint) in text:
-                score += 15
-        # Require a concrete disobedience/interference signal; a mention of an official
-        # or a public building alone must not suggest this article.
+            if _has_positive_action(situation, re.escape(hint)):
+                score += 15.0
         return score
+
+    if category == "criminal" and article == "16.10.1":
+        context = interpret_situation_context(situation)
+        if context["mission"] != "court_order_execution":
+            return 0.0
+        if not _has_positive_action(
+            situation,
+            r"(отказ\w*|не\s+исполн\w*|уклон\w*|воспрепятств\w*|злостн\w*|игнорир\w*)",
+        ):
+            return 0.0
+        score += 10.0
 
     if category == "administrative":
         for hint in ADMIN_ARTICLE_HINTS.get(article, ()):
-            if _normalized_text(hint) in text:
-                score += 12
+            if _has_positive_action(situation, re.escape(hint)):
+                score += 12.0
         if score:
             return score
 
+    semantic_key = (category, str(row["law_title"]), article)
+    if semantic_scores:
+        score += semantic_scores.get(semantic_key, 0.0)
+
     searchable = _normalized_text(
-        row["law_title"] + " " + row["article"] + " " + row["title"] + " " + row["body"]
+        str(row["law_title"]) + " " + article + " " + str(row["title"]) + " " + str(row["body"])
     )
-    title = _normalized_text(row["title"])
+    title = _normalized_text(str(row["title"]))
     for concept_name, concept_terms in SEMANTIC_CONCEPT_GROUPS.items():
-        situation_has_concept = _lexicon_contains(situation, concept_name) or any(_normalized_text(term) in text for term in concept_terms)
-        if not situation_has_concept:
+        if not _positive_concept_present(situation, concept_name):
             continue
         article_has_concept = any(_normalized_text(term) in searchable for term in concept_terms)
         if article_has_concept:
             title_has_concept = any(_normalized_text(term) in title for term in concept_terms)
-            score += 7 if title_has_concept else 3
+            score += 7.0 if title_has_concept else 3.0
 
     tokens = set(re.findall(r"[a-zа-яё0-9]{3,}", text))
-    stop = {
-        "когда", "если", "который", "которая", "которые", "чтобы", "после",
-        "перед", "этого", "этим", "также", "очень", "просто", "сейчас",
-        "человек", "люди", "лицо", "лицом", "было", "были", "есть",
-        "мне", "надо", "нужно", "сделать", "произошло", "ситуация",
-        "the", "and", "that", "with", "from",
-    }
-    tokens -= stop
+    tokens -= SEMANTIC_STOP_WORDS
     for token in tokens:
         if token in searchable:
-            score += 4 if token in title else 1
+            score += 4.0 if token in title else 1.0
         elif len(token) >= 5:
-            stem = token[:5]
-            if any(word.startswith(stem) for word in re.findall(r"[a-zа-яё0-9]{3,}", searchable)):
-                score += 3 if any(word.startswith(stem) for word in re.findall(r"[a-zа-яё0-9]{3,}", title)) else 1
+            stem = _semantic_stem(token)
+            if stem and any(_semantic_stem(word) == stem for word in re.findall(r"[a-zа-яё0-9]{3,}", searchable)):
+                score += 3.0 if any(_semantic_stem(word) == stem for word in re.findall(r"[a-zа-яё0-9]{3,}", title)) else 1.0
     return score
 
+
 def legal_matches(situation: str, limit: int = 28) -> list[sqlite3.Row]:
-    detention_request = bool(re.search(
-        r"задерж|арест|достав|обыск|досмотр|сопротив|наруч|спецсредств|оружи|применени[ея]\s+сил",
+    detention_request = _has_positive_action(
         situation,
-        re.I,
+        r"задерж\w*|арест\w*|достав\w*|обыск\w*|досмотр\w*|сопротив\w*|"
+        r"наруч\w*|спецсредств\w*|оружи\w*|применени[ея]\s+сил",
+    ) or any(_positive_concept_present(situation, concept) for concept in (
+        "detention", "search_and_seizure", "weapon_threat",
     ))
-    detention_request = detention_request or _lexicon_contains(situation, "detention") or _lexicon_contains(situation, "search_and_seizure") or _lexicon_contains(situation, "weapon_threat")
     with connect_db() as db:
         rows = db.execute(
             "SELECT category, law_title, article, title, body, source FROM legal_articles"
@@ -1649,9 +1662,10 @@ def legal_matches(situation: str, limit: int = 28) -> list[sqlite3.Row]:
             selected.append(row)
             selected_keys.add(key)
 
+    semantic_scores = _semantic_retrieval_scores(situation, rows)
     scored = []
     for row in rows:
-        score = _row_relevance_score(situation, row)
+        score = _row_relevance_score(situation, row, semantic_scores)
         if score:
             key = (row["category"], row["law_title"], row["article"])
             scored.append((score, key, row))
