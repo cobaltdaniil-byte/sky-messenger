@@ -2772,14 +2772,29 @@ class Handler(BaseHTTPRequestHandler):
             quick_reply = primary_spoken_reply(situation, answer)
             action_plan = employee_action_plan(situation)
             refs = []
+            semantic_scores = _semantic_retrieval_scores(situation, matches)
             for item in matches:
+                if not _article_candidate_is_applicable(situation, item, semantic_scores):
+                    continue
                 ref = _article_reference(item)
                 if ref not in refs:
                     refs.append(ref)
             engine = "local-legal-rules-v4-lexicon-context"
         action_steps = attach_action_step_legal_basis(situation, action_plan["steps"], matches)
         selected_rows = model_result["selected_references"] if model_result else None
+        semantic_scores = _semantic_retrieval_scores(situation, matches)
+        applicable_candidates = [
+            item for item in matches
+            if _article_candidate_is_applicable(situation, item, semantic_scores)
+        ]
         legal_articles = build_legal_window_articles(situation, matches, selected_rows=selected_rows)
+        legal_validation = {
+            "checked_candidates": len(matches),
+            "applicable_candidates": len(applicable_candidates),
+            "rejected_irrelevant_candidates": max(0, len(matches) - len(applicable_candidates)),
+            "rejected_model_references": len(model_result.get("rejected_references", [])) if model_result else 0,
+            "method": "local-source-and-fact-gate-v1",
+        }
         action_window = {
             "title": "Конкретные действия",
             "quick_reply": quick_reply,
@@ -2796,6 +2811,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json(200, {
             "action_window": action_window,
             "legal_window": legal_window,
+            "legal_validation": legal_validation,
             "answer": answer,
             "quick_reply": quick_reply,
             "employee_plan": action_steps,
