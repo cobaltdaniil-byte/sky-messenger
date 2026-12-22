@@ -597,7 +597,7 @@
         if(mediaStream){mediaStream.getTracks().forEach(track=>track.stop());mediaStream=null;}
         if(recordingTimer){clearInterval(recordingTimer);recordingTimer=null;}
       }
-      function clearAudioPreview(){      function clearAudioPreview(){
+      function clearAudioPreview(){
         if(audioObjectUrl){URL.revokeObjectURL(audioObjectUrl);audioObjectUrl=null;}
         audioBlob=null;audioChunks=[];
         const player=$("assistantAudioPlayer");player.pause();player.removeAttribute("src");player.load();
