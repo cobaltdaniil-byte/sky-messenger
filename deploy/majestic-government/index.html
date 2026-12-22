@@ -625,6 +625,7 @@
         document.body.classList.add("has-session");
         $("accountName").textContent=user.displayName||user.username;
         $("accountBox").hidden=false;$("authScreen").hidden=true;setView("builder");
+        // Keep the separately loaded notice builder synchronized with the active staff account.
         window.__majesticCurrentStaffProfile = user || {};
         window.dispatchEvent(new CustomEvent("majestic:staff-session-ready", { detail: window.__majesticCurrentStaffProfile }));
       }
