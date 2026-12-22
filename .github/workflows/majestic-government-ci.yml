@@ -5,6 +5,7 @@ on:
     branches: [main, majestic-government-auth-ai]
     paths:
       - "deploy/majestic-government/**"
+      - "docs/majestic-legal-corpus.json"
       - "tests/test_majestic_government_api.py"
       - "test/majestic-ai-parser.test.mjs"
       - ".github/workflows/majestic-government-ci.yml"
@@ -12,6 +13,7 @@ on:
     branches: [main]
     paths:
       - "deploy/majestic-government/**"
+      - "docs/majestic-legal-corpus.json"
       - "tests/test_majestic_government_api.py"
       - "test/majestic-ai-parser.test.mjs"
 
