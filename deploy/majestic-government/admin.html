@@ -89,6 +89,17 @@
     .task-history-card a:hover{text-decoration:underline}
     .task-history-files{display:grid;gap:6px;margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
     .task-history-files a{margin:0}
+    .task-history-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+    .task-history-edit{min-height:32px;padding:0 11px;border:1px solid var(--line);border-radius:8px;background:#f8f6fa;color:var(--ink);font-size:10px;font-weight:800;cursor:pointer}
+    .task-edit-form{display:grid;gap:11px;margin-top:13px;padding:13px;border:1px solid var(--line);border-radius:12px;background:#fbfafc}
+    .task-edit-form .field{margin:0}
+    .task-edit-documents{display:grid;gap:7px}
+    .task-edit-document{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border:1px solid var(--line);border-radius:9px;background:#fff;color:var(--ink);font-size:10px}
+    .task-edit-document label{display:flex;align-items:center;gap:8px;min-width:0;overflow-wrap:anywhere}
+    .task-edit-document input{width:15px;height:15px;flex:0 0 auto;accent-color:var(--accent)}
+    .task-edit-document small{flex:0 0 auto;color:var(--muted);font-size:9px}
+    .task-edit-file-info,.task-edit-feedback{color:var(--muted);font-size:10px;line-height:1.55}
+    .task-edit-actions{display:flex;gap:8px;flex-wrap:wrap}
   </style>
 </head>
 <body>
@@ -354,8 +365,152 @@
             file.textContent = (index + 1) + ". " + documentInfo.document_name;
             attachments.append(file);
           });
-          card.append(title,meta,description,attachments);
+          const actions = document.createElement("div");
+          actions.className = "task-history-actions";
+          const edit = document.createElement("button");
+          edit.type = "button";
+          edit.className = "task-history-edit";
+          edit.textContent = "Редактировать задание";
+          edit.addEventListener("click", () => openTaskEditor(task,card));
+          actions.append(edit);
+          card.append(title,meta,description,attachments,actions);
           list.append(card);
+        });
+      }
+
+      function openTaskEditor(task, card) {
+        const existingForm = card.querySelector(".task-edit-form");
+        if (existingForm) {
+          existingForm.remove();
+          return;
+        }
+        const form = document.createElement("form");
+        form.className = "task-edit-form";
+        const titleField = document.createElement("div");
+        titleField.className = "field";
+        const titleLabel = document.createElement("label");
+        titleLabel.textContent = "Название задания";
+        const titleInput = document.createElement("input");
+        titleInput.type = "text";
+        titleInput.maxLength = 160;
+        titleInput.required = true;
+        titleInput.value = task.title || "";
+        titleField.append(titleLabel,titleInput);
+        const descriptionField = document.createElement("div");
+        descriptionField.className = "field";
+        const descriptionLabel = document.createElement("label");
+        descriptionLabel.textContent = "Описание и инструкция";
+        const descriptionInput = document.createElement("textarea");
+        descriptionInput.rows = 4;
+        descriptionInput.maxLength = 10000;
+        descriptionInput.value = task.description || "";
+        descriptionField.append(descriptionLabel,descriptionInput);
+
+        const docsHeading = document.createElement("div");
+        docsHeading.className = "section-note";
+        docsHeading.textContent = "Существующие файлы. Отметьте только те, которые нужно удалить.";
+        const docs = document.createElement("div");
+        docs.className = "task-edit-documents";
+        const existingDocuments = Array.isArray(task.documents) ? task.documents : [];
+        const removeCheckboxes = [];
+        existingDocuments.forEach((item,index) => {
+          const row = document.createElement("div");
+          row.className = "task-edit-document";
+          const label = document.createElement("label");
+          const checkbox = document.createElement("input");
+          checkbox.type = "checkbox";
+          checkbox.value = String(item.id);
+          const name = document.createElement("span");
+          name.textContent = (index + 1) + ". " + item.document_name;
+          label.append(checkbox,name);
+          const size = document.createElement("small");
+          size.textContent = formatTaskFileSize(Number(item.document_size || 0));
+          row.append(label,size);
+          docs.append(row);
+          removeCheckboxes.push(checkbox);
+        });
+
+        const fileField = document.createElement("div");
+        fileField.className = "field";
+        const fileLabel = document.createElement("label");
+        fileLabel.textContent = "Добавить файлы к заданию";
+        const fileInput = document.createElement("input");
+        fileInput.type = "file";
+        fileInput.multiple = true;
+        fileInput.accept = ".pdf,.png,.jpg,.jpeg,.webp,.txt,application/pdf,image/png,image/jpeg,image/webp,text/plain";
+        const fileInfo = document.createElement("div");
+        fileInfo.className = "task-edit-file-info";
+        fileInfo.textContent = "Новые файлы не выбраны. Текущие вложения сохранятся.";
+        fileField.append(fileLabel,fileInput,fileInfo);
+
+        const feedback = document.createElement("div");
+        feedback.className = "task-edit-feedback";
+        feedback.setAttribute("role","status");
+        const actions = document.createElement("div");
+        actions.className = "task-edit-actions";
+        const save = document.createElement("button");
+        save.type = "submit";
+        save.className = "primary";
+        save.textContent = "Сохранить изменения";
+        const cancel = document.createElement("button");
+        cancel.type = "button";
+        cancel.className = "secondary";
+        cancel.textContent = "Отмена";
+        cancel.addEventListener("click",() => form.remove());
+        actions.append(save,cancel);
+        form.append(titleField,descriptionField,docsHeading,docs,fileField,feedback,actions);
+        card.append(form);
+
+        function updateFileInfo() {
+          const added = Array.from(fileInput.files || []);
+          const removedIds = new Set(removeCheckboxes.filter(item => item.checked).map(item => item.value));
+          const retained = existingDocuments.filter(item => !removedIds.has(String(item.id)));
+          const retainedSize = retained.reduce((sum,item) => sum + Number(item.document_size || 0),0);
+          const addedSize = added.reduce((sum,item) => sum + item.size,0);
+          fileInfo.textContent = "Останется файлов: " + (retained.length + added.length) +
+            " из 10 · общий размер: " + formatTaskFileSize(retainedSize + addedSize) +
+            ". Новых файлов: " + added.length + ".";
+        }
+        removeCheckboxes.forEach(item => item.addEventListener("change",updateFileInfo));
+        fileInput.addEventListener("change",updateFileInfo);
+
+        form.addEventListener("submit",async event => {
+          event.preventDefault();
+          const added = Array.from(fileInput.files || []);
+          const removedIds = removeCheckboxes.filter(item => item.checked).map(item => Number(item.value));
+          const retained = existingDocuments.filter(item => !removedIds.includes(Number(item.id)));
+          const allCount = retained.length + added.length;
+          if (!titleInput.value.trim()) { feedback.textContent = "Укажите название задания."; return; }
+          if (allCount < 1) { feedback.textContent = "У задания должен остаться хотя бы один файл."; return; }
+          if (allCount > 10) { feedback.textContent = "В одном задании может быть не более 10 файлов."; return; }
+          const tooLarge = added.find(item => item.size < 1 || item.size > 12 * 1024 * 1024);
+          if (tooLarge) { feedback.textContent = "Файл «" + tooLarge.name + "» пустой или превышает 12 МБ."; return; }
+          const allSize = retained.reduce((sum,item) => sum + Number(item.document_size || 0),0) +
+            added.reduce((sum,item) => sum + item.size,0);
+          if (allSize > 40 * 1024 * 1024) { feedback.textContent = "Общий размер всех файлов не должен превышать 40 МБ."; return; }
+          save.disabled = true;
+          feedback.textContent = "Сохраняем изменения задания…";
+          try {
+            const files = await Promise.all(added.map(async file => ({
+              documentName: file.name,
+              fileBase64: await fileToBase64(file)
+            })));
+            const result = await api("/api/admin/tasks/" + encodeURIComponent(task.id) + "/edit", {
+              method: "POST",
+              body: JSON.stringify({
+                title: titleInput.value.trim(),
+                description: descriptionInput.value.trim(),
+                removeDocumentIds: removedIds,
+                files
+              })
+            });
+            feedback.textContent = result.message || "Задание изменено.";
+            await loadAdmin();
+          } catch (error) {
+            feedback.textContent = error.message || "Не удалось изменить задание.";
+          } finally {
+            save.disabled = false;
+          }
         });
       }
 
