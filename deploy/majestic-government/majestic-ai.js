@@ -37,7 +37,7 @@ const samePersonName = (left, right) => {
   return false;
 };
 
-const unique = values => {
+export const deduplicateRecipients = values => {
   const result = [];
   for (const value of values) {
     const existingIndex = result.findIndex(existing => samePersonName(existing, value));
@@ -251,7 +251,7 @@ export function parseCourtDocuments(sourceText) {
     actDate,
     actNumber,
     // Keep document order so the first clean occurrence is the displayed name.
-    recipients: unique([...recipients, ...prosecutors]),
+    recipients: deduplicateRecipients([...recipients, ...prosecutors]),
     sourceLength: text.length
   };
 }
