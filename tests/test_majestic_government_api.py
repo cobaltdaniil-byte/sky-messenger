@@ -1,4 +1,5 @@
 import hashlib, json, os, pathlib, sys, tempfile, threading, unittest, urllib.error, urllib.request, uuid
+from unittest import mock
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "deploy" / "majestic-government"))
 import api as service
 
@@ -137,6 +138,49 @@ class Tests(unittest.TestCase):
         self.assertIn("нужна сверка с Процессуальным кодексом", prompt)
         self.assertIn("Что делать дальше", prompt)
 
+    def test_voice_transcription_sends_russian_audio_to_configured_service(self):
+        captured = {}
+
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self, limit):
+                return json.dumps({"text": "Подозреваемый напал на сотрудника USSS."}).encode("utf-8")
+
+        def fake_urlopen(request, timeout):
+            captured["url"] = request.full_url
+            captured["body"] = request.data
+            captured["headers"] = request.headers
+            captured["timeout"] = timeout
+            return FakeResponse()
+
+        settings = {
+            "MAJESTIC_AI_API_KEY": "test-transcription-key",
+            "MAJESTIC_AI_TRANSCRIPTION_URL": "https://speech.example.test/v1/audio/transcriptions",
+            "MAJESTIC_AI_TRANSCRIPTION_MODEL": "whisper-test",
+        }
+        with mock.patch.dict(os.environ, settings):
+            with mock.patch.object(service.urllib.request, "urlopen", side_effect=fake_urlopen):
+                transcript = service.transcribe_audio(
+                    b"fake-webm-audio-bytes" * 30,
+                    "audio/webm",
+                    "voice note.webm",
+                )
+
+        self.assertEqual(transcript, "Подозреваемый напал на сотрудника USSS.")
+        self.assertEqual(captured["url"], settings["MAJESTIC_AI_TRANSCRIPTION_URL"])
+        self.assertEqual(captured["timeout"], 90)
+        self.assertEqual(captured["headers"]["Authorization"], "Bearer test-transcription-key")
+        body = captured["body"]
+        self.assertIn(b'name="model"\\r\\n\\r\\nwhisper-test', body)
+        self.assertIn(b'name="language"\\r\\n\\r\\nru', body)
+        self.assertIn(b'filename="voice_note.webm"', body)
+        self.assertIn(b"fake-webm-audio-bytes", body)
+
     def test_password_hash(self):
         hashed = service.password_hash("CorrectHorseBattery9!")
         self.assertNotEqual(hashed, "CorrectHorseBattery9!")
@@ -149,6 +193,7 @@ class Tests(unittest.TestCase):
                      "/api/admin/requests", "/api/admin/users"):
             self.assertEqual(self.call(path)[0], 401)
         self.assertEqual(self.call("/api/assistant", {"situation": "Подробное описание ситуации."})[0], 401)
+        self.assertEqual(self.call("/api/assistant/audio", {"audio": "not available to guests"})[0], 401)
         self.assertEqual(self.call("/api/admin/auth/logout", {})[0], 401)
 
     def test_signup_waits_for_admin_then_login_works(self):
