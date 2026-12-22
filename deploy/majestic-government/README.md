@@ -76,57 +76,28 @@ Favicon: the page embeds a small SVG site icon directly in the HTML head. It mat
 the pink-to-red rounded-square brand mark with a white capital M; no separate server
 asset or additional Nginx route is required.
 
-## Staff registration and private legal workspace
+## Staff registration, approval and administrator workspace
 
-The site now has a public sign-in/registration screen and a protected staff workspace.
-Self-registration uses a display name, a unique Latin-character username, and a password
-of at least 10 characters. Passwords are stored as salted scrypt hashes; the browser
-receives only a seven-day HttpOnly, Secure, SameSite=Strict session cookie.
-Login and registration attempts are rate-limited.
+Registration requires: first name, last name, in-game name, in-game static ID, a separate login, password, and repeated password. Email is not requested. The login remains the credential used at sign-in. Passwords are stored as salted scrypt hashes.
 
-The staff workspace contains the existing document constructor plus four private
-reference sections: general laws, the USSS law, the Criminal Code, and the Administrative
-Code. The separate AI assistant accepts text and browser-supported Russian speech input.
-Every library endpoint and assistant request is checked server-side against the session;
-hiding navigation buttons is not the security boundary.
+New registrations are created with status `pending`; no session is issued until an administrator approves the request. A pending or rejected user cannot read the legal library or call the assistant. The in-app administrator panel lists pending registrations and lets the administrator approve or reject them. Static IDs and logins must be unique.
 
-The standard-library Python API runs as the dedicated majestic-government system user
-on 127.0.0.1:8765, supervised by majestic-government.service. Its SQLite database and
-legal corpus are outside the public web root:
-- Database: /var/lib/majestic-government/app.sqlite3
-- Legal corpus: /var/lib/majestic-government/legal-corpus.json
-- Private service environment: /etc/majestic-government/environment (root-owned, mode 0600)
+The first administrator is provisioned through a one-time bootstrap form protected by a high-entropy code. The verifier is stored as a SHA-256 hash in the private API source; the plaintext code is never stored in the repository or deployment logs. Once the first approved administrator exists, the bootstrap endpoint permanently refuses further administrator creation. The owner receives the bootstrap code separately and must use it once to create the administrator's personal name, RP name, static ID, login and password.
 
-The legal corpus is deliberately empty until the owner supplies the exact in-game laws.
-Each entry uses this JSON structure:
-```json
-[
-  {
-    "category": "usss",
-    "law_title": "Закон о USSS",
-    "article": "1.1",
-    "title": "Название статьи",
-    "body": "Полный проверенный текст положения",
-    "source": "Название или версия исходного документа"
-  }
-]
-```
-Allowed categories are laws, usss, criminal, and administrative. The service loads the
-corpus into its private database at startup. The assistant does not infer a legal article
-when the supplied corpus does not support one.
+The API migrates the existing SQLite user table in place. Accounts created by the earlier registration flow are not promoted to administrator; migrated accounts receive the pending status until reviewed. Existing hashes and account records are preserved.
 
-The AI endpoint is OpenAI-compatible and remains disabled until MAJESTIC_AI_API_KEY
-and MAJESTIC_AI_MODEL are configured in the private environment file. The optional
-MAJESTIC_AI_API_URL may override the default chat-completions endpoint. API credentials
-must never be put in HTML, JavaScript, or repository files. Once the law documents and
-AI provider are configured, restart the service with:
-```bash
-systemctl restart majestic-government
-```
+The administrator workspace is server-protected and supports pending requests and user status review. All admin endpoints check both an approved session and the `admin` role. It is not sufficient to hide the admin navigation button in the browser.
 
-The VDS installer proxies /api/ to the loopback-only service and checks that /api/health
-works while anonymous /api/auth/me and /api/library/criminal requests return HTTP 401.
+The staff workspace contains the existing document constructor plus four private reference sections: general laws, the USSS law, the Criminal Code, and the Administrative Code. The separate AI assistant accepts text and browser-supported Russian speech input. Every library endpoint and assistant request is checked server-side against an approved user session.
 
+The standard-library Python API runs as the dedicated `majestic-government` system user on `127.0.0.1:8765`, supervised by `majestic-government.service`. Its SQLite database and legal corpus are outside the public web root:
+- Database: `/var/lib/majestic-government/app.sqlite3`
+- Legal corpus: `/var/lib/majestic-government/legal-corpus.json`
+- Private service environment: `/etc/majestic-government/environment` (root-owned, mode 0600)
+
+The legal corpus is deliberately empty until the owner supplies the exact in-game laws. Each entry uses the JSON structure documented above. Allowed categories are `laws`, `usss`, `criminal`, and `administrative`. The service loads the corpus into its private database at startup; the assistant does not infer a legal article when the supplied corpus does not support one.
+
+The AI endpoint is OpenAI-compatible and remains disabled until `MAJESTIC_AI_API_KEY` and `MAJESTIC_AI_MODEL` are configured in the private environment file. API credentials must never be put in HTML, JavaScript, or repository files.
 
 ## VDS test deployment
 
