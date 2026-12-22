@@ -133,15 +133,13 @@ function extractListedPersonNames(value) {
 function repairAttachedOcrPreposition(name, sourceText) {
   const words = clean(name).split(" ").filter(Boolean);
   if (words.length < 2 || !/(?:no|по)$/iu.test(words.at(-1))) return name;
-  const escapedName = words.map(word => word.replace(/[.*+?^${}()|[\]\\]/g, "\\function extractListedPersonNames(value) {
-  return String(value ?? "")
-    .split(/\s*(?:,|;|&|\/)\s*|\s+и\s+/u)
-    .map(extractedPersonName)
-    .filter(Boolean);
-}")).join("\\s+");
-  const continuation = "(?:делу|дела|делом|вопросу|настоящему|этому|иску|определению|решению|постановлению|ходатайству|заявлению|суду)";
-  const pattern = new RegExp("(?:^|[^\\p{L}])" + escapedName + "(?=\\s+" + continuation + "\\b)", "iu");
-  if (!pattern.test(String(sourceText ?? ""))) return name;
+  const source = " " + clean(sourceText).toLocaleLowerCase("ru-RU") + " ";
+  const candidate = " " + words.join(" ").toLocaleLowerCase("ru-RU") + " ";
+  const continuationWords = [
+    "делу", "дела", "делом", "вопросу", "настоящему", "этому", "иску",
+    "определению", "решению", "постановлению", "ходатайству", "заявлению", "суду"
+  ];
+  if (!continuationWords.some(word => source.includes(candidate + word))) return name;
   words[words.length - 1] = words.at(-1).replace(/(?:no|по)$/iu, "");
   return words.join(" ");
 }
