@@ -923,7 +923,7 @@ server {
     }
 
     location = /admin.html {
-        return 404;
+        return 301 /admin;
     }
 
     location ^~ /api/ {
