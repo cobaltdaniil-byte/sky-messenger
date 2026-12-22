@@ -57,26 +57,39 @@ jobs:
             exit 1
           }
           python3 - <<'PY'
-          import json, os, sys, urllib.request
+          import json, os, sys, urllib.error, urllib.request
           key = os.environ["MAJESTIC_GROQ_API_KEY"].strip()
           if not key:
               print("::error::Groq API key is empty after trimming.")
               sys.exit(1)
+          payload = {
+              "model": "openai/gpt-oss-120b",
+              "messages": [
+                  {"role": "user", "content": 'Return exactly this JSON object: {"ready": true}'}
+              ],
+              "response_format": {"type": "json_object"},
+              "max_completion_tokens": 256,
+              "reasoning_effort": "low",
+              "reasoning_format": "hidden",
+              "temperature": 0.2,
+          }
           request = urllib.request.Request(
-              "https://api.groq.com/openai/v1/models",
-              headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"},
-              method="GET",
+              "https://api.groq.com/openai/v1/chat/completions",
+              data=json.dumps(payload).encode("utf-8"),
+              headers={
+                  "Authorization": "Bearer " + key,
+                  "Content-Type": "application/json",
+                  "Accept": "application/json",
+              },
+              method="POST",
           )
           try:
-              with urllib.request.urlopen(request, timeout=20) as response:
-                  models = json.loads(response.read(2_000_000).decode("utf-8"))
-              available = {
-                  item.get("id") for item in models.get("data", [])
-                  if isinstance(item, dict)
-              }
-              model = "openai/gpt-oss-120b"
-              if model not in available:
-                  raise RuntimeError("Configured model is not available to this API key.")
+              with urllib.request.urlopen(request, timeout=45) as response:
+                  result = json.loads(response.read(1_000_000).decode("utf-8"))
+              content = result["choices"][0]["message"]["content"]
+              decoded = json.loads(content)
+              if decoded.get("ready") is not True:
+                  raise RuntimeError("The GPT-OSS JSON smoke test returned an unexpected response.")
           except urllib.error.HTTPError as exc:
               details = {}
               try:
@@ -86,16 +99,15 @@ jobs:
               error = details.get("error", {}) if isinstance(details, dict) else {}
               code = str(error.get("code", "") or "")
               message = str(error.get("message", "") or "").replace(key, "[redacted]")[:500]
-              print("::error::Groq API rejected the key/model request (HTTP " + str(exc.code) + ", code=" + (code or "not-provided") + ").")
+              print("::error::Groq inference request rejected (HTTP " + str(exc.code) + ", code=" + (code or "not-provided") + ").")
               if message:
                   print("Groq detail: " + message)
               sys.exit(1)
           except Exception as exc:
-              print("::error::Groq key/model validation failed (" + type(exc).__name__ + ").")
+              print("::error::Groq inference smoke test failed (" + type(exc).__name__ + ").")
               sys.exit(1)
           print("GROQ_API_KEY_VALID=1")
-          print("GROQ_MODEL_AVAILABLE=openai/gpt-oss-120b")
-          PY
+          print("GROQ_INFERENCE_SMOKE_TEST=ok MODEL=openai/gpt-oss-120b")
 
       - name: Install SSH password client
         shell: bash
