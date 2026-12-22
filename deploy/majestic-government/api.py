@@ -810,7 +810,7 @@ class Handler(BaseHTTPRequestHandler):
         api_url = os.environ.get("MAJESTIC_AI_API_URL", "https://api.openai.com/v1/chat/completions").strip()
         model = os.environ.get("MAJESTIC_AI_MODEL", "").strip()
         if not api_key or not model:
-            self.send_json(503, {"error": "ИИ-помощник подготовлен, но пока не подключён языковой AI-сервис. После добавления законов настроим защищённое подключение."})
+            self.send_json(503, {"error": "Закон о USSS и Уголовный кодекс загружены. Для ответа требуется настроенное защищённое подключение AI-сервиса."})
             return
         matches = legal_matches(situation)
         if not matches:
