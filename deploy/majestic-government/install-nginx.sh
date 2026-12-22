@@ -407,6 +407,10 @@ fi
 if ! id majestic-government >/dev/null 2>&1; then
   useradd --system --gid majestic-government --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin majestic-government
 fi
+# The API process must traverse this directory to read the root-managed Fernet key,
+# but cannot modify the key or other root-owned environment files.
+chown root:majestic-government "$API_ENV_DIR"
+chmod 0750 "$API_ENV_DIR"
 install -o root -g root -m 0644 "$API_SOURCE" "$API_DIR/api.py"
 python3 - "$LEXICON_SOURCE" "$API_DIR/recognition-lexicon.json" <<'PY'
 import json, os, sys, tempfile
