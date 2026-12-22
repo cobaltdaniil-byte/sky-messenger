@@ -333,6 +333,14 @@
     .assistant-legal-article p { margin:6px 0 0; color:#5f5a64; font-size:10px; line-height:1.65; white-space:pre-wrap; }
     .assistant-legal-article .assistant-legal-quote { color:#45404a; }
     .assistant-legal-article .assistant-legal-source { color:#96919a; font-size:9px; }
+    .assistant-legal-role { display:inline-block; margin:0 0 7px; color:#7a4056; font-size:9px; font-weight:800; letter-spacing:.04em; text-transform:uppercase; }
+    .assistant-legal-caution { padding:8px 9px; border-left:3px solid #d5a34b; border-radius:6px; background:#fff8e9; color:#765520!important; }
+    .assistant-legal-related { color:#7a6875!important; font-size:9px!important; }
+    .assistant-legal-relationships { display:grid; gap:9px; margin:12px 0 14px; }
+    .assistant-legal-relationship { padding:11px 12px; border:1px solid #e8e1e9; border-radius:12px; background:#f8f5f8; }
+    .assistant-legal-relationship b { display:block; color:#403542; font-size:10px; }
+    .assistant-legal-relationship p { margin:5px 0 0; color:#625965; font-size:10px; line-height:1.55; }
+    .assistant-legal-relationship small { display:block; margin-top:6px; color:#857b88; font-size:9px; line-height:1.5; }
   </style>
 </head>
 <body>
@@ -578,6 +586,7 @@
           <div class="assistant-legal-validation" id="assistantLegalValidation" hidden role="status"></div>
           <div class="assistant-answer" id="assistantAnswer" hidden></div>
           <div class="assistant-references" id="assistantReferences" hidden></div>
+          <div class="assistant-legal-relationships" id="assistantLegalRelationships" hidden></div>
           <div class="assistant-legal-articles" id="assistantLegalArticles"></div>
         </section>
       </div>
@@ -762,7 +771,7 @@
         $("assistantQuickReply").hidden=true;$("assistantQuickReplyText").textContent="";$("assistantScenario").textContent="";
         $("assistantActionPlan").hidden=true;$("assistantActionSteps").replaceChildren();$("assistantChecks").hidden=true;$("assistantCheckList").replaceChildren();
         $("assistantActionWindow").hidden=true;$("assistantLegalWindow").hidden=true;
-        $("assistantAnswer").hidden=true;$("assistantReferences").hidden=true;$("assistantLegalArticles").replaceChildren();$("assistantLegalValidation").hidden=true;$("assistantLegalValidation").textContent="";
+        $("assistantAnswer").hidden=true;$("assistantReferences").hidden=true;$("assistantLegalRelationships").replaceChildren();$("assistantLegalRelationships").hidden=true;$("assistantLegalArticles").replaceChildren();$("assistantLegalValidation").hidden=true;$("assistantLegalValidation").textContent="";
         $("assistantStatus").textContent="Определяем участников и действия, затем проверяем применимые нормы…";
         try{
           const data=await api("/api/assistant",{method:"POST",body:JSON.stringify({situation})});
@@ -801,17 +810,36 @@
           $("assistantAnswer").hidden=false;$("assistantLegalWindow").hidden=false;
           const validation=data.legal_validation||{};
           if(Number.isFinite(Number(validation.checked_candidates))){
-            $("assistantLegalValidation").textContent="Проверено источников: "+Number(validation.checked_candidates)+". Признано применимыми: "+Number(validation.applicable_candidates||0)+". Отсеяно как нерелевантные: "+Number(validation.rejected_irrelevant_candidates||0)+".";
+            const conditional=Number(validation.conditional_candidates||0);
+            const linked=Number(validation.relationship_groups||0);
+            $("assistantLegalValidation").textContent="Проверено источников: "+Number(validation.checked_candidates)+". Признано релевантными: "+Number(validation.applicable_candidates||0)+". Требуют проверки отдельных условий: "+conditional+". Отсеяно как нерелевантные: "+Number(validation.rejected_irrelevant_candidates||0)+". Связанных блоков: "+linked+".";
             $("assistantLegalValidation").hidden=false;
           }
+          const relationshipHost=$("assistantLegalRelationships");relationshipHost.replaceChildren();
+          (Array.isArray(data.legal_window?.relationships)?data.legal_window.relationships:[]).forEach(group=>{
+            const block=document.createElement("section");block.className="assistant-legal-relationship";
+            const heading=document.createElement("b");heading.textContent=String(group.title||"Связанные нормы");
+            const explanation=document.createElement("p");explanation.textContent=String(group.explanation||"");
+            const refs=document.createElement("small");refs.textContent=Array.isArray(group.references)?group.references.join(" · "):"";
+            block.append(heading,explanation,refs);relationshipHost.append(block);
+          });
+          relationshipHost.hidden=!relationshipHost.childElementCount;
           const legalCards=$("assistantLegalArticles");legalCards.replaceChildren();
           (Array.isArray(data.legal_window?.articles)?data.legal_window.articles:[]).forEach(article=>{
             const card=document.createElement("article");card.className="assistant-legal-article";
             const title=document.createElement("h4");title.textContent=String(article.reference||article.law_title||"Норма");
+            const role=document.createElement("small");role.className="assistant-legal-role";role.textContent=String(article.legal_role||"Роль нормы");
             const explanation=document.createElement("p");explanation.textContent=String(article.explanation||"");
+            const caution=document.createElement("p");caution.className=article.applicability_status==="conditional"?"assistant-legal-caution":"assistant-legal-related";
+            const status=article.applicability_status==="conditional"?"УСЛОВИЯ ТРЕБУЮТ ПРОВЕРКИ · ":article.applicability_status==="applicable"?"ПРИЗНАКИ ОПИСАНЫ · ":"СВЯЗЬ С СИТУАЦИЕЙ · ";
+            caution.textContent=status+String(article.applicability_note||"");
+            const related=document.createElement("p");related.className="assistant-legal-related";
+            const groups=Array.isArray(article.relationship_groups)?article.relationship_groups:[];
+            const refs=Array.isArray(article.related_references)?article.related_references:[];
+            related.textContent=[groups.length?"Связь: "+groups.join("; "):"",refs.length?"Смежные нормы: "+refs.join("; "):""].filter(Boolean).join(" · ");
             const quote=document.createElement("p");quote.className="assistant-legal-quote";quote.textContent=String(article.text||"");
             const source=document.createElement("p");source.className="assistant-legal-source";source.textContent=String(article.source||"Локальная правовая база");
-            card.append(title,explanation,quote,source);legalCards.append(card);
+            card.append(title,role,explanation,caution);if(related.textContent)card.append(related);card.append(quote,source);legalCards.append(card);
           });
           if(data.references?.length){$("assistantReferences").textContent="Проверенные положения: "+data.references.join("; ");$("assistantReferences").hidden=false;}
           $("assistantStatus").textContent=data.ai_mode==="local-language-model"?"Разбор готов локальной языковой моделью с проверкой по базе законов.":"Разбор готов резервным правовым модулем; локальная языковая модель сейчас недоступна.";
