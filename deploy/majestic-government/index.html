@@ -365,6 +365,32 @@
     .task-group-count{padding:5px 8px;border-radius:999px;background:#fff0f4;color:#c90048;font-size:9px;font-weight:900}
     .task-list{display:grid;gap:11px}
     .task-card{padding:15px;border:1px solid #e8e4e8;border-radius:14px;background:#fff}
+    .task-card-main{display:grid;grid-template-columns:minmax(0,1.08fr) minmax(310px,.92fr);gap:13px;align-items:start;margin-top:13px}
+    .task-card-documents{min-width:0}
+    .task-card-main .task-attachment-list{margin-top:0}
+    .task-notice-panel{min-width:0;padding:13px;border:1px solid #e5dce7;border-radius:13px;background:linear-gradient(150deg,#fff,#fbf8fd)}
+    .task-notice-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;color:#33283b;font-size:11px;font-weight:900}
+    .task-notice-status{margin:7px 0 10px;color:#77717d;font-size:10px;line-height:1.55}
+    .task-notice-content{display:grid;gap:9px}
+    .task-notice-summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;padding:9px;border:1px solid #eee8f0;border-radius:10px;background:#fff}
+    .task-notice-field{min-width:0}
+    .task-notice-field-label{color:#96909a;font-size:8px;font-weight:800;text-transform:uppercase;letter-spacing:.04em}
+    .task-notice-field-value{margin-top:3px;color:#3d3542;font-size:10px;font-weight:750;overflow-wrap:anywhere}
+    .task-notice-warning{padding:9px 10px;border:1px solid #f0d7b3;border-radius:9px;background:#fffaf1;color:#805c2b;font-size:9px;line-height:1.55}
+    .task-notice-section{padding:9px 10px;border:1px solid #ebe5ee;border-radius:10px;background:#fff}
+    .task-notice-section-title{margin-bottom:5px;color:#65556e;font-size:9px;font-weight:900}
+    .task-notice-section-text{color:#4d4651;font-size:10px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
+    .task-notice-recipient{padding:10px;border:1px solid #eae3ed;border-radius:10px;background:#fff}
+    .task-notice-recipient-head{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+    .task-notice-recipient-name{color:#342b39;font-size:10px;font-weight:900;overflow-wrap:anywhere}
+    .task-notice-recipient-role{margin-top:3px;color:#817987;font-size:9px;line-height:1.4}
+    .task-notice-number{flex:0 0 auto;color:#5a4567;font-size:9px;font-weight:850;text-align:right}
+    .task-notice-message{margin-top:8px;padding:9px;border-radius:8px;background:#f8f6fa;color:#4b4550;font-size:9px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}
+    .task-notice-actions{display:flex;gap:7px;flex-wrap:wrap;margin-top:8px}
+    .task-notice-copy{min-height:30px;padding:0 9px;border:1px solid #ded2e4;border-radius:8px;background:#fbf8fd;color:#5c4268;font-size:9px;font-weight:850}
+    .task-notice-copy.done{border-color:#b9d8c1;background:#f1faf3;color:#39734c}
+    .task-notice-file-errors{color:#88717a;font-size:9px;line-height:1.5}
+    @media(max-width:850px){.task-card-main{grid-template-columns:1fr}}
     .task-card.pending{border-color:#f0bdcc;background:linear-gradient(145deg,#fff,#fff9fb)}
     .task-card.completed{background:#fbfbfc}
     .task-card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
@@ -753,9 +779,13 @@
         const meta = document.createElement("div");
         meta.className = "task-card-meta";
         meta.textContent = "Файлов: " + documents.length + " · Получено: " + taskDate(task.assigned_at) +
-          (task.created_by_name ? " · От: " + task.created_by_name : "") +
+          " · От: Директор USSS" +
           (completed ? " · Выполнено: " + taskDate(task.completed_at) : "");
 
+        const taskMain = document.createElement("div");
+        taskMain.className = "task-card-main";
+        const documentsColumn = document.createElement("div");
+        documentsColumn.className = "task-card-documents";
         const attachmentList = document.createElement("div");
         attachmentList.className = "task-attachment-list";
         documents.forEach((documentInfo,index) => {
@@ -855,7 +885,42 @@
           label.append(checkbox,text);
           cardActions.append(label);
         }
-        card.append(head,description,meta,attachmentList,cardActions);
+        documentsColumn.append(attachmentList);
+
+        const noticePanel = document.createElement("aside");
+        noticePanel.className = "task-notice-panel";
+        noticePanel.dataset.taskId = String(task.id);
+        const noticeHeading = document.createElement("div");
+        noticeHeading.className = "task-notice-heading";
+        noticeHeading.textContent = "Уведомления по документам";
+        const noticeStatus = document.createElement("div");
+        noticeStatus.className = "task-notice-status";
+        noticeStatus.textContent = completed
+          ? "Задание уже выполнено. Повторный разбор документов не запускается."
+          : "Подготавливаем адресатов и тексты уведомлений по приложенным файлам…";
+        const noticeContent = document.createElement("div");
+        noticeContent.className = "task-notice-content";
+        if (completed) {
+          const note = document.createElement("div");
+          note.className = "task-notice-warning";
+          note.textContent = "Это задание находится в истории выполненных. Готовые уведомления формируются для активных заданий.";
+          noticeContent.append(note);
+        }
+        noticePanel.append(noticeHeading,noticeStatus,noticeContent);
+        taskMain.append(documentsColumn,noticePanel);
+
+        card.append(head,description,meta,taskMain,cardActions);
+        if (!completed) {
+          const startTaskAnalysis = () => {
+            if (typeof window.__majesticAnalyzeTaskCard === "function") {
+              void window.__majesticAnalyzeTaskCard(task, noticePanel);
+            } else {
+              noticeStatus.textContent = "Подключаем модуль распознавания документов…";
+            }
+          };
+          if (typeof window.__majesticAnalyzeTaskCard === "function") startTaskAnalysis();
+          else window.addEventListener("majestic:task-analysis-ready", startTaskAnalysis, { once: true });
+        }
         return card;
       }
 
@@ -1165,6 +1230,9 @@
       const localIso = new Date(today.getTime() - today.getTimezoneOffset() * 60000).toISOString().slice(0,10);
       let selectedFiles = [];
       let recognitionWorkerPromise = null;
+      const taskAnalysisCache = new Map();
+      const taskAnalysisDataByPanel = new WeakMap();
+      let taskAnalysisQueue = Promise.resolve();
       const personNumberCache = new Map();
       const personNumberSaved = new Set();
       const personNumberLookupDone = new Set();
@@ -1315,6 +1383,7 @@
         $("agent").title = "RP-имя автоматически загружено из профиля сотрудника";
         $("staticId").title = "Статик автоматически загружен из профиля сотрудника";
         render();
+        refreshTaskNoticePanels();
       }
       function clearStaffProfile() {
         activeStaffProfile = null;
@@ -1325,6 +1394,7 @@
         $("agent").title = "";
         $("staticId").title = "";
         render();
+        refreshTaskNoticePanels();
       }
       window.addEventListener("majestic:staff-session-ready", event => applyStaffProfile(event.detail));
       window.addEventListener("majestic:staff-session-cleared", clearStaffProfile);
@@ -1735,6 +1805,254 @@
           bitmap.close?.();
         }
       }
+
+      function taskNoticeMessage(recipient, parsed) {
+        const profile = activeStaffProfile || window.__majesticCurrentStaffProfile || {};
+        const agentName = String(profile.rpName || [profile.firstName, profile.lastName].filter(Boolean).join(" ") || profile.displayName || "").trim();
+        const staticId = String(profile.staticId || "").trim();
+        const caseNumber = parsed.caseNumber || "[номер дела не распознан]";
+        const court = parsed.court || "[суд не распознан]";
+        const documentType = parsed.documentType || "[вид документа не распознан]";
+        const date = parsed.actDate ? formatDate(parsed.actDate) : "[дата не распознана]";
+        const actNumber = parsed.actNumber || "[номер акта не распознан]";
+        return [
+          "Уважаемый(ая) " + recipient + "!",
+          "Секретная служба США уведомляет Вас по делу " + caseNumber +
+            ", которое рассматривает " + court + " суд штата San-Andreas.",
+          date + " суд опубликовал " + documentType + " " + actNumber +
+            ". Ознакомьтесь с ним на портале штата.",
+          "С уважением, агент USSS " + (agentName || "[имя сотрудника]") +
+            " " + (staticId || "[статик]")
+        ].join("\n");
+      }
+
+      async function buildTaskAnalysis(task, statusElement) {
+        const documents = Array.isArray(task.documents) && task.documents.length
+          ? task.documents
+          : [{
+              id: null,
+              document_name: task.document_name || "Документ задания",
+              document_mime_type: task.document_mime_type || "application/octet-stream"
+            }];
+        const extractedTexts = [];
+        const failures = [];
+        for (let index = 0; index < documents.length; index++) {
+          const item = documents[index];
+          if (statusElement?.isConnected) {
+            statusElement.textContent = "Читаем документ " + (index + 1) + " из " + documents.length + ": " + item.document_name;
+          }
+          try {
+            const route = item.id
+              ? "/api/tasks/" + encodeURIComponent(task.id) + "/documents/" + encodeURIComponent(item.id)
+              : "/api/tasks/" + encodeURIComponent(task.id) + "/document";
+            const response = await fetch(route, { credentials: "same-origin", cache: "no-store" });
+            if (!response.ok) {
+              const error = await response.json().catch(() => ({}));
+              throw new Error(error.error || "HTTP " + response.status);
+            }
+            const blob = await response.blob();
+            const file = new File([blob], item.document_name || "document", {
+              type: item.document_mime_type || blob.type || "application/octet-stream"
+            });
+            const recognized = await readFile(file);
+            if (recognized.trim()) extractedTexts.push("\n\n--- " + file.name + " ---\n" + recognized);
+            else failures.push(file.name + ": текст не распознан");
+          } catch (error) {
+            failures.push((item.document_name || "Документ") + ": " + (error?.message || "ошибка чтения"));
+          }
+        }
+        const sourceText = extractedTexts.join("\n");
+        if (!sourceText.trim()) {
+          return {
+            documentsRead: 0,
+            documentsTotal: documents.length,
+            failures,
+            error: "Не удалось прочитать текст ни в одном приложенном файле. Проверьте качество скана или откройте документ вручную.",
+            recipients: [],
+            parsed: {}
+          };
+        }
+        const parsed = parseCourtDocuments(sourceText);
+        const officeContacts = extractCourtNoticeContacts(sourceText);
+        officeContacts.forEach(contact => {
+          const key = normalizePersonKey(contact.name);
+          personNumberCache.set(key, contact.number);
+          personNumberLookupDone.add(key);
+        });
+        const recipients = splitRecipientInput([
+          ...(parsed.recipients || []),
+          ...officeContacts.map(contact => contact.name)
+        ].join("\n"));
+        if (recipients.length) await lookupPersonNumbers(recipients);
+        return {
+          documentsRead: extractedTexts.length,
+          documentsTotal: documents.length,
+          failures,
+          parsed,
+          officeContacts,
+          recipients
+        };
+      }
+
+      function renderTaskNoticePanel(panel, result) {
+        const status = panel.querySelector(".task-notice-status");
+        const content = panel.querySelector(".task-notice-content");
+        if (!status || !content) return;
+        taskAnalysisDataByPanel.set(panel, result);
+        panel.dataset.analysisReady = "true";
+        content.replaceChildren();
+        if (result.error) {
+          status.textContent = "Не удалось подготовить уведомления.";
+          const error = document.createElement("div");
+          error.className = "task-notice-warning";
+          error.textContent = result.error;
+          content.append(error);
+          return;
+        }
+        const parsed = result.parsed || {};
+        status.textContent = "Прочитано файлов: " + result.documentsRead + " из " + result.documentsTotal +
+          " · Найдено адресатов: " + result.recipients.length + ".";
+        const missing = [];
+        if (!parsed.caseNumber) missing.push("номер дела");
+        if (!parsed.actNumber) missing.push("номер акта");
+        if (!parsed.actDate) missing.push("дату публикации");
+        if (!result.recipients.length) missing.push("адресатов");
+        if (missing.length) {
+          const warning = document.createElement("div");
+          warning.className = "task-notice-warning";
+          warning.textContent = "Нужно проверить вручную: " + missing.join(", ") +
+            ". Система не стала придумывать отсутствующие сведения.";
+          content.append(warning);
+        }
+        const summary = document.createElement("div");
+        summary.className = "task-notice-summary";
+        [
+          ["Номер дела", parsed.caseNumber || "Не найден"],
+          ["Суд", parsed.court || "Не найден"],
+          ["Дата акта", parsed.actDate ? formatDate(parsed.actDate) : "Не найдена"],
+          ["Номер акта", parsed.actNumber || "Не найден"],
+          ["Документ", parsed.documentType || "Не определён"]
+        ].forEach(([labelText,valueText]) => {
+          const field = document.createElement("div");
+          field.className = "task-notice-field";
+          const label = document.createElement("div");
+          label.className = "task-notice-field-label";
+          label.textContent = labelText;
+          const value = document.createElement("div");
+          value.className = "task-notice-field-value";
+          value.textContent = valueText;
+          field.append(label,value);
+          summary.append(field);
+        });
+        content.append(summary);
+        if (result.failures?.length) {
+          const errors = document.createElement("div");
+          errors.className = "task-notice-file-errors";
+          errors.textContent = "Не удалось прочитать: " + result.failures.join("; ");
+          content.append(errors);
+        }
+        [
+          ["Поручения USSS", parsed.usssInstructions],
+          ["Разъяснения участникам", parsed.participantClarifications]
+        ].filter(([,text]) => String(text || "").trim()).forEach(([labelText,textValue]) => {
+          const section = document.createElement("section");
+          section.className = "task-notice-section";
+          const label = document.createElement("div");
+          label.className = "task-notice-section-title";
+          label.textContent = labelText;
+          const body = document.createElement("div");
+          body.className = "task-notice-section-text";
+          body.textContent = textValue;
+          section.append(label,body);
+          content.append(section);
+        });
+        if (!result.recipients.length) {
+          const empty = document.createElement("div");
+          empty.className = "task-notice-warning";
+          empty.textContent = "В распознанном тексте не удалось подтвердить, кому направлять уведомления. Ознакомьтесь с документом вручную.";
+          content.append(empty);
+          return;
+        }
+        const allMessages = [];
+        result.recipients.forEach((name,index) => {
+          const personKey = normalizePersonKey(name);
+          const contact = result.officeContacts?.find(item => normalizePersonKey(item.name) === personKey);
+          const phone = personNumberCache.get(personKey) || contact?.number || "";
+          const message = taskNoticeMessage(name, parsed);
+          allMessages.push(message);
+          const recipient = document.createElement("article");
+          recipient.className = "task-notice-recipient";
+          const recipientHead = document.createElement("div");
+          recipientHead.className = "task-notice-recipient-head";
+          const identity = document.createElement("div");
+          const personName = document.createElement("div");
+          personName.className = "task-notice-recipient-name";
+          personName.textContent = (index + 1) + ". " + name;
+          const role = document.createElement("div");
+          role.className = "task-notice-recipient-role";
+          role.textContent = contact?.role || "Участник судебного дела";
+          identity.append(personName,role);
+          const number = document.createElement("div");
+          number.className = "task-notice-number";
+          number.textContent = phone ? "№ " + phone : "Номер не найден";
+          recipientHead.append(identity,number);
+          const body = document.createElement("div");
+          body.className = "task-notice-message";
+          body.textContent = message;
+          const actions = document.createElement("div");
+          actions.className = "task-notice-actions";
+          const copy = document.createElement("button");
+          copy.type = "button";
+          copy.className = "task-notice-copy";
+          copy.textContent = "Копировать уведомление";
+          copy.addEventListener("click", () => copyText(message,copy));
+          actions.append(copy);
+          recipient.append(recipientHead,body,actions);
+          content.append(recipient);
+        });
+        const copyAll = document.createElement("button");
+        copyAll.type = "button";
+        copyAll.className = "task-notice-copy";
+        copyAll.textContent = "Копировать все уведомления";
+        copyAll.addEventListener("click", () => copyText(allMessages.join("\n\n——————————\n\n"),copyAll));
+        content.insertBefore(copyAll, content.children[1] || null);
+      }
+
+      function refreshTaskNoticePanels() {
+        document.querySelectorAll(".task-notice-panel[data-analysis-ready='true']").forEach(panel => {
+          const result = taskAnalysisDataByPanel.get(panel);
+          if (result) renderTaskNoticePanel(panel,result);
+        });
+      }
+
+      async function analyzeTaskCard(task, panel) {
+        const documents = Array.isArray(task.documents) ? task.documents : [];
+        const cacheKey = String(task.id) + ":" + documents.map(item => String(item.id || item.document_name || "")).join("|");
+        let analysis = taskAnalysisCache.get(cacheKey);
+        if (!analysis) {
+          const status = panel.querySelector(".task-notice-status");
+          status.textContent = "Задание поставлено в очередь на чтение документов…";
+          analysis = taskAnalysisQueue.then(() => buildTaskAnalysis(task,status));
+          taskAnalysisQueue = analysis.then(() => undefined, () => undefined);
+          taskAnalysisCache.set(cacheKey,analysis);
+          analysis.catch(() => taskAnalysisCache.delete(cacheKey));
+        }
+        try {
+          const result = await analysis;
+          renderTaskNoticePanel(panel,result);
+        } catch (error) {
+          renderTaskNoticePanel(panel,{
+            error: error?.message || "Не удалось разобрать документы задания.",
+            documentsRead: 0,
+            documentsTotal: documents.length,
+            recipients: [],
+            parsed: {}
+          });
+        }
+      }
+
+      window.__majesticAnalyzeTaskCard = analyzeTaskCard;
+      window.dispatchEvent(new Event("majestic:task-analysis-ready"));
 
       function renderFiles() {
         const list = $('fileList');
