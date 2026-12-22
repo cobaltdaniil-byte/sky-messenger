@@ -2171,7 +2171,7 @@ def ensure_miranda_step(action_plan: dict, context: dict) -> dict:
     return action_plan
 
 
-def primary_spoken_reply(situation: str, answer: str) -> str:
+def primary_spoken_reply(situation: str, answer: str, model_reply: str = "") -> str:
     """Pick a phrase the employee can say immediately; keep it separate from the memo."""
     context = interpret_situation_context(situation)
     agency = "USSS"
@@ -2263,6 +2263,21 @@ def primary_spoken_reply(situation: str, answer: str) -> str:
             f"Я сотрудник {agency}. Прошу прекратить действия, нарушающие общественный порядок. "
             "Я фиксирую происходящее и разъясню дальнейшие законные требования после проверки обстоятельств."
         )
+
+    # Scenario-specific scripts above always win. For other situations, retain the
+    # language model's dedicated spoken line when it is short and actually speakable.
+    prepared_model_reply = re.sub(r"\\s+", " ", str(model_reply or "")).strip().strip("«»\\\"' ")
+    if (
+        prepared_model_reply
+        and len(prepared_model_reply) <= 520
+        and "\\n" not in prepared_model_reply
+        and not re.match(
+            r"^(?:готовая реплика|скажи|ответь|произнеси|перед этой репликой|сотруднику следует)\\b",
+            prepared_model_reply,
+            re.I,
+        )
+    ):
+        return prepared_model_reply
 
     phrase_section = answer
     if "ГОТОВЫЕ ФРАЗЫ ДЛЯ ОТЫГРОВКИ" in answer:
@@ -2740,7 +2755,9 @@ def _action_step_legal_basis(situation: str, step: dict, matches: list[sqlite3.R
     if not keys:
         for key in (("constitution","8"),("procedural","3"),("procedural","36"),("ethics","9")):
             add(*key)
-    return [_article_reference(available[key]) for key in keys[:6]]
+    # Keep one primary citation beside a step; the compact article cards below carry
+    # the full explanations and source text for the situation as a whole.
+    return [_article_reference(available[key]) for key in keys[:1]]
 
 
 def attach_action_step_legal_basis(situation: str, steps: list[dict], matches: list[sqlite3.Row]) -> list[dict]:
@@ -2805,6 +2822,34 @@ def build_legal_window_articles(situation: str, matches: list[sqlite3.Row], sele
             "relationship_groups": [],
             "related_references": [],
         }]
+    if context["mission"] == "protective_escort" and context["key"] == "general":
+        available = {(str(row["category"]), str(row["article"])): row for row in matches}
+        escort_rows = [
+            available[key] for key in (("usss", "4"), ("usss", "7"))
+            if key in available
+        ]
+        if escort_rows:
+            output = []
+            for row in escort_rows[:2]:
+                metadata = _article_relationship_metadata(situation, row, matches)
+                article = str(row["article"])
+                explanation = (
+                    "Статья 4 ч. 2 определяет статус объекта защитной миссии, а ч. 3 п. «е» — право сопровождения не более чем двумя сотрудниками на территории, где сопровождаемый вправе находиться, по его приглашению."
+                    if article == "4"
+                    else "Статья 7 закрепляет обязанности USSS по выполнению защитной миссии. Применяй её вместе с условиями статуса объекта и права сопровождаемого находиться в конкретном месте."
+                )
+                output.append({
+                    "law_title": str(row["law_title"]),
+                    "article": str(row["article"]),
+                    "title": str(row["title"]),
+                    "reference": _article_reference(row),
+                    "source": str(row["source"]),
+                    "text": str(row["body"]),
+                    "explanation": explanation,
+                    **metadata,
+                })
+            return output
+
     semantic_scores = _semantic_retrieval_scores(situation, matches)
     ranked = []
     seen = set()
@@ -3167,35 +3212,26 @@ def local_court_order_execution_analysis(situation: str) -> str:
 
 
 def local_protective_escort_analysis(situation: str) -> str:
-    """Explain a protective escort task even when no one is currently obstructing it."""
-    context = interpret_situation_context(situation)
-    general_prosecutor = bool(re.search(r"генеральн\w* прокурор\w*", _normalized_text(situation)))
+    """Keep the legal assessment concise; the separate action window contains the operational plan."""
+    text = _normalized_text(situation)
+    general_prosecutor = bool(re.search(r"генеральн\\w* прокурор\\w*", text))
     lines = [
         "ВЫВОД",
-        "По описанию сотрудник выполняет задачу сопровождения. Само по себе нахождение маршрута или сопровождаемого лица за пределами здания USSS не отменяет задачу сопровождения.",
+        "По описанию сотрудник USSS выполняет задачу сопровождения охраняемого лица. Само нахождение маршрута или сопровождаемого лица за пределами здания USSS не прекращает эту задачу.",
         "",
-        "ПРАВОВАЯ ОСНОВА",
-        "• Статья 4 ч. 2 Закона о USSS относит к объектам защитной миссии должностных лиц с предусмотренным законом статусом неприкосновенности; другие лица и объекты могут быть взяты под государственную охрану по приказу Генерального прокурора или Министра национальной безопасности.",
-        "• Статья 4 ч. 3 п. «е» предусматривает, что на время сопровождения объекта защитной миссии сотрудники USSS (в пределах установленного законом количества) вправе беспрепятственно пересекать и находиться на любой территории, на которой вправе находиться сопровождаемое лицо, по его приглашению. Закон не ограничивает это право только территорией USSS.",
-        "• Статья 7 ч. 1 п. «б» предусматривает сопровождение транспортных средств, в которых следуют объекты защитной миссии; п. «в» — поддержание общественного порядка, необходимого для безопасности таких объектов.",
+        "КЛЮЧЕВОЕ ПРАВОВОЕ ОСНОВАНИЕ",
+        "• Статья 4 ч. 2 Закона о USSS определяет, кто является объектом защитной миссии. Другие лица и объекты могут быть взяты под государственную охрану по приказу Генерального прокурора или Министра национальной безопасности.",
+        "• Статья 4 ч. 3 п. «е» разрешает не более чем двум сотрудникам USSS сопровождать объект на любой территории, где сам сопровождаемый вправе находиться, по его приглашению. Правило не ограничено территорией USSS.",
+        "• Статья 7 Закона о USSS закрепляет обязанности службы по обеспечению защитной миссии; конкретные действия должны соответствовать поставленной задаче.",
     ]
     if general_prosecutor:
-        lines.append("В описании указан Генеральный прокурор — закон отдельно предусматривает особое исключение по числу сопровождающих сотрудников.")
-    else:
-        lines.append("Если сопровождается не лицо с автоматически предусмотренным законом статусом, проверь наличие приказа о взятии этого лица под государственную охрану. Это проверка законного статуса объекта, а не вопрос о том, зачем сотрудник выполняет сопровождение.")
+        lines.append("Для сопровождения Генерального прокурора закон предусматривает отдельное исключение из обычного ограничения по числу сопровождающих.")
     lines.extend([
         "",
-        "ПЛАН СОПРОВОЖДЕНИЯ",
-        "1. Перед выездом проверь задачу и статус объекта защитной миссии, согласованный маршрут и состав группы.",
-        "2. Поддерживай визуальный/оперативный контакт с сопровождаемым лицом, оцени обстановку на маршруте и заранее учитывай возможные угрозы.",
-        "3. При взаимодействии с другими лицами представься, предъяви служебное удостоверение и спокойно обозначь, что выполняешь задачу сопровождения.",
-        "4. На территории, куда прибывает сопровождаемое лицо, ориентируйся на его законное право находиться там и приглашение, предусмотренное статьёй 4 ч. 3 п. «е». Не трактуй эту норму как право входить туда, куда сам объект не вправе проходить.",
-        "5. При препятствии сопровождению выясни конкретное основание ограничения, не разрешай спор силой, сообщи руководителю и зафиксируй действия участников.",
-        "6. После завершения сопровождения доложи о результате и зафиксируй отклонения от маршрута, угрозы и происшествия.",
-        "",
-        "Правовые пределы: сопровождение не даёт автоматического права на задержание, обыск или применение силы. Для таких действий нужны самостоятельные основания по соответствующим статьям закона.",
+        "УСЛОВИЯ И ПРЕДЕЛЫ",
+        "Проверь статус сопровождаемого лица, наличие приказа о государственной охране, если он необходим, его право находиться в месте назначения и приглашение сотрудникам сопровождения. Статья 4 ч. 3 п. «е» не разрешает входить туда, куда сам сопровождаемый не вправе проходить. Сопровождение само по себе не даёт права на задержание, обыск или применение силы — для таких действий нужны отдельные основания.",
     ])
-    return "\n".join(lines)
+    return "\\n".join(lines)
 
 
 def local_usss_lobby_refusal_analysis(situation: str) -> str:
@@ -3999,6 +4035,10 @@ class Handler(BaseHTTPRequestHandler):
             engine = "local-legal-rules-v4-lexicon-context"
             if context["key"] == "escort_ospd_presence":
                 refs = []
+        # Always present a separate, ready-to-say line, even when the LLM is available.
+        model_spoken_reply = model_result.get("quick_reply", "") if model_result else ""
+        quick_reply = primary_spoken_reply(situation, answer, model_spoken_reply)
+
         action_plan = ensure_miranda_step(action_plan, context)
         action_steps = attach_action_step_legal_basis(situation, action_plan["steps"], matches)
         selected_rows = model_result["selected_references"] if model_result else None
@@ -4008,6 +4048,9 @@ class Handler(BaseHTTPRequestHandler):
             if _article_candidate_is_applicable(situation, item, semantic_scores)
         ]
         legal_articles = build_legal_window_articles(situation, matches, selected_rows=selected_rows, limit=1 if context["key"] == "escort_ospd_presence" else 2)
+        # Article cards are the single source of legal citations in the UI. Do not also
+        # emit every retrieved candidate as a second, sprawling "checked provisions" list.
+        refs = []
         conditional_candidates = sum(
             1 for item in applicable_candidates
             if (review := _article_specific_review(situation, item)) and review["status"] == "conditional"
