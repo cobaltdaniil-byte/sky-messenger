@@ -536,10 +536,9 @@ runuser -u majestic-government -- env \
   PYTHONPATH="$API_DIR" \
   /usr/bin/python3 - <<'PY'
 import api
-from collections import Counter
 
 required_categories = {"usss": 16, "criminal": 160, "administrative": 65}
-if not required_categories.items() <= api.CATEGORIES:
+if not set(required_categories).issubset(api.CATEGORIES):
     raise SystemExit("Deployment stopped: the installed API does not support all legal categories.")
 print("MAJESTIC_API_RUNTIME_CATEGORIES=" + ",".join(sorted(api.CATEGORIES)))
 
