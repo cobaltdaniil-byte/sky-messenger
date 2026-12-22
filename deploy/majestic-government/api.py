@@ -3952,6 +3952,182 @@ class Handler(BaseHTTPRequestHandler):
         }
 
 
+    def edit_staff_task(self, task_id: int, data: dict):
+        title = str(data.get("title") or "").strip()
+        description = str(data.get("description") or "").strip()
+        if not title or len(title) > 160:
+            raise ValueError("Укажите название задания (до 160 символов).")
+        if len(description) > 10000:
+            raise ValueError("Описание задания не должно превышать 10 000 символов.")
+
+        raw_files = data.get("files", [])
+        if not isinstance(raw_files, list) or len(raw_files) > MAX_TASK_FILES:
+            raise ValueError("За одно редактирование можно добавить не более 10 файлов.")
+
+        raw_remove_ids = data.get("removeDocumentIds", [])
+        if not isinstance(raw_remove_ids, list) or len(raw_remove_ids) > MAX_TASK_FILES:
+            raise ValueError("Некорректный список удаляемых вложений.")
+        remove_ids = []
+        for raw_id in raw_remove_ids:
+            try:
+                document_id = int(raw_id)
+            except (TypeError, ValueError):
+                raise ValueError("Некорректный идентификатор вложения.")
+            if document_id <= 0:
+                raise ValueError("Некорректный идентификатор вложения.")
+            if document_id not in remove_ids:
+                remove_ids.append(document_id)
+
+        prepared_files = []
+        added_size = 0
+        for index, raw_file in enumerate(raw_files, start=1):
+            if not isinstance(raw_file, dict):
+                raise ValueError("Некорректное описание нового файла №" + str(index) + ".")
+            document_name = str(raw_file.get("documentName") or "").replace("\\", "/").split("/")[-1].strip()
+            if not document_name or len(document_name) > 180:
+                raise ValueError("Укажите корректное название файла №" + str(index) + ".")
+            extension = Path(document_name).suffix.lower()
+            file_type = TASK_FILE_TYPES.get(extension)
+            if not file_type:
+                raise ValueError("Файл «" + document_name + "»: поддерживаются только PDF, PNG, JPG, WEBP и TXT.")
+            raw_base64 = str(raw_file.get("fileBase64") or "").strip()
+            if not raw_base64 or len(raw_base64) > ((MAX_TASK_FILE_BYTES + 2) // 3) * 4 + 8:
+                raise ValueError("Файл «" + document_name + "» пустой или превышает ограничение 12 МБ.")
+            try:
+                document_bytes = base64.b64decode(raw_base64, validate=True)
+            except (ValueError, base64.binascii.Error) as exc:
+                raise ValueError("Не удалось прочитать файл «" + document_name + "».") from exc
+            if not document_bytes or len(document_bytes) > MAX_TASK_FILE_BYTES:
+                raise ValueError("Размер файла «" + document_name + "» должен быть от 1 байта до 12 МБ.")
+            added_size += len(document_bytes)
+            prepared_files.append({
+                "name": document_name,
+                "mime_type": file_type[0],
+                "size": len(document_bytes),
+                "bytes": document_bytes,
+                "extension": extension,
+            })
+
+        TASK_DOCUMENTS_PATH.mkdir(parents=True, exist_ok=True, mode=0o700)
+        stored_files = []
+        final_paths = []
+        removed_storage_names = []
+        now = int(time.time())
+        try:
+            for document in prepared_files:
+                storage_name = secrets.token_hex(24) + document["extension"]
+                descriptor, temporary_path = tempfile.mkstemp(prefix=".task-edit-", dir=str(TASK_DOCUMENTS_PATH))
+                try:
+                    with os.fdopen(descriptor, "wb") as stream:
+                        stream.write(document["bytes"])
+                        stream.flush()
+                        os.fsync(stream.fileno())
+                    final_path = TASK_DOCUMENTS_PATH / storage_name
+                    os.replace(temporary_path, final_path)
+                    final_paths.append(final_path)
+                finally:
+                    Path(temporary_path).unlink(missing_ok=True)
+                stored_files.append({
+                    "name": document["name"],
+                    "storage_name": storage_name,
+                    "mime_type": document["mime_type"],
+                    "size": document["size"],
+                })
+
+            with connect_db() as db:
+                task = db.execute(
+                    "SELECT id FROM staff_tasks WHERE id = ?", (task_id,)
+                ).fetchone()
+                if not task:
+                    raise ValueError("Задание не найдено.")
+                existing = db.execute(
+                    """SELECT id, document_name, document_storage_name,
+                              document_mime_type, document_size
+                       FROM staff_task_documents WHERE task_id = ? ORDER BY id""",
+                    (task_id,),
+                ).fetchall()
+                existing_ids = {int(row["id"]) for row in existing}
+                if any(document_id not in existing_ids for document_id in remove_ids):
+                    raise ValueError("Одно из выбранных вложений не относится к этому заданию.")
+                remaining = [row for row in existing if int(row["id"]) not in remove_ids]
+                if not remaining and not stored_files:
+                    raise ValueError("У задания должен остаться хотя бы один прикреплённый файл.")
+                if len(remaining) + len(stored_files) > MAX_TASK_FILES:
+                    raise ValueError("В одном задании не может быть больше 10 файлов.")
+                total_size = sum(int(row["document_size"]) for row in remaining) + added_size
+                if total_size > MAX_TASK_TOTAL_BYTES:
+                    raise ValueError("Общий размер всех вложений не должен превышать 40 МБ.")
+
+                db.execute(
+                    "UPDATE staff_tasks SET title = ?, description = ? WHERE id = ?",
+                    (title, description, task_id),
+                )
+                if remove_ids:
+                    placeholders = ",".join("?" for _ in remove_ids)
+                    removed_rows = db.execute(
+                        "SELECT document_storage_name FROM staff_task_documents "
+                        "WHERE task_id = ? AND id IN (" + placeholders + ")",
+                        [task_id, *remove_ids],
+                    ).fetchall()
+                    removed_storage_names = [row["document_storage_name"] for row in removed_rows]
+                    db.execute(
+                        "DELETE FROM staff_task_documents WHERE task_id = ? AND id IN (" +
+                        placeholders + ")",
+                        [task_id, *remove_ids],
+                    )
+                db.executemany(
+                    """INSERT INTO staff_task_documents
+                       (task_id, document_name, document_storage_name,
+                        document_mime_type, document_size, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?)""",
+                    [(task_id, item["name"], item["storage_name"], item["mime_type"], item["size"], now)
+                     for item in stored_files],
+                )
+                first = db.execute(
+                    """SELECT document_name, document_storage_name,
+                              document_mime_type, document_size
+                       FROM staff_task_documents WHERE task_id = ? ORDER BY id LIMIT 1""",
+                    (task_id,),
+                ).fetchone()
+                if first:
+                    db.execute(
+                        """UPDATE staff_tasks SET document_name = ?,
+                           document_storage_name = ?, document_mime_type = ?, document_size = ?
+                           WHERE id = ?""",
+                        (first["document_name"], first["document_storage_name"],
+                         first["document_mime_type"], first["document_size"], task_id),
+                    )
+
+                assignments = db.execute(
+                    """SELECT COUNT(*) AS assigned_count,
+                              SUM(CASE WHEN completed_at IS NOT NULL THEN 1 ELSE 0 END) AS completed_count
+                       FROM staff_task_assignments WHERE task_id = ?""",
+                    (task_id,),
+                ).fetchone()
+                documents = db.execute(
+                    """SELECT id, document_name, document_mime_type, document_size
+                       FROM staff_task_documents WHERE task_id = ? ORDER BY id""",
+                    (task_id,),
+                ).fetchall()
+        except Exception:
+            for final_path in final_paths:
+                final_path.unlink(missing_ok=True)
+            raise
+
+        for storage_name in removed_storage_names:
+            (TASK_DOCUMENTS_PATH / storage_name).unlink(missing_ok=True)
+        return {
+            "id": task_id,
+            "title": title,
+            "description": description,
+            "assigned_count": int(assignments["assigned_count"] or 0),
+            "completed_count": int(assignments["completed_count"] or 0),
+            "documents": [dict(row) for row in documents],
+            "document_count": len(documents),
+            "total_size": total_size,
+        }
+
+
     def admin_proxy_test(self):
         settings = admin_proxy_settings()
         if not settings["enabled"] or not settings["configured"]:
@@ -4129,6 +4305,29 @@ class Handler(BaseHTTPRequestHandler):
         path = urllib.parse.urlparse(self.path).path
         if not self.request_origin_valid():
             self.send_json(403, {"error": "Запрос отклонён проверкой источника."})
+            return
+        edit_task_match = re.fullmatch(r"/api/admin/tasks/(\\d+)/edit", path)
+        if edit_task_match:
+            admin = self.require_admin()
+            if not admin:
+                return
+            if not limited("admin-task-edit:" + str(admin["id"]), 30):
+                self.send_json(429, {"error": "Слишком много изменений заданий. Повторите позже."})
+                return
+            try:
+                data = self.read_json(MAX_TASK_REQUEST_BODY)
+                task = self.edit_staff_task(int(edit_task_match.group(1)), data)
+            except ValueError as exc:
+                self.send_json(400, {"error": str(exc)})
+                return
+            except OSError:
+                self.send_json(500, {"error": "Не удалось сохранить вложения задания на сервере."})
+                return
+            self.send_json(200, {
+                "ok": True,
+                "task": task,
+                "message": "Изменения задания сохранены. Назначения и отметки выполнения сотрудников сохранены.",
+            })
             return
         if path == "/api/admin/tasks":
             admin = self.require_admin()
