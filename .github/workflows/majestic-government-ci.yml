@@ -90,7 +90,7 @@ jobs:
               'id="registerUsername"', 'id="registerPasswordConfirm"',
               'data-view="usss"', 'data-view="criminal"',
               'data-view="administrative"', 'data-view="assistant"',
-              'Локальный русскоязычный помощник на VDS', 'понимает свободную разговорную речь', 'предъявления удостоверения',
+              'Локальный русскоязычный помощник на VDS', 'понимает свободную разговорную речь', 'готовую реплику для посетителя',
               'id="assistantStop"', 'id="assistantAudioPlayer"', 'id="assistantSendAudio"',
               'id="assistantQuickReply"', 'id="assistantQuickReplyText"', 'id="assistantQuickCopy"',
               'id="assistantActionPlan"', 'id="assistantActionSteps"', 'ПЛАН ДЕЙСТВИЙ СОТРУДНИКА USSS', 'id="assistantChecks"', 'id="assistantCheckList"', 'БЕЗ ДОПОЛНИТЕЛЬНЫХ ВОПРОСОВ',
