@@ -150,6 +150,7 @@ jobs:
               script_file.flush()
               subprocess.run(["node", "--check", script_file.name], check=True)
           api_source = Path("deploy/majestic-government/api.py").read_text(encoding="utf-8")
+          parser_source = Path("deploy/majestic-government/majestic-ai.js").read_text(encoding="utf-8")
           installer = Path("deploy/majestic-government/install-nginx.sh").read_text(encoding="utf-8")
           corpus = json.loads(Path("docs/majestic-legal-corpus.json").read_text(encoding="utf-8"))
           lexicon = json.loads(Path("deploy/majestic-government/recognition-lexicon.json").read_text(encoding="utf-8"))
@@ -276,7 +277,7 @@ jobs:
           ]
           missing_task_attachments = [
               marker for marker in required_task_attachments
-              if marker not in api_source + admin + page
+              if marker not in api_source + admin + page + parser_source
           ]
           if missing_task_attachments:
               raise SystemExit("Task attachment workflow is incomplete: " + ", ".join(missing_task_attachments))
