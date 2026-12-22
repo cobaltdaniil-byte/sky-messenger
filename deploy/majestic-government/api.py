@@ -44,7 +44,7 @@ GEMINI_API_KEY = os.environ.get("MAJESTIC_GEMINI_API_KEY", "").strip()
 GEMINI_ENABLED = os.environ.get("MAJESTIC_GEMINI_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
 GEMINI_API_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
 GEMINI_MODEL = os.environ.get("MAJESTIC_GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
-GEMINI_ASR_MODEL = os.environ.get("MAJESTIC_GEMINI_ASR_MODEL", "gemini-transcribe-1").strip()
+GEMINI_ASR_MODEL = os.environ.get("MAJESTIC_GEMINI_ASR_MODEL", GEMINI_MODEL).strip()
 GEMINI_ASR_TIMEOUT = min(110, max(20, int(os.environ.get("MAJESTIC_GEMINI_ASR_TIMEOUT", "95"))))
 GEMINI_TIMEOUT = min(90, max(15, int(os.environ.get("MAJESTIC_GEMINI_TIMEOUT", "75"))))
 # SambaNova is the primary VDS-reachable remote provider; its free model quota is limited.
@@ -102,21 +102,18 @@ def _load_vosk_model():
     return VOSK_MODEL
 
 
-def _gemini_transcribe_audio(wav_path: Path) -> str:
-    """Transcribe Russian staff audio with Gemini's dedicated ASR model via the saved SOCKS5 route."""
+def _gemini_transcribe_audio(audio_path: Path) -> str:
+    """Transcribe browser audio with the configured Gemini multimodal model over SOCKS5."""
     if not (GEMINI_ENABLED and GEMINI_API_KEY):
         raise SpeechRecognitionUnavailable("Gemini speech recognition is not configured.")
     model = GEMINI_ASR_MODEL
     if not re.fullmatch(r"[A-Za-z0-9._-]{3,100}", model):
         raise SpeechRecognitionUnavailable("The configured Gemini transcription model name is invalid.")
-    mime_types = {
-        ".webm": "audio/webm", ".mp4": "audio/mp4", ".m4a": "audio/mp4",
-        ".ogg": "audio/ogg", ".wav": "audio/wav", ".mp3": "audio/mpeg",
-    }
-    mime_type = mime_types.get(audio_path.suffix.lower())
-    if not mime_type:
-        raise ValueError("Формат аудиозаписи не поддерживается моделью Gemini.")
-    custom_vocabulary = [
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise SpeechRecognitionUnavailable("На сервере не установлен ffmpeg для подготовки голосовой записи.")
+
+    vocabulary = [
         "ЕСС", "USSS", "ОСПД", "PD", "LSPD", "FIB", "ФИБ", "FBI", "LSCSD",
         "Сан-Андреас", "штат Сан-Андреас", "Миранда", "боло-розыск",
         "Генеральный прокурор", "Министерство юстиции", "Национальная гвардия",
@@ -127,58 +124,87 @@ def _gemini_transcribe_audio(wav_path: Path) -> str:
         "государственная служба", "оперативное мероприятие", "судебный ордер",
         "видеофиксация", "адвокат", "КПЗ", "Офис генеральной прокуратуры",
     ]
-    payload = {
-        "contents": [{
-            "role": "user",
-            "parts": [{
-                "inlineData": {
-                    "mimeType": mime_type,
-                    "data": base64.b64encode(audio_path.read_bytes()).decode("ascii"),
-                }
-            }]
-        }],
-        "generationConfig": {
-            "audioTranscriptionConfig": {
-                "languageCodes": ["ru-RU"],
-                "customVocabulary": custom_vocabulary,
-                "mode": "VERBATIM",
-                "wordTimestamp": True,
-            },
-            "maxOutputTokens": 8192,
-        },
-    }
-    request = urllib.request.Request(
-        "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent",
-        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-        headers={
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-            "x-goog-api-key": GEMINI_API_KEY,
-            "User-Agent": "MAJESTIC-GOVERNMENT-ASR/1.0 (+https://gov.cobaltinc.ru)",
-        },
-        method="POST",
+    prompt = (
+        "Дословно расшифруй прикреплённую голосовую запись. Язык речи — русский. "
+        "Верни только текст того, что действительно произнесено, без вступления, заголовка, "
+        "комментариев, ответа на сказанное или юридического анализа. "
+        "Сохраняй смысл и порядок фраз, отрицания, имена, числа, номера статей и названия ведомств. "
+        "Не додумывай окончания фраз и не заменяй неразборчивые слова догадками: ставь [неразборчиво]. "
+        "Список терминов предметной области для правильного распознавания написания: "
+        + ", ".join(vocabulary)
+        + ". Это только подсказки: не вставляй термин, если его не произносили."
     )
-    with _open_provider_request(request, GEMINI_ASR_TIMEOUT, "gemini") as response:
-        envelope = json.loads(response.read(12_000_000).decode("utf-8"))
+
+    with tempfile.TemporaryDirectory(prefix="majestic-gemini-asr-") as directory:
+        flac_path = Path(directory) / "recording.flac"
+        command = [
+            ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+            "-i", str(audio_path), "-t", str(MAX_AUDIO_SECONDS + 1),
+            "-vn", "-ac", "1", "-ar", "16000", "-acodec", "flac",
+            "-compression_level", "5", "-f", "flac", str(flac_path),
+        ]
+        try:
+            converted = subprocess.run(command, capture_output=True, text=True, timeout=120, check=False)
+        except subprocess.TimeoutExpired as exc:
+            raise ValueError("Подготовка голосовой записи заняла слишком много времени. Запишите сообщение короче.") from exc
+        if converted.returncode != 0 or not flac_path.is_file() or flac_path.stat().st_size < 128:
+            raise ValueError("Сервер не смог подготовить голосовую запись для Gemini.")
+        if flac_path.stat().st_size > MAX_AUDIO_BODY:
+            raise ValueError("Подготовленная голосовая запись слишком большая. Разделите её на несколько частей.")
+
+        payload = {
+            "contents": [{
+                "role": "user",
+                "parts": [
+                    {"text": prompt},
+                    {
+                        "inlineData": {
+                            "mimeType": "audio/flac",
+                            "data": base64.b64encode(flac_path.read_bytes()).decode("ascii"),
+                        }
+                    },
+                ],
+            }],
+            "generationConfig": {
+                "temperature": 0.1,
+                "maxOutputTokens": 8192,
+            },
+        }
+        request = urllib.request.Request(
+            "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent",
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+                "x-goog-api-key": GEMINI_API_KEY,
+                "User-Agent": "MAJESTIC-GOVERNMENT-ASR/1.0 (+https://gov.cobaltinc.ru)",
+            },
+            method="POST",
+        )
+        with _open_provider_request(request, GEMINI_ASR_TIMEOUT, "gemini") as response:
+            envelope = json.loads(response.read(12_000_000).decode("utf-8"))
+
     segments = []
     for candidate in envelope.get("candidates", []):
         content = candidate.get("content", {}) if isinstance(candidate, dict) else {}
         for part in content.get("parts", []) if isinstance(content, dict) else []:
             if not isinstance(part, dict):
                 continue
-            transcription = part.get("audioTranscription")
-            text_value = transcription.get("text", "") if isinstance(transcription, dict) else ""
+            text_value = part.get("text", "")
             if not text_value:
-                text_value = part.get("text", "")
+                transcription = part.get("audioTranscription")
+                text_value = transcription.get("text", "") if isinstance(transcription, dict) else ""
             if str(text_value).strip():
                 segments.append(str(text_value).strip())
         if segments:
             break
+
     transcript = re.sub(r"\s+", " ", " ".join(segments)).strip()
+    transcript = re.sub(r"^(?:расшифровка|транскрипция)\s*:\s*", "", transcript, flags=re.IGNORECASE)
+    transcript = transcript.strip(" \t\r\n\"'")
     if not transcript:
         raise ValueError("Gemini не вернул текст расшифровки.")
     return transcript
-
 
 def _transcribe_with_vosk(wav_path: Path) -> str:
     """Fallback Russian transcription with the installed lightweight Vosk model."""
