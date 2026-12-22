@@ -1306,7 +1306,7 @@ def _article_specific_review(situation: str, row: sqlite3.Row) -> dict | None:
         )
         obstruction_of_execution = _has_positive_action(
             situation,
-            r"((?:вос)?препятств\w*.{0,80}(?:исполн\w*|ордера|решени\w*|судебн\w*\\s+акт)|мешал\w*.{0,80}(?:исполн\w*|ордера|решени\w*|судебн\w*\\s+акт))",
+            r"((?:вос)?препятств\w*.{0,80}(?:исполн\w*|ордера|решени\w*|судебн\w*\s+акт)|мешал\w*.{0,80}(?:исполн\w*|ордера|решени\w*|судебн\w*\\s+акт))",
         )
         final_act = _has_positive_action(
             situation,
