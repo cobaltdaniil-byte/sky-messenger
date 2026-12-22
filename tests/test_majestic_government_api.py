@@ -176,7 +176,7 @@ class Tests(unittest.TestCase):
         self.assertNotIn("РЕЖИМ РАБОТЫ", answer)
 
 
-    def test_staff_audio_is_transcribed_by_the_private_vds_runtime(self):
+    def test_staff_audio_uses_gemini_transcription_and_reports_the_engine(self):
         staff, _ = self.register()
         admin_status, admin = self.bootstrap()
         self.assertEqual(admin_status, 201, admin)
@@ -189,13 +189,13 @@ class Tests(unittest.TestCase):
         self.assertEqual(login_status, 200, logged)
 
         expected = "Гражданин публично ругался матом и оскорблял сотрудника."
-        with mock.patch.object(service, "transcribe_recording", return_value=expected):
+        with mock.patch.object(service, "transcribe_recording", return_value=(expected, "gemini-transcribe-1")):
             status, result = self.call_raw(
                 "/api/assistant/transcribe", b"mock-webm-recording" * 24, "audio/webm"
             )
         self.assertEqual(status, 200, result)
         self.assertEqual(result["transcript"], expected)
-        self.assertEqual(result["engine"], "vosk-local-ru")
+        self.assertEqual(result["engine"], "gemini-transcribe-1")
         self.assertEqual(result["storage"], "temporary-server-processing-only")
 
 
@@ -409,12 +409,12 @@ class Tests(unittest.TestCase):
         self.assertIsNotNone(result)
         self.assertLessEqual(len(result["quick_reply"]), 650)
         self.assertLessEqual(len(result["summary"]), 450)
-        self.assertLessEqual(len(result["legal_analysis"]), 1100)
-        self.assertLessEqual(len(result["important_nuance"]), 400)
-        self.assertEqual(len(result["steps"]), 3)
-        self.assertLessEqual(len(result["steps"][0]["detail"]), 420)
-        self.assertEqual(len(result["checks_to_verify"]), 3)
-        self.assertLessEqual(len(result["selected_references"]), 4)
+        self.assertLessEqual(len(result["legal_analysis"]), 450)
+        self.assertLessEqual(len(result["important_nuance"]), 220)
+        self.assertEqual(len(result["steps"]), 6)
+        self.assertLessEqual(len(result["steps"][0]["detail"]), 340)
+        self.assertEqual(len(result["checks_to_verify"]), 2)
+        self.assertLessEqual(len(result["selected_references"]), 2)
         self.assertLessEqual(len(result["selected_references"][0]["reason"]), 280)
         connection.close()
 
