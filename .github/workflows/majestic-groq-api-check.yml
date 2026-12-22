@@ -210,6 +210,20 @@ jobs:
               "DEEPSEEK": "https://api.deepseek.com/models",
           }
           opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+          import subprocess
+          for family in ("-4", "-6"):
+              try:
+                  check = subprocess.run(
+                      ["curl", family, "-sS", "--max-time", "12", "-o", "/dev/null", "-w", "%{http_code}", "https://api.groq.com/openai/v1/models"],
+                      capture_output=True, text=True, timeout=15, check=False,
+                  )
+                  status = check.stdout.strip()[-3:] if check.stdout.strip() else "000"
+                  print("GROQ_IPV" + family[1:] + "_HTTP=" + status)
+                  if check.returncode:
+                      print("GROQ_IPV" + family[1:] + "_ERROR=" + str(check.returncode))
+              except Exception as exc:
+                  print("GROQ_IPV" + family[1:] + "_ERROR=" + type(exc).__name__)
+
           for name, url in targets.items():
               request = urllib.request.Request(
                   url,
