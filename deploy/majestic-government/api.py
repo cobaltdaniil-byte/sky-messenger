@@ -2120,9 +2120,6 @@ def interpret_situation_context(value: str) -> dict:
     }
 
 
-def primary_spoken_reply(situation: str, answer: str) -> str:
-
-
 MIRANDA_VERBATIM_TEXT = "Вы имеете право хранить молчание. Всё, что вы скажете, может и будет использовано против Вас в суде. Вы имеете право на один телефонный звонок. Также Вы имеете право на частного либо государственного адвоката. Если вам необходим адвокат, он будет для Вас запрошен. Вам ясны Ваши права?"
 
 
@@ -2160,7 +2157,7 @@ def ensure_miranda_step(action_plan: dict, context: dict) -> dict:
     return action_plan
 
 
-
+def primary_spoken_reply(situation: str, answer: str) -> str:
     """Pick a phrase the employee can say immediately; keep it separate from the memo."""
     context = interpret_situation_context(situation)
     agency = "ЕСС"
