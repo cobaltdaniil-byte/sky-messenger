@@ -1473,6 +1473,7 @@ def _article_candidate_is_applicable(
     if category == "criminal" and article == "17.6":
         return score > 0 and (
             is_usss_interference_case(situation)
+            or is_usss_lobby_refusal_case(situation)
             or is_prosecutor_escort_interference_case(situation)
         )
     if category == "criminal" and article == "16.10.1":
