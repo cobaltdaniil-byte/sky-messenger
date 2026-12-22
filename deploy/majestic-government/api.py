@@ -694,10 +694,10 @@ def clean_user(row: sqlite3.Row) -> dict:
 def normalize_person_name(value: object) -> tuple[str, str]:
     """Return a safe display name and a case/spacing-insensitive directory key."""
     name = unicodedata.normalize("NFKC", str(value or ""))
-    name = re.sub(r"\\s+", " ", name).strip()
+    name = re.sub(r"\s+", " ", name).strip()
     if not name or len(name) > 120 or any(not char.isprintable() for char in name):
         raise ValueError("Укажите корректные имя и фамилию получателя.")
-    if not re.fullmatch(r"[\\w .'-]+", name, flags=re.UNICODE):
+    if not re.fullmatch(r"[\w .'-]+", name, flags=re.UNICODE):
         raise ValueError("Имя получателя содержит недопустимые символы.")
     normalized = name.casefold().replace("ё", "е")
     return name, normalized
@@ -706,7 +706,7 @@ def normalize_person_name(value: object) -> tuple[str, str]:
 def normalize_person_number(value: object) -> str:
     """Validate a compact in-game person number / static ID."""
     number = unicodedata.normalize("NFKC", str(value or "")).strip()
-    number = re.sub(r"\\s+", "", number)
+    number = re.sub(r"\s+", "", number)
     if not re.fullmatch(r"[A-Za-zА-Яа-яЁё0-9._/#-]{1,32}", number):
         raise ValueError("Номер должен содержать от 1 до 32 букв, цифр или знаков . _ / # -.")
     return number
@@ -2169,23 +2169,23 @@ NOTIFICATION_CONTACTS = {
         "name": "Kez Orlov",
         "number": "27913542",
         "title": "Уведоми Генерального прокурора",
-        "role_pattern": r"(?:генеральн\\w*\\s+прокурор\\w*|генпрокурор\\w*)",
+        "role_pattern": r"(?:генеральн\w*\s+прокурор\w*|генпрокурор\w*)",
     },
     "fib_leadership": {
         "role": "Руководство FIB",
         "name": "Nik Morn",
         "number": "12221222",
         "title": "Уведоми руководство FIB",
-        "role_pattern": r"(?:(?:руководств\\w*|руководител\\w*|начальник\\w*|директор\\w*|глава|командован\\w*|старш\\w*)\\s+(?:подразделен\\w*\\s+)?(?:федеральн\\w*\\s+)?(?:бюр\\w*\\s+)?fib|fib\\s+(?:руководств\\w*|руководител\\w*|начальник\\w*|директор\\w*|глава|командован\\w*|старш\\w*))",
+        "role_pattern": r"(?:(?:руководств\w*|руководител\w*|начальник\w*|директор\w*|глава|командован\w*|старш\w*)\s+(?:подразделен\w*\s+)?(?:федеральн\w*\s+)?(?:бюр\w*\s+)?fib|fib\s+(?:руководств\w*|руководител\w*|начальник\w*|директор\w*|глава|командован\w*|старш\w*))",
     },
 }
 
 
 def _notification_requested(text: str, role_pattern: str) -> bool:
     """Only add a named contact when the same sentence actually requests notification."""
-    actions = r"(?:уведом\\w*|оповещ\\w*|извест\\w*|сообщ\\w*|долож\\w*|информир\\w*|связ\\w*|направ\\w*|переда\\w*)"
-    negative = r"(?:не\\s+(?:нужно|следует|требуется|надо|стоит|должно|должен)\\s+" + actions + r"|не\\s+" + actions + r"|без\\s+(?:уведомлен\\w*|информирован\\w*))"
-    for sentence in re.split(r"[\\n.!?;]+", _normalized_text(str(text or ""))):
+    actions = r"(?:уведом\w*|оповещ\w*|извест\w*|сообщ\w*|долож\w*|информир\w*|связ\w*|направ\w*|переда\w*)"
+    negative = r"(?:не\s+(?:нужно|следует|требуется|надо|стоит|должно|должен)\s+" + actions + r"|не\s+" + actions + r"|без\s+(?:уведомлен\w*|информирован\w*))"
+    for sentence in re.split(r"[\n.!?;]+", _normalized_text(str(text or ""))):
         if not re.search(role_pattern, sentence, flags=re.IGNORECASE):
             continue
         if not re.search(actions, sentence, flags=re.IGNORECASE):
