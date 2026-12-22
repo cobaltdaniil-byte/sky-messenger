@@ -682,12 +682,12 @@ Environment=MAJESTIC_BIND=127.0.0.1
 Environment=MAJESTIC_PORT=8765
 Environment=MAJESTIC_DB_PATH=/var/lib/majestic-government/app.sqlite3
 Environment=MAJESTIC_KNOWLEDGE_PATH=/var/lib/majestic-government/legal-corpus.json
+EnvironmentFile=-/etc/majestic-government/environment
 Environment=MAJESTIC_VOSK_MODEL_PATH=/var/lib/majestic-government/models/vosk-model-small-ru-0.22
 Environment=MAJESTIC_LLM_URL=http://127.0.0.1:9931/v1/chat/completions
 Environment=MAJESTIC_LLM_MODEL=majestic-gov
 Environment=MAJESTIC_LLM_TIMEOUT=100
 Environment=MAJESTIC_LLM_ENABLED=${LLM_ENABLED}
-EnvironmentFile=-/etc/majestic-government/environment
 # These two paths are owned by this deployment; ignore stale overrides from the private env file.
 UnsetEnvironment=MAJESTIC_DB_PATH MAJESTIC_KNOWLEDGE_PATH
 ExecStart=/opt/majestic-government/venv/bin/python /opt/majestic-government/api.py
