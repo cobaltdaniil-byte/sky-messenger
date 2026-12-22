@@ -666,7 +666,7 @@ else
   echo "VDS resource check: RAM=$MEM_TOTAL_GIB GiB available=$MEM_AVAILABLE_GIB GiB disk_free=$DISK_FREE_GIB GiB arch=$ARCH"
   systemctl disable --now majestic-government-llm.service 2>/dev/null || true
 fi
-cat > "$API_UNIT.new" <<'UNIT'
+cat > "$API_UNIT.new" <<UNIT
 [Unit]
 Description=MAJESTIC GOVERNMENT private staff API
 After=network.target
