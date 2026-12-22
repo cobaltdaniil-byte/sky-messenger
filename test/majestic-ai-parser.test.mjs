@@ -33,6 +33,16 @@ test("extracts case details and three participants from the Majestic sample", ()
   assert.deepEqual(result.recipients, ["Nero Cardero", "Lin Fox", "Jared Orlov"]);
 });
 
+test("adds named people from additional USSS assignments to notification recipients", () => {
+  const source = "ОПРЕДЕЛИЛ: 1. Обязать сотрудников USSS обеспечить явку гражданина Nero Cardero " +
+    "и уведомить его о дате заседания. 2. Направить сотрудников USSS для сопровождения Jared Orlov.";
+  const result = parseCourtDocuments(source);
+  assert.match(result.usssInstructions, /Nero Cardero/i);
+  assert.match(result.usssInstructions, /Jared Orlov/i);
+  assert.deepEqual(result.instructionRecipients, ["Nero Cardero", "Jared Orlov"]);
+  assert.deepEqual(result.recipients, ["Nero Cardero", "Jared Orlov"]);
+});
+
 test("does not mistake the published act heading for the underlying case type", () => {
   const result = parseCourtDocuments("ОПРЕДЕЛЕНИЕ от 21.12.2026 DC-828-03. Дело №828. Исковое заявление №828 Lin Fox (211225) против Jared Orlov (249239). Прокурор Nero Cardero.");
   assert.equal(result.caseType, "иск");
