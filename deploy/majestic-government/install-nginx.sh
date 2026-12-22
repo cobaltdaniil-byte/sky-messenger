@@ -4,11 +4,12 @@ set -Eeuo pipefail
 DOMAIN="avito.cobaltinc.ru"
 PAGE_SOURCE="/tmp/majestic-government-index.html"
 AI_SOURCE="/tmp/majestic-government-ai.js"
+API_SOURCE="/tmp/majestic-government-api.py"
 PAGE_DIR="/var/www/majestic-government"
 SNIPPET="/etc/nginx/snippets/majestic-government-cobaltinc.conf"
 
-if [[ ! -s "$PAGE_SOURCE" || ! -s "$AI_SOURCE" ]]; then
-  echo "Deployment stopped: uploaded HTML or AI parser file is missing." >&2
+if [[ ! -s "$PAGE_SOURCE" || ! -s "$AI_SOURCE" || ! -s "$API_SOURCE" ]]; then
+  echo "Deployment stopped: uploaded HTML, parser, or private API file is missing." >&2
   exit 2
 fi
 if [[ "$(id -u)" -ne 0 ]]; then
@@ -368,6 +369,74 @@ fi
 certbot certonly --webroot -w "$GOV_ACME_ROOT" -d "$GOV_DOMAIN" \
   --non-interactive --agree-tos --register-unsafely-without-email --keep-until-expiring
 
+
+# Install the isolated, authenticated API service. Its SQLite database and legal corpus
+# live outside the Nginx document root and are never served as static files.
+API_DIR="/opt/majestic-government"
+API_DATA="/var/lib/majestic-government"
+API_ENV_DIR="/etc/majestic-government"
+API_ENV_FILE="$API_ENV_DIR/environment"
+API_UNIT="/etc/systemd/system/majestic-government.service"
+install -d -m 0755 "$API_DIR"
+install -d -m 0750 "$API_DATA"
+install -d -m 0750 "$API_ENV_DIR"
+if ! id majestic-government >/dev/null 2>&1; then
+  useradd --system --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin majestic-government
+fi
+install -o root -g root -m 0644 "$API_SOURCE" "$API_DIR/api.py"
+chown majestic-government:majestic-government "$API_DATA"
+if [[ ! -e "$API_DATA/legal-corpus.json" ]]; then
+  printf '[]\n' > "$API_DATA/legal-corpus.json"
+fi
+chown root:majestic-government "$API_DATA/legal-corpus.json"
+chmod 0640 "$API_DATA/legal-corpus.json"
+if [[ ! -e "$API_ENV_FILE" ]]; then
+  install -o root -g root -m 0600 /dev/null "$API_ENV_FILE"
+fi
+chown root:root "$API_ENV_FILE"
+chmod 0600 "$API_ENV_FILE"
+cat > "$API_UNIT.new" <<'UNIT'
+[Unit]
+Description=MAJESTIC GOVERNMENT private staff API
+After=network.target
+Wants=network.target
+
+[Service]
+Type=simple
+User=majestic-government
+Group=majestic-government
+WorkingDirectory=/opt/majestic-government
+Environment=PYTHONUNBUFFERED=1
+Environment=MAJESTIC_BIND=127.0.0.1
+Environment=MAJESTIC_PORT=8765
+Environment=MAJESTIC_DB_PATH=/var/lib/majestic-government/app.sqlite3
+Environment=MAJESTIC_KNOWLEDGE_PATH=/var/lib/majestic-government/legal-corpus.json
+EnvironmentFile=-/etc/majestic-government/environment
+ExecStart=/usr/bin/python3 /opt/majestic-government/api.py
+Restart=on-failure
+RestartSec=3
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/majestic-government
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+chmod 0644 "$API_UNIT.new"
+mv -f "$API_UNIT.new" "$API_UNIT"
+systemctl daemon-reload
+systemctl enable --now majestic-government.service
+systemctl restart majestic-government.service
+systemctl is-active --quiet majestic-government.service || {
+  echo "Deployment stopped: MAJESTIC GOVERNMENT API service is not active." >&2
+  systemctl status majestic-government.service --no-pager -l || true
+  exit 30
+}
+
 GOV_CERT="/etc/letsencrypt/live/$GOV_DOMAIN/fullchain.pem"
 GOV_KEY="/etc/letsencrypt/live/$GOV_DOMAIN/privkey.pem"
 if [[ ! -s "$GOV_CERT" || ! -s "$GOV_KEY" ]]; then
@@ -411,6 +480,18 @@ server {
 
     add_header Strict-Transport-Security "max-age=31536000" always;
 
+    location ^~ /api/ {
+        proxy_pass http://127.0.0.1:8765;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 55s;
+        client_max_body_size 96k;
+    }
+
     location / {
         try_files \$uri \$uri/ =404;
         add_header Cache-Control "no-cache" always;
@@ -450,6 +531,15 @@ curl --noproxy '*' -4 -fsS --max-time 20 --resolve "$GOV_DOMAIN:443:$GOV_IPV4" "
 grep -q 'MAJESTIC GOVERNMENT' /tmp/majestic-gov-public-smoke.html
 curl --noproxy '*' -4 -fsS --max-time 20 --resolve "$GOV_DOMAIN:443:$GOV_IPV4" "https://$GOV_DOMAIN/majestic-ai.js" -o /tmp/majestic-gov-parser-smoke.js
 grep -q 'parseCourtDocuments' /tmp/majestic-gov-parser-smoke.js
+curl --noproxy '*' -4 -fsS --max-time 10 --resolve "$GOV_DOMAIN:443:$GOV_IPV4" "https://$GOV_DOMAIN/api/health" | grep -q '"ok":true'
+AUTH_STATUS="$(curl --noproxy '*' -4 -sS --max-time 10 --resolve "$GOV_DOMAIN:443:$GOV_IPV4" -o /tmp/majestic-auth-unauth.json -w "%{http_code}" "https://$GOV_DOMAIN/api/auth/me")"
+test "$AUTH_STATUS" = "401"
+LIBRARY_STATUS="$(curl --noproxy '*' -4 -sS --max-time 10 --resolve "$GOV_DOMAIN:443:$GOV_IPV4" -o /tmp/majestic-library-unauth.json -w "%{http_code}" "https://$GOV_DOMAIN/api/library/criminal")"
+test "$LIBRARY_STATUS" = "401"
+grep -q 'registerForm' /tmp/majestic-gov-public-smoke.html
+echo "PRIVATE_API_HEALTH=ok"
+echo "UNAUTHENTICATED_SESSION_STATUS=$AUTH_STATUS"
+echo "UNAUTHENTICATED_LIBRARY_STATUS=$LIBRARY_STATUS"
 printf "Published https://%s/ with a valid Let's Encrypt certificate.\n" "$GOV_DOMAIN"
 printf 'The existing /Majestic/ route was left untouched for rollback.\n'
 # Run the VDS deployment workflow for the gov hostname.
