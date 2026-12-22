@@ -140,6 +140,36 @@ function extractListedPersonNames(value) {
     .filter(Boolean);
 }
 
+const nonPersonNameWords = new Set([
+  "Секретная", "Служба", "Соединенные", "Штаты", "Америки",
+  "Окружной", "Верховный", "Апелляционный", "Районный", "Городской",
+  "Суд", "Судья", "Штат", "Губернатор", "Администрация",
+  "Истец", "Ответчик", "Прокурор", "Представитель", "Адвокат",
+  "Директор", "Начальник", "Руководитель", "Сотрудник", "Агент",
+  "Уведомить", "Направить", "Обеспечить", "Поручить", "Обязать",
+  "Постановил", "Определил", "Решение", "Определение", "Постановление",
+  "Приложение", "Дополнительное", "Задание", "Инструкция",
+  "General", "Office", "State", "District", "Court", "Plaintiff", "Defendant"
+]);
+
+// Find person names in free-form task descriptions and instructions, even
+// when they are not introduced by a role label.
+export function extractNamedRecipients(sourceText) {
+  const text = String(sourceText ?? "")
+    .replace(/[\\u200B-\\u200D\\uFEFF]/g, "")
+    .replace(/[–—]/g, "-");
+  const personToken = "[A-ZА-ЯЁ][\\\\p{L}'-]{1,}";
+  const pattern = new RegExp(personToken + "(?:\\\\s+" + personToken + "){1,2}", "gu");
+  const names = [];
+  for (const match of text.matchAll(pattern)) {
+    const candidate = validPersonName(match[0]);
+    if (!candidate) continue;
+    if (candidate.split(" ").some(word => nonPersonNameWords.has(word))) continue;
+    names.push(candidate);
+  }
+  return deduplicateRecipients(names);
+}
+
 function repairAttachedOcrPreposition(name, sourceText) {
   const words = clean(name).split(" ").filter(Boolean);
   if (words.length < 2 || !/(?:no|по)$/iu.test(words.at(-1))) return name;
