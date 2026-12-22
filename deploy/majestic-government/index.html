@@ -1910,8 +1910,10 @@
           return;
         }
         const parsed = result.parsed || {};
-        status.textContent = "Прочитано файлов: " + result.documentsRead + " из " + result.documentsTotal +
-          " · Найдено адресатов: " + result.recipients.length + ".";
+        status.textContent = (result.persisted ? "Сохранено в базе · " : "") +
+          "Прочитано файлов: " + result.documentsRead + " из " + result.documentsTotal +
+          " · Найдено адресатов: " + result.recipients.length + "." +
+          (result.saveError ? " Не удалось сохранить анализ: " + result.saveError : "");
         const missing = [];
         if (!parsed.caseNumber) missing.push("номер дела");
         if (!parsed.actNumber) missing.push("номер акта");
@@ -2025,15 +2027,57 @@
         });
       }
 
+      async function taskNoticeApi(taskId, method, analysis) {
+        const options = {
+          method: method || "GET",
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: {}
+        };
+        if (analysis) {
+          options.headers["Content-Type"] = "application/json";
+          options.body = JSON.stringify({ analysis });
+        }
+        const response = await fetch("/api/tasks/" + encodeURIComponent(taskId) + "/analysis", options);
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || "Не удалось получить сохранённый анализ задания.");
+        return data;
+      }
+
       async function analyzeTaskCard(task, panel) {
         const documents = Array.isArray(task.documents) ? task.documents : [];
         const cacheKey = String(task.id) + ":" + documents.map(item => String(item.id || item.document_name || "")).join("|");
         let analysis = taskAnalysisCache.get(cacheKey);
         if (!analysis) {
           const status = panel.querySelector(".task-notice-status");
-          status.textContent = "Задание поставлено в очередь на чтение документов…";
-          analysis = taskAnalysisQueue.then(() => buildTaskAnalysis(task,status));
-          taskAnalysisQueue = analysis.then(() => undefined, () => undefined);
+          analysis = (async () => {
+            status.textContent = "Проверяем сохранённые уведомления…";
+            const saved = await taskNoticeApi(task.id, "GET");
+            if (saved.analysis) {
+              return {
+                ...saved.analysis,
+                persisted: true,
+                persistedAt: saved.created_at
+              };
+            }
+            status.textContent = "Задание поставлено в очередь на первое чтение документов…";
+            const generated = await taskAnalysisQueue.then(() => buildTaskAnalysis(task,status));
+            taskAnalysisQueue = Promise.resolve();
+            if (generated.documentsRead > 0) {
+              try {
+                const stored = await taskNoticeApi(task.id, "POST", generated);
+                return {
+                  ...stored.analysis,
+                  persisted: true,
+                  persistedAt: stored.created_at
+                };
+              } catch (error) {
+                generated.persisted = false;
+                generated.saveError = error?.message || "ошибка сохранения";
+              }
+            }
+            return generated;
+          })();
           taskAnalysisCache.set(cacheKey,analysis);
           analysis.catch(() => taskAnalysisCache.delete(cacheKey));
         }
