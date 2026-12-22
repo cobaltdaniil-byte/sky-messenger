@@ -291,6 +291,8 @@ GOV_ACME_ROOT="/var/www/letsencrypt"
 GOV_MARKER="# Managed by Majestic Government HTTPS deployment."
 
 mapfile -t GOV_DNS_IPV4S < <(getent ahostsv4 "$GOV_DOMAIN" 2>/dev/null | awk '{print $1}' | sort -u)
+mapfile -t GOV_DNS_IPV6S < <(getent ahostsv6 "$GOV_DOMAIN" 2>/dev/null | awk '{print $1}' | sort -u)
+printf 'DNS AAAA answers for %s: %s\\n' "$GOV_DOMAIN" "${GOV_DNS_IPV6S[*]:-(none)}"
 printf 'DNS A answers for %s: %s\n' "$GOV_DOMAIN" "${GOV_DNS_IPV4S[*]:-(none)}"
 if ! printf '%s\n' "${GOV_DNS_IPV4S[@]}" | grep -Fxq "$GOV_IPV4"; then
   echo "Deployment stopped safely: $GOV_DOMAIN must resolve to $GOV_IPV4 before a public TLS certificate can be issued." >&2
@@ -431,9 +433,9 @@ systemctl reload nginx 2>/dev/null || service nginx reload
 HOOK
 chmod 0755 /etc/letsencrypt/renewal-hooks/deploy/majestic-government-nginx-reload.sh
 
-curl -fsS --resolve "$GOV_DOMAIN:443:127.0.0.1" "https://$GOV_DOMAIN/" -o /tmp/majestic-gov-public-smoke.html
+curl -4 -fsS --resolve "$GOV_DOMAIN:443:127.0.0.1" "https://$GOV_DOMAIN/" -o /tmp/majestic-gov-public-smoke.html
 grep -q 'MAJESTIC GOVERNMENT' /tmp/majestic-gov-public-smoke.html
-curl -fsS --resolve "$GOV_DOMAIN:443:127.0.0.1" "https://$GOV_DOMAIN/majestic-ai.js" | grep -q 'parseCourtDocuments'
+curl -4 -fsS --resolve "$GOV_DOMAIN:443:127.0.0.1" "https://$GOV_DOMAIN/majestic-ai.js" | grep -q 'parseCourtDocuments'
 printf "Published https://%s/ with a valid Let's Encrypt certificate.\n" "$GOV_DOMAIN"
 printf 'The existing /Majestic/ route was left untouched for rollback.\n'
 # Run the VDS deployment workflow for the gov hostname.
