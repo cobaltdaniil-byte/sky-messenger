@@ -367,7 +367,15 @@ export function parseCourtDocuments(sourceText) {
 
         // Penalize references that explicitly describe another stage or an earlier
         // court decision; they should not override the court issuing this document.
-        if (historicalReference.test(before.slice(-105)) || historicalReference.test(after.slice(0, 105))) {
+        const beforeClauseStart = Math.max(
+          before.lastIndexOf("."), before.lastIndexOf("!"), before.lastIndexOf("?"), before.lastIndexOf("\n")
+        ) + 1;
+        const afterClauseEndCandidates = [after.indexOf("."), after.indexOf("!"), after.indexOf("?"), after.indexOf("\n")]
+          .filter(index => index >= 0);
+        const afterClauseEnd = afterClauseEndCandidates.length ? Math.min(...afterClauseEndCandidates) : after.length;
+        const sameClauseBefore = before.slice(beforeClauseStart);
+        const sameClauseAfter = after.slice(0, afterClauseEnd);
+        if (historicalReference.test(sameClauseBefore) || historicalReference.test(sameClauseAfter)) {
           score -= 22;
         }
 
