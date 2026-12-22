@@ -304,19 +304,19 @@ export function parseCourtDocuments(sourceText) {
     ? dateMatch[3] + "-" + dateMatch[2].padStart(2, "0") + "-" + dateMatch[1].padStart(2, "0")
     : "";
 
-  // Only the first non-empty line of the primary source document is authoritative.
-  // If that line does not identify a court, leave the field blank; do not infer it from later text. Ignore only the filename separators added when files are combined.
-  // Never search the full body: later mentions of an appellate/supreme court are
-  // history or references and must not relabel the court issuing this document.
+  // The issuing court is identified from the first ten non-empty OCR lines
+  // of the primary source document. Ignore filename separators inserted when
+  // files are combined; never infer the issuing court from the document body.
   const courtTypePatterns = [
     [/(?:окружн[а-яё]*\s+суд[а-яё]*|district\s+court)/iu, "Окружной"],
     [/(?:апелляционн[а-яё]*\s+суд[а-яё]*|appellate\s+court)/iu, "Апелляционный"],
     [/(?:верховн[а-яё]*\s+суд[а-яё]*|supreme\s+court)/iu, "Верховный"]
   ];
-  const firstDocumentLine = partyCaptionSource.split("\n")
+  const documentHeaderLines = partyCaptionSource.split("\n")
     .map(line => line.trim())
     .filter(Boolean)
-    .find(line => !/^[-—–=]{2,}\s*.+?\s*[-—–=]{2,}$/u.test(line)) || "";
+    .filter(line => !/^[-—–=]{2,}\s*.+?\s*[-—–=]{2,}$/u.test(line))
+    .slice(0, 10);
   const findCourtType = value => courtTypePatterns
     .map(([pattern, label]) => {
       const match = pattern.exec(value);
@@ -324,7 +324,7 @@ export function parseCourtDocuments(sourceText) {
     })
     .filter(Boolean)
     .sort((left, right) => left.index - right.index)[0]?.label || "";
-  const court = findCourtType(firstDocumentLine);
+  const court = documentHeaderLines.map(findCourtType).find(Boolean) || "";
 
   // The notice describes the underlying case, not the type of the published judicial act.
   let caseType = "";
