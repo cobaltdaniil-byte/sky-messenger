@@ -735,6 +735,19 @@ class Tests(unittest.TestCase):
         generic_context = service.interpret_situation_context(generic)
         self.assertEqual(generic_context["key"], "general")
         self.assertTrue(service.primary_spoken_reply(generic, "Нет готовых реплик."))
+        model_phrase = "Я сотрудник USSS. Прошу сохранять спокойствие, я проверю обстоятельства."
+        self.assertEqual(
+            service.primary_spoken_reply(generic, "Нет готовых реплик.", model_phrase),
+            model_phrase,
+        )
+        escort_mission = "Я сотрудник USSS, сопровождаю охраняемое лицо по служебному заданию."
+        escort_reply = service.primary_spoken_reply(escort_mission, "", "Неверная реплика модели.")
+        self.assertEqual(
+            escort_reply,
+            "Я сотрудник USSS, выполняю задачу сопровождения охраняемого лица. "
+            "Нахожусь при исполнении служебных обязанностей. При необходимости готов предъявить "
+            "удостоверение и разъяснить правовое основание сопровождения.",
+        )
 
         no_stop = "Я сопровождаю прокурора, сотрудник ОСПД проверяет документы, но не останавливает проход."
         self.assertFalse(service.is_prosecutor_escort_interference_case(no_stop))
@@ -890,7 +903,9 @@ class Tests(unittest.TestCase):
         enriched = service.attach_action_step_legal_basis(situation, plan["steps"], matches)
         self.assertTrue(enriched)
         self.assertTrue(any(step["legal_basis"] for step in enriched))
+        self.assertTrue(all(len(step["legal_basis"]) <= 1 for step in enriched))
         articles = service.build_legal_window_articles(situation, matches)
+        self.assertLessEqual(len(articles), 2)
         self.assertTrue(any(item["article"] == "123" for item in articles))
         self.assertTrue(any(item["article"] == "16" for item in articles))
 
@@ -1179,6 +1194,8 @@ class Tests(unittest.TestCase):
         self.assertEqual(status, 200, answer)
         self.assertEqual(answer["engine"], "local-legal-rules-v4-lexicon-context")
         self.assertTrue(answer["quick_reply"])
+        self.assertLessEqual(len(answer["references"]), 2)
+        self.assertLessEqual(len(answer["legal_window"]["articles"]), 2)
         self.assertEqual(answer["scenario"]["key"], "violence_or_threat")
         self.assertGreaterEqual(len(answer["employee_plan"]), 5)
         self.assertIn("Представься и покажи удостоверение", [step["title"] for step in answer["employee_plan"]])
