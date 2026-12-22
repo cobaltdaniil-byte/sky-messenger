@@ -2100,20 +2100,17 @@ if __name__ == "__main__":
         service.TASK_DOCUMENTS_PATH.mkdir(parents=True, exist_ok=True)
         storage_name = "pre-multi-file-existing.txt"
         (service.TASK_DOCUMENTS_PATH / storage_name).write_bytes(source)
-        now = int(time.time())
+        now = int(service.time.time())
         with service.connect_db() as db:
+            admin_id = db.execute("SELECT id FROM users WHERE role = 'admin' LIMIT 1").fetchone()["id"]
             cursor = db.execute(
                 """INSERT INTO staff_tasks
                    (title, description, document_name, document_storage_name,
                     document_mime_type, document_size, created_by, created_at)
-                   VALUES (?, '', ?, ?, 'text/plain; charset=utf-8', ?, 1, ?)""",
-                ("Старое задание", "existing.txt", storage_name, len(source), now),
+                   VALUES (?, '', ?, ?, 'text/plain; charset=utf-8', ?, ?, ?)""",
+                ("Старое задание", "existing.txt", storage_name, len(source), admin_id, now),
             )
             task_id = int(cursor.lastrowid)
-            db.execute(
-                "CREATE TABLE IF NOT EXISTS staff_task_documents_backup AS "
-                "SELECT * FROM staff_task_documents WHERE 0"
-            )
             db.execute("DELETE FROM staff_task_documents WHERE task_id = ?", (task_id,))
         service.init_db()
         with service.connect_db() as db:
