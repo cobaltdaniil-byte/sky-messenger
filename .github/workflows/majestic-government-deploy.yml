@@ -68,6 +68,27 @@ jobs:
           fi
           echo "Pinned VDS host fingerprint verified."
 
+      - name: Inspect installed AI services and VDS capacity
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e scp -P "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            deploy/majestic-government/diagnose-local-ai.sh \
+            "root@$VPS_HOST:/tmp/majestic-diagnose-local-ai.sh"
+          sshpass -e ssh -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            "root@$VPS_HOST" 'chmod 700 /tmp/majestic-diagnose-local-ai.sh && /tmp/majestic-diagnose-local-ai.sh'
+
       - name: Upload the standalone page and installer
         shell: bash
         run: |
