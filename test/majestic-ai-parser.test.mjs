@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { parseCourtDocuments, deduplicateRecipients } from "../deploy/majestic-government/majestic-ai.js";
+import { parseCourtDocuments, deduplicateRecipients, splitRecipientInput } from "../deploy/majestic-government/majestic-ai.js";
 
 const pageOne =
   "ОКРУЖНОЙ СУД ШТАТА САН-АНДРЕАС\n" +
@@ -181,6 +181,20 @@ test("uses the current user's RP name and static ID, without hard-coded employee
   assert.ok(page.includes('user.staticId'));
   assert.ok(page.includes('fetch("/api/auth/me"'));
   assert.doesNotMatch(page, /Cobalt Majestic|Alexa Majestic|agent-preset|data-agent-preset/);
+});
+
+test("deduplicates OCR surname suffix noise and makes a separate recipient for each line", () => {
+  assert.deepEqual(
+    splitRecipientInput("Nero Carderono\\nNero Cardero\\nLin Fox\\nJared Orlov"),
+    ["Nero Cardero", "Lin Fox", "Jared Orlov"]
+  );
+});
+
+test("does not merge similar surnames when the first names differ", () => {
+  assert.deepEqual(
+    deduplicateRecipients(["Nero Cardero", "Mero Carderono"]),
+    ["Nero Cardero", "Mero Carderono"]
+  );
 });
 
 test("deduplicates repeated recipient names from the notification list", () => {
