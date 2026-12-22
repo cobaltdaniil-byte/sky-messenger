@@ -1,0 +1,53 @@
+name: MAJESTIC GOVERNMENT checks
+
+on:
+  push:
+    branches: [main, majestic-government-auth-ai]
+    paths:
+      - "deploy/majestic-government/**"
+      - "tests/test_majestic_government_api.py"
+      - "test/majestic-ai-parser.test.mjs"
+      - ".github/workflows/majestic-government-ci.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "deploy/majestic-government/**"
+      - "tests/test_majestic_government_api.py"
+      - "test/majestic-ai-parser.test.mjs"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Check existing document parser
+        run: |
+          node --check deploy/majestic-government/majestic-ai.js
+          node --test test/majestic-ai-parser.test.mjs
+      - name: Check authenticated API and access boundaries
+        run: |
+          python3 -m py_compile deploy/majestic-government/api.py
+          python3 -m unittest discover -s tests -p "test_majestic_government_api.py" -v
+      - name: Check protected portal markup
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          page = Path("deploy/majestic-government/index.html").read_text(encoding="utf-8")
+          required = [
+              'id="authScreen"', 'id="registerForm"', 'id="loginForm"',
+              'data-view="usss"', 'data-view="criminal"',
+              'data-view="administrative"', 'data-view="assistant"',
+              'api("/api/auth/me")', 'api("/api/assistant"',
+          ]
+          missing = [item for item in required if item not in page]
+          if missing:
+              raise SystemExit("Missing portal elements: " + ", ".join(missing))
+          print("Protected portal markup checks passed.")
+          PY
