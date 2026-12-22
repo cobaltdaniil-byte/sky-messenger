@@ -1037,8 +1037,8 @@
         const noticeStatus = document.createElement("div");
         noticeStatus.className = "task-notice-status";
         noticeStatus.textContent = completed
-          ? "Задание уже выполнено. Повторный разбор документов не запускается."
-          : "Проверяем сохранённые уведомления в базе. Повторное чтение файлов не запускается, если разбор уже сохранён.";
+          ? "Задание выполнено."
+          : "Загружаем сохранённые результаты уведомлений…";
         const noticeContent = document.createElement("div");
         noticeContent.className = "task-notice-content";
         if (completed) {
@@ -2348,7 +2348,7 @@
         if (!analysis) {
           const status = panel.querySelector(".task-notice-status");
           analysis = (async () => {
-            status.textContent = "Проверяем сохранённые уведомления…";
+            status.textContent = "Загружаем сохранённый результат уведомлений…";
             const saved = await taskNoticeApi(task.id, "GET");
             if (saved.analysis) {
               const savedParsed = saved.analysis.parsed || {};
@@ -2407,7 +2407,7 @@
                 persistedAt: saved.created_at
               };
             }
-            status.textContent = "Задание поставлено в очередь на первое чтение документов…";
+            status.textContent = "Сохранённого разбора пока нет. Начинаем первое чтение документов…";
             const queuedBuild = taskAnalysisQueue.then(() => buildTaskAnalysis(task,status));
             taskAnalysisQueue = queuedBuild.then(() => undefined, () => undefined);
             const generated = await queuedBuild;
