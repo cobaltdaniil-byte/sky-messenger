@@ -454,3 +454,70 @@ test("inserts required saved agency contacts into the NOTICE recipient list with
   assert.ok(page.includes("personNumberCache.set(key, contact.number);"));
   assert.ok(page.includes("personNumberLookupDone.add(key);"));
 });
+
+
+const districtCourtSlashFormatSample =
+  "DC/829/01 - 22.12.2026 / Order\n" +
+  "DISTRICT COURT for the State of San Andreas\n" +
+  "Itto Divine\nPlaintiff\n" +
+  "Офис Генеральной прокуратуры штата San-Andreas\nDefendant\n" +
+  "Case No. DC/829/01\n" +
+  "ОПРЕДЕЛЕНИЕ о принятии административного иска к производству и об истребовании доказательств\n" +
+  "Окружной суд штата San-Andreas рассмотрел исковое заявление №829 и ходатайство Itto Divine.\n" +
+  "УСТАНОВИЛ: 22.12.2026 Itto Divine обратился в суд от собственного имени.\n" +
+  "ОПРЕДЕЛИЛ:\n" +
+  "1. Принять к производству административный иск №829 Itto Divine к Офису Генеральной прокуратуры штата San-Andreas.\n" +
+  "10. Поручить судебным приставам USSS незамедлительно уведомить стороны, вручить руководству ответчика копию определения и сообщить суду время уведомления. Судебные уведомления и доступные для выдачи копии актов направлять истцу.";
+
+test("parses slash-form DC act number, District Court caption, administrative claim, and Plaintiff label", () => {
+  const result = parseCourtDocuments(districtCourtSlashFormatSample);
+  assert.equal(result.caseNumber, "DC-829");
+  assert.equal(result.actNumber, "DC/829/01");
+  assert.equal(result.actDate, "2026-12-22");
+  assert.equal(result.court, "Окружной");
+  assert.equal(result.documentType, "определение");
+  assert.equal(result.caseType, "административный иск");
+  assert.ok(result.recipients.includes("Itto Divine"));
+  assert.match(result.usssInstructions, /судебным приставам USSS незамедлительно уведомить стороны/i);
+});
+
+test("supports slash and dash mixed DC document-number separators", () => {
+  assert.equal(parseCourtDocuments("DC-829/01. ОПРЕДЕЛЕНИЕ от 22.12.2026.").actNumber, "DC-829/01");
+  assert.equal(parseCourtDocuments("DC/829-01. ОПРЕДЕЛЕНИЕ от 22.12.2026.").actNumber, "DC/829-01");
+  assert.equal(parseCourtDocuments("DC-829-01. ОПРЕДЕЛЕНИЕ от 22.12.2026.").actNumber, "DC-829-01");
+});
+
+test("maps an institutional General Prosecutor defendant to the saved contact for party-wide notice orders", () => {
+  const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
+  const startMarker = "// COURT_NOTICE_CONTACTS_BEGIN";
+  const endMarker = "// COURT_NOTICE_CONTACTS_END";
+  const start = page.indexOf(startMarker);
+  const end = page.indexOf(endMarker, start);
+  assert.ok(start >= 0 && end > start);
+  const matcherSource = page.slice(start + startMarker.length, end) + "\nextractCourtNoticeContacts";
+  const extractCourtNoticeContacts = runInNewContext(matcherSource);
+  const contacts = JSON.parse(JSON.stringify(extractCourtNoticeContacts(districtCourtSlashFormatSample)));
+  assert.deepEqual(contacts.map(contact => [contact.name, contact.number]), [
+    ["Kez Orlov", "27913542"]
+  ]);
+});
+
+test("keeps party-wide institutional contact matching subject to an affirmative order", () => {
+  const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
+  const startMarker = "// COURT_NOTICE_CONTACTS_BEGIN";
+  const endMarker = "// COURT_NOTICE_CONTACTS_END";
+  const start = page.indexOf(startMarker);
+  const end = page.indexOf(endMarker, start);
+  const matcherSource = page.slice(start + startMarker.length, end) + "\nextractCourtNoticeContacts";
+  const extractCourtNoticeContacts = runInNewContext(matcherSource);
+  const negative = districtCourtSlashFormatSample.replace(
+    "уведомить стороны, вручить руководству ответчика копию определения",
+    "не уведомлять стороны и не вручать руководству ответчика копию определения"
+  );
+  assert.deepEqual(JSON.parse(JSON.stringify(extractCourtNoticeContacts(negative))), []);
+});
+
+test("offers administrative claim as a selectable case type in the court notice form", () => {
+  const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
+  assert.ok(page.includes('<option value="административный иск">Административный иск</option>'));
+});
