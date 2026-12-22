@@ -191,7 +191,14 @@ def _proxy_fernet(create: bool = False):
             raise RuntimeError("Файл ключа шифрования прокси повреждён.")
         if stat.S_IMODE(key_path.stat().st_mode) & 0o027:
             raise RuntimeError("Права доступа к ключу шифрования прокси слишком широкие.")
-        return Fernet(key_path.read_bytes())
+        raw_key = key_path.read_bytes().strip()
+        try:
+            return Fernet(raw_key)
+        except (TypeError, ValueError) as exc:
+            raise RuntimeError(
+                "Файл ключа шифрования SOCKS5 повреждён или имеет неверный формат. "
+                "Сохранённые пароли не изменены; требуется безопасная проверка ключа."
+            ) from exc
 
 
 @contextmanager

@@ -443,13 +443,58 @@ chown majestic-government:majestic-government "$API_DATA"
 python3 -m venv "$API_DIR/venv"
 "$API_DIR/venv/bin/python" -m pip install --disable-pip-version-check --no-cache-dir "vosk==0.3.45" "cryptography==51.0.0" "urllib3[socks]==2.8.1"
 PROXY_KEY_FILE="$API_ENV_DIR/proxy-credentials.key"
-if [[ ! -s "$PROXY_KEY_FILE" ]]; then
-  PROXY_KEY_TEMP="$PROXY_KEY_FILE.new"
-  "$API_DIR/venv/bin/python" -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode("ascii"))' > "$PROXY_KEY_TEMP"
-  chown root:majestic-government "$PROXY_KEY_TEMP"
-  chmod 0640 "$PROXY_KEY_TEMP"
-  mv -f "$PROXY_KEY_TEMP" "$PROXY_KEY_FILE"
-fi
+"$API_DIR/venv/bin/python" - "$PROXY_KEY_FILE" "$API_DATA/app.sqlite3" <<'PY'
+import os
+import sqlite3
+import sys
+import tempfile
+from pathlib import Path
+from cryptography.fernet import Fernet, InvalidToken
+
+key_path = Path(sys.argv[1])
+database_path = Path(sys.argv[2])
+key_path.parent.mkdir(parents=True, exist_ok=True)
+
+def valid_key(raw):
+    try:
+        Fernet(raw.strip())
+        return True
+    except (TypeError, ValueError):
+        return False
+
+existing = key_path.read_bytes().strip() if key_path.is_file() else b""
+if not valid_key(existing):
+    encrypted_credentials = False
+    if database_path.is_file():
+        with sqlite3.connect(database_path) as db:
+            table = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ai_proxy_settings'"
+            ).fetchone()
+            if table:
+                row = db.execute(
+                    "SELECT 1 FROM ai_proxy_settings WHERE password_encrypted <> '' LIMIT 1"
+                ).fetchone()
+                encrypted_credentials = row is not None
+    if encrypted_credentials:
+        raise SystemExit(
+            "Deployment stopped: existing encrypted SOCKS5 credentials were found, "
+            "but their Fernet key is invalid. The key was not replaced."
+        )
+    fd, temporary = tempfile.mkstemp(prefix=".proxy-key-", dir=str(key_path.parent))
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(Fernet.generate_key())
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(temporary, 0o600)
+        os.replace(temporary, key_path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+Fernet(key_path.read_bytes().strip())
+print("MAJESTIC_SOCKS5_ENCRYPTION_KEY=valid")
+PY
 chown root:majestic-government "$PROXY_KEY_FILE"
 chmod 0640 "$PROXY_KEY_FILE"
 VOSK_MODEL_PARENT="$API_DATA/models"

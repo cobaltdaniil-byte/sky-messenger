@@ -1534,6 +1534,17 @@ class Tests(unittest.TestCase):
         self.assertIn("/api/admin/settings/proxy", page)
         self.assertIn("только для запросов ИИ к Groq", page)
 
+    def test_socks5_fernet_key_file_accepts_generated_key_with_newline(self):
+        from cryptography.fernet import Fernet
+
+        key_path = self.root / "proxy-credentials.key"
+        key_path.write_bytes(Fernet.generate_key() + b"\n")
+        key_path.chmod(0o600)
+        with mock.patch.object(service, "PROXY_KEY_PATH", str(key_path)):
+            cipher = service._proxy_fernet()
+            encrypted = cipher.encrypt(b"proxy password")
+            self.assertEqual(cipher.decrypt(encrypted), b"proxy password")
+
 
 if __name__ == "__main__":
     unittest.main()
