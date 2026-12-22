@@ -329,6 +329,7 @@
         <button class="auth-submit" type="submit">Войти в кабинет</button>
       </form>
       <form class="auth-form" id="registerForm" hidden>
+        <div class="two-fields"><div class="field"><label for="registerFirstName">Имя</label><input id="registerFirstName" required maxlength="50" autocomplete="given-name" placeholder="Имя"></div><div class="field"><label for="registerLastName">Фамилия</label><input id="registerLastName" required maxlength="50" autocomplete="family-name" placeholder="Фамилия"></div></div>
         <div class="field"><label for="registerRpName">Игровое имя</label><input id="registerRpName" required maxlength="70" placeholder="Например, John Smith"></div>
         <div class="field"><label for="registerStaticId">Игровой статик</label><input id="registerStaticId" required maxlength="24" placeholder="Ваш игровой статик"></div>
         <div class="field"><label for="registerUsername">Логин для входа</label><input id="registerUsername" autocomplete="username" required minlength="3" maxlength="32" pattern="[A-Za-z0-9._-]{3,32}" placeholder="От 3 символов, латиница"></div>
@@ -605,7 +606,7 @@
         catch(err){message(err.message);}finally{b.disabled=false;}
       });
       $("registerForm").addEventListener("submit",async e=>{
-        e.preventDefault();const payload={rpName:$("registerRpName").value.trim(),staticId:$("registerStaticId").value.trim(),username:$("registerUsername").value.trim(),password:$("registerPassword").value,passwordConfirm:$("registerPasswordConfirm").value};
+        e.preventDefault();const payload={firstName:$("registerFirstName").value.trim(),lastName:$("registerLastName").value.trim(),rpName:$("registerRpName").value.trim(),staticId:$("registerStaticId").value.trim(),username:$("registerUsername").value.trim(),password:$("registerPassword").value,passwordConfirm:$("registerPasswordConfirm").value};
         if(payload.password!==payload.passwordConfirm){message("Пароли не совпадают.");return;}
         const b=$("registerForm").querySelector("button[type=submit]");b.disabled=true;message("Отправляем заявку…");
         try{const data=await api("/api/auth/register",{method:"POST",body:JSON.stringify(payload)});$("registerForm").reset();mode("login");message(data.message||"Заявка отправлена. Дождитесь подтверждения администратора.");}
