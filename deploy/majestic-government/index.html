@@ -208,18 +208,96 @@
     @media (prefers-reduced-motion: reduce) {
       .upload-guide-person, .upload-guide-bubble, .upload-guide .upload-zone { animation:none !important; }
     }
+
+    [hidden]{display:none!important}
+    body:not(.has-session) .shell{display:none}
+    body.has-session .auth-screen{display:none}
+    .auth-screen{width:min(460px,calc(100% - 28px));margin:clamp(34px,9vh,100px) auto}
+    .auth-card{padding:28px;border:1px solid #fff;border-radius:26px;background:#fff;box-shadow:0 24px 70px rgba(35,38,48,.13)}
+    .auth-brand{display:flex;align-items:center;gap:13px;margin-bottom:22px}
+    .auth-heading{margin:0;font-size:24px;font-weight:850;letter-spacing:-.04em}
+    .auth-lead{margin:8px 0 22px;color:var(--muted);font-size:12px;line-height:1.6}
+    .auth-tabs{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:18px;padding:5px;border-radius:13px;background:#f2f2f5}
+    .auth-tabs button{min-height:38px;border-radius:9px;color:#777b85;background:transparent;font-size:11px}
+    .auth-tabs button.active{color:#c90048;background:#fff;box-shadow:0 2px 8px rgba(30,20,30,.07)}
+    .auth-form{display:grid;gap:12px}
+    .auth-form .field{display:grid;gap:7px}
+    .auth-form label{margin:0}
+    .auth-form input{min-height:47px}
+    .auth-submit{min-height:47px;margin-top:4px;border-radius:13px;color:#fff;background:linear-gradient(110deg,#ff2a73,#d9004b)}
+    .auth-submit:disabled{opacity:.6;cursor:wait}
+    .auth-feedback{min-height:18px;margin:13px 0 0;color:#c90048;font-size:11px;line-height:1.5}
+    .auth-footnote{margin:18px 0 0;color:#9296a0;font-size:10px;line-height:1.55}
+    .topbar-right{display:flex;align-items:center;justify-content:flex-end;gap:10px;flex-wrap:wrap}
+    .account-box{display:flex;align-items:center;gap:9px;padding:5px 6px 5px 12px;border:1px solid var(--line);border-radius:999px;background:#fff}
+    .account-name{max-width:170px;overflow:hidden;color:#4c4e57;font-size:10px;font-weight:800;text-overflow:ellipsis;white-space:nowrap}
+    .logout-btn{min-height:30px;padding:0 10px;border:1px solid #f1c0cf;border-radius:999px;background:#fff5f8;color:#c90048;font-size:9px}
+    .member-nav{display:flex;flex-wrap:wrap;gap:7px;margin:0 0 28px;padding:7px;border:1px solid #fff;border-radius:17px;background:rgba(255,255,255,.75);box-shadow:0 8px 24px rgba(35,38,48,.045)}
+    .member-nav button{min-height:38px;padding:0 13px;border-radius:11px;color:#6f727c;background:transparent;font-size:10px;font-weight:800}
+    .member-nav button:hover{color:#c90048;background:#fff5f8}
+    .member-nav button.active{color:#c90048;background:#ffe1ea;box-shadow:inset 0 0 0 1px #ffc5d5}
+    .view-panel[hidden]{display:none!important}
+    .library-head{margin:0 0 19px;padding:23px 25px;border:1px solid #f4c3d1;border-radius:20px;background:linear-gradient(135deg,#fff,#fff5f8);box-shadow:0 12px 32px rgba(62,41,57,.04)}
+    .library-kicker{color:#c90048;font-size:9px;font-weight:900;letter-spacing:.16em}
+    .library-title{margin:7px 0 6px;font-size:clamp(22px,3vw,30px);font-weight:850;letter-spacing:-.045em}
+    .library-description{max-width:720px;margin:0;color:#777b85;font-size:12px;line-height:1.65}
+    .article-list{display:grid;gap:11px}
+    .article-card{padding:18px 20px;border:1px solid #e1e2e7;border-radius:16px;background:#fff}
+    .article-card h3{margin:0 0 9px;color:#34313a;font-size:13px;line-height:1.5}
+    .article-card p{margin:0;color:#626671;font-size:12px;line-height:1.7;white-space:pre-wrap}
+    .article-source{margin-top:10px;color:#a0a2aa;font-size:9px}
+    .library-empty{padding:28px 20px;border:1px dashed #dfe1e6;border-radius:16px;background:rgba(255,255,255,.7);color:#8b8e98;font-size:12px;line-height:1.7;text-align:center}
+    .assistant-panel{padding:22px;border:1px solid #f0bfce;border-radius:20px;background:linear-gradient(145deg,#fff,#fff7fa)}
+    .assistant-panel textarea{min-height:180px;margin-top:10px}
+    .assistant-controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:13px}
+    .assistant-controls button{min-height:43px;padding:0 15px;border-radius:12px}
+    .assistant-send{color:#fff;background:linear-gradient(110deg,#ff2a73,#d9004b)}
+    .assistant-mic{border:1px solid #f1b6c8;background:#fff;color:#c90048}
+    .assistant-mic.listening{color:#fff;border-color:#d9004b;background:#d9004b}
+    .assistant-status{min-height:17px;margin-top:12px;color:#858894;font-size:10px;line-height:1.5}
+    .assistant-answer{margin-top:17px;padding:18px;border:1px solid #e2dce0;border-radius:15px;background:#fff;color:#44414a;font-size:12px;line-height:1.75;white-space:pre-wrap}
+    .assistant-references{margin-top:11px;color:#838691;font-size:10px;line-height:1.6}
+    @media(max-width:620px){.auth-card{padding:21px}.member-nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}.member-nav button{padding:0 7px;font-size:9px}.topbar{align-items:flex-start;flex-direction:column}.topbar-right{width:100%;justify-content:space-between}.account-box{margin-left:auto}.library-head,.assistant-panel{padding:17px}.assistant-controls{align-items:stretch}.assistant-controls button{flex:1}}
+
   </style>
 </head>
 <body>
+  <section class="auth-screen" id="authScreen" aria-label="Вход в MAJESTIC GOVERNMENT">
+    <div class="auth-card">
+      <div class="auth-brand"><div class="brand-mark">M</div><div><div class="brand-name">MAJESTIC GOVERNMENT</div><div class="brand-sub">ЗАКРЫТЫЙ РАБОЧИЙ КАБИНЕТ</div></div></div>
+      <h1 class="auth-heading" id="authHeading">Вход в систему</h1>
+      <p class="auth-lead">Зарегистрируйтесь или войдите, чтобы открыть законодательную базу, разделы USSS и ИИ-помощника.</p>
+      <div class="auth-tabs" role="tablist"><button type="button" class="active" data-auth-mode="login" aria-selected="true">Вход</button><button type="button" data-auth-mode="register" aria-selected="false">Регистрация</button></div>
+      <form class="auth-form" id="loginForm">
+        <div class="field"><label for="loginUsername">Логин</label><input id="loginUsername" autocomplete="username" required maxlength="32" placeholder="Ваш логин"></div>
+        <div class="field"><label for="loginPassword">Пароль</label><input id="loginPassword" type="password" autocomplete="current-password" required maxlength="128" placeholder="Ваш пароль"></div>
+        <button class="auth-submit" type="submit">Войти в кабинет</button>
+      </form>
+      <form class="auth-form" id="registerForm" hidden>
+        <div class="field"><label for="registerDisplayName">Имя сотрудника</label><input id="registerDisplayName" autocomplete="name" required maxlength="50" placeholder="Имя Фамилия"></div>
+        <div class="field"><label for="registerUsername">Логин</label><input id="registerUsername" autocomplete="username" required minlength="3" maxlength="32" pattern="[A-Za-z0-9._-]{3,32}" placeholder="От 3 символов, латиница"></div>
+        <div class="field"><label for="registerPassword">Пароль</label><input id="registerPassword" type="password" autocomplete="new-password" required minlength="10" maxlength="128" placeholder="Минимум 10 символов"></div>
+        <div class="field"><label for="registerPasswordConfirm">Повторите пароль</label><input id="registerPasswordConfirm" type="password" autocomplete="new-password" required minlength="10" maxlength="128" placeholder="Повторите пароль"></div>
+        <button class="auth-submit" type="submit">Создать аккаунт</button>
+      </form>
+      <p class="auth-feedback" id="authFeedback" role="status" aria-live="polite"></p>
+      <p class="auth-footnote">Кабинет предназначен для участников ролевой организации USSS на Majestic RP. Не используйте пароли от других сервисов.</p>
+    </div>
+  </section>
   <main class="shell">
     <header class="topbar">
       <div class="brand">
         <div class="brand-mark">M</div>
         <div><div class="brand-name">MAJESTIC GOVERNMENT</div><div class="brand-sub">GOVERNMENT · SAN ANDREAS</div></div>
       </div>
-      <div class="rp-pill"><span class="rp-dot"></span> GOVERNMENT RP BUILDER</div>
+      <div class="topbar-right"><div class="rp-pill"><span class="rp-dot"></span> GOVERNMENT RP BUILDER</div><div class="account-box" id="accountBox" hidden><span class="account-name" id="accountName"></span><button class="logout-btn" id="logoutButton" type="button">Выйти</button></div></div>
     </header>
 
+      <nav class="member-nav" aria-label="Разделы кабинета">
+        <button type="button" class="active" data-view="builder">Конструктор</button><button type="button" data-view="laws">Законы</button><button type="button" data-view="usss">Закон о USSS</button><button type="button" data-view="criminal">Уголовный кодекс</button><button type="button" data-view="administrative">Административный кодекс</button><button type="button" data-view="assistant">ИИ-помощник</button>
+      </nav>
+
+    <div class="view-panel" id="view-builder" data-view-panel="builder">
     <section class="intro">
       <div class="eyebrow">Система подготовки документов</div>
       <h1>Конструктор уведомлений</h1>
@@ -374,9 +452,84 @@
         </div>
       </section>
     </section>
+    </div>
+
+    <section class="view-panel" id="view-laws" data-view-panel="laws" hidden><div class="library-head"><div class="library-kicker">ЗАКОНОДАТЕЛЬНАЯ БАЗА</div><h2 class="library-title">Законы штата</h2><p class="library-description">Общие нормативные документы Majestic RP. Материалы появятся после загрузки и проверки исходников.</p></div><div class="article-list" id="library-laws"><div class="library-empty">Загружаем базу…</div></div></section>
+    <section class="view-panel" id="view-usss" data-view-panel="usss" hidden><div class="library-head"><div class="library-kicker">ВНУТРЕННИЙ РЕГЛАМЕНТ</div><h2 class="library-title">Закон о USSS</h2><p class="library-description">Полномочия, обязанности, порядок действий и внутренние положения Секретной службы штата.</p></div><div class="article-list" id="library-usss"><div class="library-empty">Загружаем закон о USSS…</div></div></section>
+    <section class="view-panel" id="view-criminal" data-view-panel="criminal" hidden><div class="library-head"><div class="library-kicker">УГОЛОВНОЕ ПРАВО</div><h2 class="library-title">Уголовный кодекс</h2><p class="library-description">Статьи, части, составы нарушений и предусмотренные ими игровые санкции.</p></div><div class="article-list" id="library-criminal"><div class="library-empty">Загружаем уголовный кодекс…</div></div></section>
+    <section class="view-panel" id="view-administrative" data-view-panel="administrative" hidden><div class="library-head"><div class="library-kicker">АДМИНИСТРАТИВНОЕ ПРАВО</div><h2 class="library-title">Административный кодекс</h2><p class="library-description">Административные нарушения, условия применения статей и меры ответственности.</p></div><div class="article-list" id="library-administrative"><div class="library-empty">Загружаем административный кодекс…</div></div></section>
+    <section class="view-panel" id="view-assistant" data-view-panel="assistant" hidden>
+      <div class="library-head"><div class="library-kicker">AI LEGAL ASSISTANT</div><h2 class="library-title">ИИ-помощник USSS</h2><p class="library-description">Опишите происшествие голосом или текстом. Помощник сопоставит факты с игровыми законами, укажет возможные статьи и объяснит, каких сведений не хватает.</p></div>
+      <div class="assistant-panel"><label for="assistantSituation">Что произошло?</label><textarea id="assistantSituation" rows="7" maxlength="12000" placeholder="Например: во время сопровождения гражданин дважды ударил сопровождаемое лицо. Опишите участников, действия, место, обстоятельства и доказательства…"></textarea>
+        <div class="assistant-controls"><button type="button" class="assistant-mic" id="assistantMic">🎙 Надиктовать</button><button type="button" class="assistant-send" id="assistantSend">✦ Разобрать ситуацию</button></div>
+        <div class="assistant-status" id="assistantStatus" role="status" aria-live="polite">Голосовой ввод зависит от поддержки браузера. Текст доступен всегда.</div><div class="assistant-answer" id="assistantAnswer" hidden></div><div class="assistant-references" id="assistantReferences" hidden></div>
+      </div>
+    </section>
 
     <footer class="footer"><b>MAJESTIC GOVERNMENT</b> · Инструмент для внутриигрового отыгрыша.<br />Не связан с реальной Секретной службой США, судами или государственными порталами.</footer>
   </main>
+
+  <script>
+    (() => {
+      const $ = id => document.getElementById(id);
+      let loaded = new Set(), recognition = null;
+      const feedback = $("authFeedback");
+      const message = text => feedback.textContent = text || "";
+      async function api(url, options = {}) {
+        const response = await fetch(url, {credentials:"same-origin",cache:"no-store",...options,headers:{"Content-Type":"application/json",...(options.headers||{})}});
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || "Не удалось выполнить запрос.");
+        return data;
+      }
+      function mode(value) {
+        const register = value === "register";
+        $("loginForm").hidden = register; $("registerForm").hidden = !register;
+        $("authHeading").textContent = register ? "Регистрация сотрудника" : "Вход в систему";
+        document.querySelectorAll("[data-auth-mode]").forEach(b => {const yes=b.dataset.authMode===value;b.classList.toggle("active",yes);b.setAttribute("aria-selected",yes?"true":"false");});
+        message("");
+      }
+      function show(user) {
+        document.body.classList.add("has-session");
+        $("accountName").textContent = user.displayName || user.username;
+        $("accountBox").hidden = false; $("authScreen").hidden = true; setView("builder");
+      }
+      function loginView() { document.body.classList.remove("has-session"); $("accountBox").hidden=true; $("authScreen").hidden=false; mode("login"); }
+      function setView(view) {
+        document.querySelectorAll("[data-view-panel]").forEach(p => p.hidden=p.dataset.viewPanel!==view);
+        document.querySelectorAll("[data-view]").forEach(b => {const yes=b.dataset.view===view;b.classList.toggle("active",yes);b.setAttribute("aria-current",yes?"page":"false");});
+        if (view!=="builder" && view!=="assistant") loadLibrary(view);
+      }
+      async function loadLibrary(category) {
+        if (loaded.has(category)) return;
+        const list=$("library-"+category); if(!list) return;
+        list.replaceChildren(); const loading=document.createElement("div");loading.className="library-empty";loading.textContent="Загружаем документы…";list.append(loading);
+        try {
+          const data=await api("/api/library/"+encodeURIComponent(category)); list.replaceChildren();
+          if(!data.articles?.length){const empty=document.createElement("div");empty.className="library-empty";empty.textContent="Документы ещё не добавлены. После получения и проверки исходных законов статьи появятся в этом разделе.";list.append(empty);}
+          else data.articles.forEach(a=>{const card=document.createElement("article");card.className="article-card";const title=document.createElement("h3");title.textContent=a.law_title+" · статья "+a.article+(a.title?" — "+a.title:"");const body=document.createElement("p");body.textContent=a.body;card.append(title,body);if(a.source){const source=document.createElement("div");source.className="article-source";source.textContent="Источник: "+a.source;card.append(source);}list.append(card);});
+          loaded.add(category);
+        } catch(e){list.replaceChildren();const fail=document.createElement("div");fail.className="library-empty";fail.textContent=e.message;list.append(fail);}
+      }
+      document.querySelectorAll("[data-auth-mode]").forEach(b=>b.addEventListener("click",()=>mode(b.dataset.authMode)));
+      $("loginForm").addEventListener("submit",async e=>{e.preventDefault();const b=$("loginForm").querySelector("button[type=submit]");b.disabled=true;message("Проверяем данные…");try{const data=await api("/api/auth/login",{method:"POST",body:JSON.stringify({username:$("loginUsername").value.trim(),password:$("loginPassword").value})});$("loginPassword").value="";show(data.user);}catch(err){message(err.message);}finally{b.disabled=false;}});
+      $("registerForm").addEventListener("submit",async e=>{e.preventDefault();if($("registerPassword").value!==$("registerPasswordConfirm").value){message("Пароли не совпадают.");return;}const b=$("registerForm").querySelector("button[type=submit]");b.disabled=true;message("Создаём аккаунт…");try{const data=await api("/api/auth/register",{method:"POST",body:JSON.stringify({displayName:$("registerDisplayName").value.trim(),username:$("registerUsername").value.trim(),password:$("registerPassword").value})});$("registerPassword").value="";$("registerPasswordConfirm").value="";show(data.user);}catch(err){message(err.message);}finally{b.disabled=false;}});
+      $("logoutButton").addEventListener("click",async()=>{try{await api("/api/auth/logout",{method:"POST",body:"{}"});}catch(e){}loaded.clear();$("loginPassword").value="";loginView();});
+      document.querySelectorAll("[data-view]").forEach(b=>b.addEventListener("click",()=>setView(b.dataset.view)));
+      $("assistantMic").addEventListener("click",()=>{
+        const Speech=window.SpeechRecognition||window.webkitSpeechRecognition;
+        if(!Speech){$("assistantStatus").textContent="Браузер не поддерживает встроенный голосовой ввод. Введите ситуацию текстом.";return;}
+        if(recognition){recognition.stop();return;}
+        recognition=new Speech();recognition.lang="ru-RU";recognition.interimResults=true;recognition.continuous=false;
+        $("assistantMic").classList.add("listening");$("assistantMic").textContent="● Слушаю…";$("assistantStatus").textContent="Говорите. После окончания текст появится в поле.";
+        recognition.onresult=e=>{let finalText="",interim="";for(let i=e.resultIndex;i<e.results.length;i++){if(e.results[i].isFinal)finalText+=e.results[i][0].transcript+" ";else interim+=e.results[i][0].transcript;}if(finalText){const input=$("assistantSituation");input.value=(input.value.trim()?input.value.trim()+" ":"")+finalText.trim();}if(interim)$("assistantStatus").textContent="Распознано: "+interim;};
+        recognition.onerror=()=>{$("assistantStatus").textContent="Не удалось распознать речь. Проверьте доступ к микрофону или введите текст.";};
+        recognition.onend=()=>{recognition=null;$("assistantMic").classList.remove("listening");$("assistantMic").textContent="🎙 Надиктовать";if(!$("assistantStatus").textContent.startsWith("Не удалось"))$("assistantStatus").textContent="Голосовой ввод завершён. Проверьте текст.";};
+        recognition.start();
+      });
+      $("assistantSend").addEventListener("click",async()=>{const situation=$("assistantSituation").value.trim();if(situation.length<8){$("assistantStatus").textContent="Опишите ситуацию подробнее.";return;}const b=$("assistantSend");b.disabled=true;$("assistantAnswer").hidden=true;$("assistantReferences").hidden=true;$("assistantStatus").textContent="Сопоставляем обстоятельства с законодательной базой…";try{const data=await api("/api/assistant",{method:"POST",body:JSON.stringify({situation})});$("assistantAnswer").textContent=data.answer||"Помощник не вернул ответ.";$("assistantAnswer").hidden=false;if(data.references?.length){$("assistantReferences").textContent="Проверенные положения: "+data.references.join("; ");$("assistantReferences").hidden=false;}$("assistantStatus").textContent="Разбор готов. Проверьте факты и ссылки на статьи перед использованием.";}catch(err){$("assistantStatus").textContent=err.message;}finally{b.disabled=false;}});
+      (async()=>{try{const data=await api("/api/auth/me");show(data.user);}catch(e){loginView();if(!String(e.message).includes("войти в аккаунт"))message("Сервис авторизации пока недоступен. Обновите страницу позднее.");}})();
+    })();
+  </script>
 
   <script type="module">
     import { parseCourtDocuments } from "./majestic-ai.js";
