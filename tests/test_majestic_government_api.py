@@ -835,7 +835,7 @@ class Tests(unittest.TestCase):
             self.assertIn("законным", review["note"])
             self.assertTrue(service._article_candidate_is_applicable(refusal, rows[("criminal", "17.6")]))
 
-            ordinary_order_execution = "Я сотрудник USSS, исполняю судебный ордер на задержание; отказа от исполнения и воспрепятствования нет."
+            ordinary_order_execution = "Я сотрудник USSS, исполняю действующий судебный ордер на задержание; человек сотрудничает и не препятствует исполнению."
             self.assertEqual(service._article_specific_review(
                 ordinary_order_execution, rows[("criminal", "16.10.1")]
             )["status"], "excluded")
@@ -875,7 +875,7 @@ class Tests(unittest.TestCase):
             connection.close()
 
     def test_legal_relationship_matrix_groups_authority_procedure_and_rights(self):
-        situation = "Я сотрудник USSS. В холле правительства посетитель не выходит после двух требований покинуть помещение."
+        situation = "Я сотрудник USSS. В холле правительства посетитель не выходит: я дважды потребовал покинуть помещение."
         groups = service._active_legal_relationship_groups(situation)
         group_keys = {key for key, _ in groups}
         self.assertIn("lobby_refusal", group_keys)
