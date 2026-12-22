@@ -338,6 +338,97 @@ class Tests(unittest.TestCase):
             250,
         )
 
+    def test_russian_spoken_english_department_acronyms_and_shift_roles(self):
+        cases = [
+            ("Глава смены эл эс пи ди остановил меня.", {"LSPD"}, "руководитель / старший смены"),
+            ("Я сотрудник пи ди, приехал на вызов.", {"PD"}, "сотрудник / офицер / представитель подразделения"),
+            ("Агент эф-ай-би проверяет документы.", {"FIB"}, "сотрудник / офицер / представитель подразделения"),
+            ("Сотрудник эф би ай прибыл на место.", {"FBI"}, "сотрудник / офицер / представитель подразделения"),
+            ("Старший смены лспд вызвал сотрудников.", {"LSPD"}, "руководитель / старший смены"),
+            ("Офицер ФИБ общается с начальником смены ПД.", {"FIB", "PD"}, "руководитель / старший смены"),
+            ("Сотрудник LSCSD и агент USSS находятся на месте.", {"LSCSD", "USSS"}, "сотрудник / офицер / представитель подразделения"),
+        ]
+        for situation, expected_codes, expected_position in cases:
+            with self.subTest(situation=situation):
+                parsed = service.recognize_rp_entities(situation)
+                codes = {item["code"] for item in parsed["departments"]}
+                self.assertEqual(codes, expected_codes)
+                self.assertIn(expected_position, parsed["positions"])
+                context = service.interpret_situation_context(situation)
+                self.assertTrue(context["departments"])
+
+        # LSPD's spoken spelling ends with "пи-ди"; that suffix is not a second PD.
+        self.assertEqual(
+            {item["code"] for item in service.recognize_rp_entities("Эл эс пи ди")["departments"]},
+            {"LSPD"},
+        )
+        self.assertEqual(
+            {item["code"] for item in service.recognize_rp_entities("Эл эс пи ди и пи ди")["departments"]},
+            {"LSPD", "PD"},
+        )
+        self.assertEqual(
+            {item["code"] for item in service.recognize_rp_entities("Сотрудник ПД на смене.")["departments"]},
+            {"PD"},
+        )
+        self.assertEqual(
+            {item["code"] for item in service.recognize_rp_entities("Сотрудник ФИБ на смене.")["departments"]},
+            {"FIB"},
+        )
+        self.assertEqual(
+            {item["code"] for item in service.recognize_rp_entities("Сотрудник ФБИ на смене.")["departments"]},
+            {"FBI"},
+        )
+
+    def test_local_model_result_cannot_cite_articles_outside_the_legal_candidates(self):
+        import sqlite3
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.execute(
+            "CREATE TABLE legal_articles (category TEXT, law_title TEXT, article TEXT, title TEXT, body TEXT)"
+        )
+        connection.execute(
+            "INSERT INTO legal_articles VALUES (?, ?, ?, ?, ?)",
+            (service.CRIMINAL_LAW_TITLE and "criminal", service.CRIMINAL_LAW_TITLE,
+             "17.6", "Неповиновение", "Неповиновение законному требованию правомочного лица."),
+        )
+        rows = connection.execute("SELECT * FROM legal_articles").fetchall()
+        model_output = {
+            "quick_reply": "Я сотрудник USSS. Прошу прекратить нарушение.",
+            "summary": "Проверяемая ситуация.",
+            "mission_label": "Служебное мероприятие",
+            "incident_label": "Возможное неповиновение",
+            "legal_analysis": "Нужно проверить обстоятельства и законность требования.",
+            "important_nuance": "Само присутствие не доказывает правонарушение.",
+            "steps": [{"title": "Зафиксируй", "detail": "Сохрани видео и данные свидетелей."}],
+            "checks_to_verify": ["Проверь полномочия и законность требования."],
+            "selected_references": [
+                {"category": "criminal", "article": "17.6", "reason": "Соответствует проверяемым фактам."},
+                {"category": "criminal", "article": "99.99", "reason": "Вымышленная статья."},
+                {"category": "administrative", "article": "17.6", "reason": "Неверная категория."},
+            ],
+            "recognized_departments": ["LSPD", "NOT_A_REAL_UNIT"],
+            "recognized_positions": ["старший смены"],
+        }
+        try:
+            validated = service._validate_local_model_result(model_output, rows)
+            self.assertEqual(len(validated["selected_references"]), 1)
+            self.assertEqual(validated["selected_references"][0]["row"]["article"], "17.6")
+            self.assertEqual(validated["recognized_departments"], ["LSPD"])
+            self.assertEqual(validated["recognized_positions"], ["старший смены"])
+            self.assertTrue(validated["steps"])
+            self.assertTrue(validated["checks_to_verify"])
+        finally:
+            connection.close()
+
+    def test_local_model_is_disabled_without_local_runtime_configuration(self):
+        with mock.patch.object(service, "LOCAL_LLM_ENABLED", False):
+            self.assertFalse(service._local_model_ready())
+            self.assertIsNone(service._call_local_language_model(
+                "Сотрудник LSPD находится на месте.", 
+                service.interpret_situation_context("Сотрудник LSPD находится на месте."),
+                [],
+            ))
+
     def test_local_legal_engine_does_not_need_external_ai_configuration(self):
         os.environ.pop("MAJESTIC_AI_API_KEY", None)
         os.environ.pop("MAJESTIC_AI_MODEL", None)
