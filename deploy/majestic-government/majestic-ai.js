@@ -125,7 +125,7 @@ function extractedPersonName(value) {
 
 function extractListedPersonNames(value) {
   return String(value ?? "")
-    .split(/\\s*(?:,|;|&|\\/)\\s*|\\s+и\\s+/u)
+    .split(/\s*(?:,|;|&|\/)\s*|\s+и\s+/u)
     .map(extractedPersonName)
     .filter(Boolean);
 }
@@ -291,7 +291,7 @@ export function parseCourtDocuments(sourceText) {
     const tail = text.slice(start);
     const list = tail.match(directNameListPattern);
     if (!list) continue;
-    const trailingWord = tail.slice(list[0].length).trim().match(/^[\\p{L}]+/u)?.[0] ?? "";
+    const trailingWord = tail.slice(list[0].length).trim().match(/^[\p{L}]+/u)?.[0] ?? "";
     recipients.push(...extractListedPersonNames(list[1] + (trailingWord ? " " + trailingWord : "")));
   }
 
