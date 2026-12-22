@@ -2,11 +2,15 @@
 
 This directory contains a standalone RP-only HTML page and an Nginx installer.
 
-The deployment workflow is scoped to the exact HTTPS virtual host for
-`avito.cobaltinc.ru` and the URL prefix `/Majestic/`. It writes the page to
-`/var/www/majestic-government`, adds a dedicated Nginx snippet, tests the Nginx
-configuration, and reloads Nginx. It does not rebuild or restart the application,
-change its database, or alter the domain's root location.
+The complete MAJESTIC GOVERNMENT site is served from
+`https://gov.cobaltinc.ru/` using `/var/www/majestic-government`.
+
+The former `https://avito.cobaltinc.ru/Majestic` URL is retired and returns
+HTTP `410 Gone`. The deployment keeps the dedicated Nginx route disabled on
+the Avito host and retains the shared page files because they are still used by
+`gov.cobaltinc.ru`. Automated checks verify both the retired Avito URL and the
+live gov page/parser. The change does not rebuild or restart the Avito parser,
+change its database, or alter the Avito domain's root location.
 
 The workflow reuses the already configured VDS Actions Secrets:
 `VPS_ROOT_PASSWORD` and optional `VPS_SSH_PORT` (defaults to 22). It connects as
