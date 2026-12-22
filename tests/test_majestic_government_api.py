@@ -1229,6 +1229,42 @@ class Tests(unittest.TestCase):
         self.assertEqual(payload["response_format"], {"type": "json_object"})
         self.assertIn("candidate_legal_articles", payload["messages"][1]["content"])
 
+    def test_gemini_provider_uses_flash_lite_and_takes_priority_over_sambanova(self):
+        response = mock.MagicMock()
+        response.__enter__.return_value.read.return_value = json.dumps({
+            "choices": [{"message": {"content": json.dumps({"model_test": True})}}]
+        }).encode()
+        validated = {
+            "quick_reply": "Проверяю обстоятельства.",
+            "steps": [],
+            "checks_to_verify": [],
+        }
+        with (
+            mock.patch.object(service, "GEMINI_API_KEY", "gemini-test-key"),
+            mock.patch.object(service, "SAMBANOVA_API_KEY", "sambanova-test-key"),
+            mock.patch.object(service, "GROQ_API_KEY", "gsk-test-only-not-a-real-key"),
+            mock.patch.object(service, "LOCAL_LLM_ENABLED", False),
+            mock.patch.object(service, "_validate_local_model_result", return_value=validated),
+            mock.patch.object(service.urllib.request, "urlopen", return_value=response) as urlopen,
+        ):
+            result = service._call_local_language_model(
+                "Я сотрудник USSS. Нужно проверить обстоятельства задержания.", {}, []
+            )
+        self.assertIsNotNone(result)
+        self.assertEqual(result["_provider"], "gemini")
+        request = urlopen.call_args.args[0]
+        self.assertEqual(
+            request.full_url,
+            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+        )
+        self.assertEqual(request.get_header("Authorization"), "Bearer gemini-test-key")
+        payload = json.loads(request.data.decode("utf-8"))
+        self.assertEqual(payload["model"], "gemini-3.5-flash-lite")
+        self.assertEqual(payload["max_tokens"], 1100)
+        self.assertEqual(payload["response_format"], {"type": "json_object"})
+        self.assertNotIn("reasoning_format", payload)
+        self.assertIn("candidate_legal_articles", payload["messages"][1]["content"])
+
     def test_sambanova_provider_uses_gpt_oss_and_takes_priority_over_groq(self):
         response = mock.MagicMock()
         response.__enter__.return_value.read.return_value = json.dumps({
@@ -1278,6 +1314,27 @@ class Tests(unittest.TestCase):
                 "Я сотрудник USSS. Нужно проверить обстоятельства задержания.", {}, []
             )
         self.assertIsNone(result)
+
+    def test_health_prefers_gemini_and_never_exposes_provider_keys(self):
+        gemini_secret = "gemini-test-key"
+        samba_secret = "sambanova-test-key"
+        groq_secret = "gsk-test-only-not-a-real-key"
+        with (
+            mock.patch.object(service, "GEMINI_API_KEY", gemini_secret),
+            mock.patch.object(service, "SAMBANOVA_API_KEY", samba_secret),
+            mock.patch.object(service, "GROQ_API_KEY", groq_secret),
+            mock.patch.object(service, "_local_model_ready", return_value=False),
+        ):
+            status, health = self.call("/api/health")
+        self.assertEqual(status, 200)
+        self.assertTrue(health["gemini_enabled"])
+        self.assertTrue(health["sambanova_enabled"])
+        self.assertTrue(health["groq_enabled"])
+        self.assertEqual(health["language_model_provider"], "gemini")
+        serialized = json.dumps(health)
+        self.assertNotIn(gemini_secret, serialized)
+        self.assertNotIn(samba_secret, serialized)
+        self.assertNotIn(groq_secret, serialized)
 
     def test_health_prefers_sambanova_and_never_exposes_provider_keys(self):
         groq_secret = "gsk-test-only-not-a-real-key"
