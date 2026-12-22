@@ -51,6 +51,7 @@ jobs:
               'data-view="usss"', 'data-view="criminal"',
               'data-view="administrative"', 'data-view="assistant"',
               'api("/api/auth/me")', 'api("/api/assistant"',
+              'button.addEventListener("click", () => mode(button.dataset.authMode))',
           ]
           forbidden_home = [
               'registerFirstName', 'registerLastName', 'bootstrapForm',
