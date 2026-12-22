@@ -84,6 +84,8 @@ jobs:
               'data-view="administrative"', 'data-view="assistant"',
               'Автономный правовой модуль USSS', 'Уголовным и Административным кодексами',
               'id="assistantStop"', 'id="assistantAudioPlayer"', 'id="assistantSendAudio"',
+              'id="assistantQuickReply"', 'id="assistantQuickReplyText"', 'id="assistantQuickCopy"',
+              'ПЕРВЫМ ДЕЛОМ — ЧТО ОТВЕТИТЬ',
               'MediaRecorder', '/api/assistant/transcribe',
               'Распознавание выполняется на VDS', 'api("/api/auth/me")', 'api("/api/assistant"',
               'button.addEventListener("click", () => mode(button.dataset.authMode))',
@@ -107,9 +109,10 @@ jobs:
               "def local_legal_analysis", "ADMIN_ARTICLE_HINTS", "CRIMINAL_ARTICLE_HINTS",
               "is_usss_interference_case", "USSS_INTERFERENCE_LEGAL_REFERENCES",
               "is_prosecutor_escort_interference_case", "PROSECUTOR_ESCORT_LEGAL_REFERENCES",
+              "def interpret_situation_context", "def primary_spoken_reply",
+              '"quick_reply": quick_reply', '"engine": "local-legal-rules-v2"',
               "def transcribe_recording", "def transcribe_assistant_audio",
               "from vosk import Model, SetLogLevel",
-              '"engine": "local-legal-rules-v1"',
               'ADMIN_LAW_TITLE = "Административный кодекс штата Сан-Андреас"',
           ]
           forbidden_api = [
