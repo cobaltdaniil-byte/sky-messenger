@@ -123,6 +123,13 @@ function extractedPersonName(value) {
   return null;
 }
 
+function extractListedPersonNames(value) {
+  return String(value ?? "")
+    .split(/\\s*(?:,|;|&|\\/)\\s*|\\s+и\\s+/u)
+    .map(extractedPersonName)
+    .filter(Boolean);
+}
+
 // Keep OCR-derived judicial instructions clean of pale seal and judge-signature overlays.
 function removeSignatureAndOcrNoise(point) {
   let result = String(point ?? "").trim();
@@ -220,11 +227,7 @@ export function parseCourtDocuments(sourceText) {
     "giu"
   );
   for (const match of text.matchAll(rolePattern)) {
-    const names = match[1].match(new RegExp(personNamePattern, "gu")) ?? [];
-    for (const candidate of names) {
-      const name = extractedPersonName(candidate);
-      if (name) recipients.push(name);
-    }
+    recipients.push(...extractListedPersonNames(match[1]));
   }
 
   const lawsuitPattern = /№\s*\d{1,8}\s+([A-Z][A-Za-z'-]+\s+[A-Z][A-Za-z'-]+)\s*\(\d{3,}\)\s+против\s+([A-Z][A-Za-z'-]+\s+[A-Z][A-Za-z'-]+)\s*\(\d{3,}\)/giu;
@@ -288,11 +291,8 @@ export function parseCourtDocuments(sourceText) {
     const tail = text.slice(start);
     const list = tail.match(directNameListPattern);
     if (!list) continue;
-    const names = list[1].match(new RegExp(personNamePattern, "gu")) ?? [];
-    for (const candidate of names) {
-      const name = extractedPersonName(candidate);
-      if (name) recipients.push(name);
-    }
+    const trailingWord = tail.slice(list[0].length).trim().match(/^[\\p{L}]+/u)?.[0] ?? "";
+    recipients.push(...extractListedPersonNames(list[1] + (trailingWord ? " " + trailingWord : "")));
   }
 
   // Court documents can name the same USSS assignment by role instead of acronym:
