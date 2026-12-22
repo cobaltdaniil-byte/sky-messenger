@@ -365,7 +365,7 @@ class Tests(unittest.TestCase):
         detention_reply = service.primary_spoken_reply(
             detention, service.local_legal_analysis(detention, service.legal_matches(detention))
         )
-        self.assertIn("основании задержания", detention_reply)
+        self.assertIn("кто принимает решение о задержании", detention_reply)
 
         search = "Сотрудник требует провести досмотр личных вещей гражданина."
         self.assertEqual(service.interpret_situation_context(search)["key"], "search")
