@@ -1859,7 +1859,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urllib.parse.urlparse(self.path).path
         if path == "/api/health":
-            self.send_json(200, {"ok": True})
+            self.send_json(200, {"ok": True, "local_llm_enabled": LOCAL_LLM_ENABLED, "local_llm_ready": _local_model_ready()})
             return
         if path == "/api/admin/auth/me":
             user = self.require_admin()
@@ -2231,14 +2231,31 @@ class Handler(BaseHTTPRequestHandler):
             return
         context = interpret_situation_context(situation)
         matches = legal_matches(situation)
-        answer = local_legal_analysis(situation, matches)
-        quick_reply = primary_spoken_reply(situation, answer)
-        action_plan = employee_action_plan(situation)
-        refs = []
-        for item in matches:
-            ref = _article_reference(item)
-            if ref not in refs:
-                refs.append(ref)
+        model_result = _call_local_language_model(situation, context, matches)
+        if model_result:
+            answer, refs = _model_grounded_answer(model_result)
+            quick_reply = model_result["quick_reply"]
+            action_plan = {
+                "steps": model_result["steps"],
+                "checks_to_verify": model_result["checks_to_verify"],
+            }
+            if model_result["mission_label"]:
+                context["mission_label"] = model_result["mission_label"]
+            if model_result["incident_label"]:
+                context["label"] = model_result["incident_label"]
+            context["roles"] = list(dict.fromkeys(context["roles"] + model_result["recognized_positions"]))
+            context["recognized_departments"] = model_result["recognized_departments"]
+            engine = "local-language-model-grounded-v1"
+        else:
+            answer = local_legal_analysis(situation, matches)
+            quick_reply = primary_spoken_reply(situation, answer)
+            action_plan = employee_action_plan(situation)
+            refs = []
+            for item in matches:
+                ref = _article_reference(item)
+                if ref not in refs:
+                    refs.append(ref)
+            engine = "local-legal-rules-v4-lexicon-context"
         self.send_json(200, {
             "answer": answer,
             "quick_reply": quick_reply,
@@ -2252,9 +2269,12 @@ class Handler(BaseHTTPRequestHandler):
                 "roles": context["roles"],
                 "actions": context["actions"],
                 "locations": context["locations"],
+                "departments": context.get("departments", []),
+                "positions": context.get("positions", []),
             },
             "references": refs,
-            "engine": "local-legal-rules-v4-lexicon-context",
+            "engine": engine,
+            "ai_mode": "local-language-model" if model_result else "local-rules-fallback",
             "sources": ["usss", "criminal", "administrative"],
         })
 
