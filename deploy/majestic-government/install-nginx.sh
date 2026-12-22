@@ -270,7 +270,7 @@ try:
         ai_module = f.read()
     if b"MAJESTIC GOVERNMENT" not in html or b"majestic-ai.js" not in html:
         raise RuntimeError("The uploaded staff HTML does not contain the expected title or AI parser reference.")
-    if b"Панель администратора" not in admin_html or b"/api/admin/requests" not in admin_html:
+    if "Панель администратора" not in admin_html.decode("utf-8") or b"/api/admin/requests" not in admin_html:
         raise RuntimeError("The standalone administrator page is missing required content.")
     if b"parseCourtDocuments" not in ai_module:
         raise RuntimeError("The uploaded AI parser module is invalid.")
