@@ -468,7 +468,7 @@
 
           <div class="section-label" style="margin-top:24px">Судебное дело</div>
           <div class="field-grid">
-            <div class="field"><label for="caseType">Тип документа</label><select id="caseType"><option value="иск">Иск</option><option value="определение">Определение</option><option value="решение">Решение</option></select></div>
+            <div class="field"><label for="caseType">Тип документа</label><select id="caseType"><option value="иск">Иск</option><option value="административный иск">Административный иск</option><option value="определение">Определение</option><option value="решение">Решение</option></select></div>
             <div class="field"><label for="caseNumber">Номер дела</label><input id="caseNumber" placeholder="Например, 24-01852" autocomplete="off" /></div>
             <div class="field full"><label for="court">Суд штата San-Andreas</label><select id="court"><option value="Верховный">Верховный суд</option><option value="Апелляционный">Апелляционный суд</option><option value="Окружной">Окружной суд</option></select></div>
           </div>
@@ -1353,6 +1353,28 @@
           } finally {
             section.width = 1;
             section.height = 1;
+          }
+        }
+        // Add a focused sparse-text pass for the upper caption on tall, narrow scans.
+        // This is where slash-form case/act IDs and Plaintiff/Defendant labels usually sit.
+        // It stays entirely in the browser and complements the normal full-width strips.
+        if (source.height > source.width * 2.2 && source.width < 2000 &&
+            typeof worker.setParameters === 'function') {
+          const headerHeight = Math.min(source.height, Math.max(900, Math.round(source.width * 1.15)));
+          const header = document.createElement('canvas');
+          header.width = source.width;
+          header.height = headerHeight;
+          const headerContext = header.getContext('2d', { willReadFrequently: true });
+          headerContext.drawImage(source, 0, 0, source.width, headerHeight,
+            0, 0, header.width, header.height);
+          try {
+            await worker.setParameters({ tessedit_pageseg_mode: '11' });
+            const headerResult = await worker.recognize(header);
+            if (headerResult.data.text) recognized.unshift(headerResult.data.text);
+          } finally {
+            try { await worker.setParameters({ tessedit_pageseg_mode: '3' }); } catch (error) {}
+            header.width = 1;
+            header.height = 1;
           }
         }
         return recognized.join('\n');
