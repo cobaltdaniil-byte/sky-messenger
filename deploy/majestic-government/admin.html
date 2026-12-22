@@ -146,11 +146,11 @@
       </section>
       <section class="panel" style="margin-bottom:15px">
         <h2>Настройки SOCKS5-прокси для ИИ</h2>
-        <p class="lead" style="margin-bottom:14px">Протокол: SOCKS5. Введите параметры прокси. Пароль сохраняется зашифрованным на сервере и после сохранения скрывается.</p>
+        <p class="lead" style="margin-bottom:14px">Протокол: SOCKS5. Gemini и Groq подключаются через указанный прокси. Пароль хранится зашифрованным на сервере и после сохранения скрывается.</p>
         <form class="form" id="proxySettingsForm">
           <label class="proxy-toggle" for="proxyEnabled">
             <input id="proxyEnabled" type="checkbox">
-            <span>Использовать SOCKS5 только для запросов ИИ к Groq</span>
+            <span>Использовать SOCKS5 для запросов ИИ к Gemini и Groq</span>
           </label>
           <div class="proxy-grid">
             <div class="field"><label for="proxyHost">IP-адрес или хост прокси</label><input id="proxyHost" maxlength="253" autocomplete="off" placeholder="Например, 203.0.113.10"></div>
@@ -160,13 +160,13 @@
           </div>
           <div class="proxy-actions">
             <button class="primary" type="submit">Сохранить настройки</button>
-            <button class="secondary" type="button" id="testProxyButton">Проверить Groq через прокси</button>
+            <button class="secondary" type="button" id="testProxyButton">Проверить Gemini и Groq через прокси</button>
             <button class="secondary" type="button" id="clearProxyButton">Удалить настройки</button>
           </div>
         </form>
         <div class="proxy-status" id="proxyStatus" role="status" aria-live="polite">Загрузка настроек…</div>
         <p class="feedback" id="proxyFeedback" role="status" aria-live="polite"></p>
-        <p class="section-note">Прокси не меняет сетевые настройки VDS. Сайт, база данных, распознавание речи, Gemini и SambaNova продолжают работать напрямую.</p>
+        <p class="section-note">SOCKS5 используется только для запросов к Gemini и Groq. Сайт, база данных, распознавание речи, SambaNova и остальные соединения VDS работают напрямую.</p>
       </section>
       <div class="grid">
         <section class="panel"><h2>Новые заявки</h2><div class="list" id="pendingList"><div class="empty">Загрузка…</div></div></section>
@@ -344,7 +344,7 @@
         const button = $("testProxyButton");
         const feedback = $("proxyFeedback");
         button.disabled = true;
-        feedback.textContent = "Проверяем соединение с Groq через SOCKS5…";
+        feedback.textContent = "Проверяем Gemini и Groq через SOCKS5…";
         try {
           const result = await api("/api/admin/settings/proxy/test", {
             method: "POST",

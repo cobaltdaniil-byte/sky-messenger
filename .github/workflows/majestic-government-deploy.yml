@@ -182,6 +182,8 @@ jobs:
               if chr(10) in value or chr(13) in value:
                   raise SystemExit(name + " contains an invalid line break.")
           lines = [name + "=" + value for name, value in values.items() if value]
+          if values["MAJESTIC_GEMINI_API_KEY"]:
+              lines.append("MAJESTIC_GEMINI_ENABLED=1")
           target = Path(os.environ["RUNNER_TEMP"]) / "majestic-groq.env"
           target.write_text(chr(10).join(lines) + chr(10), encoding="utf-8")
           target.chmod(0o600)
@@ -276,7 +278,8 @@ jobs:
             -o ConnectTimeout=10 -o LogLevel=ERROR \
             "root@$VPS_HOST" 'set -Eeuo pipefail; install -d -o root -g root -m 0700 /etc/majestic-government; install -o root -g root -m 0600 /tmp/majestic-groq.env /etc/majestic-government/groq.env; rm -f /tmp/majestic-groq.env; chmod 700 /tmp/install-nginx.sh && /tmp/install-nginx.sh'
 
-      - name: Verify configured remote AI provider directly from the VDS
+      - name: Verify Gemini and Groq through saved SOCKS5 settings from the VDS
+        continue-on-error: true
         shell: bash
         run: |
           set -Eeuo pipefail

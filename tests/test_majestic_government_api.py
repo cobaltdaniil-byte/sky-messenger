@@ -1470,32 +1470,32 @@ class Tests(unittest.TestCase):
         self.assertFalse(cleared["settings"]["enabled"])
         self.assertFalse(cleared["settings"]["password_set"])
 
-    def test_groq_uses_socks5_transport_but_other_providers_stay_direct(self):
-        request = urllib.request.Request(
-            "https://api.groq.com/openai/v1/chat/completions",
-            data=b"{}",
-            headers={"Authorization": "Bearer fake-test-key"},
-            method="POST",
-        )
+    def test_gemini_and_groq_use_socks5_transport_while_sambanova_stays_direct(self):
+        proxy_url = "socks5h://proxy-user:proxy-pass@198.51.100.12:1080"
         mocked_response = mock.Mock(status=200, data=b'{"ok":true}', reason="OK", headers={})
         with (
-            mock.patch.object(service, "_groq_proxy_url", return_value="socks5h://proxy-user:proxy-pass@198.51.100.12:1080"),
+            mock.patch.object(service, "_ai_proxy_url", return_value=proxy_url),
             mock.patch("urllib3.contrib.socks.SOCKSProxyManager") as manager_factory,
         ):
             manager = manager_factory.return_value
             manager.request.return_value = mocked_response
-            with service._open_provider_request(request, 15, "groq") as response:
-                self.assertEqual(response.read(), b'{"ok":true}')
-            self.assertEqual(manager_factory.call_args.kwargs["proxy_url"],
-                             "socks5h://proxy-user:proxy-pass@198.51.100.12:1080")
-            self.assertEqual(manager.request.call_args.args[0], "POST")
-            self.assertEqual(manager.request.call_args.args[1], request.full_url)
-            manager.clear.assert_called_once()
+            for provider, endpoint in (
+                ("gemini", "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"),
+                ("groq", "https://api.groq.com/openai/v1/chat/completions"),
+            ):
+                request = urllib.request.Request(endpoint, data=b"{}", method="POST")
+                with service._open_provider_request(request, 15, provider) as response:
+                    self.assertEqual(response.read(), b'{"ok":true}')
+                self.assertEqual(manager.request.call_args.args[0], "POST")
+                self.assertEqual(manager.request.call_args.args[1], endpoint)
+            self.assertEqual(manager_factory.call_count, 2)
+            self.assertEqual(manager_factory.call_args.kwargs["proxy_url"], proxy_url)
+            self.assertEqual(manager.clear.call_count, 2)
 
         direct_request = urllib.request.Request("https://api.sambanova.ai/v1/chat/completions")
         direct_response = io.BytesIO(b"direct")
         with (
-            mock.patch.object(service, "_groq_proxy_url") as proxy_config,
+            mock.patch.object(service, "_ai_proxy_url") as proxy_config,
             mock.patch.object(service.urllib.request, "urlopen", return_value=direct_response) as direct_open,
         ):
             with service._open_provider_request(direct_request, 10, "sambanova") as response:
@@ -1503,26 +1503,30 @@ class Tests(unittest.TestCase):
             proxy_config.assert_not_called()
             direct_open.assert_called_once_with(direct_request, timeout=10)
 
-    def test_admin_proxy_test_endpoint_returns_safe_status_only(self):
+    def test_admin_proxy_test_endpoint_checks_gemini_and_groq_without_exposing_keys(self):
         status, admin = self.bootstrap()
         self.assertEqual(status, 201, admin)
         self.assertEqual(self.call("/api/admin/settings/proxy", {
             "enabled": True, "host": "198.51.100.20", "port": 1080,
             "username": "", "password": ""
         })[0], 200)
-        fake_result = io.BytesIO(json.dumps({
-            "choices": [{"message": {"content": "OK"}}]
-        }).encode())
+        fake_payload = json.dumps({
+            "choices": [{"message": {"content": '{"proxy_ready":true}'}}]
+        }).encode()
         with (
+            mock.patch.object(service, "GEMINI_ENABLED", True),
+            mock.patch.object(service, "GEMINI_API_KEY", "gemini-test-key"),
             mock.patch.object(service, "GROQ_API_KEY", "gsk-test-only-not-a-real-key"),
-            mock.patch.object(service, "_open_provider_request", return_value=fake_result) as open_request,
+            mock.patch.object(service, "_open_provider_request", side_effect=lambda *args: io.BytesIO(fake_payload)) as open_request,
         ):
             status, result = self.call("/api/admin/settings/proxy/test", {})
         self.assertEqual(status, 200, result)
         self.assertTrue(result["ok"])
-        self.assertEqual(result["model"], service.GROQ_MODEL)
-        self.assertNotIn("gsk-test-only-not-a-real-key", json.dumps(result))
-        self.assertEqual(open_request.call_args.args[2], "groq")
+        self.assertEqual([call.args[2] for call in open_request.call_args_list], ["gemini", "groq"])
+        self.assertEqual([item["ok"] for item in result["providers"]], [True, True])
+        serialized = json.dumps(result)
+        self.assertNotIn("gemini-test-key", serialized)
+        self.assertNotIn("gsk-test-only-not-a-real-key", serialized)
 
     def test_admin_page_contains_private_socks5_settings_controls(self):
         page = (pathlib.Path(__file__).resolve().parents[1] / "deploy" / "majestic-government" / "admin.html").read_text(encoding="utf-8")
@@ -1532,7 +1536,7 @@ class Tests(unittest.TestCase):
         self.assertIn('id="proxyPassword" type="password"', page)
         self.assertIn("Протокол: SOCKS5", page)
         self.assertIn("/api/admin/settings/proxy", page)
-        self.assertIn("только для запросов ИИ к Groq", page)
+        self.assertIn("для запросов ИИ к Gemini и Groq", page)
 
     def test_socks5_fernet_key_file_accepts_generated_key_with_newline(self):
         from cryptography.fernet import Fernet

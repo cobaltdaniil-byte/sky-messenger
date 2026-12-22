@@ -1,11 +1,19 @@
 #!/usr/bin/env python3
-"""Verify configured remote MAJESTIC AI providers from the VDS without logging secrets."""
+"""Verify Gemini and Groq inference through the saved MAJESTIC SOCKS5 settings."""
 from __future__ import annotations
 
 import json
+import os
+import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
+
+SERVICE_DIR = Path("/opt/majestic-government")
+os.environ.setdefault("MAJESTIC_DB_PATH", "/var/lib/majestic-government/app.sqlite3")
+os.environ.setdefault("MAJESTIC_PROXY_KEY_PATH", "/etc/majestic-government/proxy-credentials.key")
+sys.path.insert(0, str(SERVICE_DIR))
+import api as service  # noqa: E402
 
 ENV_FILE = Path("/etc/majestic-government/groq.env")
 
@@ -21,54 +29,21 @@ def read_env_value(name: str) -> str:
 
 
 def smoke(provider: str, key: str, url: str, model: str, token_field: str) -> bool:
-    if provider == "gemini":
-        catalog_url = "https://generativelanguage.googleapis.com/v1beta/openai/models"
-        catalog_request = urllib.request.Request(
-            catalog_url,
-            headers={
-                "Authorization": "Bearer " + key,
-                "Accept": "application/json",
-                "User-Agent": "MAJESTIC-GOVERNMENT/1.0 (+https://gov.cobaltinc.ru; API connectivity check)",
-            },
-        )
-        try:
-            with urllib.request.urlopen(catalog_request, timeout=30) as response:
-                catalog = json.loads(response.read(2_000_000).decode("utf-8"))
-            names = [
-                str(item.get("id", ""))
-                for item in catalog.get("data", [])
-                if isinstance(item, dict)
-            ]
-            print("MAJESTIC_GEMINI_MODEL_IN_CATALOG=" + ("1" if model in names else "0"))
-            if model not in names:
-                print("MAJESTIC_GEMINI_FLASH_MODELS=" + ",".join(
-                    name for name in names if "flash" in name.lower()
-                )[:600])
-        except urllib.error.HTTPError as exc:
-            raw = b""
-            try:
-                raw = exc.fp.read(4000) if exc.fp else exc.read(4000)
-            except Exception:
-                pass
-            print("MAJESTIC_GEMINI_CATALOG_HTTP=" + str(exc.code))
-            if raw:
-                print("MAJESTIC_GEMINI_CATALOG_BODY=" + raw.decode("utf-8", errors="replace")[:600])
-        except Exception as exc:
-            print("MAJESTIC_GEMINI_CATALOG_ERROR=" + type(exc).__name__)
-
     payload = {
         "model": model,
         "messages": [
             {
                 "role": "user",
-                "content": 'Return exactly this JSON object: {"vds_ready": true}',
+                "content": 'Return exactly this JSON object: {"proxy_ready": true}',
             }
         ],
+        "response_format": {"type": "json_object"},
         "temperature": 0.1,
-        token_field: 256,
+        token_field: 128,
     }
-    if provider == "sambanova":
+    if provider == "groq":
         payload["reasoning_effort"] = "low"
+        payload["reasoning_format"] = "hidden"
     request = urllib.request.Request(
         url,
         data=json.dumps(payload).encode("utf-8"),
@@ -76,71 +51,65 @@ def smoke(provider: str, key: str, url: str, model: str, token_field: str) -> bo
             "Authorization": "Bearer " + key,
             "Content-Type": "application/json",
             "Accept": "application/json",
-            "User-Agent": "MAJESTIC-GOVERNMENT/1.0 (+https://gov.cobaltinc.ru; server-to-server API client)",
+            "User-Agent": "MAJESTIC-GOVERNMENT/1.0 (+https://gov.cobaltinc.ru; SOCKS5 provider check)",
         },
         method="POST",
     )
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:
+        with service._open_provider_request(request, timeout=45, provider=provider) as response:
             envelope = json.loads(response.read(1_000_000).decode("utf-8"))
         content = envelope["choices"][0]["message"]["content"]
         answer = json.loads(content)
-        if answer.get("vds_ready") is not True:
+        if answer.get("proxy_ready") is not True:
             raise ValueError("unexpected response")
-        print("MAJESTIC_" + provider.upper() + "_VDS_INFERENCE=ok MODEL=" + model)
+        print("MAJESTIC_" + provider.upper() + "_SOCKS5_INFERENCE=ok MODEL=" + model)
         return True
     except urllib.error.HTTPError as exc:
-        print("MAJESTIC_" + provider.upper() + "_VDS_INFERENCE=failed HTTP=" + str(exc.code))
-        raw = b""
-        try:
-            raw = exc.fp.read(8000) if exc.fp else exc.read(8000)
-        except Exception:
-            pass
-        message = raw.decode("utf-8", errors="replace").replace(key, "[redacted]")[:700]
-        if message:
-            print("MAJESTIC_" + provider.upper() + "_VDS_DETAIL=" + message)
-        for header in ("content-type", "server", "www-authenticate"):
-            value = str(exc.headers.get(header, ""))[:180]
-            if value:
-                print("MAJESTIC_" + provider.upper() + "_VDS_" + header.upper().replace("-", "_") + "=" + value)
+        print("MAJESTIC_" + provider.upper() + "_SOCKS5_INFERENCE=failed HTTP=" + str(exc.code))
     except Exception as exc:
-        print("MAJESTIC_" + provider.upper() + "_VDS_INFERENCE=failed ERROR=" + type(exc).__name__)
+        print("MAJESTIC_" + provider.upper() + "_SOCKS5_INFERENCE=failed ERROR=" + type(exc).__name__)
     return False
 
 
 def main() -> int:
-    providers = [
-        (
-            "sambanova",
-            "MAJESTIC_SAMBANOVA_API_KEY",
-            "https://api.sambanova.ai/v1/chat/completions",
-            "gpt-oss-120b",
-            "max_completion_tokens",
-        ),
-    ]
-    # Google currently rejects this VDS IP with FAILED_PRECONDITION location restriction.
-    # Only retry Gemini if an administrator explicitly enables it after the IP is reclassified.
-    if read_env_value("MAJESTIC_GEMINI_ENABLED").lower() in {"1", "true", "yes", "on"}:
-        providers.append((
+    settings = service.admin_proxy_settings()
+    if not settings["enabled"] or not settings["configured"]:
+        print("MAJESTIC_SOCKS5_PROXY=not_configured_or_disabled")
+        return 1
+
+    results = []
+    gemini_key = read_env_value("MAJESTIC_GEMINI_API_KEY")
+    gemini_enabled = read_env_value("MAJESTIC_GEMINI_ENABLED").lower() in {"1", "true", "yes", "on"}
+    if gemini_key and gemini_enabled:
+        results.append(smoke(
             "gemini",
-            "MAJESTIC_GEMINI_API_KEY",
+            gemini_key,
             "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
             "gemini-3.5-flash-lite",
             "max_tokens",
         ))
+    else:
+        print("MAJESTIC_GEMINI_SOCKS5_INFERENCE=skipped_key_or_provider_disabled")
 
-    configured = 0
-    for provider, env_name, url, model, token_field in providers:
-        key = read_env_value(env_name)
-        if not key:
-            continue
-        configured += 1
-        if smoke(provider, key, url, model, token_field):
-            return 0
-    if configured == 0:
-        print("MAJESTIC_REMOTE_AI_INFERENCE=skipped_no_enabled_remote_provider_key")
+    groq_key = read_env_value("MAJESTIC_GROQ_API_KEY")
+    if groq_key:
+        results.append(smoke(
+            "groq",
+            groq_key,
+            "https://api.groq.com/openai/v1/chat/completions",
+            "openai/gpt-oss-120b",
+            "max_completion_tokens",
+        ))
+    else:
+        print("MAJESTIC_GROQ_SOCKS5_INFERENCE=skipped_no_api_key")
+
+    if not results:
+        print("MAJESTIC_SOCKS5_PROVIDER_CHECK=skipped_no_configured_provider")
+        return 1
+    if all(results):
+        print("MAJESTIC_SOCKS5_PROVIDER_CHECK=ok")
         return 0
-    print("MAJESTIC_REMOTE_AI_INFERENCE=failed_all_enabled_providers")
+    print("MAJESTIC_SOCKS5_PROVIDER_CHECK=partial_or_failed")
     return 1
 
 

@@ -238,7 +238,7 @@ def admin_proxy_settings() -> dict:
     }
 
 
-def save_groq_proxy_settings(data: dict) -> dict:
+def save_ai_proxy_settings(data: dict) -> dict:
     enabled = data.get("enabled")
     if not isinstance(enabled, bool):
         raise ValueError("Укажите, нужно ли включить SOCKS5.")
@@ -314,13 +314,13 @@ def save_groq_proxy_settings(data: dict) -> dict:
     return admin_proxy_settings()
 
 
-def clear_groq_proxy_settings() -> None:
+def clear_ai_proxy_settings() -> None:
     with PROXY_SETTINGS_LOCK:
         with _managed_proxy_connection() as db:
             db.execute("DELETE FROM ai_proxy_settings WHERE id = 1")
 
 
-def _groq_proxy_url() -> str:
+def _ai_proxy_url() -> str:
     row = _read_proxy_row()
     if not row or not row["enabled"] or not row["host"]:
         return ""
@@ -341,8 +341,8 @@ def _groq_proxy_url() -> str:
 
 
 def _open_provider_request(request, timeout: int, provider: str):
-    """Use SOCKS5 for Groq only. All other providers and VDS traffic stay direct."""
-    proxy_url = _groq_proxy_url() if provider == "groq" else ""
+    """Route Gemini and Groq AI inference through the saved SOCKS5 proxy only."""
+    proxy_url = _ai_proxy_url() if provider in {"gemini", "groq"} else ""
     if not proxy_url:
         return urllib.request.urlopen(request, timeout=timeout)
     from urllib3.contrib.socks import SOCKSProxyManager
@@ -3204,51 +3204,69 @@ class Handler(BaseHTTPRequestHandler):
 
 
     def admin_proxy_test(self):
-        if not GROQ_API_KEY:
-            self.send_json(409, {"error": "На сервере не настроен ключ Groq."})
-            return
         settings = admin_proxy_settings()
         if not settings["enabled"] or not settings["configured"]:
             self.send_json(409, {"error": "Сначала заполните и включите SOCKS5, затем сохраните настройки."})
             return
-        payload = {
-            "model": GROQ_MODEL,
-            "messages": [{"role": "user", "content": "Ответь одним словом: OK"}],
-            "max_completion_tokens": 128,
-            "reasoning_effort": "low",
-            "reasoning_format": "hidden",
-        }
-        request = urllib.request.Request(
-            GROQ_API_URL,
-            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-            headers={
-                "Content-Type": "application/json",
-                "Accept": "application/json",
-                "Authorization": "Bearer " + GROQ_API_KEY,
-                "User-Agent": "MAJESTIC-GOVERNMENT/1.0 proxy-check",
-            },
-            method="POST",
+
+        providers = []
+        if GEMINI_ENABLED and GEMINI_API_KEY:
+            providers.append(("gemini", "Gemini", GEMINI_API_URL, GEMINI_MODEL, GEMINI_API_KEY, GEMINI_TIMEOUT))
+        if GROQ_API_KEY:
+            providers.append(("groq", "Groq", GROQ_API_URL, GROQ_MODEL, GROQ_API_KEY, GROQ_TIMEOUT))
+        if not providers:
+            self.send_json(409, {"error": "Не настроены ключи активных провайдеров Gemini или Groq."})
+            return
+
+        results = []
+        for provider, label, url, model, api_key, timeout in providers:
+            payload = {
+                "model": model,
+                "messages": [{"role": "user", "content": 'Return exactly: {"proxy_ready": true}'}],
+                "response_format": {"type": "json_object"},
+            }
+            if provider == "groq":
+                payload.update({
+                    "max_completion_tokens": 128,
+                    "reasoning_effort": "low",
+                    "reasoning_format": "hidden",
+                })
+            else:
+                payload["max_tokens"] = 128
+            request = urllib.request.Request(
+                url,
+                data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                headers={
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                    "Authorization": "Bearer " + api_key,
+                    "User-Agent": "MAJESTIC-GOVERNMENT/1.0 proxy-check",
+                },
+                method="POST",
+            )
+            try:
+                with _open_provider_request(request, min(30, timeout), provider) as response:
+                    envelope = json.loads(response.read(256_000).decode("utf-8"))
+                choices = envelope.get("choices", []) if isinstance(envelope, dict) else []
+                if not choices or not isinstance(choices[0], dict):
+                    raise ValueError("Empty provider response")
+                results.append({"provider": provider, "ok": True, "model": model})
+            except urllib.error.HTTPError as exc:
+                results.append({"provider": provider, "ok": False, "status": "HTTP " + str(int(exc.code))})
+            except Exception:
+                results.append({"provider": provider, "ok": False, "status": "connection_error"})
+
+        successful = sum(1 for item in results if item["ok"])
+        summary = "; ".join(
+            ("Gemini" if item["provider"] == "gemini" else "Groq") + (
+                ": OK" if item["ok"] else ": " + str(item["status"])
+            )
+            for item in results
         )
-        try:
-            with _open_provider_request(request, min(30, GROQ_TIMEOUT), "groq") as response:
-                envelope = json.loads(response.read(256_000).decode("utf-8"))
-            choices = envelope.get("choices", []) if isinstance(envelope, dict) else []
-            if not choices or not isinstance(choices[0], dict):
-                raise ValueError("Groq вернул пустой ответ.")
-        except urllib.error.HTTPError as exc:
-            self.send_json(502, {
-                "error": "Groq ответил HTTP " + str(int(exc.code)) + ". Проверьте выходной IP прокси и ключ Groq."
-            })
-            return
-        except Exception:
-            self.send_json(502, {
-                "error": "Не удалось выполнить запрос через SOCKS5. Проверьте IP, порт, логин и пароль прокси."
-            })
-            return
-        self.send_json(200, {
-            "ok": True,
-            "message": "SOCKS5 работает: Groq успешно ответил.",
-            "model": GROQ_MODEL
+        self.send_json(200 if successful else 502, {
+            "ok": successful == len(results),
+            "message": "Проверка SOCKS5 — " + summary,
+            "providers": results,
         })
 
     def do_GET(self):
@@ -3345,7 +3363,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(429, {"error": "Слишком много изменений настроек прокси. Повторите позже."})
                 return
             try:
-                settings = save_groq_proxy_settings(self.read_json())
+                settings = save_ai_proxy_settings(self.read_json())
             except ValueError as exc:
                 self.send_json(400, {"error": str(exc)})
                 return
@@ -3357,7 +3375,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/admin/settings/proxy/clear":
             if not self.require_admin():
                 return
-            clear_groq_proxy_settings()
+            clear_ai_proxy_settings()
             self.send_json(200, {"ok": True})
             return
         if path == "/api/admin/settings/proxy/test":
