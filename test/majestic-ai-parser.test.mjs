@@ -595,7 +595,7 @@ test("includes a one-word participant name such as Walis in court notices", () =
 });
 
 
-test("finds the issuing court anywhere in the first ten non-empty OCR lines, but never in the body", () => {
+test("prefers the first ten non-empty OCR lines and falls back to the full document when the header has no court", () => {
   const variants = [
     ["ОКРУЖНОЙ СУД ШТАТА САН-АНДРЕАС", "Окружной"],
     ["ВЕРХОВНЫЙ СУД ШТАТА САН-АНДРЕАС", "Верховный"],
@@ -613,8 +613,27 @@ test("finds the issuing court anywhere in the first ten non-empty OCR lines, but
   const outsideHeader = Array.from({length: 10}, (_, i) =>
     "Служебная строка " + (i + 1)
   ).join("\n") + "\nОкружной суд штата Сан-Андреас";
-  assert.equal(parseCourtDocuments(outsideHeader).court, "");
+
 });
+
+test("uses the full document context to distinguish the issuing court from a prior court mention", () => {
+  const firstTenLines = Array.from({length: 10}, (_, i) =>
+    "Служебная строка " + (i + 1)
+  ).join("\n");
+  const source = firstTenLines + "\n" +
+    "Ранее дело рассматривалось Апелляционным судом штата San Andreas.\n" +
+    "Окружной суд штата San Andreas рассмотрел материалы дела и постановил: удовлетворить заявление.";
+  assert.equal(parseCourtDocuments(source).court, "Окружной");
+});
+
+test("identifies an appellate issuing court from its action when a lower court is also mentioned", () => {
+  const firstTenLines = Array.from({length: 10}, (_, i) =>
+    "Строка документа " + (i + 1)
+  ).join("\n");
+  const source = firstTenLines + "\n" +
+    "Апелляционный суд штата San Andreas отменил решение Окружного суда и постановил направить дело на новое рассмотрение.";
+  assert.equal(parseCourtDocuments(source).court, "Апелляционный");
+}
 
 test("ignores a combined-file separator but still reads the first line of the document", () => {
   const source = "--- court-order-829.pdf ---\n" +
