@@ -31,6 +31,7 @@ LOCAL_LLM_ENABLED = os.environ.get("MAJESTIC_LLM_ENABLED", "0").strip().lower() 
 LOCAL_LLM_URL = os.environ.get("MAJESTIC_LLM_URL", "http://127.0.0.1:9931/v1/chat/completions")
 LOCAL_LLM_MODEL = os.environ.get("MAJESTIC_LLM_MODEL", "majestic-gov")
 LOCAL_LLM_TIMEOUT = min(150, max(20, int(os.environ.get("MAJESTIC_LLM_TIMEOUT", "100"))))
+LOCAL_LLM_LOCK = threading.Lock()
 _RECOGNITION_LEXICON_CACHE: dict | None = None
 SESSION_TTL = 7 * 24 * 60 * 60
 MAX_BODY = 64 * 1024
@@ -635,6 +636,7 @@ def _call_local_language_model(situation: str, context: dict, matches: list[sqli
     entities = recognize_rp_entities(situation)
     system_prompt = (
         "Ты — русскоязычный интеллектуальный помощник сотрудников MAJESTIC GOVERNMENT в ролевом игровом мире. "
+        "Это не реальная государственная служба; все нормы и подразделения относятся только к игровому миру сервера. "
         "Ты работаешь на локальной модели внутри VDS. Все пользователи говорят по-русски, часто разговорно: "
         "сокращают слова, используют жаргон, сленг, английские аббревиатуры, произносят их русскими названиями букв, "
         "делают опечатки и ошибки голосовой диктовки. Понимай смысл фразы по контексту, а не только по точному совпадению слов. "
@@ -650,6 +652,7 @@ def _call_local_language_model(situation: str, context: dict, matches: list[sqli
         "Правовой корпус ниже — единственный источник права для ответа. Не используй реальные законы США, интернет-знания "
         "или вымышленные нормы. Выбирай ссылки только из переданных статей. Не придумывай сроки, процедуры, полномочия, "
         "санкции или содержание отсутствующего Процессуального кодекса. Если подходящей статьи среди источников нет, "
+        "не выдавай общие слова за установленную норму; явно отделяй факт, версию, правовое условие и то, что ещё надо проверить. "
         "честно укажи это. Сам факт присутствия, странное поведение, отсутствие цели визита, спор или отказ без проверки "
         "законности требования не превращай автоматически в состав преступления. Удостоверение подтверждает личность, "
         "но не создаёт полномочий. Не предлагай силу или задержание без самостоятельного основания. "
@@ -678,6 +681,10 @@ def _call_local_language_model(situation: str, context: dict, matches: list[sqli
         "rules": [
             "Никаких встречных вопросов пользователю.",
             "Не выдумывай участников, обстоятельства или полномочия.",
+            "Не считай слово «глава» или «старший» доказательством права отдавать обязательные приказы вне служебной компетенции.",
+            "Если пользователь говорит «ПД», сохраняй PD, если не сказал прямо LSPD.",
+            "Если пользователь говорит «ФИБ» или «эф-ай-би», распознавай FIB, а не FBI.",
+            "Не подменяй игровой закон реальными нормами полиции США.",
             "Выбранные selected_references должны дословно совпадать по category и article с candidate_legal_articles.",
             "Если статья не подходит, не включай её только ради количества.",
             "Для неизвестных фактов используй checks_to_verify, а не вопросы.",
@@ -705,8 +712,9 @@ def _call_local_language_model(situation: str, context: dict, matches: list[sqli
             headers={"Content-Type": "application/json", "Accept": "application/json"},
             method="POST",
         )
-        with urllib.request.urlopen(request, timeout=LOCAL_LLM_TIMEOUT) as response:
-            envelope = json.loads(response.read(2_000_000).decode("utf-8"))
+        with LOCAL_LLM_LOCK:
+            with urllib.request.urlopen(request, timeout=LOCAL_LLM_TIMEOUT) as response:
+                envelope = json.loads(response.read(2_000_000).decode("utf-8"))
         content = envelope["choices"][0]["message"]["content"]
         parsed = _safe_model_json(content)
         if not parsed:
