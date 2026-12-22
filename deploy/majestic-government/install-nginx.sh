@@ -733,6 +733,7 @@ Environment=MAJESTIC_PORT=8765
 Environment=MAJESTIC_DB_PATH=/var/lib/majestic-government/app.sqlite3
 Environment=MAJESTIC_KNOWLEDGE_PATH=/var/lib/majestic-government/legal-corpus.json
 EnvironmentFile=-/etc/majestic-government/environment
+EnvironmentFile=-/etc/majestic-government/groq.env
 Environment=MAJESTIC_VOSK_MODEL_PATH=/var/lib/majestic-government/models/vosk-model-small-ru-0.22
 Environment=MAJESTIC_LLM_URL=http://127.0.0.1:9931/v1/chat/completions
 Environment=MAJESTIC_LLM_MODEL=majestic-gov
