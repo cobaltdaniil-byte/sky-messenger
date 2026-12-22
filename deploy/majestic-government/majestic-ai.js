@@ -148,7 +148,7 @@ const nonPersonNameWords = new Set([
   "Директор", "Начальник", "Руководитель", "Сотрудник", "Агент",
   "Уведомить", "Направить", "Обеспечить", "Поручить", "Обязать",
   "Постановил", "Определил", "Решение", "Определение", "Постановление",
-  "Приложение", "Дополнительное", "Задание", "Инструкция",
+  "Приложение", "Дополнительное", "Дополнительно", "Задание", "Инструкция",
   "General", "Office", "State", "District", "Court", "Plaintiff", "Defendant",
   "USSS", "US", "USA", "FIB", "AI", "RP", "DC"
 ]);
@@ -164,7 +164,7 @@ export function extractNamedRecipients(sourceText) {
   for (let index = 0; index < tokens.length;) {
     let accepted = null;
     let acceptedCount = 0;
-    for (const count of [3, 2]) {
+    for (const count of [2]) {
       if (index + count > tokens.length) continue;
       const words = tokens.slice(index, index + count);
       if (words.some(word => nonPersonNameWords.has(word))) continue;
