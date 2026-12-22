@@ -93,6 +93,7 @@ jobs:
               'data-view="administrative"', 'data-view="assistant"', 'id="assistantLegalValidation"', 'id="assistantLegalRelationships"',
               'Опишите ситуацию обычными словами', 'готовую фразу для общения', 'правовые основания каждого шага',
               'Во втором окне объяснит применимые статьи', 'проверки на месте',
+              'одновременно включать задержание', 'Не превращает отрицание события',
               'id="assistantStop"', 'id="assistantAudioPlayer"', 'id="assistantSendAudio"',
               'id="assistantQuickReply"', 'id="assistantQuickReplyText"', 'id="assistantQuickCopy"',
               'id="assistantActionWindow"', 'id="assistantLegalWindow"', 'КОНКРЕТНЫЕ ДЕЙСТВИЯ', 'РАЗБОР ЗАКОНОДАТЕЛЬСТВА', 'Сначала показаны готовая реплика и конкретные действия', 'правовые основания каждого шага',
