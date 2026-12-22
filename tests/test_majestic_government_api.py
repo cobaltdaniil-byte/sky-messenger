@@ -1530,6 +1530,7 @@ class Tests(unittest.TestCase):
         self.assertIn('id="proxyPort"', page)
         self.assertIn('id="proxyUsername"', page)
         self.assertIn('id="proxyPassword" type="password"', page)
+        self.assertIn("Протокол: SOCKS5", page)
         self.assertIn("/api/admin/settings/proxy", page)
         self.assertIn("только для запросов ИИ к Groq", page)
 
