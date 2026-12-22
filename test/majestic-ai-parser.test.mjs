@@ -176,9 +176,11 @@ test("does not invent a /06 suffix when the source contains only an SC case numb
 
 test("uses the current user's RP name and static ID, without hard-coded employee buttons", () => {
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
-  assert.ok(page.includes('const rpName = String(user.rpName || "").trim();'));
+  assert.ok(page.includes('const rpName = String(profile.rpName || "").trim();'));
   assert.ok(page.includes('const senderName = rpName || fullName || displayName;'));
-  assert.ok(page.includes('user.staticId'));
+  assert.ok(page.includes('const staticId = String(profile.staticId || "").trim();'));
+  assert.ok(page.includes('window.addEventListener("majestic:staff-session-ready"'));
+  assert.ok(page.includes('window.addEventListener("majestic:staff-session-cleared"'));
   assert.ok(page.includes('fetch("/api/auth/me"'));
   assert.doesNotMatch(page, /Cobalt Majestic|Alexa Majestic|agent-preset|data-agent-preset/);
 });
