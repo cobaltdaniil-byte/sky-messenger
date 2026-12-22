@@ -1990,6 +1990,10 @@ if __name__ == "__main__":
             "fileBase64": base64.b64encode(b"x").decode(), "assignToAll": True, "userIds": []
         })[0], 401)
         employee, _ = self.register()
+        admin_status, admin = self.bootstrap()
+        self.assertEqual(admin_status, 201, admin)
+        self.approve_registered_user(employee)
+        self.cookies.clear()
         self.assertEqual(self.call("/api/auth/login", {
             "username": employee["username"], "password": employee["password"]
         })[0], 200)
