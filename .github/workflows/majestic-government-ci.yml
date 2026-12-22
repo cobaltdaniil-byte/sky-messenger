@@ -83,7 +83,7 @@ jobs:
               'id="registerUsername"', 'id="registerPasswordConfirm"',
               'data-view="usss"', 'data-view="criminal"',
               'data-view="administrative"', 'data-view="assistant"',
-              'Автономный правовой модуль USSS', 'Уголовным и Административным кодексами',
+              'Автономный правовой помощник USSS', 'Уголовным и Административным кодексами',
               'id="assistantStop"', 'id="assistantAudioPlayer"', 'id="assistantSendAudio"',
               'id="assistantQuickReply"', 'id="assistantQuickReplyText"', 'id="assistantQuickCopy"',
               'id="assistantActionPlan"', 'id="assistantActionSteps"', 'ПЛАН ДЕЙСТВИЙ СОТРУДНИКА USSS',
