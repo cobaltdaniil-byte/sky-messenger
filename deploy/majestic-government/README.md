@@ -119,7 +119,7 @@ The legal assistant is being evolved in layers while retaining the existing loca
 
 1. Strengthen deterministic scenario extraction and legal-article ranking, with explicit negative/exception handling and regression tests.
 2. Add semantic retrieval over the supplied legal corpus. Retrieved passages must retain exact article identifiers and source text; no law or authority may be invented.
-3. Add a locally hosted language model only after measuring the VDS CPU, RAM, storage and (if available) GPU. No external AI API or third-party transmission of staff case descriptions is permitted. The model drafts explanations; the local legal corpus remains authoritative. CI also checks the required first-name/last-name registration fields and profile-based notice sender integration.
+3. Add a locally hosted language model only after measuring the VDS CPU, RAM, storage and (if available) GPU. No external AI API or third-party transmission of staff case descriptions is permitted. The model drafts explanations; the local legal corpus remains authoritative. CI checks required first-name/last-name registration fields and profile-based notice sender integration.
 4. Ask a single targeted follow-up when a fact changes the legal qualification, rather than filling gaps with assumptions.
 5. Run a separate validation stage over every proposed article: check source existence, required elements, exceptions, relevance to the described person/action, and remove unrelated articles. If validation fails, show uncertainty instead of a confident legal conclusion.
 
