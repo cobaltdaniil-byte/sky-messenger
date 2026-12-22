@@ -88,9 +88,14 @@ class Tests(unittest.TestCase):
         service.import_knowledge_file()
 
         def article(category, number, title, body):
+            law_title = {
+                "usss": service.USSS_LAW_TITLE,
+                "criminal": service.CRIMINAL_LAW_TITLE,
+                "administrative": service.ADMIN_LAW_TITLE,
+            }[category]
             return {
                 "category": category,
-                "law_title": service.USSS_LAW_TITLE if category == "usss" else service.CRIMINAL_LAW_TITLE,
+                "law_title": law_title,
                 "article": number, "title": title, "body": body,
                 "source": "Исходный игровой закон",
             }
@@ -111,6 +116,15 @@ class Tests(unittest.TestCase):
             article("criminal", "5.9", "Сроки давности", "5.9.1 Проверка сроков давности и условий освобождения от ответственности."),
             article("criminal", "5.13", "Приоритет розыска", "5.13.3 Приоритет розыска определяется соответствующей статьёй и не увеличивается произвольно."),
             article("criminal", "16.4", "Незаконное задержание", "Ответственность за незаконное задержание в случаях, предусмотренных этой статьёй."),
+            article("administrative", "1.4", "Понятие административного правонарушения", "Административным правонарушением признаётся действие или бездействие, за которое предусмотрена ответственность."),
+            article("administrative", "1.5", "Подведомственность", "USSS включена в перечень должностных лиц, уполномоченных привлекать к административной ответственности."),
+            article("administrative", "1.6", "Форма вины", "Умысел, неосторожность и крайняя необходимость."),
+            article("administrative", "1.7", "Общие правила наказания", "Малозначительность, запрет повторного наказания за то же деяние."),
+            article("administrative", "1.13", "Срок давности", "Срок давности составляет 72 часа, если лицо намеренно не скрывалось."),
+            article("administrative", "1.14", "Административное задержание", "Кратковременное ограничение свободы для пресечения правонарушения, установления личности и составления протокола."),
+            article("administrative", "2.1", "Мелкое хулиганство", "Наказание: штраф в размере от 5.000$ до 10.000$. Нецензурная брань, драка и курение в общественном месте."),
+            article("administrative", "2.5", "Побои", "Нанесение побоев или иных насильственных действий, причинивших физическую боль, но не повлекших вреда здоровью. Наказание: штраф от 5.000$ до 20.000$."),
+            article("administrative", "6.4", "Оскорбление", "Оскорбление другого лица. Наказание: штраф от 2.000$ до 5.000$."),
         ]
         service.KNOWLEDGE_PATH.write_text(json.dumps(corpus, ensure_ascii=False), encoding="utf-8")
         service.import_knowledge_file()
@@ -123,6 +137,7 @@ class Tests(unittest.TestCase):
         self.assertIn(("laws", "Общий закон штата", "1"), found)
         self.assertIn(("usss", service.USSS_LAW_TITLE, "6"), found)
         self.assertIn(("criminal", service.CRIMINAL_LAW_TITLE, "5"), found)
+        self.assertIn(("administrative", service.ADMIN_LAW_TITLE, "1.5"), found)
 
         matches = service.legal_matches(
             "Нужно задержать подозреваемого, проверить доказательства и передать его по региональной юрисдикции."
@@ -132,54 +147,56 @@ class Tests(unittest.TestCase):
             self.assertIn(("usss", service.USSS_LAW_TITLE, number), match_keys)
         for number in ("1", "2", "4", "5", "5.9", "5.13", "16.4"):
             self.assertIn(("criminal", service.CRIMINAL_LAW_TITLE, number), match_keys)
+        for number in ("1.4", "1.5", "1.6", "1.7", "1.13", "1.14"):
+            self.assertIn(("administrative", service.ADMIN_LAW_TITLE, number), match_keys)
 
-        prompt = service.assistant_system_prompt()
-        self.assertIn("экспертный старший сотрудник", prompt)
-        self.assertIn("нужна сверка с Процессуальным кодексом", prompt)
-        self.assertIn("Что делать дальше", prompt)
+        situation = "Гражданин устроил драку в общественном месте, ударил посетителя и причинил физическую боль, вреда здоровью нет."
+        local_matches = service.legal_matches(situation)
+        local_keys = {(row["category"], row["article"]) for row in local_matches}
+        self.assertIn(("administrative", "2.1"), local_keys)
+        self.assertIn(("administrative", "2.5"), local_keys)
+        answer = service.local_legal_analysis(situation, local_matches)
+        self.assertIn("статья 2.5", answer)
+        self.assertIn("5.000$", answer)
+        self.assertIn("статья 1.5 ч. 1", answer)
+        self.assertIn("Процессуальным кодексом", answer)
+        self.assertIn("внешний AI API не используется", answer)
 
-    def test_voice_transcription_sends_russian_audio_to_configured_service(self):
-        captured = {}
-
-        class FakeResponse:
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *args):
-                return False
-
-            def read(self, limit):
-                return json.dumps({"text": "Подозреваемый напал на сотрудника USSS."}).encode("utf-8")
-
-        def fake_urlopen(request, timeout):
-            captured["url"] = request.full_url
-            captured["body"] = request.data
-            captured["headers"] = request.headers
-            captured["timeout"] = timeout
-            return FakeResponse()
-
-        settings = {
-            "MAJESTIC_AI_API_KEY": "test-transcription-key",
-            "MAJESTIC_AI_TRANSCRIPTION_URL": "https://speech.example.test/v1/audio/transcriptions",
-            "MAJESTIC_AI_TRANSCRIPTION_MODEL": "whisper-test",
-        }
-        with mock.patch.dict(os.environ, settings):
-            with mock.patch.object(service.urllib.request, "urlopen", side_effect=fake_urlopen):
-                transcript = service.transcribe_audio(
-                    b"fake-webm-audio-bytes" * 30,
-                    "audio/webm",
-                    "voice note.webm",
-                )
-
-        self.assertEqual(transcript, "Подозреваемый напал на сотрудника USSS.")
-        self.assertEqual(captured["url"], settings["MAJESTIC_AI_TRANSCRIPTION_URL"])
-        self.assertEqual(captured["timeout"], 90)
-        self.assertEqual(captured["headers"]["Authorization"], "Bearer test-transcription-key")
-        body = captured["body"]
-        self.assertIn(b'whisper-test', body)
-        self.assertIn(b'ru', body)
-        self.assertIn(b'filename="voice_note.webm"', body)
-        self.assertIn(b"fake-webm-audio-bytes", body)
+    def test_local_legal_engine_does_not_need_external_ai_configuration(self):
+        os.environ.pop("MAJESTIC_AI_API_KEY", None)
+        os.environ.pop("MAJESTIC_AI_MODEL", None)
+        with service.connect_db() as db:
+            db.executemany(
+                """INSERT INTO legal_articles
+                   (category, law_title, article, title, body, source, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                [
+                    ("administrative", service.ADMIN_LAW_TITLE, "1.4", "Определение",
+                     "Административным правонарушением признаётся действие или бездействие.",
+                     "Тестовый кодекс", 1),
+                    ("administrative", service.ADMIN_LAW_TITLE, "1.5", "Подведомственность",
+                     "USSS вправе привлекать к административной ответственности.",
+                     "Тестовый кодекс", 1),
+                    ("administrative", service.ADMIN_LAW_TITLE, "1.6", "Форма вины",
+                     "Умысел и неосторожность.", "Тестовый кодекс", 1),
+                    ("administrative", service.ADMIN_LAW_TITLE, "1.7", "Наказание",
+                     "Устное замечание при малозначительности.", "Тестовый кодекс", 1),
+                    ("administrative", service.ADMIN_LAW_TITLE, "1.13", "Давность",
+                     "Срок давности 72 часа.", "Тестовый кодекс", 1),
+                    ("administrative", service.ADMIN_LAW_TITLE, "1.14", "Задержание",
+                     "Кратковременное административное задержание.", "Тестовый кодекс", 1),
+                    ("administrative", service.ADMIN_LAW_TITLE, "2.5", "Побои",
+                     "Наказание: штраф в размере от 5.000$ до 20.000$. Побои, причинившие физическую боль, но не вред здоровью.",
+                     "Тестовый кодекс", 1),
+                ],
+            )
+        situation = "Гражданин ударил другого посетителя, причинил физическую боль, вреда здоровью нет."
+        rows = service.legal_matches(situation)
+        answer = service.local_legal_analysis(situation, rows)
+        self.assertIn("статья 2.5", answer)
+        self.assertIn("5.000$", answer)
+        self.assertIn("Автономный правовой модуль", answer)
+        self.assertNotIn("настроенное защищённое подключение AI-сервиса", answer)
 
     def test_password_hash(self):
         hashed = service.password_hash("CorrectHorseBattery9!")
@@ -193,7 +210,6 @@ class Tests(unittest.TestCase):
                      "/api/admin/requests", "/api/admin/users"):
             self.assertEqual(self.call(path)[0], 401)
         self.assertEqual(self.call("/api/assistant", {"situation": "Подробное описание ситуации."})[0], 401)
-        self.assertEqual(self.call("/api/assistant/audio", {"audio": "not available to guests"})[0], 401)
         self.assertEqual(self.call("/api/admin/auth/logout", {})[0], 401)
 
     def test_signup_waits_for_admin_then_login_works(self):
