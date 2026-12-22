@@ -732,13 +732,13 @@ def _call_local_language_model(situation: str, context: dict, matches: list[sqli
         parsed = _safe_model_json(content)
         if not parsed:
             return None
-        return _validate_local_model_result(parsed, matches)
+        return _validate_local_model_result(parsed, matches, entities)
     except Exception as exc:
         print("MAJESTIC_LOCAL_LLM_ERROR=" + type(exc).__name__, flush=True)
         return None
 
 
-def _validate_local_model_result(result: dict, matches: list[sqlite3.Row]) -> dict | None:
+def _validate_local_model_result(result: dict, matches: list[sqlite3.Row], recognized_entities: dict | None = None) -> dict | None:
     """Drop ungrounded law references and malformed fields before presenting model output."""
     allowed = {
         (str(row["category"]), str(row["article"])): row
@@ -775,14 +775,15 @@ def _validate_local_model_result(result: dict, matches: list[sqlite3.Row]) -> di
         for item in (raw_checks if isinstance(raw_checks, list) else [])
         if str(item).strip()
     ][:8]
-    raw_departments = result.get("recognized_departments", [])
+    trusted_entities = recognized_entities if isinstance(recognized_entities, dict) else {}
     recognized_departments = [
-        code for code in raw_departments if code in RP_DEPARTMENT_CONCEPTS
-    ] if isinstance(raw_departments, list) else []
-    raw_positions = result.get("recognized_positions", [])
+        str(item.get("code", "")).strip()
+        for item in trusted_entities.get("departments", [])
+        if isinstance(item, dict) and str(item.get("code", "")).strip() in RP_DEPARTMENT_CONCEPTS
+    ][:6]
     positions = [
         str(item).strip()[:100]
-        for item in (raw_positions if isinstance(raw_positions, list) else [])
+        for item in trusted_entities.get("positions", [])
         if str(item).strip()
     ][:6]
     def clean_text(key: str, limit: int) -> str:
