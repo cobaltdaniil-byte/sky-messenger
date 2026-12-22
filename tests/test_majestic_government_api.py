@@ -2187,6 +2187,105 @@ if __name__ == "__main__":
         self.assertEqual(status, 400, rejected)
         self.assertIn("хотя бы один", rejected["error"])
 
+    def test_task_notice_analysis_is_saved_reused_and_invalidated_on_file_edit(self):
+        employee, _ = self.register()
+        self.assertEqual(self.bootstrap()[0], 201)
+        admin_cookie = self.cookies.get("mg_admin_session")
+        user_id = self.approve_registered_user(employee)
+
+        status, created = self.call("/api/admin/tasks", {
+            "title": "Сохранённый анализ",
+            "description": "Распознать один раз.",
+            "files": [{
+                "documentName": "court.txt",
+                "fileBase64": base64.b64encode("ОПРЕДЕЛЕНИЕ SC 811/02".encode()).decode("ascii"),
+            }],
+            "assignToAll": False,
+            "userIds": [user_id],
+        })
+        self.assertEqual(status, 201, created)
+        task_id = created["task"]["id"]
+        document_id = created["task"]["documents"][0]["id"]
+
+        self.cookies = {}
+        status, login = self.call("/api/auth/login", {
+            "username": employee["username"], "password": employee["password"]
+        })
+        self.assertEqual(status, 200, login)
+        user_cookie = self.cookies.get("mg_session")
+        endpoint = f"/api/tasks/{task_id}/analysis"
+
+        status, empty = self.call(endpoint)
+        self.assertEqual(status, 200, empty)
+        self.assertIsNone(empty["analysis"])
+
+        analysis = {
+            "documentsRead": 1,
+            "documentsTotal": 1,
+            "failures": [],
+            "parsed": {
+                "caseType": "иск",
+                "documentType": "определение",
+                "usssInstructions": "Обязать USSS уведомить Nero Cardero.",
+                "participantClarifications": "",
+                "caseNumber": "SC 811",
+                "court": "Окружной",
+                "actDate": "2026-12-22",
+                "actNumber": "SC 811/02",
+                "instructionRecipients": ["Nero Cardero"],
+            },
+            "officeContacts": [],
+            "recipients": ["Nero Cardero"],
+        }
+        status, saved = self.call(endpoint, {"analysis": analysis})
+        self.assertEqual(status, 200, saved)
+        self.assertTrue(saved["saved"])
+        self.assertEqual(saved["analysis"]["recipients"], ["Nero Cardero"])
+
+        changed_analysis = {**analysis, "parsed": {**analysis["parsed"], "caseNumber": "SHOULD-NOT-OVERWRITE"}}
+        status, repeated = self.call(endpoint, {"analysis": changed_analysis})
+        self.assertEqual(status, 200, repeated)
+        self.assertFalse(repeated["saved"])
+        self.assertEqual(repeated["analysis"]["parsed"]["caseNumber"], "SC 811")
+
+        status, loaded = self.call(endpoint)
+        self.assertEqual(status, 200, loaded)
+        self.assertEqual(loaded["analysis"]["parsed"]["actNumber"], "SC 811/02")
+
+        # A second employee not assigned to the task cannot read or save its analysis.
+        second, _ = self.register()
+        second_id = self.approve_registered_user(second)
+        self.cookies = {}
+        status, second_login = self.call("/api/auth/login", {
+            "username": second["username"], "password": second["password"]
+        })
+        self.assertEqual(status, 200, second_login)
+        status, forbidden_read = self.call(endpoint)
+        self.assertEqual(status, 404, forbidden_read)
+        status, forbidden_save = self.call(endpoint, {"analysis": analysis})
+        self.assertEqual(status, 404, forbidden_save)
+
+        # Editing any attachment clears the shared analysis so the replacement is read once.
+        self.cookies = {"mg_admin_session": admin_cookie}
+        status, history = self.call("/api/admin/tasks")
+        self.assertEqual(status, 200, history)
+        new_bytes = b"replacement court page"
+        status, edited = self.call(f"/api/admin/tasks/{task_id}/edit", {
+            "title": "Сохранённый анализ",
+            "description": "Распознать обновлённый документ.",
+            "removeDocumentIds": [document_id],
+            "files": [{
+                "documentName": "replacement.txt",
+                "fileBase64": base64.b64encode(new_bytes).decode("ascii"),
+            }],
+        })
+        self.assertEqual(status, 200, edited)
+
+        self.cookies = {"mg_session": user_cookie}
+        status, invalidated = self.call(endpoint)
+        self.assertEqual(status, 200, invalidated)
+        self.assertIsNone(invalidated["analysis"])
+
     def test_staff_task_rejects_more_than_ten_attachments(self):
         self.assertEqual(self.bootstrap()[0], 201)
         files = [
