@@ -612,8 +612,8 @@ server {
         proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto \$scheme;
         proxy_connect_timeout 5s;
-        proxy_read_timeout 55s;
-        client_max_body_size 96k;
+        proxy_read_timeout 120s;
+        client_max_body_size 20m;
     }
 
     location / {
