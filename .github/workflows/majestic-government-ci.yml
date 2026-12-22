@@ -52,11 +52,11 @@ jobs:
           installer = Path("deploy/majestic-government/install-nginx.sh").read_text(encoding="utf-8")
           corpus = json.loads(Path("docs/majestic-legal-corpus.json").read_text(encoding="utf-8"))
           lexicon = json.loads(Path("deploy/majestic-government/recognition-lexicon.json").read_text(encoding="utf-8"))
-          required_concepts = {"government_building", "refusal_to_leave", "lawful_demand", "actual_obstruction", "explicit_non_interference", "department_lspd", "department_pd", "department_fib", "department_fbi", "department_lscsd", "department_usss", "shift_leadership", "officer_roles"}
+          required_concepts = {"government_building", "refusal_to_leave", "lawful_demand", "actual_obstruction", "explicit_non_interference", "department_lspd", "department_pd", "department_fib", "department_fbi", "department_lscsd", "department_usss", "shift_leadership", "officer_roles", "physical_assault", "injury", "noncompliance", "obstruction", "public_disorder", "property_damage", "weapon_threat", "search_and_seizure", "detention", "controlled_substances", "official_documents", "vehicle_incident"}
           if lexicon.get("schema_version") != 1 or not required_concepts.issubset(lexicon.get("concepts", {})):
               raise SystemExit("Recognition lexicon is missing required concepts or has an unsupported schema.")
           phrase_count = sum(len(item.get("phrases", [])) for item in lexicon["concepts"].values())
-          if phrase_count < 500:
+          if phrase_count < 800:
               raise SystemExit("Recognition lexicon is unexpectedly small: " + str(phrase_count))
           counts = {}
           for item in corpus:
@@ -94,7 +94,7 @@ jobs:
               'id="assistantStop"', 'id="assistantAudioPlayer"', 'id="assistantSendAudio"',
               'id="assistantQuickReply"', 'id="assistantQuickReplyText"', 'id="assistantQuickCopy"',
               'id="assistantActionPlan"', 'id="assistantActionSteps"', 'ПЛАН ДЕЙСТВИЙ СОТРУДНИКА USSS', 'id="assistantChecks"', 'id="assistantCheckList"', 'БЕЗ ДОПОЛНИТЕЛЬНЫХ ВОПРОСОВ',
-              'СНАЧАЛА СКАЖИ ЭТО',
+              'СНАЧАЛА СКАЖИ ЭТО', 'data.ai_mode',
               'MediaRecorder', '/api/assistant/transcribe',
               'Распознавание выполняется на VDS', 'api("/api/auth/me")', 'api("/api/assistant"',
               'button.addEventListener("click", () => mode(button.dataset.authMode))',
@@ -122,7 +122,8 @@ jobs:
               "def recognize_rp_entities", "def _call_local_language_model", "def _validate_local_model_result", "def _model_grounded_answer", "local-language-model-grounded-v1",
               "MAJESTIC_LLM_ENABLED", "LOCAL_LLM_URL", "def _local_model_ready",
               "def _load_recognition_lexicon", "def _lexicon_contains", "def is_usss_lobby_refusal_case", "def local_usss_lobby_refusal_analysis",
-              '"quick_reply": quick_reply', '"employee_plan": action_plan["steps"]', '"checks_to_verify": action_plan["checks_to_verify"]', '"engine": "local-legal-rules-v4-lexicon-context"',
+              '"quick_reply": quick_reply', '"employee_plan": action_plan["steps"]', '"checks_to_verify": action_plan["checks_to_verify"]', '"engine": engine', '"ai_mode": "local-language-model" if model_result else "local-rules-fallback"',
+              '"local-legal-rules-v4-lexicon-context"', '"local-language-model-grounded-v1"',
               "def transcribe_recording", "def transcribe_assistant_audio",
               "from vosk import Model, SetLogLevel",
               'ADMIN_LAW_TITLE = "Административный кодекс штата Сан-Андреас"',
@@ -141,7 +142,7 @@ jobs:
               raise SystemExit("Nginx API route upload limits are missing.")
           if 'vosk-model-small-ru-0.22' not in installer or 'vosk==0.3.45' not in installer or 'ffmpeg' not in installer or '/venv/bin/python' not in installer:
               raise SystemExit("VDS-local Russian speech recognition runtime is not installed by the deployment script.")
-          for marker in ("MAJESTIC_LOCAL_LLM_TIER", "majestic-government-llm.service", "127.0.0.1:9931", "rules-fallback", "GigaChat3.1-10B-A1.8B-GGUF", "Qwen3-4B-GGUF"):
+          for marker in ("MAJESTIC_LOCAL_LLM_TIER", "majestic-government-llm.service", "127.0.0.1:9931", "rules-fallback", "GigaChat3.1-10B-A1.8B-GGUF", "Qwen3-4B-GGUF", "Qwen3-1.7B-GGUF"):
               if marker not in installer:
                   raise SystemExit("VDS local LLM deployment is missing: " + marker)
           auth = re.search(r'<script>\s*(.*?)</script>', page, re.S)
