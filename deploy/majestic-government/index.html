@@ -1119,8 +1119,9 @@
             if (text.trim()) texts.push(text);
           }
           if (!texts.length) throw new Error('В файлах не удалось распознать текст.');
-          const parsed = parseCourtDocuments(texts.join('\n'));
-          if (parsed.recipients.length) $('recipient').value = parsed.recipients.join('\n');
+          const parsed = parseCourtDocuments(texts.join('\\n'));
+          const uniqueRecipients = deduplicateRecipients(parsed.recipients);
+          if (uniqueRecipients.length) $('recipient').value = uniqueRecipients.join('\\n');
           if (parsed.caseType) $('caseType').value = parsed.caseType;
           if (parsed.documentType) $('documentType').value = parsed.documentType;
           if (parsed.usssInstructions) $('usssInstructions').value = parsed.usssInstructions;
@@ -1138,7 +1139,7 @@
           if (!parsed.actDate) missing.push('дату');
           $('aiStatus').textContent = missing.length
             ? 'Распознавание завершено. Не удалось уверенно определить: ' + missing.join(', ') + '. Проверьте и заполните эти поля вручную.'
-            : 'Готово: найдено получателей — ' + parsed.recipients.length + '. Проверьте тексты перед отправкой.';
+            : 'Готово: найдено уникальных получателей — ' + uniqueRecipients.length + '. Проверьте тексты перед отправкой.';
         } catch (error) {
           $('aiStatus').textContent = error?.message || 'Не удалось обработать документы.';
         } finally {
