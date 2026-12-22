@@ -613,7 +613,7 @@ test("prefers the first ten non-empty OCR lines and falls back to the full docum
   const outsideHeader = Array.from({length: 10}, (_, i) =>
     "Служебная строка " + (i + 1)
   ).join("\n") + "\nОкружной суд штата Сан-Андреас";
-
+  assert.equal(parseCourtDocuments(outsideHeader).court, "Окружной", "a later standalone court caption must be found in the full document");
 });
 
 test("uses the full document context to distinguish the issuing court from a prior court mention", () => {
@@ -633,7 +633,7 @@ test("identifies an appellate issuing court from its action when a lower court i
   const source = firstTenLines + "\n" +
     "Апелляционный суд штата San Andreas отменил решение Окружного суда и постановил направить дело на новое рассмотрение.";
   assert.equal(parseCourtDocuments(source).court, "Апелляционный");
-}
+});
 
 test("ignores a combined-file separator but still reads the first line of the document", () => {
   const source = "--- court-order-829.pdf ---\n" +
