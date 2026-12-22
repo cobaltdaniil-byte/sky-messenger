@@ -408,10 +408,10 @@ def transcribe_audio(audio: bytes, content_type: str, filename: str) -> str:
     boundary = "----MajesticAudio" + secrets.token_hex(16)
     delimiter = boundary.encode("ascii")
     parts = [
-        b"--" + delimiter + b"\r\n"
+        b"--" + delimiter + b"\r\n" +
         b'Content-Disposition: form-data; name="model"\r\n\r\n'
         + model.encode("utf-8") + b"\r\n",
-        b"--" + delimiter + b"\r\n"
+        b"--" + delimiter + b"\r\n" +
         b'Content-Disposition: form-data; name="language"\r\n\r\nru\r\n',
         b"--" + delimiter + b"\r\n"
         + (
