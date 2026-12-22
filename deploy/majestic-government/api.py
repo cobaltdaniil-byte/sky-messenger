@@ -1282,6 +1282,15 @@ def _context_required_reference_keys(situation: str) -> set[tuple[str, str]]:
 
 
 
+def _court_act_obstruction_present(situation: str) -> bool:
+    """Detect concrete interference with execution of a judicial or other official act."""
+    return _has_positive_action(
+        situation,
+        r"((?:вос)?препятств\w*.{0,80}(?:исполн\w*|ордера|решени\w*|судебн\w*\s+акт)|"
+        r"меша\w*.{0,80}(?:исполн\w*|ордера|решени\w*|судебн\w*\s+акт))",
+    )
+
+
 def _article_specific_review(situation: str, row: sqlite3.Row) -> dict | None:
     """Apply article-specific elements, exceptions, and non-equivalence safeguards."""
     category, article = str(row["category"]), str(row["article"])
@@ -1308,10 +1317,7 @@ def _article_specific_review(situation: str, row: sqlite3.Row) -> dict | None:
             situation,
             r"(отказ\w*|не\s+исполн\w*|уклон\w*|воспрепятств\w*|препятств\w*|злостн\w*|игнорир\w*)",
         )
-        obstruction_of_execution = _has_positive_action(
-            situation,
-            r"((?:вос)?препятств\w*.{0,80}(?:исполн\w*|ордера|решени\w*|судебн\w*\s+акт)|меша\w*.{0,80}(?:исполн\w*|ордера|решени\w*|судебн\w*\\s+акт))",
-        )
+        obstruction_of_execution = _court_act_obstruction_present(situation)
         final_act = _has_positive_action(
             situation,
             r"(вступил\w*\s+в\s+законн\w*\s+силу|вступивш\w*\s+в\s+законн\w*\s+силу|действующ\w*\s+(?:судебн\w*\s+)?(?:акт|решени|ордер))",
@@ -1480,9 +1486,10 @@ def _article_candidate_is_applicable(
         context = interpret_situation_context(situation)
         non_execution = _has_positive_action(
             situation,
-            r"(отказ\w*|не\s+исполн\w*|уклон\w*|воспрепятств\w*|злостн\w*|игнорир\w*)"
+            r"(отказ\w*|не\s+исполн\w*|уклон\w*|воспрепятств\w*|препятств\w*|злостн\w*|игнорир\w*)"
         )
-        return context["mission"] == "court_order_execution" and non_execution and score > 0
+        obstruction_of_execution = _court_act_obstruction_present(situation)
+        return context["mission"] == "court_order_execution" and (non_execution or obstruction_of_execution) and score > 0
     if category == "administrative":
         explicit_hint = any(
             _has_positive_action(situation, _phrase_pattern(hint))
@@ -1988,12 +1995,11 @@ def _row_relevance_score(
 
     if category == "criminal" and article == "16.10.1":
         context = interpret_situation_context(situation)
-        if context["mission"] != "court_order_execution":
-            return 0.0
-        if not _has_positive_action(
+        non_execution = _has_positive_action(
             situation,
             r"(отказ\w*|не\s+исполн\w*|уклон\w*|воспрепятств\w*|препятств\w*|злостн\w*|игнорир\w*)",
-        ):
+        )
+        if context["mission"] != "court_order_execution" or not (non_execution or _court_act_obstruction_present(situation)):
             return 0.0
         score += 10.0
 
