@@ -103,7 +103,8 @@ jobs:
           missing += [item for item in required_admin if item not in admin]
           forbidden = [item for item in forbidden_home if item in page]
           required_api = [
-              "def local_legal_analysis", "ADMIN_ARTICLE_HINTS",
+              "def local_legal_analysis", "ADMIN_ARTICLE_HINTS", "CRIMINAL_ARTICLE_HINTS",
+              "is_usss_interference_case", "USSS_INTERFERENCE_LEGAL_REFERENCES",
               "def transcribe_recording", "def transcribe_assistant_audio",
               "from vosk import Model, SetLogLevel",
               '"engine": "local-legal-rules-v1"',

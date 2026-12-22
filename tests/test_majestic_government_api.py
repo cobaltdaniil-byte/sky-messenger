@@ -197,6 +197,47 @@ class Tests(unittest.TestCase):
         self.assertEqual(result["engine"], "vosk-local-ru")
         self.assertEqual(result["storage"], "temporary-server-processing-only")
 
+
+    def test_usss_lobby_interference_produces_two_orders_article_and_cautious_detention(self):
+        rows = [
+            ("criminal", service.CRIMINAL_LAW_TITLE, "17.6", "Неповиновение законному требованию",
+             "Неповиновение законному распоряжению или требованию правомочного лица, либо воспрепятствование исполнению им служебных обязанностей.",
+             "Тестовый кодекс"),
+            ("usss", service.USSS_LAW_TITLE, "6", "Права USSS",
+             "USSS вправе ограничивать доступ и задерживать лиц, подозреваемых в правонарушении.", "Тестовый закон"),
+            ("usss", service.USSS_LAW_TITLE, "8", "Применение физической силы",
+             "Физическая сила допускается, когда ненасильственных способов недостаточно.", "Тестовый закон"),
+            ("usss", service.USSS_LAW_TITLE, "10", "Применение специальных средств",
+             "Специальные средства допускаются для обеспечения законных требований при отказе.", "Тестовый закон"),
+            ("usss", service.USSS_LAW_TITLE, "14", "Правовая защита",
+             "Законные требования USSS обязательны для исполнения гражданами.", "Тестовый закон"),
+        ]
+        with service.connect_db() as db:
+            db.executemany(
+                """INSERT INTO legal_articles
+                   (category, law_title, article, title, body, source, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                [(cat, law, number, title, body, source, 1)
+                 for cat, law, number, title, body, source in rows],
+            )
+        situation = "В холле здания правительства гражданин пришёл без служебной цели и мешает работать сотрудникам USSS. Что сделать?"
+        matches = service.legal_matches(situation)
+        self.assertIn(("criminal", service.CRIMINAL_LAW_TITLE, "17.6"),
+                      {(r["category"], r["law_title"], r["article"]) for r in matches})
+        answer = service.local_legal_analysis(situation, matches)
+        self.assertIn("первое устное законное требование", answer.lower())
+        self.assertIn("второе устное законное требование", answer.lower())
+        self.assertIn("статья 17.6", answer)
+        self.assertIn("статья 14 ч. 1", answer.lower())
+        self.assertIn("статья 10 ч. 1 п. а", answer.lower())
+        self.assertIn("сам факт отсутствия цели визита недостаточен", answer.lower())
+        self.assertIn("наручники применяйте как специальное средство", answer.lower())
+
+        harmless = "Гражданин спокойно находится в холле, никому не мешает и не нарушает порядок."
+        harmless_matches = service.legal_matches(harmless)
+        self.assertNotIn(("criminal", service.CRIMINAL_LAW_TITLE, "17.6"),
+                         {(r["category"], r["law_title"], r["article"]) for r in harmless_matches})
+
     def test_local_legal_engine_does_not_need_external_ai_configuration(self):
         os.environ.pop("MAJESTIC_AI_API_KEY", None)
         os.environ.pop("MAJESTIC_AI_MODEL", None)
