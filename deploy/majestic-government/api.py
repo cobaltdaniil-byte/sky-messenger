@@ -33,10 +33,14 @@ LOCAL_LLM_ENABLED = os.environ.get("MAJESTIC_LLM_ENABLED", "0").strip().lower() 
 LOCAL_LLM_URL = os.environ.get("MAJESTIC_LLM_URL", "http://127.0.0.1:9931/v1/chat/completions")
 LOCAL_LLM_MODEL = os.environ.get("MAJESTIC_LLM_MODEL", "majestic-gov")
 LOCAL_LLM_TIMEOUT = min(150, max(20, int(os.environ.get("MAJESTIC_LLM_TIMEOUT", "100"))))
-# The Groq secret is opt-in; its failures always return to the server-side legal rules.
+# SambaNova is the preferred remote provider because its API is reachable from the VDS.
+SAMBANOVA_API_KEY = os.environ.get("MAJESTIC_SAMBANOVA_API_KEY", "").strip()
+SAMBANOVA_API_URL = "https://api.sambanova.ai/v1/chat/completions"
+SAMBANOVA_MODEL = os.environ.get("MAJESTIC_SAMBANOVA_MODEL", "gpt-oss-120b").strip()
+SAMBANOVA_TIMEOUT = min(90, max(15, int(os.environ.get("MAJESTIC_SAMBANOVA_TIMEOUT", "75"))))
+# Groq remains configured as a secondary provider, but its edge currently rejects this VDS IP.
 GROQ_API_KEY = os.environ.get("MAJESTIC_GROQ_API_KEY", "").strip()
 GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
-# GPT-OSS 120B is selected only after the deployment workflow verifies chat-completions access.
 GROQ_MODEL = os.environ.get("MAJESTIC_GROQ_MODEL", "openai/gpt-oss-120b").strip()
 GROQ_TIMEOUT = min(90, max(15, int(os.environ.get("MAJESTIC_GROQ_TIMEOUT", "75"))))
 LOCAL_LLM_LOCK = threading.Lock()
@@ -895,13 +899,21 @@ def _model_candidates(matches: list[sqlite3.Row], situation: str) -> list[dict]:
 
 
 def _call_local_language_model(situation: str, context: dict, matches: list[sqlite3.Row]) -> dict | None:
-    """Use Groq when configured, otherwise the on-VDS model; citations remain corpus-grounded."""
+    """Use the VDS-reachable remote model first; legal citations remain corpus-grounded."""
     provider = ""
-    if GROQ_API_KEY:
+    request_api_key = ""
+    if SAMBANOVA_API_KEY:
+        provider = "sambanova"
+        request_url = SAMBANOVA_API_URL
+        request_model = SAMBANOVA_MODEL
+        request_timeout = SAMBANOVA_TIMEOUT
+        request_api_key = SAMBANOVA_API_KEY
+    elif GROQ_API_KEY:
         provider = "groq"
         request_url = GROQ_API_URL
         request_model = GROQ_MODEL
         request_timeout = GROQ_TIMEOUT
+        request_api_key = GROQ_API_KEY
     elif LOCAL_LLM_ENABLED and _local_model_ready():
         provider = "local"
         request_url = LOCAL_LLM_URL
@@ -984,12 +996,13 @@ def _call_local_language_model(situation: str, context: dict, matches: list[sqli
         "top_p": 0.85,
         "response_format": {"type": "json_object"},
     }
-    if provider == "groq":
+    if provider in {"groq", "sambanova"}:
         request_payload.update({
             "max_completion_tokens": 1800,
             "reasoning_effort": "medium",
-            "reasoning_format": "hidden",
         })
+        if provider == "groq":
+            request_payload["reasoning_format"] = "hidden"
     else:
         request_payload["max_tokens"] = 1100
     try:
@@ -1000,7 +1013,7 @@ def _call_local_language_model(situation: str, context: dict, matches: list[sqli
                 "Content-Type": "application/json",
                 "Accept": "application/json",
                 "User-Agent": "MAJESTIC-GOVERNMENT/1.0 (+https://gov.cobaltinc.ru; server-to-server API client)",
-                **({"Authorization": "Bearer " + GROQ_API_KEY} if provider == "groq" else {}),
+                **({"Authorization": "Bearer " + request_api_key} if request_api_key else {}),
             },
             method="POST",
         )
@@ -1016,7 +1029,8 @@ def _call_local_language_model(situation: str, context: dict, matches: list[sqli
             validated["_provider"] = provider
         return validated
     except Exception as exc:
-        print("MAJESTIC_" + provider.upper() + "_LLM_ERROR=" + type(exc).__name__, flush=True)
+        detail = "HTTP_" + str(exc.code) if isinstance(exc, urllib.error.HTTPError) else type(exc).__name__
+        print("MAJESTIC_" + provider.upper() + "_LLM_ERROR=" + detail, flush=True)
         return None
 
 
@@ -2968,8 +2982,13 @@ class Handler(BaseHTTPRequestHandler):
                 "ok": True,
                 "local_llm_enabled": LOCAL_LLM_ENABLED,
                 "local_llm_ready": _local_model_ready(),
+                "sambanova_enabled": bool(SAMBANOVA_API_KEY),
                 "groq_enabled": bool(GROQ_API_KEY),
-                "language_model_provider": "groq" if GROQ_API_KEY else ("local" if _local_model_ready() else "rules"),
+                "language_model_provider": (
+                    "sambanova" if SAMBANOVA_API_KEY else
+                    "groq" if GROQ_API_KEY else
+                    "local" if _local_model_ready() else "rules"
+                ),
             })
             return
         if path == "/api/admin/auth/me":
