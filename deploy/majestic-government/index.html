@@ -541,7 +541,7 @@
      <section class="view-panel" id="view-procedural" data-view-panel="procedural" hidden><div class="library-head"><div class="library-kicker">ПРОЦЕССУАЛЬНЫЕ ПРАВИЛА</div><h2 class="library-title">Процессуальный кодекс</h2><p class="library-description">Основания и порядок задержания, права участников, доказательства, обыск, компетенция, фиксация и стадии применения силы.</p></div><div class="article-list" id="library-procedural"><div class="library-empty">Загружаем Процессуальный кодекс…</div></div></section>
      <section class="view-panel" id="view-ethics" data-view-panel="ethics" hidden><div class="library-head"><div class="library-kicker">ПРОФЕССИОНАЛЬНОЕ ПОВЕДЕНИЕ</div><h2 class="library-title">Этический кодекс</h2><p class="library-description">Объективность, уважительное общение, добросовестное исполнение обязанностей и запрет злоупотребления статусом.</p></div><div class="article-list" id="library-ethics"><div class="library-empty">Загружаем Этический кодекс…</div></div></section>
     <section class="view-panel" id="view-assistant" data-view-panel="assistant" hidden>
-      <div class="library-head"><div class="library-kicker">AI LEGAL ASSISTANT</div><h2 class="library-title">ИИ-помощник USSS</h2><p class="library-description">Опишите ситуацию обычными словами — помощник определит служебную задачу, участников и происшествия. Он различает миссию и события внутри неё: одна выездная операция может одновременно включать задержание, досмотр, сопровождение или угрозу. Не превращает отрицание события («нападения не было») в подтверждённый факт. В первом окне покажет готовую фразу, последовательность действий и правовые основания каждого шага. Во втором объяснит применимые статьи, приведёт их текст и укажет условия и ограничения. Учитывает разговорную речь, жаргон, сокращения, названия подразделений и ошибки диктовки. Не задаёт дополнительных вопросов: недостающие обстоятельства выводит отдельным списком для проверки на месте. Для генерации текст ситуации и подобранные выдержки из правовой базы передаются внешнему провайдеру Groq. Не указывайте пароли, реальные персональные данные и иную конфиденциальную информацию.</p></div>
+      <div class="library-head"><div class="library-kicker">AI LEGAL ASSISTANT</div><h2 class="library-title">ИИ-помощник ЕСС</h2><p class="library-description">Опишите ситуацию обычными словами — помощник определит служебную задачу, участников и происшествия. Он различает миссию и события внутри неё: одна выездная операция может одновременно включать задержание, досмотр, сопровождение или угрозу. Не превращает отрицание события («нападения не было») в подтверждённый факт. В первом окне покажет готовую фразу, последовательность действий и правовые основания каждого шага. Во втором объяснит применимые статьи, приведёт их текст и укажет условия и ограничения. Учитывает разговорную речь, жаргон, сокращения, названия подразделений и ошибки диктовки. Не задаёт дополнительных вопросов: недостающие обстоятельства выводит отдельным списком для проверки на месте. Для правового ответа используется Gemini. Голос сначала распознаётся специализированной моделью Gemini с терминологией ЕСС; локальная модель остаётся резервом. Не указывайте пароли и реальные персональные данные.</p></div>
       <div class="assistant-panel"><label for="assistantSituation">Что произошло?</label><textarea id="assistantSituation" rows="7" maxlength="12000" placeholder="Например: во время сопровождения гражданин дважды ударил сопровождаемое лицо. Опишите участников, действия, место, обстоятельства и доказательства…"></textarea>
         <div class="assistant-recorder" id="assistantRecorder">
           <div class="assistant-recorder-top"><div class="assistant-recorder-state"><span class="assistant-record-dot"></span><span id="assistantRecordLabel">Голосовая запись не начата</span></div><span class="assistant-record-time" id="assistantRecordTime">00:00</span></div>
@@ -573,7 +573,7 @@
           <div class="assistant-quick-scenario" id="assistantScenario"></div>
         </section>
         <section class="assistant-action-plan" id="assistantActionPlan" hidden aria-label="План действий сотрудника USSS">
-          <div class="assistant-plan-kicker">ПЛАН ДЕЙСТВИЙ СОТРУДНИКА USSS</div>
+          <div class="assistant-plan-kicker">ПОРЯДОК ДЕЙСТВИЙ СОТРУДНИКА ЕСС</div>
           <ol class="assistant-plan-list" id="assistantActionSteps"></ol>
           <div class="assistant-checks" id="assistantChecks" hidden>
             <div class="assistant-checks-title">ПРОВЕРЬ НА МЕСТЕ — БЕЗ ДОПОЛНИТЕЛЬНЫХ ВОПРОСОВ</div>
@@ -582,7 +582,7 @@
         </section>
         </section>
         <section class="assistant-result-window assistant-legal-window" id="assistantLegalWindow" hidden aria-label="Второе окно: разбор законодательства">
-          <div class="assistant-result-heading"><span>02</span><div><b>РАЗБОР ЗАКОНОДАТЕЛЬСТВА</b><small>Точные нормы, их смысл и применение к ситуации</small></div></div>
+          <div class="assistant-result-heading"><span>02</span><div><b>ПРАВОВОЕ ОСНОВАНИЕ</b><small>Только ключевые статьи, без перечня смежных норм</small></div></div>
           <div class="assistant-legal-validation" id="assistantLegalValidation" hidden role="status"></div>
           <div class="assistant-answer" id="assistantAnswer" hidden></div>
           <div class="assistant-references" id="assistantReferences" hidden></div>
@@ -701,7 +701,7 @@
           mediaStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
           const supported=["audio/webm;codecs=opus","audio/mp4","audio/webm","audio/ogg;codecs=opus"];
           const mimeType=supported.find(type=>MediaRecorder.isTypeSupported(type))||"";
-          const options=mimeType?{mimeType,audioBitsPerSecond:64000}:{audioBitsPerSecond:64000};
+          const options=mimeType?{mimeType,audioBitsPerSecond:128000}:{audioBitsPerSecond:128000};
           mediaRecorder=new MediaRecorder(mediaStream,options);
           audioChunks=[];discardRecording=false;
           mediaRecorder.ondataavailable=event=>{if(event.data&&event.data.size)audioChunks.push(event.data);};
@@ -725,7 +725,7 @@
             $("assistantRecordingPreview").hidden=false;
             $("assistantRecordLabel").textContent="Запись готова · ждёт распознавания";
             $("assistantSendAudio").disabled=false;
-            $("assistantStatus").textContent="Аудио сохранено. Прослушайте запись и нажмите «Распознать и передать на правовой анализ». Распознавание выполняется на VDS, не в браузере.";
+            $("assistantStatus").textContent="Аудио сохранено. Прослушайте запись и нажмите «Распознать и передать на правовой анализ». Запись обрабатывается сервером через Gemini.";
             audioChunks=[];
           };
           mediaRecorder.start(250);
@@ -734,7 +734,7 @@
           $("assistantRecordLabel").textContent="Идёт запись голоса";
           $("assistantMic").hidden=true;$("assistantMic").disabled=false;
           $("assistantStop").hidden=false;$("assistantCancelRecording").hidden=false;
-          $("assistantStatus").textContent="Запись идёт. Говорите спокойно и подробно. После остановки аудио будет распознано локально на сервере.";
+          $("assistantStatus").textContent="Запись идёт. Говорите спокойно и подробно. После остановки аудио будет распознано Gemini через сервер.";
           updateRecordingClock();recordingTimer=setInterval(updateRecordingClock,500);
         }catch(error){
           releaseMicrophone();mediaRecorder=null;$("assistantMic").disabled=false;
@@ -780,7 +780,7 @@
         $("assistantActionPlan").hidden=true;$("assistantActionSteps").replaceChildren();$("assistantChecks").hidden=true;$("assistantCheckList").replaceChildren();
         $("assistantActionWindow").hidden=true;$("assistantLegalWindow").hidden=true;
         $("assistantAnswer").hidden=true;$("assistantReferences").hidden=true;$("assistantLegalRelationships").replaceChildren();$("assistantLegalRelationships").hidden=true;$("assistantLegalArticles").replaceChildren();$("assistantLegalValidation").hidden=true;$("assistantLegalValidation").textContent="";
-        $("assistantStatus").textContent="Определяем участников и действия, затем проверяем применимые нормы…";
+        $("assistantStatus").textContent="Определяем порядок действий ЕСС и два ключевых правовых основания…";
         try{
           const data=await api("/api/assistant",{method:"POST",body:JSON.stringify({situation})});
           const quickReply=String(data.quick_reply||"").trim();
@@ -839,16 +839,15 @@
             const caution=document.createElement("p");caution.className=article.applicability_status==="conditional"?"assistant-legal-caution":"assistant-legal-related";
             const status=article.applicability_status==="conditional"?"УСЛОВИЯ ТРЕБУЮТ ПРОВЕРКИ · ":article.applicability_status==="applicable"?"ПРИЗНАКИ ОПИСАНЫ · ":"СВЯЗЬ С СИТУАЦИЕЙ · ";
             caution.textContent=status+String(article.applicability_note||"");
-            const related=document.createElement("p");related.className="assistant-legal-related";
-            const groups=Array.isArray(article.relationship_groups)?article.relationship_groups:[];
-            const refs=Array.isArray(article.related_references)?article.related_references:[];
-            related.textContent=[groups.length?"Связь: "+groups.join("; "):"",refs.length?"Смежные нормы: "+refs.join("; "):""].filter(Boolean).join(" · ");
             const quote=document.createElement("p");quote.className="assistant-legal-quote";quote.textContent=String(article.text||"");
             const source=document.createElement("p");source.className="assistant-legal-source";source.textContent=String(article.source||"Локальная правовая база");
-            card.append(title,role,explanation,caution);if(related.textContent)card.append(related);card.append(quote,source);legalCards.append(card);
+            const details=document.createElement("details");details.className="assistant-legal-fulltext";
+            const summary=document.createElement("summary");summary.textContent="Показать полный текст статьи";
+            details.append(summary,quote,source);
+            card.append(title,role,explanation,caution,details);legalCards.append(card);
           });
           if(data.references?.length){$("assistantReferences").textContent="Проверенные положения: "+data.references.join("; ");$("assistantReferences").hidden=false;}
-          $("assistantStatus").textContent="Разбор готов. Сначала показаны готовая реплика и конкретные действия, ниже — применимые статьи, их объяснение и условия.";
+          $("assistantStatus").textContent="Готово: сначала показан порядок действий ЕСС, ниже — не более двух ключевых правовых оснований.";
         }catch(err){$("assistantStatus").textContent=err.message;}
         finally{button.disabled=false;}
       }
@@ -859,7 +858,7 @@
         try{
           let situation=$("assistantSituation").value.trim();
           if(audioBlob){
-            $("assistantStatus").textContent="Передаём аудиозапись на VDS. Распознавание выполняется локально на сервере…";
+            $("assistantStatus").textContent="Передаём аудиозапись на сервер. Распознавание Gemini…";
             const response=await fetch("/api/assistant/transcribe",{
               method:"POST",credentials:"same-origin",cache:"no-store",
               headers:{"Content-Type":audioBlob.type||"audio/webm"},body:audioBlob
@@ -871,7 +870,7 @@
             situation=(situation?situation+"\n\nТекст голосового сообщения:\n":"")+transcript;
             if(situation.length>12000)throw new Error("Общий текст слишком длинный. Удалите лишний текст или запишите голосовое сообщение короче.");
             $("assistantSituation").value=situation;
-            $("assistantRecordLabel").textContent="Речь распознана локально на VDS";
+            $("assistantRecordLabel").textContent=String(result.engine||"").startsWith("gemini")?"Речь распознана Gemini":"Использована резервная локальная модель";
           }else if(situation.length<8){
             throw new Error("Сначала запишите голосовое сообщение или опишите ситуацию текстом.");
           }
