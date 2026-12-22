@@ -132,7 +132,8 @@ jobs:
               "incident_action_map", '"incidents": incident_types', "immediate_risk = _has_positive_action",
               "Отдельно проверь процедуру задержания", "Отдельно проверь основание для обыска или досмотра",
               "SEMANTIC_CONCEPT_GROUPS", "def _model_candidates", "def recognize_rp_entities",
-              '"action_window": action_window', '"legal_window": legal_window', '"quick_reply": quick_reply', '"employee_plan": action_steps', '"checks_to_verify": action_plan["checks_to_verify"]', '"engine": engine', '"ai_mode": "local-language-model" if model_result else "local-rules-fallback"',
+              '"action_window": action_window', '"legal_window": legal_window', '"quick_reply": quick_reply', '"employee_plan": action_steps', '"checks_to_verify": action_plan["checks_to_verify"]', '"engine": engine', '"ai_mode": ("groq-language-model" if model_result.get("_provider") == "groq" else "local-language-model") if model_result else "local-rules-fallback"',
+              "MAJESTIC_GROQ_API_KEY", "https://api.groq.com/openai/v1/chat/completions", "openai/gpt-oss-120b", "reasoning_format", "groq-language-model-grounded-v1",
               '"local-legal-rules-v4-lexicon-context"', '"local-relationship-and-element-gate-v2"', '"local-language-model-grounded-v1"', '"legal_validation": legal_validation',
               "def transcribe_recording", "def transcribe_assistant_audio",
               "from vosk import Model, SetLogLevel",
@@ -153,6 +154,8 @@ jobs:
               raise SystemExit("Nginx installer does not publish /admin.")
           if 'client_max_body_size 20m' not in installer or 'proxy_read_timeout 120s' not in installer:
               raise SystemExit("Nginx API route upload limits are missing.")
+          if 'EnvironmentFile=-/etc/majestic-government/groq.env' not in installer:
+              raise SystemExit("The protected Groq API key file is not connected to the MAJESTIC systemd service.")
           if 'vosk-model-small-ru-0.22' not in installer or 'vosk==0.3.45' not in installer or 'ffmpeg' not in installer or '/venv/bin/python' not in installer:
               raise SystemExit("VDS-local Russian speech recognition runtime is not installed by the deployment script.")
           for marker in ("MAJESTIC_LOCAL_LLM_TIER", "majestic-government-llm.service", "majestic-government-model.service", "service run --host 127.0.0.1", "127.0.0.1:9931", "/v1/models", "rules-fallback", "GigaChat3.1-10B-A1.8B-GGUF", "ggml-org/Qwen3-4B-GGUF", "ggml-org/Qwen3-1.7B-GGUF"):
