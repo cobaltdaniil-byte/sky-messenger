@@ -44,6 +44,7 @@ SAMBANOVA_API_URL = "https://api.sambanova.ai/v1/chat/completions"
 SAMBANOVA_MODEL = os.environ.get("MAJESTIC_SAMBANOVA_MODEL", "gpt-oss-120b").strip()
 SAMBANOVA_TIMEOUT = min(90, max(15, int(os.environ.get("MAJESTIC_SAMBANOVA_TIMEOUT", "75"))))
 # Groq remains configured as a last remote fallback, but its edge currently rejects this VDS IP.
+# Providers are attempted in priority order; a quota or transport error moves to the next configured provider.
 GROQ_API_KEY = os.environ.get("MAJESTIC_GROQ_API_KEY", "").strip()
 GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
 GROQ_MODEL = os.environ.get("MAJESTIC_GROQ_MODEL", "openai/gpt-oss-120b").strip()
