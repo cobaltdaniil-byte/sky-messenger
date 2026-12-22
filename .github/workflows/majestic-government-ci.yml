@@ -90,7 +90,7 @@ jobs:
               'id="registerUsername"', 'id="registerPasswordConfirm"',
               'data-view="constitution"', 'data-view="procedural"', 'data-view="ethics"',
               'data-view="usss"', 'data-view="criminal"',
-              'data-view="administrative"', 'data-view="assistant"',
+              'data-view="administrative"', 'data-view="assistant"', 'id="assistantLegalValidation"',
               'Локальный русскоязычный помощник на VDS', 'понимает свободную разговорную речь', 'готовую реплику для посетителя',
               'id="assistantStop"', 'id="assistantAudioPlayer"', 'id="assistantSendAudio"',
               'id="assistantQuickReply"', 'id="assistantQuickReplyText"', 'id="assistantQuickCopy"',
@@ -102,6 +102,7 @@ jobs:
               'button.addEventListener("click", () => mode(button.dataset.authMode))',
           ]
           forbidden_home = [
+              'data-view="laws"', 'data-view-panel="laws"', 'id="view-laws"',
               'bootstrapForm',
               'adminSetupLink', 'adminNavButton', 'data-view="admin"',
               '/api/assistant/audio', 'MAJESTIC_AI_API_KEY', 'SpeechRecognition',
@@ -124,9 +125,10 @@ jobs:
               "def recognize_rp_entities", "def _call_local_language_model", "def _validate_local_model_result", "def _model_grounded_answer", "local-language-model-grounded-v1",
               "MAJESTIC_LLM_ENABLED", "LOCAL_LLM_URL", "def _local_model_ready",
               "def _load_recognition_lexicon", "def _lexicon_contains", "def is_usss_lobby_refusal_case", "def local_usss_lobby_refusal_analysis",
+              "def _has_positive_action", "def _semantic_retrieval_scores", "def _article_candidate_is_applicable",
               "SEMANTIC_CONCEPT_GROUPS", "def _model_candidates", "def recognize_rp_entities",
               '"action_window": action_window', '"legal_window": legal_window', '"quick_reply": quick_reply', '"employee_plan": action_steps', '"checks_to_verify": action_plan["checks_to_verify"]', '"engine": engine', '"ai_mode": "local-language-model" if model_result else "local-rules-fallback"',
-              '"local-legal-rules-v4-lexicon-context"', '"local-language-model-grounded-v1"',
+              '"local-legal-rules-v4-lexicon-context"', '"local-language-model-grounded-v1"', '"legal_validation": legal_validation',
               "def transcribe_recording", "def transcribe_assistant_audio",
               "from vosk import Model, SetLogLevel",
               'ADMIN_LAW_TITLE = "Административный кодекс штата Сан-Андреас"',
