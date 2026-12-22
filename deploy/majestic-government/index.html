@@ -842,7 +842,7 @@
             card.append(title,role,explanation,caution);if(related.textContent)card.append(related);card.append(quote,source);legalCards.append(card);
           });
           if(data.references?.length){$("assistantReferences").textContent="Проверенные положения: "+data.references.join("; ");$("assistantReferences").hidden=false;}
-          $("assistantStatus").textContent="Разбор готов. Сначала показаны готовая реплика и конкретные действия, ниже — применимые статьи, их объяснение и условия."; локальная языковая модель сейчас недоступна.";
+          $("assistantStatus").textContent="Разбор готов. Сначала показаны готовая реплика и конкретные действия, ниже — применимые статьи, их объяснение и условия.";
         }catch(err){$("assistantStatus").textContent=err.message;}
         finally{button.disabled=false;}
       }
