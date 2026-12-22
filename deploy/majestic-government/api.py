@@ -519,6 +519,199 @@ CRIMINAL_ARTICLE_HINTS = {
 }
 
 
+
+
+# Articles are grouped by legal function so the assistant does not confuse
+# authority, procedure, safeguards, exceptions, and possible liability.
+LEGAL_RELATIONSHIP_GROUPS = {
+    "lobby_refusal": {
+        "title": "Законность требования и возможное неповиновение",
+        "explanation": "Сначала проверяются полномочия сотрудника, исполнимость требования и законный режим места. Статья об ответственности рассматривается только после этой проверки; внутренний приказ сам по себе не создаёт обязанности для посетителя.",
+        "references": (
+            ("usss", "6"), ("usss", "14"), ("criminal", "17.6"),
+            ("procedural", "36"), ("constitution", "32"),
+            ("constitution", "123"), ("ethics", "8.1"), ("ethics", "9"),
+        ),
+    },
+    "detention": {
+        "title": "Основание, порядок задержания и гарантии задержанного",
+        "explanation": "Статья 16 Процессуального кодекса устанавливает основания задержания; статья 17 — порядок и права лица. Конституционные гарантии и компетенция проверяются отдельно. Само подозрение или отказ выполнить требование не заменяют основания из статьи 16.",
+        "references": (
+            ("usss", "6"), ("procedural", "16"), ("procedural", "17"),
+            ("procedural", "18"), ("procedural", "20"), ("procedural", "22"),
+            ("procedural", "23"), ("procedural", "28"), ("procedural", "34"),
+            ("procedural", "35"), ("procedural", "36"),
+            ("constitution", "22"), ("constitution", "22.1"),
+            ("constitution", "32"), ("constitution", "34"),
+            ("constitution", "35"), ("ethics", "8.1"), ("ethics", "9"),
+        ),
+    },
+    "search": {
+        "title": "Разграничение осмотра, досмотра, обыска и изъятия",
+        "explanation": "Проверяются вид действия, объект, отдельное основание, компетенция и исключения. Личный досмотр, личный обыск и осмотр автомобиля — разные процедуры; визуальный осмотр не даёт права вскрывать закрытые отсеки.",
+        "references": (
+            ("usss", "6"), ("procedural", "28"), ("procedural", "29"),
+            ("procedural", "34"), ("procedural", "35"), ("procedural", "78"),
+            ("constitution", "23"), ("constitution", "24"),
+            ("constitution", "32"), ("constitution", "35"), ("ethics", "9"),
+        ),
+    },
+    "force": {
+        "title": "Последовательность и пределы применения силы",
+        "explanation": "Статья 36 Процессуального кодекса задаёт стадии и прямо предусмотренные исключения. Статьи 8 и 10 Закона о USSS описывают отдельные полномочия, но не отменяют необходимость проверки условий, необходимости и соразмерности.",
+        "references": (
+            ("usss", "8"), ("usss", "10"), ("procedural", "36"),
+            ("constitution", "22"), ("constitution", "32"),
+            ("ethics", "8.2"), ("ethics", "9"), ("ethics", "13"),
+        ),
+    },
+    "escort": {
+        "title": "Защитная миссия, статус охраняемого лица и компетенция",
+        "explanation": "Проверяются статус объекта защитной миссии, приказ при необходимости, право сопровождаемого лица находиться в месте назначения и пределы ведомственной компетенции. Само сопровождение не даёт безусловного доступа на любую территорию.",
+        "references": (
+            ("usss", "4"), ("usss", "6"), ("usss", "7"), ("usss", "14"),
+            ("procedural", "34"), ("procedural", "35"),
+            ("constitution", "37"), ("constitution", "48"),
+            ("constitution", "55"), ("ethics", "8.1"), ("ethics", "9"),
+        ),
+    },
+    "court_order": {
+        "title": "Исполнение судебного акта и отдельная ответственность за его неисполнение",
+        "explanation": "Нужно различать полномочие исполнить документ, его резолютивную часть, действительность и адресата. Статья 16.10.1 УК касается злостного неисполнения вступившего в силу акта или воспрепятствования его исполнению, а не самого факта исполнения ордера.",
+        "references": (
+            ("usss", "6"), ("usss", "7"), ("procedural", "16"),
+            ("procedural", "17"), ("procedural", "34"), ("procedural", "35"),
+            ("criminal", "16.10.1"), ("constitution", "22"),
+            ("constitution", "32"), ("constitution", "79"), ("constitution", "80"),
+        ),
+    },
+    "journalism": {
+        "title": "Свобода прессы и пределы ограничений",
+        "explanation": "Съёмка или сбор информации сами по себе не означают нарушения. Для оценки воспрепятствования требуется установить журналистский характер деятельности и конкретное незаконное ограничение.",
+        "references": (
+            ("constitution", "103"), ("constitution", "104"),
+            ("constitution", "106"), ("constitution", "107"),
+            ("constitution", "108"), ("administrative", "3.12"),
+            ("procedural", "34"), ("ethics", "9"),
+        ),
+    },
+    "evidence": {
+        "title": "Фиксация, допустимость и сохранение доказательств",
+        "explanation": "Фиксация должна сохранять последовательность событий и исходные материалы. Доказательство, полученное с нарушением закона, не становится допустимым только потому, что оно подтверждает версию сотрудника.",
+        "references": (
+            ("procedural", "31"), ("procedural", "32"),
+            ("constitution", "34"), ("constitution", "35"),
+            ("ethics", "9"),
+        ),
+    },
+}
+
+
+def _active_legal_relationship_groups(situation: str) -> list[tuple[str, dict]]:
+    """Return only the cross-article groups activated by facts in this situation."""
+    context = interpret_situation_context(situation)
+    text = _normalized_text(situation)
+    active = []
+    def add(key):
+        if key in LEGAL_RELATIONSHIP_GROUPS and key not in [item[0] for item in active]:
+            active.append((key, LEGAL_RELATIONSHIP_GROUPS[key]))
+
+    if is_usss_lobby_refusal_case(situation) or is_usss_interference_case(situation):
+        add("lobby_refusal")
+    if context["key"] == "detention" or context["mission"] == "court_order_execution":
+        add("detention")
+    if context["key"] == "search" or _positive_concept_present(situation, "search_and_seizure"):
+        add("search")
+    if context["key"] == "violence_or_threat" or any(
+        _positive_concept_present(situation, concept)
+        for concept in ("physical_assault", "weapon_threat")
+    ) or bool(re.search(r"(применил\\w*\\s+(?:сил|спецсредств|оруж)|заламыва\\w*\\s+рук)", text)):
+        add("force")
+    if context["mission"] == "protective_escort":
+        add("escort")
+    if context["mission"] == "court_order_execution":
+        add("court_order")
+    if re.search(r"(журналист|репортер|корреспондент|weazel|сми|съемк|съёмк|камера)", text):
+        add("journalism")
+    if re.search(r"(видео|аудио|запис|доказательств|свидетел|фото|камера)", text):
+        add("evidence")
+    return active
+
+
+def _legal_role_label(category: str, article: str) -> str:
+    if category in {"criminal", "administrative"}:
+        return "Возможная ответственность"
+    if category == "usss":
+        return {
+            "4": "Условия защитной миссии",
+            "6": "Полномочие USSS",
+            "7": "Обязанности USSS",
+            "8": "Условия физической силы",
+            "10": "Условия специальных средств",
+            "14": "Статус и законные требования",
+        }.get(article, "Полномочия и обязанности ведомства")
+    if category == "procedural":
+        return {
+            "16": "Основания задержания",
+            "17": "Порядок задержания и права лица",
+            "28": "Пределы личного досмотра и обыска",
+            "29": "Пределы осмотра и обыска транспорта",
+            "31": "Фиксация доказательств",
+            "32": "Сохранение доказательств",
+            "34": "Компетенция должностного лица",
+            "35": "Компетенция ведомства",
+            "36": "Стадии и исключения применения силы",
+            "78": "Процессуальные определения",
+        }.get(article, "Процессуальный порядок или гарантия")
+    if category == "constitution":
+        if article in {"8", "116", "117", "118", "119", "120", "121", "122", "123"}:
+            return "Иерархия актов и конституционное ограничение"
+        if article in {"22", "22.1", "23", "24", "25", "32", "34", "35", "94"}:
+            return "Гарантия прав и предел вмешательства"
+        if article in {"103", "104", "105", "106", "107", "108"}:
+            return "Гарантия свободы прессы"
+        return "Конституционный принцип или компетенция"
+    if category == "ethics":
+        return "Требование профессиональной этики"
+    return "Связанная правовая норма"
+
+
+def _legal_title_for_category(category: str) -> str:
+    return {
+        "usss": USSS_LAW_TITLE,
+        "criminal": CRIMINAL_LAW_TITLE,
+        "administrative": ADMIN_LAW_TITLE,
+        "constitution": CONSTITUTION_LAW_TITLE,
+        "procedural": PROCEDURAL_LAW_TITLE,
+        "ethics": ETHICS_LAW_TITLE,
+    }.get(category, "")
+
+
+def build_legal_relationship_groups(situation: str, matches: list[sqlite3.Row]) -> list[dict]:
+    """Build compact cross-references using only articles actually loaded from the legal DB."""
+    available = {(str(row["category"]), str(row["article"])): row for row in matches}
+    groups = []
+    for group_key, group in _active_legal_relationship_groups(situation):
+        references = []
+        for category, article in group["references"]:
+            row = available.get((category, article))
+            if row is None:
+                continue
+            if not _article_candidate_is_applicable(situation, row):
+                continue
+            ref = _article_reference(row)
+            if ref not in references:
+                references.append(ref)
+        if references:
+            groups.append({
+                "key": group_key,
+                "title": group["title"],
+                "explanation": group["explanation"],
+                "references": references[:12],
+            })
+    return groups
+
+
 def _normalized_text(value: str) -> str:
     value = str(value or "").lower().replace("ё", "е")
     return re.sub(r"\s+", " ", value).strip()
@@ -683,6 +876,7 @@ def _model_candidates(matches: list[sqlite3.Row], situation: str) -> list[dict]:
             "article": str(row["article"]),
             "title": str(row["title"]),
             "body": str(row["body"] or "").strip()[:900],
+            "legal_role": _legal_role_label(str(row["category"]), str(row["article"])),
         }
         size = len(json.dumps(item, ensure_ascii=False))
         if total_chars + size > 12000:
@@ -731,6 +925,7 @@ def _call_local_language_model(situation: str, context: dict, matches: list[sqli
         "recognized_context_from_local_parser": context,
         "recognized_department_and_role_aliases": entities,
         "candidate_legal_articles": candidates,
+        "active_legal_relationships": build_legal_relationship_groups(situation, matches),
         "output_schema": {
             "quick_reply": "string: ready-to-say Russian phrase, no invented article numbers",
             "summary": "string: one concise conclusion",
@@ -1081,7 +1276,164 @@ def _context_required_reference_keys(situation: str) -> set[tuple[str, str]]:
         required.update({("procedural", "36"), ("ethics", "8.1"), ("ethics", "9")})
     if context["mission"] == "court_order_execution":
         required.add(("criminal", "16.10.1"))
+    for _, group in _active_legal_relationship_groups(situation):
+        required.update(group["references"])
     return required
+
+
+
+def _article_specific_review(situation: str, row: sqlite3.Row) -> dict | None:
+    """Apply article-specific elements, exceptions, and non-equivalence safeguards."""
+    category, article = str(row["category"]), str(row["article"])
+    text = _normalized_text(situation)
+    context = interpret_situation_context(situation)
+
+    def result(status, note):
+        return {"status": status, "note": note}
+
+    if category == "criminal" and article == "17.6":
+        if not (is_usss_interference_case(situation) or is_prosecutor_escort_interference_case(situation)):
+            return result("excluded", "Нет подтверждённого описания неповиновения законному требованию или фактического воспрепятствования.")
+        return result(
+            "conditional",
+            "Возможная норма ответственности. До её применения отдельно проверь: требование было исполнимым и законным, сотрудник имел полномочие его предъявить, а отказ или препятствие были сознательными. Внутренний приказ, не распространяющийся на граждан, сам по себе не создаёт законного требования.",
+        )
+
+    if category == "criminal" and article == "16.10.1":
+        non_execution = _has_positive_action(
+            situation,
+            r"(отказ\\w*|не\\s+исполн\\w*|уклон\\w*|воспрепятств\\w*|злостн\\w*|игнорир\\w*)",
+        )
+        final_act = _has_positive_action(
+            situation,
+            r"(вступил\\w*\\s+в\\s+законн\\w*\\s+силу|вступивш\\w*\\s+в\\s+законн\\w*\\s+силу|действующ\\w*\\s+(?:судебн\\w*\\s+)?(?:акт|решени|ордер))",
+        )
+        malicious = _has_positive_action(
+            situation,
+            r"(злостн\\w*|умышленн\\w*\\s+неисполн|сознательн\\w*\\s+игнорир|повторн\\w*\\s+отказ)",
+        )
+        if context["mission"] != "court_order_execution" or not non_execution:
+            return result("excluded", "Статья относится к злостному неисполнению или воспрепятствованию исполнению конкретного акта, а не к обычному исполнению ордера.")
+        if not final_act or not malicious:
+            return result(
+                "conditional",
+                "Не хватает подтверждения вступления конкретного акта в законную силу и признака злостности. До проверки этих элементов не называй действия составом статьи 16.10.1.",
+            )
+        return result("conditional", "Проверь точный вид документа, его законную силу, адресата, резолютивную часть и доказательства именно злостного неисполнения.")
+
+    if category == "administrative" and article == "2.5":
+        if not _positive_concept_present(situation, "physical_assault"):
+            return result("excluded", "Нужны побои или иное насильственное действие; словесный конфликт сам по себе не подходит.")
+        if _has_positive_action(situation, r"(вред\\w*\\s+здоров\\w*|тяжк\\w*\\s+травм|перелом\\w*|кровотеч\\w*|госпитализир\\w*)"):
+            return result("excluded", "Статья 2.5 ограничена физической болью без вреда здоровью; при признаках вреда нужна отдельная проверка иной нормы.")
+        pain = _has_positive_action(
+            situation,
+            r"(физическ\\w*\\s+бол\\w*|причинил\\w*\\s+бол\\w*|жаловал\\w*\\s+на\\s+бол\\w*|бол\\w*\\s+после\\s+(?:удара|побо))",
+        )
+        return result("applicable" if pain else "conditional",
+                      "Проверь физическую боль и отсутствие вреда здоровью; эти признаки разграничивают статью 2.5 и более тяжёлые составы.")
+
+    if category == "administrative" and article == "2.1":
+        conduct = _positive_concept_present(situation, "public_disorder") or _has_positive_action(
+            situation, r"(нецензурн\\w*\\s+бран\\w*|курил\\w*|курени\\w*|драк\\w*|оскорбительн\\w*\\s+приставал\\w*|размахивал\\w*\\s+(?:рукам|кулак)|громк\\w*\\s+музык)"
+        )
+        if not conduct:
+            return result("excluded", "Не описано конкретное действие из перечня мелкого хулиганства.")
+        public_place = bool(re.search(
+            r"(общественн\\w*\\s+мест|публичн\\w*\\s+мест|улиц\\w*|площад\\w*|парк\\w*|холл|вестибюл\\w*|государственн\\w*\\s+(?:здани|учрежден)|правительственн\\w*\\s+(?:здани|учрежден))",
+            text,
+        ))
+        return result("applicable" if public_place else "conditional",
+                      "Проверь, относится ли место к общественным и подтверждено ли конкретное действие из перечня статьи.")
+
+    if category == "administrative" and article == "2.2":
+        intoxication = _has_positive_action(situation, r"(опьян\\w*|пьян\\w*|распивал\\w*|распит\\w*|употреблял\\w*\\s+алкогол\\w*|наркотическ\\w*\\s+состояни)")
+        appearance = _has_positive_action(situation, r"(без\\s+(?:верхн\\w*\\s+)?одежд\\w*|раздет\\w*|без\\s+футболк\\w*|без\\s+рубашк\\w*)")
+        if not (intoxication or appearance):
+            return result("excluded", "Нет положительно описанного опьянения, распития или неприемлемого вида.")
+        if re.search(r"(пляж\\w*|водоем\\w*|водоём\\w*|развлекательн\\w*\\s+учрежден|увеселительн\\w*\\s+учрежден|дресс\\s*-?код|регламент\\w*\\s+посещени)", text):
+            return result("excluded", "В описании может действовать прямо предусмотренное статьёй исключение для пляжа, развлекательного учреждения или установленного дресс-кода.")
+        public_place = bool(re.search(r"(общественн\\w*\\s+мест|публичн\\w*\\s+мест|улиц\\w*|площад\\w*|холл|вестибюл\\w*|государственн\\w*\\s+(?:здани|учрежден))", text))
+        return result("applicable" if public_place else "conditional",
+                      "Проверь публичный характер места и исключения, прямо перечисленные в примечании к статье.")
+
+    if category == "administrative" and article == "2.3":
+        gathering = bool(re.search(r"(митинг\\w*|собрани\\w*|публичн\\w*\\s+мероприят\\w*|пикет\\w*|демонстрац\\w*)", text))
+        breach = _has_positive_action(situation, r"(нарушил\\w*\\s+(?:установленн\\w*\\s+)?порядок|без\\s+согласовани\\w*|не\\s+согласовал\\w*|нарушени\\w*\\s+порядк\\w*\\s+проведен)")
+        if not gathering or not breach:
+            return result("excluded", "Само мирное собрание или присутствие на митинге не образует нарушение порядка его организации или проведения.")
+        return result("conditional", "Проверь конкретное нарушенное требование порядка проведения мероприятия и полномочия по его контролю.")
+
+    if category == "administrative" and article == "3.4":
+        stalking_or_privacy = _has_positive_action(situation, r"(преследу\\w*|сталкин\\w*|телефонн\\w*\\s+террор\\w*|нарушил\\w*\\s+неприкосновенн\\w*\\s+частн\\w*\\s+жизн\\w*|распространил\\w*\\s+сведени\\w*\\s+о\\s+частн\\w*\\s+жизн\\w*)")
+        return result("conditional" if stalking_or_privacy else "excluded",
+                      "Проверь содержание, повторяемость и направленность преследования либо конкретное вмешательство в частную жизнь.")
+
+    if category == "administrative" and article == "3.6":
+        damage = _positive_concept_present(situation, "property_damage")
+        if not damage:
+            return result("excluded", "Не описано повреждение чужого имущества.")
+        if _has_positive_action(situation, r"(случайн\\w*|неумышленн\\w*|не\\s+специальн\\w*)"):
+            return result("excluded", "Статья требует умышленного повреждения; описание указывает на случайность.")
+        intent = _has_positive_action(situation, r"(умышленн\\w*|специальн\\w*\\s+сломал\\w*|намеренн\\w*)")
+        return result("applicable" if intent else "conditional",
+                      "Проверь чужую принадлежность имущества, умысел и отсутствие значительного ущерба.")
+
+    if category == "administrative" and article == "3.11":
+        dwelling = bool(re.search(r"(жилищ\\w*|квартир\\w*|жил\\w*\\s+дом|частн\\w*\\s+дом|дом\\w*)", text))
+        entry = _has_positive_action(situation, r"(проник\\w*|вошел\\w*|вошёл\\w*|зашел\\w*|зашёл\\w*|вломил\\w*)")
+        against_will = _has_positive_action(situation, r"(против\\s+вол\\w*|без\\s+соглас\\w*|не\\s+разрешал\\w*|запретил\\w*\\s+вход)")
+        if not (dwelling and entry and against_will):
+            return result("excluded", "Норма относится к жилищу и проникновению против воли проживающего; холл или офис сами по себе не являются жилищем.")
+        return result("conditional", "Установи статус помещения как жилища, волю проживающего и отсутствие законного основания входа.")
+
+    if category == "administrative" and article == "3.12":
+        journalist = bool(re.search(r"(журналист\\w*|репортер\\w*|корреспондент\\w*|weazel\\s*news|сотрудник\\w*\\s+сми)", text))
+        obstruction = _has_positive_action(situation, r"(запретил\\w*\\s+снимать|не\\s+дал\\w*\\s+снимать|препятств\\w*\\s+(?:съемк|съёмк|работ|получени|распространени)|отобрал\\w*\\s+камер|удалил\\w*\\s+запис|незаконн\\w*\\s+огранич\\w*\\s+прав\\w*\\s+журналист)")
+        if not (journalist and obstruction):
+            return result("excluded", "Журналистская съёмка сама по себе не является воспрепятствованием; нужны конкретное незаконное ограничение и профессиональный контекст.")
+        return result("conditional", "Проверь законность журналистской деятельности, конкретное ограничение и необходимость/соразмерность вмешательства.")
+
+    if category == "administrative" and article == "5.2":
+        proceeding = bool(re.search(r"(задерж\\w*|арест\\w*|допрос\\w*|разбирательств\\w*|процессуальн\\w*\\s+действ\\w*)", text))
+        obstruction = _has_positive_action(situation, r"(мешал\\w*|препятств\\w*|вмешал\\w*|сорвал\\w*|блокировал\\w*)")
+        if not (proceeding and obstruction):
+            return result("excluded", "Статья относится к вмешательству именно в процесс задержания, ареста или разбирательства; обычный спор или присутствие недостаточны.")
+        return result("conditional", "Проверь, что вмешательство совершено гражданским лицом или госслужащим и не содержит признаков уголовно наказуемого деяния.")
+
+    if category == "administrative" and article == "6.4":
+        insult = _has_positive_action(situation, r"(оскорб\\w*|обматерил\\w*|обозвал\\w*|унижал\\w*|унижение\\s+чест\\w*|унижение\\s+достоинств\\w*)")
+        if not insult:
+            return result("excluded", "Несогласие, критика решения или спор без унижения чести и достоинства не равны оскорблению.")
+        return result("conditional", "Проверь адресность, форму и содержание высказывания; не приравнивай критику или несогласие к оскорблению.")
+
+    if category == "procedural" and article == "28":
+        personal_action = bool(re.search(r"(личн\\w*\\s+(?:обыск|досмотр)|прошмонал\\w*|обыскал\\w*\\s+(?:карман|человек)|досмотрел\\w*\\s+(?:человек|граждан|посетител))", text))
+        if not personal_action:
+            return None
+        detained = context["key"] == "detention" or _has_positive_action(situation, r"(задержал\\w*|арестовал\\w*|фактическ\\w*\\s+задержан)")
+        listed_place = bool(re.search(r"(капитол\\w*|зал\\w*\\s+суд\\w*|контрольно\\s*-?\\s*пропускн\\w*\\s+пункт|\\bкпп\\b|форт\\s+занкудо|непосредственн\\w*\\s+близост\\w*\\s+к\\s+охраняем\\w*\\s+лиц\\w*)", text))
+        if not (detained or listed_place):
+            return result("excluded", "Часть 5 статьи 28 запрещает требовать личный досмотр вне прямо перечисленных случаев; обычный холл правительства в этом перечне не указан.")
+        return result("conditional", "Установи точное основание: задержание/арест для личного обыска либо одно из специальных мест или условий для личного досмотра. Проверь исключение для госслужащих при исполнении и неприкосновенных лиц.")
+
+    if category == "procedural" and article == "29":
+        vehicle = bool(re.search(r"(автомобил\\w*|машин\\w*|транспортн\\w*\\s+средств\\w*|багажник\\w*|бардач\\w*|капот\\w*)", text))
+        if not vehicle:
+            return result("excluded", "Статья 29 относится к транспорту; к личному досмотру или обыску человека она не применяется.")
+        closed_compartment = _has_positive_action(situation, r"(открыл\\w*\\s+(?:багажник|бардачок|капот|закрыт\\w*\\s+отсек)|вскрыл\\w*\\s+(?:багажник|бардачок|закрыт\\w*\\s+отсек)|искал\\w*\\s+в\\s+закрыт\\w*)")
+        if closed_compartment and not _has_positive_action(situation, r"(ордер\\w*\\s+(?:car\\s*search|cs)|ордер\\w*\\s+на\\s+обыск\\s+транспорт)"):
+            return result("conditional", "Визуальный осмотр не позволяет вскрывать закрытые отсеки. Проверь наличие ордера Car Search или иного прямо предусмотренного законом основания.")
+        return result("conditional", "Раздели визуальный осмотр и обыск транспорта; проверь ориентировку/информацию для осмотра либо ордер Car Search для обыска.")
+
+    if category == "procedural" and article == "36":
+        force_action = bool(re.search(r"(применил\\w*\\s+(?:физическ\\w*\\s+сил|спецсредств|оруж)|ударил\\w*|заломил\\w*\\s+рук|надел\\w*\\s+наручник|выстрел\\w*)", text))
+        if not force_action:
+            return None
+        exceptional = _has_positive_action(situation, r"(стал\\w*\\s+свидетел\\w*\\s+преступлен|непосредственн\\w*\\s+угроз\\w*\\s+жизн|вооруженн\\w*\\s+толп|вооружен\\w*\\s+групп)")
+        return result("conditional", "Проверь последовательность стадий 1→5. Переход через стадии допустим только при прямо описанных в статье исключениях (свидетельство преступления либо указанная опасность); каждое применение силы должно быть объяснимо.")
+
+    return None
 
 
 def _article_candidate_is_applicable(
@@ -1098,6 +1450,9 @@ def _article_candidate_is_applicable(
     if not str(row["title"] or "").strip() or not str(row["body"] or "").strip():
         return False
     category, article = str(row["category"]), str(row["article"])
+    specific_review = _article_specific_review(situation, row)
+    if specific_review and specific_review["status"] == "excluded":
+        return False
     score = _row_relevance_score(situation, row, semantic_scores)
     if category == "criminal" and article == "17.6":
         return score > 0 and (
@@ -1703,6 +2058,9 @@ def legal_matches(situation: str, limit: int = 28) -> list[sqlite3.Row]:
         required.extend(COURT_ORDER_EXECUTION_LEGAL_REFERENCES)
         required.extend(PROCEDURAL_DETENTION_REFERENCES)
         required.extend((("procedural", PROCEDURAL_LAW_TITLE, "34"), ("procedural", PROCEDURAL_LAW_TITLE, "35")))
+    for _, group in _active_legal_relationship_groups(situation):
+        for category, article in group["references"]:
+            required.extend(key for key in by_key if key[0] == category and key[2] == article)
 
     selected = []
     selected_keys = set()
@@ -1843,6 +2201,38 @@ def attach_action_step_legal_basis(situation: str, steps: list[dict], matches: l
     return result
 
 
+
+def _article_relationship_metadata(
+    situation: str,
+    row: sqlite3.Row,
+    matches: list[sqlite3.Row],
+) -> dict:
+    category, article = str(row["category"]), str(row["article"])
+    review = _article_specific_review(situation, row)
+    status = review["status"] if review else "relevant"
+    note = review["note"] if review else "Норма связана с описанной ситуацией; её конкретные элементы и условия применения всё равно проверяются по полному тексту."
+    key = (category, article)
+    active_groups = []
+    related = []
+    available = {(str(item["category"]), str(item["article"])): item for item in matches}
+    for group_key, group in _active_legal_relationship_groups(situation):
+        if key in group["references"]:
+            active_groups.append(group["title"])
+            for other_key in group["references"]:
+                other = available.get(other_key)
+                if other is None or other_key == key:
+                    continue
+                if _article_candidate_is_applicable(situation, other) and _article_reference(other) not in related:
+                    related.append(_article_reference(other))
+    return {
+        "legal_role": _legal_role_label(category, article),
+        "applicability_status": status,
+        "applicability_note": note,
+        "relationship_groups": active_groups[:3],
+        "related_references": related[:5],
+    }
+
+
 def build_legal_window_articles(situation: str, matches: list[sqlite3.Row], selected_rows=None, limit: int = 12) -> list[dict]:
     """Return exact source text plus a bounded plain-language application note."""
     semantic_scores = _semantic_retrieval_scores(situation, matches)
@@ -1867,6 +2257,7 @@ def build_legal_window_articles(situation: str, matches: list[sqlite3.Row], sele
     )
     output = []
     for row in ranked[:limit]:
+        metadata = _article_relationship_metadata(situation, row, matches)
         output.append({
             "law_title": str(row["law_title"]),
             "article": str(row["article"]),
@@ -1875,6 +2266,7 @@ def build_legal_window_articles(situation: str, matches: list[sqlite3.Row], sele
             "source": str(row["source"]),
             "text": str(row["body"]),
             "explanation": _plain_article_explanation(row, situation),
+            **metadata,
         })
     return output
 
@@ -2820,12 +3212,19 @@ class Handler(BaseHTTPRequestHandler):
             if _article_candidate_is_applicable(situation, item, semantic_scores)
         ]
         legal_articles = build_legal_window_articles(situation, matches, selected_rows=selected_rows)
+        conditional_candidates = sum(
+            1 for item in applicable_candidates
+            if (review := _article_specific_review(situation, item)) and review["status"] == "conditional"
+        )
+        relationship_groups = build_legal_relationship_groups(situation, matches)
         legal_validation = {
             "checked_candidates": len(matches),
             "applicable_candidates": len(applicable_candidates),
+            "conditional_candidates": conditional_candidates,
+            "relationship_groups": len(relationship_groups),
             "rejected_irrelevant_candidates": max(0, len(matches) - len(applicable_candidates)),
             "rejected_model_references": len(model_result.get("rejected_references", [])) if model_result else 0,
-            "method": "local-source-and-fact-gate-v1",
+            "method": "local-relationship-and-element-gate-v2",
         }
         action_window = {
             "title": "Конкретные действия",
@@ -2838,6 +3237,7 @@ class Handler(BaseHTTPRequestHandler):
         legal_window = {
             "title": "Разбор законодательства",
             "explanation": answer,
+            "relationships": relationship_groups,
             "articles": legal_articles,
         }
         self.send_json(200, {
