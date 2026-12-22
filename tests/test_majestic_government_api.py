@@ -840,6 +840,13 @@ class Tests(unittest.TestCase):
                 ordinary_order_execution, rows[("criminal", "16.10.1")]
             )["status"], "excluded")
 
+            obstructed_document = "Я сотрудник USSS. Судебное решение вступило в законную силу, но сотрудник госструктуры мешает его исполнению."
+            obstruction_review = service._article_specific_review(
+                obstructed_document, rows[("criminal", "16.10.1")]
+            )
+            self.assertEqual(obstruction_review["status"], "conditional")
+            self.assertIn("воспрепятствовании", obstruction_review["note"])
+
             beating_without_injury = "Парень вмазал посетителю, тот жаловался на физическую боль, травм не было."
             self.assertEqual(service._article_specific_review(
                 beating_without_injury, rows[("administrative", "2.5")]
