@@ -436,3 +436,4 @@ grep -q 'MAJESTIC GOVERNMENT' /tmp/majestic-gov-public-smoke.html
 curl -fsS --resolve "$GOV_DOMAIN:443:127.0.0.1" "https://$GOV_DOMAIN/majestic-ai.js" | grep -q 'parseCourtDocuments'
 printf "Published https://%s/ with a valid Let's Encrypt certificate.\n" "$GOV_DOMAIN"
 printf 'The existing /Majestic/ route was left untouched for rollback.\n'
+# Run the VDS deployment workflow for the gov hostname.
