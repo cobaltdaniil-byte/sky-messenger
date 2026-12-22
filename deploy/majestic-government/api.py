@@ -1229,34 +1229,34 @@ def interpret_situation_context(value: str) -> dict:
     if is_prosecutor_escort_interference_case(value):
         scenario = "prosecutor_escort_stop"
         label = "Остановка сотрудника во время сопровождения прокурора"
-    elif has(r"(задерж\w*|арест\w*|наручник\w*|достав\w*|не отпуска\w*)") or _lexicon_contains(value, "detention"):
+    elif has(r"(задерж\w*|арест\w*|наручник\w*|достав\w*|не отпуска\w*)") or _positive_concept_present(value, "detention"):
         scenario = "detention"
         label = "Задержание или ограничение свободы"
     elif is_usss_interference_case(value):
         scenario = "usss_obstruction"
         label = "Воспрепятствование исполнению обязанностей USSS"
-    elif has(r"(обыск\w*|досмотр\w*|провер\w* вещ\w*|изъят\w*)") or _lexicon_contains(value, "search_and_seizure"):
+    elif has(r"(обыск\w*|досмотр\w*|провер\w* вещ\w*|изъят\w*)") or _positive_concept_present(value, "search_and_seizure"):
         scenario = "search"
         label = "Обыск, досмотр или изъятие"
-    elif has(r"(напал\w*|нападени\w*|удар\w*|избил\w*|оружи\w*|выстрел\w*|угрожа\w*)") or _lexicon_contains(value, "physical_assault") or _lexicon_contains(value, "weapon_threat") or _lexicon_contains(value, "injury"):
+    elif has(r"(напал\w*|нападени\w*|удар\w*|избил\w*|оружи\w*|выстрел\w*|угрожа\w*)") or any(_positive_concept_present(value, concept) for concept in ("physical_assault", "weapon_threat", "injury")):
         scenario = "violence_or_threat"
         label = "Насилие, угроза или оружие"
-    elif has(r"(материл\w*|ругал\w* матом|нецензурн\w* бран\w*|дебош|хулиган\w*|нарушал\w* общественн\w* поряд\w*)") or _lexicon_contains(value, "public_disorder"):
+    elif has(r"(материл\w*|ругал\w* матом|нецензурн\w* бран\w*|дебош|хулиган\w*|нарушал\w* общественн\w* поряд\w*)") or _positive_concept_present(value, "public_disorder"):
         scenario = "public_disorder"
         label = "Нарушение общественного порядка"
-    elif has(r"(ордер\w*|постановлен\w*|решени\w* суда|приказ\w*|распоряж\w*|предписан\w*)") or _lexicon_contains(value, "official_documents"):
+    elif has(r"(ордер\w*|постановлен\w*|решени\w* суда|приказ\w*|распоряж\w*|предписан\w*)") or _positive_concept_present(value, "official_documents"):
         scenario = "official_document"
         label = "Исполнение официального документа или распоряжения"
-    elif _lexicon_contains(value, "property_damage"):
+    elif _positive_concept_present(value, "property_damage"):
         scenario = "property_damage"
         label = "Повреждение или уничтожение имущества"
-    elif _lexicon_contains(value, "controlled_substances"):
+    elif _positive_concept_present(value, "controlled_substances"):
         scenario = "controlled_substances"
         label = "Возможное обнаружение запрещённых веществ"
-    elif _lexicon_contains(value, "vehicle_incident"):
+    elif _positive_concept_present(value, "vehicle_incident"):
         scenario = "vehicle_incident"
         label = "Дорожное происшествие или нарушение правил движения"
-    elif (_lexicon_contains(value, "noncompliance") and has(r"(требован\w*|приказ\w*|распоряж\w*|сотрудник\w*|офицер\w*|агент\w*)")) or _lexicon_contains(value, "obstruction"):
+    elif (_positive_concept_present(value, "noncompliance") and has(r"(требован\w*|приказ\w*|распоряж\w*|сотрудник\w*|офицер\w*|агент\w*)")) or _positive_concept_present(value, "obstruction"):
         scenario = "possible_obstruction"
         label = "Возможное воспрепятствование или неповиновение"
     elif has(r"(меша\w*|препятств\w*|вмешива\w*|блокиру\w*|не исполня\w*|не подчиня\w*)"):
@@ -1660,7 +1660,7 @@ def legal_matches(situation: str, limit: int = 28) -> list[sqlite3.Row]:
         required.extend((("procedural", PROCEDURAL_LAW_TITLE, "16"), ("procedural", PROCEDURAL_LAW_TITLE, "31"), ("procedural", PROCEDURAL_LAW_TITLE, "32")))
         required.extend((("ethics", ETHICS_LAW_TITLE, "8.1"), ("ethics", ETHICS_LAW_TITLE, "8.2"), ("ethics", ETHICS_LAW_TITLE, "9")))
         required.extend((("constitution", CONSTITUTION_LAW_TITLE, "123"), ("constitution", CONSTITUTION_LAW_TITLE, "32")))
-    if re.search(r"обыск|досмотр|изъят|личн\w* вещ|транспортн\w* средств", situation, re.I):
+    if _has_positive_action(situation, r"обыск|досмотр|изъят|личн\w* вещ|транспортн\w* средств"):
         required.extend(PROCEDURAL_SEARCH_REFERENCES)
         required.extend(CONSTITUTION_SEARCH_REFERENCES)
     mission_context = interpret_situation_context(situation)
