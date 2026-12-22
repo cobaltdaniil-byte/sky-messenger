@@ -297,6 +297,47 @@ class Tests(unittest.TestCase):
         self.assertNotIn(("criminal", service.CRIMINAL_LAW_TITLE, "17.6"),
                          {(r["category"], r["law_title"], r["article"]) for r in harmless_matches})
 
+    def test_recognition_lexicon_understands_everyday_refusal_and_keeps_safe_cases_separate(self):
+        situations = [
+            "Стою в холле правительства, зашёл молодой человек бесцельно, я ему два законных требования уже дал, а он не выходит.",
+            "Посетитель упёрся и говорит, что никуда не пойдёт после повторного требования покинуть холл.",
+            "Молодой человек отказывается выходить из вестибюля после предупреждения.",
+            "Человек сидит в фойе и не собирается покидать помещение, хотя ему уже два раза сказали выйти.",
+            "Гражданин игнорирует требование уйти из здания правительства и остаётся в холле.",
+        ]
+        for situation in situations:
+            with self.subTest(situation=situation):
+                self.assertTrue(service.is_usss_lobby_refusal_case(situation))
+                self.assertEqual(service.interpret_situation_context(situation)["key"], "usss_obstruction")
+                reply = service.primary_spoken_reply(situation, "")
+                self.assertIn("режим ограничения доступа", reply.lower())
+                self.assertIn("статье 17.6", reply.lower())
+                answer = service.local_legal_analysis(situation, [])
+                self.assertIn("ВАЖНЫЙ НЮАНС", answer)
+                self.assertIn("два требования сами по себе", answer.lower())
+                plan = service.employee_action_plan(situation)
+                self.assertEqual(len(plan["steps"]), 3)
+                self.assertTrue(plan["checks_to_verify"])
+
+        safe_situations = [
+            "Молодой человек спокойно ждёт назначенного приёма в холле, не мешает работе и не отказывается покинуть помещение.",
+            "Посетитель пришёл по записи, ожидает сотрудника и никому не мешает.",
+            "Гражданин спокойно находится в холле, никому не мешает и не нарушает порядок.",
+            "В холле посетитель ждёт приглашения сотрудника; требования покинуть помещение ему не предъявляли.",
+        ]
+        for situation in safe_situations:
+            with self.subTest(situation=situation):
+                self.assertFalse(service.is_usss_lobby_refusal_case(situation))
+                self.assertFalse(service.is_usss_interference_case(situation))
+
+        without_purpose = "В холле правительства бесцельно находится молодой человек, но он не мешает работе и не получал требования уйти."
+        self.assertFalse(service.is_usss_lobby_refusal_case(without_purpose))
+        lexicon = service._load_recognition_lexicon()
+        self.assertGreaterEqual(
+            sum(len(item.get("phrases", [])) for item in lexicon["concepts"].values()),
+            250,
+        )
+
     def test_local_legal_engine_does_not_need_external_ai_configuration(self):
         os.environ.pop("MAJESTIC_AI_API_KEY", None)
         os.environ.pop("MAJESTIC_AI_MODEL", None)

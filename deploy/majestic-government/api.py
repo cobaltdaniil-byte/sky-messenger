@@ -26,6 +26,8 @@ HOST = os.environ.get("MAJESTIC_BIND", "127.0.0.1")
 PORT = int(os.environ.get("MAJESTIC_PORT", "8765"))
 DB_PATH = Path(os.environ.get("MAJESTIC_DB_PATH", "/var/lib/majestic-government/app.sqlite3"))
 KNOWLEDGE_PATH = Path(os.environ.get("MAJESTIC_KNOWLEDGE_PATH", "/var/lib/majestic-government/legal-corpus.json"))
+RECOGNITION_LEXICON_PATH = Path(os.environ.get("MAJESTIC_RECOGNITION_LEXICON_PATH", str(Path(__file__).with_name("recognition-lexicon.json"))))
+_RECOGNITION_LEXICON_CACHE: dict | None = None
 SESSION_TTL = 7 * 24 * 60 * 60
 MAX_BODY = 64 * 1024
 MAX_AUDIO_BODY = 20 * 1024 * 1024
@@ -482,6 +484,69 @@ def _normalized_text(value: str) -> str:
     return re.sub(r"\s+", " ", value).strip()
 
 
+def _lexicon_normalize(value: str) -> str:
+    text = _normalized_text(value)
+    text = re.sub(r"[^a-zа-яё0-9\s]+", " ", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _load_recognition_lexicon() -> dict:
+    """Load the versioned local synonym database once per API process."""
+    global _RECOGNITION_LEXICON_CACHE
+    if _RECOGNITION_LEXICON_CACHE is not None:
+        return _RECOGNITION_LEXICON_CACHE
+    try:
+        payload = json.loads(RECOGNITION_LEXICON_PATH.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        payload = {}
+    if not isinstance(payload, dict) or not isinstance(payload.get("concepts"), dict):
+        payload = {"schema_version": 1, "concepts": {}}
+    _RECOGNITION_LEXICON_CACHE = payload
+    return payload
+
+
+def _lexicon_contains(value: str, concept: str) -> bool:
+    """Match spoken or typed wording against curated phrases and word-family prefixes."""
+    text = _lexicon_normalize(value)
+    if not text:
+        return False
+    entry = _load_recognition_lexicon().get("concepts", {}).get(concept, {})
+    if not isinstance(entry, dict):
+        return False
+    padded = " " + text + " "
+    for phrase in entry.get("phrases", []):
+        phrase_text = _lexicon_normalize(str(phrase))
+        if phrase_text and (" " + phrase_text + " ") in padded:
+            return True
+    for prefix in entry.get("prefixes", []):
+        prefix_text = _lexicon_normalize(str(prefix))
+        if prefix_text and prefix_text in text:
+            return True
+    return False
+
+
+def _has_refusal_to_leave(value: str) -> bool:
+    text = _normalized_text(value)
+    # "Не отказывается" is not a refusal; preserve this distinction before broad stem matching.
+    if re.search(r"\bне\s+отказ\w*\s+(?:выход\w*|уйти|уход\w*|покид\w*|освобожд\w*)", text):
+        return False
+    return _lexicon_contains(value, "refusal_to_leave") or bool(re.search(
+        r"(?:не\s+(?:выход\w*|уход\w*|покида\w*|собира\w*\s+(?:уходить|выходить))|"
+        r"отказ\w*\s+(?:выход\w*|уйти|уход\w*|покида\w*)|никуда\s+не\s+пойд\w*)",
+        text,
+    ))
+
+
+def _has_lawful_demand(value: str) -> bool:
+    text = _normalized_text(value)
+    return _lexicon_contains(value, "lawful_demand") or bool(re.search(
+        r"(?:дв(?:а|е|умя)\s+(?:законн\w*\s+)?требован\w*|дважды\s+(?:потреб\w*|попрос\w*|предупред\w*)|"
+        r"повторн\w*\s+требован\w*|втор\w*\s+требован\w*|"
+        r"(?:потреб\w*|попрос\w*|предупред\w*|объяв\w*)\s+.{0,50}(?:выйти|уйти|покинуть|освободить))",
+        text,
+    ))
+
+
 def interpret_situation_context(value: str) -> dict:
     """Infer mission and incident together on the first description; never ask follow-up questions."""
     text = _normalized_text(value)
@@ -527,6 +592,8 @@ def interpret_situation_context(value: str) -> dict:
         actions.append("задержание / ограничение свободы")
     if has(r"(обыск\w*|досмотр\w*|провер\w* вещ\w*|изъят\w*)"):
         actions.append("обыск / досмотр / изъятие")
+    if _has_refusal_to_leave(value):
+        actions.append("отказ покинуть помещение после требования")
     if has(r"(меша\w*|препятств\w*|вмешива\w*|блокиру\w*|не исполня\w*|не подчиня\w*)"):
         actions.append("возможное воспрепятствование / неповиновение")
     if has(r"(напал\w*|нападени\w*|удар\w*|избил\w*|оружи\w*|выстрел\w*|угрожа\w*)"):
@@ -536,7 +603,7 @@ def interpret_situation_context(value: str) -> dict:
 
     locations = []
     for label, pattern in (
-        ("правительственное здание / холл", r"(правительств\w*|государственн\w*\s+здани\w*|холл|лобби|вестибюл\w*)"),
+        ("правительственное здание / холл", r"(правительств\w*|государственн\w*\s+здани\w*|холл|лобби|вестибюл\w*|фойе|гавермент|говормент|говермент|говороминт|government|gov\s+building)"),
         ("общественное место", r"(общественн\w*\s+мест\w*|улиц\w*|публичн\w*\s+мест\w*)"),
         ("транспорт / маршрут", r"(автомобил\w*|машин\w*|транспорт\w*|маршрут\w*|трасс\w*)"),
     ):
@@ -624,6 +691,19 @@ def primary_spoken_reply(situation: str, answer: str) -> str:
     """Pick a phrase the employee can say immediately; keep it separate from the memo."""
     context = interpret_situation_context(situation)
     agency = "USSS"
+    if is_usss_lobby_refusal_case(situation):
+        text = _normalized_text(situation)
+        repeated = bool(re.search(r"(\bдва\b|\bдве\b|дважды|втор\w*\s+требован|повторн\w*\s+требован)", text))
+        count_phrase = "Вам уже дважды предъявили это требование. " if repeated else "Вам уже предъявлено требование. "
+        spoken = (
+            f"Я сотрудник {agency}. В этом холле действует установленный режим доступа. "
+            "На основании статьи 6, части 1, пункта «д» Закона о USSS требую покинуть холл "
+            "и проследовать в разрешённую для посетителей зону. "
+            + count_phrase
+            + "Отказ фиксируется; при подтверждении законности требования действия могут получить правовую оценку по статье 17.6 Уголовного кодекса штата Сан-Андреас."
+        )
+        return "Перед этой репликой убедись, что режим ограничения доступа в данном холле действительно установлен. Скажи посетителю: «" + spoken + "»."
+
     if context["key"] == "prosecutor_escort_stop":
         return (
             f"Я сотрудник {agency}, нахожусь при исполнении и сопровождаю прокурора. "
@@ -783,23 +863,50 @@ def local_prosecutor_escort_analysis(situation: str) -> str:
 
 def is_usss_interference_case(value: str) -> bool:
     text = _normalized_text(value)
-    explicit_refusal = bool(re.search(
-        r"(не покида\w*|отказыва\w* покинуть|отказыва\w* уходить|не уходит|игнориру\w*|не исполня\w*|не подчиня\w*)",
-        text,
-    ))
-    explicit_non_interference = bool(re.search(
+    explicit_refusal = _has_refusal_to_leave(value)
+    explicit_non_interference = _lexicon_contains(value, "explicit_non_interference") or bool(re.search(
         r"(?:никому\s+не\s+меша\w*|не\s+меша\w*|не\s+препятств\w*|не\s+вмешива\w*|не\s+блокиру\w*|не\s+созда\w*\s+помех)",
         text,
     ))
     if explicit_non_interference and not explicit_refusal:
         return False
+
+    government_place = _lexicon_contains(value, "government_building") or bool(re.search(
+        r"(холл|лобби|вестибюл\w*|фойе|правительств\w*|государственн\w*\s+здани\w*|правительственн\w*\s+здани\w*|госздани\w*|гавермент|говормент|говермент|говороминт|government)",
+        text,
+    ))
+    lawful_demand = _has_lawful_demand(value) or bool(re.search(
+        r"(законн\w*\s+требован\w*|устн\w*\s+требован\w*|предупрежд\w*|требован\w*)",
+        text,
+    ))
+    actual_obstruction = _lexicon_contains(value, "actual_obstruction") or bool(re.search(
+        r"(меша\w*|препятств\w*|вмешива\w*|блокиру\w*|перекрыл\w*\s+проход|не\s+пропуска\w*|не\s+да\w*\s+пройти).{0,100}(работ\w*|служеб\w*|исполн\w*|проход\w*)",
+        text,
+    ))
+
+    # Refusal in a government lobby after an explicit demand is a concrete incident signal.
+    # A visitor's lack of a stated purpose, by itself, is deliberately not enough.
+    if explicit_refusal and government_place and lawful_demand:
+        return True
+    if actual_obstruction and government_place:
+        return True
+
     patterns = (
         r"(меша\w*|препятств\w*|вмешива\w*|блокиру\w*).{0,100}(работ\w*|служеб\w*|исполн\w*)",
-        r"(не покида\w*|отказыва\w* покинуть|отказыва\w* уходить|не уходит|игнориру\w*).{0,100}(холл|лобби|вестибюл\w*|помещ\w*|здани\w*|требован\w*)",
-        r"(холл|лобби|вестибюл\w*).{0,120}(меша\w*|препятств\w*|блокиру\w*|не покида\w*|отказыва\w*)",
-        r"(игнориру\w*|не исполня\w*|отказыва\w* выполнять).{0,100}(законн\w* требован\w*|требован\w* сотрудник\w*)",
+        r"(не\s+покида\w*|не\s+уход\w*|не\s+выход\w*|отказыва\w*\s+(?:покинуть|уходить|выходить)|игнориру\w*).{0,100}(холл|лобби|вестибюл\w*|фойе|помещ\w*|здани\w*|требован\w*)",
+        r"(холл|лобби|вестибюл\w*|фойе|помещ\w*|здани\w*).{0,140}(меша\w*|препятств\w*|блокиру\w*|не\s+покида\w*|не\s+уход\w*|не\s+выход\w*|отказыва\w*)",
+        r"(игнориру\w*|не\s+исполня\w*|отказыва\w*\s+выполнять).{0,100}(законн\w*\s+требован\w*|требован\w*\s+сотрудник\w*)",
     )
     return any(re.search(pattern, text) for pattern in patterns)
+
+
+def is_usss_lobby_refusal_case(value: str) -> bool:
+    """Narrow case: person remains in a government lobby after an explicit leave demand."""
+    return (
+        _lexicon_contains(value, "government_building")
+        and _has_refusal_to_leave(value)
+        and _has_lawful_demand(value)
+    )
 
 
 SEMANTIC_CONCEPT_GROUPS = {
@@ -981,6 +1088,31 @@ def employee_action_plan(situation: str) -> dict:
         r"угрожа\w*|кровотеч\w*|без сознани\w*|ранен\w*)",
         text,
     ))
+
+    if is_usss_lobby_refusal_case(situation):
+        repeated = bool(re.search(r"(\bдва\b|\bдве\b|дважды|втор\w*\s+требован|повторн\w*\s+требован)", text))
+        return {
+            "steps": [
+                {
+                    "title": "Проверь режим доступа и представься",
+                    "detail": "Убедись, что холл относится к помещению, вверенному Правительству, и что ограничение доступа/пребывания действительно установлено. Назови должность и подразделение, предъяви удостоверение; при необходимости проверь документ посетителя по статье 6 ч. 1 п. «в» Закона о USSS."
+                },
+                {
+                    "title": "Зафиксируй отказ после требования",
+                    "detail": ("Запиши оба требования дословно, время каждого, ответ посетителя и отказ выйти. " if repeated else "Запиши точное требование, время, ответ посетителя и отказ выйти. ") + "Сохрани видео и данные свидетелей; не подменяй фактическое препятствование предположением о цели визита."
+                },
+                {
+                    "title": "Передай на правовую оценку",
+                    "detail": "При подтверждённой законности требования оцени признаки статьи 17.6 УК и доложи руководителю. Не задерживай и не применяй силу автоматически: для задержания, специальных средств и физической силы нужны основания и условия статей 6, 8 и 10 Закона о USSS."
+                }
+            ],
+            "checks_to_verify": [
+                "Холл действительно находится в помещении, вверенном Правительству, и на нём действует установленное ограничение доступа/пребывания по статье 6 ч. 1 п. «д».",
+                "Требование исходило от уполномоченного сотрудника, было конкретным, понятным и законным; человек понял, что именно от него требуют.",
+                "Подтверждены факт отказа и его обстоятельства; отсутствие цели визита не используется как единственное основание обвинения.",
+                "Для любой принудительной меры отдельно установлены её правовое основание, необходимость и пределы."
+            ]
+        }
 
     plan: list[dict[str, str]] = []
     if immediate_risk:
@@ -1177,8 +1309,38 @@ def local_protective_escort_analysis(situation: str) -> str:
     return "\n".join(lines)
 
 
+def local_usss_lobby_refusal_analysis(situation: str) -> str:
+    """Concise, fact-specific legal answer for refusal to leave a government lobby."""
+    text = _normalized_text(situation)
+    repeated = bool(re.search(r"(\bдва\b|\bдве\b|дважды|втор\w*\s+требован|повторн\w*\s+требован)", text))
+    demand_text = "После двух предъявленных требований посетитель остаётся в холле." if repeated else "Посетитель остаётся в холле после предъявленного требования."
+    return "\n".join([
+        "ВЫВОД",
+        demand_text + " Это может иметь признаки неповиновения по статье 17.6 УК, но только если требование было законным, сотрудник действовал в пределах полномочий, а отказ подтверждён. Одно отсутствие цели визита нарушением не является.",
+        "",
+        "ЧТО СДЕЛАТЬ",
+        "1. Проверь, что холл относится к помещению, вверенному Правительству, и что для него действительно установлен режим ограничения доступа или пребывания.",
+        "2. Представься, предъяви удостоверение и при необходимости установи личность посетителя — статья 6, часть 1, пункт «в» Закона о USSS.",
+        "3. Зафиксируй точные формулировки обоих требований, время, ответы и сам отказ. Не называй отсутствие цели визита самостоятельным правонарушением.",
+        "4. Если законность требования и неповиновение подтверждаются, передай обстоятельства руководителю и оцени признаки статьи 17.6 УК. Задержание, специальные средства или физическую силу применяй только при наличии самостоятельных оснований и соблюдении условий закона.",
+        "",
+        "ПРАВОВАЯ ОСНОВА",
+        "• Закон о USSS, статья 6, часть 1, пункт «д» — полномочие определять лиц с ограниченным доступом и пребыванием в помещениях, вверенных Правительству.",
+        "• Закон о USSS, статья 6, часть 1, пункт «в» — проверка документов посетителей правительственных зданий после удостоверения личности сотрудника.",
+        "• Закон о USSS, статья 14, часть 1 — обязательны для исполнения именно законные требования сотрудника при исполнении.",
+        "• УК штата Сан-Андреас, статья 17.6 — неповиновение законному требованию правомочного лица либо воспрепятствование исполнению им служебных обязанностей.",
+        "• Закон о USSS, статья 6, часть 1, пункт «е» — задержание и доставление лиц, подозреваемых в правонарушении; статьи 8 и 10 — условия применения силы и специальных средств.",
+        "• КоАП, статья 1.14 — административное задержание является кратковременным и допустимо только для предусмотренных этой статьёй целей.",
+        "",
+        "ВАЖНЫЙ НЮАНС",
+        "Два требования сами по себе не образуют автоматически статью 17.6: закон не устанавливает обязательное число предупреждений. Нужно доказать законность требования, полномочия сотрудника и сознательное неповиновение либо реальное воспрепятствование. Если режим доступа в холле не установлен, нельзя требовать ухода только потому, что посетитель пришёл «без цели».",
+    ])
+
+
 def local_legal_analysis(situation: str, matches: list[sqlite3.Row]) -> str:
     context = interpret_situation_context(situation)
+    if is_usss_lobby_refusal_case(situation):
+        return local_usss_lobby_refusal_analysis(situation)
     if context["mission"] == "court_order_execution":
         return local_court_order_execution_analysis(situation)
     if context["mission"] == "protective_escort" and not is_prosecutor_escort_interference_case(situation):
@@ -1816,7 +1978,7 @@ class Handler(BaseHTTPRequestHandler):
                 "locations": context["locations"],
             },
             "references": refs,
-            "engine": "local-legal-rules-v3-mission-aware",
+            "engine": "local-legal-rules-v4-lexicon-context",
             "sources": ["usss", "criminal", "administrative"],
         })
 

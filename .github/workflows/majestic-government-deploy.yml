@@ -119,6 +119,14 @@ jobs:
             -o PreferredAuthentications=password \
             -o PubkeyAuthentication=no \
             -o ConnectTimeout=10 -o LogLevel=ERROR \
+            deploy/majestic-government/recognition-lexicon.json \
+            "root@$VPS_HOST:/tmp/majestic-government-recognition-lexicon.json"
+          sshpass -e scp -P "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
             deploy/majestic-government/install-nginx.sh \
             "root@$VPS_HOST:/tmp/install-nginx.sh"
 
@@ -146,7 +154,7 @@ jobs:
             -o PreferredAuthentications=password \
             -o PubkeyAuthentication=no \
             -o ConnectTimeout=10 -o LogLevel=ERROR \
-            "root@$VPS_HOST" 'set -Eeuo pipefail; test -s /var/www/majestic-government/index.html; test -s /var/www/majestic-government/admin.html; test -s /var/www/majestic-government/majestic-ai.js; test -s /opt/majestic-government/api.py; test -s /var/lib/majestic-government/models/vosk-model-small-ru-0.22/am/final.mdl; test -x /opt/majestic-government/venv/bin/python; /opt/majestic-government/venv/bin/python -c "import vosk"; systemctl is-active --quiet majestic-government.service; nginx -t >/dev/null; OLD_STATUS="$(curl -k -sS --max-time 15 --resolve avito.cobaltinc.ru:443:127.0.0.1 -o /tmp/majestic-retired-local.html -w "%{http_code}" https://avito.cobaltinc.ru/Majestic)"; test "$OLD_STATUS" = "410"; if grep -q "MAJESTIC GOVERNMENT" /tmp/majestic-retired-local.html; then echo "Former MAJESTIC page is still served on Avito domain." >&2; exit 1; fi; curl -kfsSL --max-time 15 --resolve gov.cobaltinc.ru:443:127.0.0.1 https://gov.cobaltinc.ru/ -o /tmp/majestic-gov-local.html; grep -q "MAJESTIC GOVERNMENT" /tmp/majestic-gov-local.html; curl -kfsSL --max-time 15 --resolve gov.cobaltinc.ru:443:127.0.0.1 https://gov.cobaltinc.ru/admin -o /tmp/majestic-admin-local.html; grep -q "Панель администратора" /tmp/majestic-admin-local.html; curl -kfsSL --max-time 15 --resolve gov.cobaltinc.ru:443:127.0.0.1 https://gov.cobaltinc.ru/majestic-ai.js -o /tmp/majestic-gov-local.js; grep -q "parseCourtDocuments" /tmp/majestic-gov-local.js; echo "AVITO_MAJESTIC_RETIRED=410"; echo "GOV_SITE_AND_PARSER_CHECK=ok"'
+            "root@$VPS_HOST" 'set -Eeuo pipefail; test -s /var/www/majestic-government/index.html; test -s /var/www/majestic-government/admin.html; test -s /var/www/majestic-government/majestic-ai.js; test -s /opt/majestic-government/api.py; test -s /opt/majestic-government/recognition-lexicon.json; test -s /var/lib/majestic-government/models/vosk-model-small-ru-0.22/am/final.mdl; test -x /opt/majestic-government/venv/bin/python; /opt/majestic-government/venv/bin/python -c "import vosk"; systemctl is-active --quiet majestic-government.service; nginx -t >/dev/null; OLD_STATUS="$(curl -k -sS --max-time 15 --resolve avito.cobaltinc.ru:443:127.0.0.1 -o /tmp/majestic-retired-local.html -w "%{http_code}" https://avito.cobaltinc.ru/Majestic)"; test "$OLD_STATUS" = "410"; if grep -q "MAJESTIC GOVERNMENT" /tmp/majestic-retired-local.html; then echo "Former MAJESTIC page is still served on Avito domain." >&2; exit 1; fi; curl -kfsSL --max-time 15 --resolve gov.cobaltinc.ru:443:127.0.0.1 https://gov.cobaltinc.ru/ -o /tmp/majestic-gov-local.html; grep -q "MAJESTIC GOVERNMENT" /tmp/majestic-gov-local.html; curl -kfsSL --max-time 15 --resolve gov.cobaltinc.ru:443:127.0.0.1 https://gov.cobaltinc.ru/admin -o /tmp/majestic-admin-local.html; grep -q "Панель администратора" /tmp/majestic-admin-local.html; curl -kfsSL --max-time 15 --resolve gov.cobaltinc.ru:443:127.0.0.1 https://gov.cobaltinc.ru/majestic-ai.js -o /tmp/majestic-gov-local.js; grep -q "parseCourtDocuments" /tmp/majestic-gov-local.js; echo "AVITO_MAJESTIC_RETIRED=410"; echo "GOV_SITE_AND_PARSER_CHECK=ok"'
       - name: Verify the old Avito URL is gone
         shell: bash
         run: |

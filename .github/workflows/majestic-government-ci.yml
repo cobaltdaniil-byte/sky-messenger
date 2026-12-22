@@ -51,6 +51,13 @@ jobs:
           api_source = Path("deploy/majestic-government/api.py").read_text(encoding="utf-8")
           installer = Path("deploy/majestic-government/install-nginx.sh").read_text(encoding="utf-8")
           corpus = json.loads(Path("docs/majestic-legal-corpus.json").read_text(encoding="utf-8"))
+          lexicon = json.loads(Path("deploy/majestic-government/recognition-lexicon.json").read_text(encoding="utf-8"))
+          required_concepts = {"government_building", "refusal_to_leave", "lawful_demand", "actual_obstruction", "explicit_non_interference"}
+          if lexicon.get("schema_version") != 1 or not required_concepts.issubset(lexicon.get("concepts", {})):
+              raise SystemExit("Recognition lexicon is missing required concepts or has an unsupported schema.")
+          phrase_count = sum(len(item.get("phrases", [])) for item in lexicon["concepts"].values())
+          if phrase_count < 250:
+              raise SystemExit("Recognition lexicon is unexpectedly small: " + str(phrase_count))
           counts = {}
           for item in corpus:
               counts[item["category"]] = counts.get(item["category"], 0) + 1
@@ -87,7 +94,7 @@ jobs:
               'id="assistantStop"', 'id="assistantAudioPlayer"', 'id="assistantSendAudio"',
               'id="assistantQuickReply"', 'id="assistantQuickReplyText"', 'id="assistantQuickCopy"',
               'id="assistantActionPlan"', 'id="assistantActionSteps"', 'ПЛАН ДЕЙСТВИЙ СОТРУДНИКА USSS', 'id="assistantChecks"', 'id="assistantCheckList"', 'БЕЗ ДОПОЛНИТЕЛЬНЫХ ВОПРОСОВ',
-              'ПЕРВЫМ ДЕЛОМ — ЧТО ОТВЕТИТЬ',
+              'СНАЧАЛА СКАЖИ ЭТО',
               'MediaRecorder', '/api/assistant/transcribe',
               'Распознавание выполняется на VDS', 'api("/api/auth/me")', 'api("/api/assistant"',
               'button.addEventListener("click", () => mode(button.dataset.authMode))',
@@ -112,7 +119,8 @@ jobs:
               "is_usss_interference_case", "USSS_INTERFERENCE_LEGAL_REFERENCES",
               "is_prosecutor_escort_interference_case", "PROSECUTOR_ESCORT_LEGAL_REFERENCES",
               "def interpret_situation_context", "def primary_spoken_reply", "def employee_action_plan", "def local_court_order_execution_analysis",
-              '"quick_reply": quick_reply', '"employee_plan": action_plan["steps"]', '"checks_to_verify": action_plan["checks_to_verify"]', '"engine": "local-legal-rules-v3-mission-aware"',
+              "def _load_recognition_lexicon", "def _lexicon_contains", "def is_usss_lobby_refusal_case", "def local_usss_lobby_refusal_analysis",
+              '"quick_reply": quick_reply', '"employee_plan": action_plan["steps"]', '"checks_to_verify": action_plan["checks_to_verify"]', '"engine": "local-legal-rules-v4-lexicon-context"',
               "def transcribe_recording", "def transcribe_assistant_audio",
               "from vosk import Model, SetLogLevel",
               'ADMIN_LAW_TITLE = "Административный кодекс штата Сан-Андреас"',

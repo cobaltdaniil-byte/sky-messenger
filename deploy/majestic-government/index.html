@@ -541,7 +541,7 @@
         <div class="assistant-status" id="assistantStatus" role="status" aria-live="polite">Нажмите «Начать запись», затем остановите её, прослушайте и передайте распознанный текст локальному правовому модулю.</div>
         <section class="assistant-quick-reply" id="assistantQuickReply" hidden aria-live="polite" aria-label="Первая реплика для ситуации">
           <div class="assistant-quick-head">
-            <div class="assistant-quick-kicker">ПЕРВЫМ ДЕЛОМ — ЧТО ОТВЕТИТЬ</div>
+            <div class="assistant-quick-kicker">СНАЧАЛА СКАЖИ ЭТО</div>
             <button type="button" class="assistant-quick-copy" id="assistantQuickCopy">Копировать фразу</button>
           </div>
           <div class="assistant-quick-text" id="assistantQuickReplyText"></div>
@@ -769,7 +769,7 @@
           $("assistantAnswer").textContent=data.answer||"Помощник не вернул правовой разбор.";
           $("assistantAnswer").hidden=false;
           if(data.references?.length){$("assistantReferences").textContent="Проверенные положения: "+data.references.join("; ");$("assistantReferences").hidden=false;}
-          $("assistantStatus").textContent="Разбор готов. Сначала используйте реплику сверху, затем сверьте факты и правовые основания ниже.";
+          $("assistantStatus").textContent="Разбор готов. Первая карточка — готовая реплика посетителю; ниже — действия, нормы и важные ограничения.";
         }catch(err){$("assistantStatus").textContent=err.message;}
         finally{button.disabled=false;}
       }

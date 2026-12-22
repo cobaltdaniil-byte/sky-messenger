@@ -7,11 +7,12 @@ ADMIN_SOURCE="/tmp/majestic-government-admin.html"
 AI_SOURCE="/tmp/majestic-government-ai.js"
 API_SOURCE="/tmp/majestic-government-api.py"
 LEGAL_CORPUS_SOURCE="/tmp/majestic-government-legal-corpus.json"
+LEXICON_SOURCE="/tmp/majestic-government-recognition-lexicon.json"
 PAGE_DIR="/var/www/majestic-government"
 SNIPPET="/etc/nginx/snippets/majestic-government-cobaltinc.conf"
 
-if [[ ! -s "$PAGE_SOURCE" || ! -s "$ADMIN_SOURCE" || ! -s "$AI_SOURCE" || ! -s "$API_SOURCE" || ! -s "$LEGAL_CORPUS_SOURCE" ]]; then
-  echo "Deployment stopped: uploaded staff/admin HTML, parser, private API, or legal corpus file is missing." >&2
+if [[ ! -s "$PAGE_SOURCE" || ! -s "$ADMIN_SOURCE" || ! -s "$AI_SOURCE" || ! -s "$API_SOURCE" || ! -s "$LEGAL_CORPUS_SOURCE" || ! -s "$LEXICON_SOURCE" ]]; then
+  echo "Deployment stopped: uploaded staff/admin HTML, parser, private API, legal corpus, or recognition lexicon file is missing." >&2
   exit 2
 fi
 if [[ "$(id -u)" -ne 0 ]]; then
@@ -404,6 +405,31 @@ if ! id majestic-government >/dev/null 2>&1; then
   useradd --system --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin majestic-government
 fi
 install -o root -g root -m 0644 "$API_SOURCE" "$API_DIR/api.py"
+python3 - "$LEXICON_SOURCE" "$API_DIR/recognition-lexicon.json" <<'PY'
+import json, os, sys, tempfile
+source_path, target_path = sys.argv[1:]
+with open(source_path, "r", encoding="utf-8") as source:
+    payload = json.load(source)
+concepts = payload.get("concepts") if isinstance(payload, dict) else None
+required = {"government_building", "refusal_to_leave", "lawful_demand", "actual_obstruction", "explicit_non_interference"}
+if payload.get("schema_version") != 1 or not isinstance(concepts, dict) or not required.issubset(concepts):
+    raise SystemExit("Deployment stopped: recognition lexicon schema or required concepts are missing.")
+for name in required:
+    entry = concepts[name]
+    if not isinstance(entry, dict) or not entry.get("phrases"):
+        raise SystemExit("Deployment stopped: recognition lexicon concept is empty: " + name)
+fd, temporary = tempfile.mkstemp(prefix=".recognition-lexicon-", dir=os.path.dirname(target_path))
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as target:
+        json.dump(payload, target, ensure_ascii=False, separators=(",", ":"))
+        target.write("\n")
+    os.chmod(temporary, 0o644)
+    os.replace(temporary, target_path)
+finally:
+    if os.path.exists(temporary):
+        os.unlink(temporary)
+print("MAJESTIC_RECOGNITION_LEXICON_INSTALLED=" + str(sum(len(v.get("phrases", [])) for v in concepts.values())))
+PY
 chown majestic-government:majestic-government "$API_DATA"
 
 # Speech recognition runs on this VDS with the open-source Vosk runtime and Russian model.
