@@ -128,15 +128,29 @@ def import_knowledge_file() -> None:
         if category not in CATEGORIES or not law_title or not article or not body:
             continue
         accepted.append((category, law_title, article, title, body, source, now))
+    # Refresh only the exact law documents present in this corpus.
+    # Other legal documents and categories are preserved.
+    managed_laws = {(item[0], item[1]) for item in accepted}
     with connect_db() as db:
-        db.execute("DELETE FROM legal_articles")
+        for category, law_title in managed_laws:
+            db.execute(
+                "DELETE FROM legal_articles WHERE category = ? AND law_title = ?",
+                (category, law_title),
+            )
         db.executemany(
             """INSERT INTO legal_articles
                (category, law_title, article, title, body, source, updated_at)
                VALUES (?, ?, ?, ?, ?, ?, ?)""",
             accepted,
         )
-    print("MAJESTIC_KNOWLEDGE_ARTICLES=" + str(len(accepted)), flush=True)
+    counts = {}
+    for category, _, _, _, _, _, _ in accepted:
+        counts[category] = counts.get(category, 0) + 1
+    print(
+        "MAJESTIC_KNOWLEDGE_ARTICLES=" + str(len(accepted))
+        + " CATEGORIES=" + json.dumps(counts, ensure_ascii=False, sort_keys=True),
+        flush=True,
+    )
 
 
 def password_hash(password: str) -> str:
@@ -410,7 +424,7 @@ class Handler(BaseHTTPRequestHandler):
                 rows = db.execute(
                     """SELECT law_title, article, title, body, source
                        FROM legal_articles WHERE category = ?
-                       ORDER BY law_title, article""",
+                       ORDER BY law_title, id""",
                     (category,),
                 ).fetchall()
             self.send_json(200, {"articles": [dict(row) for row in rows]})
