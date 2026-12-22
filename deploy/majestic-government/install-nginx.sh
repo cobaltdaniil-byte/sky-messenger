@@ -464,7 +464,7 @@ fd, temporary = tempfile.mkstemp(prefix=".legal-corpus-", dir=os.path.dirname(ta
 try:
     with os.fdopen(fd, "w", encoding="utf-8") as target:
         json.dump(merged, target, ensure_ascii=False, separators=(",", ":"))
-        target.write("\\n")
+        target.write("\n")
     os.chmod(temporary, 0o640)
     os.replace(temporary, target_path)
 finally:
