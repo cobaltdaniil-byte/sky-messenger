@@ -6,11 +6,12 @@ PAGE_SOURCE="/tmp/majestic-government-index.html"
 ADMIN_SOURCE="/tmp/majestic-government-admin.html"
 AI_SOURCE="/tmp/majestic-government-ai.js"
 API_SOURCE="/tmp/majestic-government-api.py"
+LEGAL_CORPUS_SOURCE="/tmp/majestic-government-legal-corpus.json"
 PAGE_DIR="/var/www/majestic-government"
 SNIPPET="/etc/nginx/snippets/majestic-government-cobaltinc.conf"
 
-if [[ ! -s "$PAGE_SOURCE" || ! -s "$ADMIN_SOURCE" || ! -s "$AI_SOURCE" || ! -s "$API_SOURCE" ]]; then
-  echo "Deployment stopped: uploaded staff/admin HTML, parser, or private API file is missing." >&2
+if [[ ! -s "$PAGE_SOURCE" || ! -s "$ADMIN_SOURCE" || ! -s "$AI_SOURCE" || ! -s "$API_SOURCE" || ! -s "$LEGAL_CORPUS_SOURCE" ]]; then
+  echo "Deployment stopped: uploaded staff/admin HTML, parser, private API, or legal corpus file is missing." >&2
   exit 2
 fi
 if [[ "$(id -u)" -ne 0 ]]; then
@@ -403,9 +404,80 @@ if ! id majestic-government >/dev/null 2>&1; then
 fi
 install -o root -g root -m 0644 "$API_SOURCE" "$API_DIR/api.py"
 chown majestic-government:majestic-government "$API_DATA"
-if [[ ! -e "$API_DATA/legal-corpus.json" ]]; then
-  printf '[]\n' > "$API_DATA/legal-corpus.json"
-fi
+# Merge only the two supplied law documents into the private corpus.
+# Preserve any other legal documents already stored on this VDS.
+python3 - "$LEGAL_CORPUS_SOURCE" "$API_DATA/legal-corpus.json" <<'PY'
+import json
+import os
+import sys
+import tempfile
+
+source_path, target_path = sys.argv[1:]
+try:
+    with open(source_path, "r", encoding="utf-8") as source:
+        incoming = json.load(source)
+except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+    raise SystemExit("Deployment stopped: uploaded legal corpus is invalid: " + str(exc))
+if not isinstance(incoming, list):
+    raise SystemExit("Deployment stopped: legal corpus must be a JSON array.")
+
+expected = {"usss": 16, "criminal": 160}
+counts = {}
+managed = set()
+for item in incoming:
+    if not isinstance(item, dict):
+        raise SystemExit("Deployment stopped: legal corpus contains a non-object item.")
+    category = str(item.get("category", "")).strip().lower()
+    law_title = str(item.get("law_title", "")).strip()
+    article = str(item.get("article", "")).strip()
+    title = str(item.get("title", "")).strip()
+    body = str(item.get("body", "")).strip()
+    if category not in expected or not law_title or not article or not title or not body:
+        raise SystemExit("Deployment stopped: legal corpus contains an invalid article entry.")
+    if len(body) > 30000:
+        raise SystemExit("Deployment stopped: a legal article exceeds the API size limit.")
+    counts[category] = counts.get(category, 0) + 1
+    managed.add((category, law_title))
+
+if counts != expected or len(incoming) != sum(expected.values()):
+    raise SystemExit("Deployment stopped: expected 16 USSS and 160 Criminal Code entries; got " + repr(counts))
+
+if os.path.exists(target_path):
+    try:
+        with open(target_path, "r", encoding="utf-8") as current_file:
+            current = json.load(current_file)
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise SystemExit("Deployment stopped: existing private legal corpus is invalid; it was not overwritten. " + str(exc))
+    if not isinstance(current, list):
+        raise SystemExit("Deployment stopped: existing private legal corpus is not an array.")
+else:
+    current = []
+
+preserved = [
+    item for item in current
+    if not isinstance(item, dict)
+    or (str(item.get("category", "")).strip().lower(),
+        str(item.get("law_title", "")).strip()) not in managed
+]
+merged = preserved + incoming
+fd, temporary = tempfile.mkstemp(prefix=".legal-corpus-", dir=os.path.dirname(target_path))
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as target:
+        json.dump(merged, target, ensure_ascii=False, separators=(",", ":"))
+        target.write("\\n")
+    os.chmod(temporary, 0o640)
+    os.replace(temporary, target_path)
+finally:
+    if os.path.exists(temporary):
+        os.unlink(temporary)
+
+print(
+    "MAJESTIC_LEGAL_CORPUS_STAGED="
+    + repr(counts)
+    + " PRESERVED_OTHER_DOCUMENTS="
+    + str(len(preserved))
+)
+PY
 chown root:majestic-government "$API_DATA/legal-corpus.json"
 chmod 0640 "$API_DATA/legal-corpus.json"
 if [[ ! -e "$API_ENV_FILE" ]]; then
@@ -454,6 +526,23 @@ systemctl is-active --quiet majestic-government.service || {
   systemctl status majestic-government.service --no-pager -l || true
   exit 30
 }
+python3 - "$API_DATA/app.sqlite3" <<'PY'
+import sqlite3
+import sys
+db = sqlite3.connect(sys.argv[1])
+counts = dict(db.execute(
+    "SELECT category, COUNT(*) FROM legal_articles GROUP BY category"
+).fetchall())
+expected = {"usss": 16, "criminal": 160}
+missing = {
+    key: (counts.get(key, 0), count)
+    for key, count in expected.items()
+    if counts.get(key, 0) < count
+}
+if missing:
+    raise SystemExit("Deployment stopped: private legal database failed verification: " + repr(missing))
+print("MAJESTIC_LEGAL_DATABASE_VERIFIED=usss:16,criminal:160")
+PY
 
 GOV_CERT="/etc/letsencrypt/live/$GOV_DOMAIN/fullchain.pem"
 GOV_KEY="/etc/letsencrypt/live/$GOV_DOMAIN/privkey.pem"
