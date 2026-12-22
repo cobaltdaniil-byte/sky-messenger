@@ -2077,7 +2077,7 @@ def interpret_situation_context(value: str) -> dict:
         mission = "general"
         mission_label = "Служебная задача определяется по обстоятельствам"
 
-    if mission == "protective_escort" and ospd_presence_question:
+    if mission == "protective_escort" and ospd_presence_question and not any(item["key"] == "violence_or_threat" for item in incident_types):
         scenario = "escort_ospd_presence"
         label = "Вопрос о присутствии USSS при сопровождении в ОСПД"
     elif is_prosecutor_escort_interference_case(value):
@@ -2175,14 +2175,14 @@ def primary_spoken_reply(situation: str, answer: str) -> str:
     """Pick a phrase the employee can say immediately; keep it separate from the memo."""
     context = interpret_situation_context(situation)
     agency = "USSS"
-    if context["key"] == "escort_ospd_presence":
+    incident_keys = {item["key"] for item in context.get("incidents", [])}
+    if context["key"] == "escort_ospd_presence" and "violence_or_threat" not in incident_keys:
         return (
             "Я сотрудник USSS. Нахожусь в ОСПД при исполнении и сопровождаю лицо в рамках служебного задания. "
             "Готов предъявить удостоверение и подтвердить основание сопровождения. "
             "Подскажите, пожалуйста, действует ли здесь конкретное ограничение на нахождение сопровождаемого лица "
             "и каким распоряжением или нормой оно установлено?"
         )
-    incident_keys = {item["key"] for item in context.get("incidents", [])}
     if "violence_or_threat" in incident_keys:
         if context["mission"] == "protective_escort":
             return (
@@ -2867,7 +2867,7 @@ def employee_action_plan(situation: str) -> dict:
         for concept in ("physical_assault", "weapon_threat", "injury")
     )
 
-    if context["key"] == "escort_ospd_presence":
+    if context["key"] == "escort_ospd_presence" and not immediate_risk:
         return {
             "steps": [
                 {
