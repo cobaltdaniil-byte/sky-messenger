@@ -6,6 +6,7 @@ on:
     paths:
       - "deploy/majestic-government/**"
       - "docs/majestic-legal-corpus.json"
+      - "docs/administrative-code.md"
 
 permissions:
   contents: read
