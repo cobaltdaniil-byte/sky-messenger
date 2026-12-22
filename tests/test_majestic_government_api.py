@@ -1,4 +1,3 @@
-import http.cookiejar
 import json
 import os
 import pathlib
@@ -39,21 +38,26 @@ class GovernmentApiTests(unittest.TestCase):
         cls.temp.cleanup()
 
     def setUp(self):
-        self.jar = http.cookiejar.CookieJar()
-        self.client = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.jar))
+        self.cookie = None
 
     def call(self, path, payload=None, method=None):
         data = None if payload is None else json.dumps(payload).encode("utf-8")
+        headers = {"Content-Type": "application/json"} if data is not None else {}
+        if self.cookie:
+            headers["Cookie"] = self.cookie
         request = urllib.request.Request(
             self.base + path,
             data=data,
-            headers={"Content-Type": "application/json"} if data is not None else {},
+            headers=headers,
             method=method or ("POST" if data is not None else "GET"),
         )
         try:
-            response = self.client.open(request, timeout=5)
+            response = urllib.request.urlopen(request, timeout=5)
         except urllib.error.HTTPError as error:
             response = error
+        set_cookie = response.headers.get("Set-Cookie")
+        if set_cookie is not None:
+            self.cookie = set_cookie.split(";", 1)[0]
         raw = response.read()
         return response.status, json.loads(raw.decode("utf-8")) if raw else {}
 
