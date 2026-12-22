@@ -312,12 +312,12 @@ export function parseCourtDocuments(sourceText) {
     [/(?:апелляционн[а-яё]*\s+суд[а-яё]*|appellate\s+court)/iu, "Апелляционный"],
     [/(?:верховн[а-яё]*\s+суд[а-яё]*|supreme\s+court)/iu, "Верховный"]
   ];
-  const headingLines = partyCaptionSource.split("\\n")
+  const headingLines = partyCaptionSource.split("\n")
     .map(line => line.trim())
     .filter(Boolean)
     .slice(0, 12);
   const documentHeadingIndex = headingLines.findIndex(line =>
-    /^(?:ОПРЕДЕЛЕНИЕ|РЕШЕНИЕ|ПОСТАНОВЛЕНИЕ|ПОСТАНОВА|ПРИГОВОР|JUDGMENT|ORDER)\\b/i.test(line)
+    /^(?:ОПРЕДЕЛЕНИЕ|РЕШЕНИЕ|ПОСТАНОВЛЕНИЕ|ПОСТАНОВА|ПРИГОВОР|JUDGMENT|ORDER)\b/i.test(line)
   );
   const courtHeadingText = (documentHeadingIndex >= 0
     ? headingLines.slice(0, documentHeadingIndex + 1)

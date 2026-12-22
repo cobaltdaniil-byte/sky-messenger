@@ -433,6 +433,120 @@
     .task-download-link{display:inline-flex;margin-top:9px;color:#c90048;font-size:10px;font-weight:800;text-decoration:none}
     .task-empty{padding:22px 14px;border:1px dashed #e2dce2;border-radius:12px;color:#9296a0;text-align:center;font-size:11px;line-height:1.6}
     @media(max-width:600px){.task-page-head{align-items:flex-start;flex-direction:column;padding:18px}.task-refresh{width:100%}.task-group{padding:13px}.task-card-head{flex-direction:column}.task-status{align-self:flex-start}}
+  
+    /* Staff portal readability and full-width task notice layout */
+    :root {
+      --ink: #202633;
+      --muted: #596579;
+      --line: #dce2eb;
+      --shadow: 0 22px 64px rgba(28, 39, 57, .10);
+    }
+    body.has-session { font-size: 16px; }
+    body.has-session .shell {
+      width: min(1420px, calc(100% - 48px));
+      padding-top: 28px;
+    }
+    body.has-session .section-title { font-size: 20px; color: #242d3c; }
+    body.has-session .section-description { font-size: 14px; color: #536074; line-height: 1.65; }
+    body.has-session .nav-button { font-size: 14px; }
+    .task-page-head {
+      border-color: #e7dce4;
+      background: linear-gradient(125deg, #fff 0%, #fff8fb 68%, #f7f8fc 100%);
+      box-shadow: 0 12px 32px rgba(31, 39, 56, .055);
+    }
+    .task-page-title { font-size: clamp(25px, 3vw, 34px); color: #252e3d; }
+    .task-page-description { color: #536074; font-size: 14px; line-height: 1.7; }
+    .task-group {
+      padding: 21px;
+      border-color: #e2e6ed;
+      border-radius: 20px;
+      box-shadow: 0 12px 34px rgba(31, 39, 56, .055);
+    }
+    .task-group-title { font-size: 16px; color: #293344; }
+    .task-card {
+      padding: 19px;
+      border-color: #e1e6ee;
+      border-radius: 17px;
+      box-shadow: 0 5px 18px rgba(31, 39, 56, .035);
+    }
+    .task-card-main {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 16px;
+      margin-top: 16px;
+    }
+    .task-card-documents { width: 100%; }
+    .task-notice-panel {
+      width: 100%;
+      padding: 20px;
+      border-color: #e3dce7;
+      border-radius: 17px;
+      background: linear-gradient(145deg, #fff 0%, #fcf9fd 100%);
+      box-shadow: inset 0 1px 0 rgba(255,255,255,.9);
+    }
+    body.has-session .task-notice-heading { color: #293344; font-size: 15px; }
+    body.has-session .task-notice-status { color: #536074; font-size: 13px; line-height: 1.6; }
+    .task-notice-summary { gap: 12px; padding: 13px; border-color: #e4e8ef; }
+    body.has-session .task-notice-field-label { color: #657187; font-size: 11px; }
+    body.has-session .task-notice-field-value { color: #293344; font-size: 14px; line-height: 1.5; }
+    .task-notice-warning { font-size: 12px; line-height: 1.65; }
+    .task-notice-section { padding: 13px 14px; border-color: #e4e8ef; }
+    body.has-session .task-notice-section-title { color: #45536a; font-size: 12px; }
+    body.has-session .task-notice-section-text { color: #303b4d; font-size: 13px; line-height: 1.7; }
+    .task-notice-recipient-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+      width: 100%;
+    }
+    .task-notice-recipient {
+      min-width: 0;
+      padding: 15px;
+      border-color: #dfe5ed;
+      border-radius: 14px;
+      box-shadow: 0 6px 18px rgba(31, 39, 56, .045);
+      transition: border-color .16s ease, box-shadow .16s ease, transform .16s ease;
+    }
+    .task-notice-recipient:hover {
+      border-color: #e5aabc;
+      box-shadow: 0 10px 24px rgba(31, 39, 56, .075);
+      transform: translateY(-1px);
+    }
+    body.has-session .task-notice-recipient-name { color: #263246; font-size: 14px; line-height: 1.45; }
+    body.has-session .task-notice-recipient-role { color: #58667a; font-size: 12px; }
+    body.has-session .task-notice-number { color: #46546b; font-size: 11px; }
+    body.has-session .task-notice-message {
+      margin-top: 11px;
+      padding: 12px;
+      background: #f3f5f9;
+      color: #303b4d;
+      font-size: 12px;
+      line-height: 1.75;
+    }
+    body.has-session .task-notice-copy { min-height: 36px; padding: 0 12px; font-size: 12px; }
+    body.has-session .task-card-title { color: #283347; font-size: 16px; }
+    .task-card-description { color: #46546a; font-size: 13px; line-height: 1.75; }
+    .task-card-meta { color: #68758a; font-size: 11px; }
+    .task-open-document { min-height: 38px; font-size: 12px; }
+    .task-complete-label { font-size: 12px; }
+    .task-attachment-name { color: #37445a; font-size: 12px; }
+    .task-download-link { font-size: 12px; }
+    .task-empty { color: #5d6a7e; font-size: 13px; }
+    .task-refresh { min-height: 40px; font-size: 12px; }
+    .task-bell { width: 46px; height: 46px; flex-basis: 46px; }
+    .task-bell svg { width: 22px; height: 22px; }
+    @media (max-width: 700px) {
+      body.has-session .shell { width: calc(100% - 22px); padding-top: 20px; }
+      .task-notice-recipient-grid { grid-template-columns: 1fr; }
+      .task-group { padding: 14px; }
+      .task-card { padding: 14px; }
+      .task-notice-panel { padding: 14px; }
+      .task-notice-summary { grid-template-columns: 1fr 1fr; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .task-notice-recipient { transition: none; }
+      .task-notice-recipient:hover { transform: none; }
+    }
+
   </style>
 </head>
 <body>

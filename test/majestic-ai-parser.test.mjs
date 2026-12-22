@@ -568,19 +568,29 @@ test("does not interpret institution and court labels as people in free-form des
 });
 
 
-test("uses the district court in the document heading, not a later appellate-court mention", () => {
-  const source = "ОКРУЖНОЙ СУД САН-АНДРЕАСА\\n" +
-    "ОПРЕДЕЛЕНИЕ\\nот 22.12.2026\\nDC-829-01\\n" +
-    "По делу, которое также рассматривалось Апелляционным судом штата San Andreas.\\n" +
+test("uses the district court in a real multiline OCR heading, not a later appellate-court mention", () => {
+  const source = "ОКРУЖНОЙ СУД САН-АНДРЕАСА\n" +
+    "ОПРЕДЕЛЕНИЕ\nот 22.12.2026\nDC-829-01\n" +
+    "По делу, которое также рассматривалось Апелляционным судом штата San Andreas.\n" +
     "ОПРЕДЕЛИЛ: 1. Обязать сотрудников USSS уведомить участников дела.";
   const result = parseCourtDocuments(source);
   assert.equal(result.court, "Окружной");
 });
 
-test("uses the appellate court when it is actually named in the document heading", () => {
-  const source = "АПЕЛЛЯЦИОННЫЙ СУД САН-АНДРЕАСА\\n" +
-    "ОПРЕДЕЛЕНИЕ\\nот 22.12.2026\\nDC-829-01\\n" +
+test("uses the appellate court when it is actually named in a real multiline document heading", () => {
+  const source = "АПЕЛЛЯЦИОННЫЙ СУД САН-АНДРЕАСА\n" +
+    "ОПРЕДЕЛЕНИЕ\nот 22.12.2026\nDC-829-01\n" +
     "Ранее дело рассматривал Окружной суд штата San Andreas.";
   const result = parseCourtDocuments(source);
   assert.equal(result.court, "Апелляционный");
+});
+
+test("includes a one-word participant name such as Walis in court notices", () => {
+  const source = "ОКРУЖНОЙ СУД САН-АНДРЕАСА\n" +
+    "ОПРЕДЕЛЕНИЕ\nот 22.12.2026\nDC-830-01\n" +
+    "Участники дела: Walis.\n" +
+    "ОПРЕДЕЛИЛ: 1. Обязать сотрудников USSS уведомить участников дела.";
+  const result = parseCourtDocuments(source);
+  assert.ok(result.recipients.includes("Walis"), "the one-word participant must receive a notice");
+  assert.equal(result.recipients.filter(name => name === "Walis").length, 1, "the notice recipient must be deduplicated");
 });

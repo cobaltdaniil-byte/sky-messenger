@@ -100,6 +100,54 @@
     .task-edit-document small{flex:0 0 auto;color:var(--muted);font-size:9px}
     .task-edit-file-info,.task-edit-feedback{color:var(--muted);font-size:10px;line-height:1.55}
     .task-edit-actions{display:flex;gap:8px;flex-wrap:wrap}
+  
+    /* Admin portal readability and consistent component sizing */
+    :root { --ink: #202633; --muted: #596579; --line: #dce2eb; }
+    body { font-size: 15px; }
+    .shell { width: min(1360px, calc(100% - 44px)); padding-top: 28px; }
+    .lead, .auth-lead { color: #536074; font-size: 13px; line-height: 1.7; }
+    .auth-lead { margin-bottom: 22px; }
+    label { color: #344055; font-size: 13px; }
+    input { height: 48px; font-size: 15px; }
+    button { font-size: 13px; }
+    .top-link { font-size: 12px; }
+    .kicker { font-size: 11px; }
+    .brand-sub { font-size: 11px; }
+    .auth-title { font-size: 25px; }
+    .tabs button { min-height: 39px; font-size: 12px; }
+    .feedback { font-size: 12px; }
+    .setup-link { font-size: 12px; }
+    .note { font-size: 12px; line-height: 1.7; }
+    .footer-note { color: #68758a; font-size: 11px; }
+    .stat-label { color: #536074; font-size: 12px; }
+    .stat-value { color: #263246; font-size: 30px; }
+    .panel h2 { color: #263246; font-size: 16px; }
+    .person-name { color: #263246; font-size: 14px; }
+    .person-meta { color: #536074; font-size: 12px; line-height: 1.7; }
+    .status { font-size: 10px; }
+    .person-actions button { min-height: 36px; font-size: 12px; }
+    .empty { color: #5d6a7e; font-size: 13px; }
+    .section-note { color: #5d6a7e; font-size: 12px; line-height: 1.7; }
+    .proxy-toggle { color: #633d52; font-size: 13px; }
+    .proxy-status { font-size: 12px; }
+    .task-recipient-item { color: #303b4d; font-size: 13px; }
+    .task-history-title { color: #263246; font-size: 15px; }
+    .task-history-meta { color: #5d6a7e; font-size: 12px; line-height: 1.65; }
+    .task-history-description { color: #303b4d; font-size: 13px; line-height: 1.7; }
+    .task-edit-file-info, .task-edit-feedback { color: #536074; font-size: 12px; line-height: 1.65; }
+    .task-edit-document small { color: #5d6a7e; font-size: 11px; }
+    .panel, .stat, .person, .task-history-card {
+      border-color: #e1e6ee;
+      box-shadow: 0 10px 30px rgba(31, 39, 56, .055);
+    }
+    button:focus-visible, input:focus-visible, a:focus-visible {
+      outline: 3px solid rgba(217, 0, 75, .22);
+      outline-offset: 2px;
+    }
+    @media(max-width:720px) {
+      .shell { width: calc(100% - 22px); padding-top: 20px; }
+    }
+
   </style>
 </head>
 <body>
