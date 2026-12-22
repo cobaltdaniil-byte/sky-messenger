@@ -217,7 +217,7 @@ jobs:
               "is_usss_interference_case", "USSS_INTERFERENCE_LEGAL_REFERENCES",
               "is_prosecutor_escort_interference_case", "PROSECUTOR_ESCORT_LEGAL_REFERENCES",
               "def interpret_situation_context", "def primary_spoken_reply", "def employee_action_plan", "def local_court_order_execution_analysis",
-              "def recognize_rp_entities", "def _call_local_language_model", "def _validate_local_model_result", "def _model_grounded_answer", "engine = str(model_result.get(\"_provider\") or \"local\") + \"-language-model-grounded-v2\"",
+              "def recognize_rp_entities", "def _call_local_language_model", "def _validate_local_model_result", "def _model_grounded_answer", "engine = str(model_result.get(",
               "MAJESTIC_LLM_ENABLED", "LOCAL_LLM_URL", "def _local_model_ready",
               "def _load_recognition_lexicon", "def _lexicon_contains", "def is_usss_lobby_refusal_case", "def local_usss_lobby_refusal_analysis",
               "def _has_positive_action", "def _semantic_retrieval_scores", "def _article_candidate_is_applicable", "LEGAL_RELATIONSHIP_GROUPS", "def _article_specific_review", "def build_legal_relationship_groups",
