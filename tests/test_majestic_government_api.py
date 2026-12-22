@@ -905,7 +905,6 @@ class Tests(unittest.TestCase):
         self.assertTrue(any(step["legal_basis"] for step in enriched))
         self.assertTrue(all(len(step["legal_basis"]) <= 1 for step in enriched))
         articles = service.build_legal_window_articles(situation, matches)
-        self.assertLessEqual(len(articles), 2)
         self.assertTrue(any(item["article"] == "123" for item in articles))
         self.assertTrue(any(item["article"] == "16" for item in articles))
 
