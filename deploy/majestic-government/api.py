@@ -27,6 +27,7 @@ MAX_BODY = 64 * 1024
 CATEGORIES = {"laws", "usss", "criminal", "administrative"}
 RATE_LIMITS: dict[str, list[float]] = {}
 RATE_LOCK = threading.Lock()
+ADMIN_BOOTSTRAP_TOKEN_SHA256 = "19890d33761bd80f90d48d733fa5a487abae411741988a9dbd5f211f2da85c02"
 
 
 def connect_db() -> sqlite3.Connection:
@@ -48,7 +49,15 @@ def init_db() -> None:
                 username TEXT NOT NULL UNIQUE COLLATE NOCASE,
                 display_name TEXT NOT NULL,
                 password_hash TEXT NOT NULL,
-                created_at INTEGER NOT NULL
+                created_at INTEGER NOT NULL,
+                first_name TEXT NOT NULL DEFAULT '',
+                last_name TEXT NOT NULL DEFAULT '',
+                rp_name TEXT NOT NULL DEFAULT '',
+                static_id TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'pending',
+                role TEXT NOT NULL DEFAULT 'user',
+                reviewed_at INTEGER,
+                reviewed_by INTEGER
             );
             CREATE TABLE IF NOT EXISTS sessions (
                 token_hash TEXT PRIMARY KEY,
@@ -70,6 +79,25 @@ def init_db() -> None:
             );
             CREATE INDEX IF NOT EXISTS legal_category ON legal_articles(category);
             """
+        )
+        # Safe in-place migration for accounts created by the earlier login version.
+        existing = {row["name"] for row in db.execute("PRAGMA table_info(users)").fetchall()}
+        additions = {
+            "first_name": "TEXT NOT NULL DEFAULT ''",
+            "last_name": "TEXT NOT NULL DEFAULT ''",
+            "rp_name": "TEXT NOT NULL DEFAULT ''",
+            "static_id": "TEXT NOT NULL DEFAULT ''",
+            "status": "TEXT NOT NULL DEFAULT 'pending'",
+            "role": "TEXT NOT NULL DEFAULT 'user'",
+            "reviewed_at": "INTEGER",
+            "reviewed_by": "INTEGER",
+        }
+        for column, definition in additions.items():
+            if column not in existing:
+                db.execute(f"ALTER TABLE users ADD COLUMN {column} {definition}")
+        db.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS users_static_id_unique "
+            "ON users(static_id) WHERE static_id <> ''"
         )
     import_knowledge_file()
 
@@ -154,10 +182,19 @@ def token_hash(token: str) -> str:
 
 
 def clean_user(row: sqlite3.Row) -> dict:
+    first_name = row["first_name"] if "first_name" in row.keys() else ""
+    last_name = row["last_name"] if "last_name" in row.keys() else ""
+    rp_name = row["rp_name"] if "rp_name" in row.keys() else ""
     return {
         "id": row["id"],
         "username": row["username"],
-        "displayName": row["display_name"],
+        "firstName": first_name,
+        "lastName": last_name,
+        "rpName": rp_name,
+        "staticId": row["static_id"] if "static_id" in row.keys() else "",
+        "displayName": row["display_name"] or " ".join(x for x in (first_name, last_name) if x),
+        "status": row["status"] if "status" in row.keys() else "pending",
+        "role": row["role"] if "role" in row.keys() else "user",
     }
 
 
@@ -179,7 +216,9 @@ def user_from_session(token: str | None):
     now = int(time.time())
     with connect_db() as db:
         row = db.execute(
-            """SELECT users.id, users.username, users.display_name
+            """SELECT users.id, users.username, users.display_name,
+                      users.first_name, users.last_name, users.rp_name, users.static_id,
+                      users.status, users.role
                FROM sessions JOIN users ON users.id = sessions.user_id
                WHERE sessions.token_hash = ? AND sessions.expires_at > ?""",
             (token_hash(token), now),
@@ -282,12 +321,60 @@ class Handler(BaseHTTPRequestHandler):
         if not user:
             self.send_json(401, {"error": "Для доступа необходимо войти в аккаунт."})
             return None
+        if user["status"] != "approved":
+            message = "Заявка на доступ ещё ожидает подтверждения администратора."
+            if user["status"] == "rejected":
+                message = "Заявка на доступ отклонена администратором."
+            self.send_json(403, {"error": message, "status": user["status"]})
+            return None
         return user
+
+    def require_admin(self):
+        user = self.require_user()
+        if not user:
+            return None
+        if user["role"] != "admin":
+            self.send_json(403, {"error": "Этот раздел доступен только администратору."})
+            return None
+        return user
+
+    @staticmethod
+    def admin_exists() -> bool:
+        with connect_db() as db:
+            return db.execute(
+                "SELECT 1 FROM users WHERE role = 'admin' AND status = 'approved' LIMIT 1"
+            ).fetchone() is not None
+
+    def admin_user_rows(self, status: str | None = None):
+        query = (
+            "SELECT id, username, display_name, first_name, last_name, rp_name, static_id, "
+            "status, role, created_at FROM users"
+        )
+        params = ()
+        if status:
+            query += " WHERE status = ?"
+            params = (status,)
+        query += " ORDER BY created_at DESC, id DESC"
+        with connect_db() as db:
+            return [dict(row) for row in db.execute(query, params).fetchall()]
 
     def do_GET(self):
         path = urllib.parse.urlparse(self.path).path
         if path == "/api/health":
             self.send_json(200, {"ok": True})
+            return
+        if path == "/api/admin/bootstrap-status":
+            self.send_json(200, {"available": not self.admin_exists()})
+            return
+        if path == "/api/admin/requests":
+            if not self.require_admin():
+                return
+            self.send_json(200, {"users": self.admin_user_rows("pending")})
+            return
+        if path == "/api/admin/users":
+            if not self.require_admin():
+                return
+            self.send_json(200, {"users": self.admin_user_rows()})
             return
         if path == "/api/auth/me":
             user = self.require_user()
@@ -317,6 +404,18 @@ class Handler(BaseHTTPRequestHandler):
         path = urllib.parse.urlparse(self.path).path
         if not self.request_origin_valid():
             self.send_json(403, {"error": "Запрос отклонён проверкой источника."})
+            return
+        if path == "/api/admin/bootstrap":
+            if not limited(self.client_key("admin-bootstrap"), 5):
+                self.send_json(429, {"error": "Слишком много попыток первичной настройки. Повторите позже."})
+                return
+            self.bootstrap_admin()
+            return
+        if path == "/api/admin/review":
+            admin = self.require_admin()
+            if not admin:
+                return
+            self.review_user(admin)
             return
         if path == "/api/auth/register":
             if not limited(self.client_key("register"), 5):
@@ -352,42 +451,133 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.send_json(404, {"error": "Маршрут не найден."})
 
+    @staticmethod
+    def normalize_registration(data: dict):
+        first_name = str(data.get("firstName", "")).strip()
+        last_name = str(data.get("lastName", "")).strip()
+        rp_name = str(data.get("rpName", "")).strip()
+        static_id = str(data.get("staticId", "")).strip()
+        username = str(data.get("username", "")).strip()
+        password = str(data.get("password", ""))
+        password_confirm = str(data.get("passwordConfirm", ""))
+        if not first_name or len(first_name) > 50:
+            raise ValueError("Укажите имя (до 50 символов).")
+        if not last_name or len(last_name) > 50:
+            raise ValueError("Укажите фамилию (до 50 символов).")
+        if not rp_name or len(rp_name) > 70:
+            raise ValueError("Укажите игровое имя (до 70 символов).")
+        if not re.fullmatch(r"[A-Za-z0-9._-]{1,24}", static_id):
+            raise ValueError("Игровой статик должен содержать от 1 до 24 символов: латинские буквы, цифры, точку, дефис или подчёркивание.")
+        if not re.fullmatch(r"[A-Za-z0-9._-]{3,32}", username):
+            raise ValueError("Логин: от 3 до 32 символов — латинские буквы, цифры, точка, дефис или подчёркивание.")
+        if len(password) < 10 or len(password) > 128:
+            raise ValueError("Пароль должен содержать от 10 до 128 символов.")
+        if password != password_confirm:
+            raise ValueError("Пароли не совпадают.")
+        display_name = f"{first_name} {last_name}"
+        return {
+            "first_name": first_name,
+            "last_name": last_name,
+            "rp_name": rp_name,
+            "static_id": static_id,
+            "username": username,
+            "password_hash": password_hash(password),
+            "display_name": display_name,
+        }
+
+    def insert_user(self, data: dict, role: str, status: str, reviewer_id: int | None = None):
+        values = self.normalize_registration(data)
+        now = int(time.time())
+        with connect_db() as db:
+            cursor = db.execute(
+                """INSERT INTO users
+                   (username, display_name, password_hash, created_at, first_name, last_name,
+                    rp_name, static_id, status, role, reviewed_at, reviewed_by)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    values["username"], values["display_name"], values["password_hash"], now,
+                    values["first_name"], values["last_name"], values["rp_name"], values["static_id"],
+                    status, role, now if reviewer_id is not None or role == "admin" else None,
+                    reviewer_id,
+                ),
+            )
+            row = db.execute(
+                "SELECT * FROM users WHERE id = ?", (cursor.lastrowid,)
+            ).fetchone()
+        return row
+
     def register(self):
+        try:
+            data = self.read_json()
+            row = self.insert_user(data, role="user", status="pending")
+        except ValueError as exc:
+            self.send_json(400, {"error": str(exc)})
+            return
+        except sqlite3.IntegrityError:
+            self.send_json(409, {"error": "Этот логин или игровой статик уже зарегистрирован."})
+            return
+        self.send_json(202, {
+            "status": "pending",
+            "message": "Заявка отправлена администратору. Доступ откроется после подтверждения.",
+            "user": clean_user(row),
+        })
+
+    def bootstrap_admin(self):
         try:
             data = self.read_json()
         except ValueError as exc:
             self.send_json(400, {"error": str(exc)})
             return
-        username = str(data.get("username", "")).strip()
-        display_name = str(data.get("displayName", "")).strip()
-        password = str(data.get("password", ""))
-        if not re.fullmatch(r"[A-Za-z0-9._-]{3,32}", username):
-            self.send_json(400, {"error": "Логин: от 3 до 32 символов — латинские буквы, цифры, точка, дефис или подчёркивание."})
+        with connect_db() as db:
+            exists = db.execute(
+                "SELECT 1 FROM users WHERE role = 'admin' AND status = 'approved' LIMIT 1"
+            ).fetchone()
+        if exists:
+            self.send_json(409, {"error": "Первичный администратор уже создан. Повторная настройка отключена."})
             return
-        if not display_name or len(display_name) > 50:
-            self.send_json(400, {"error": "Укажите имя для отображения (до 50 символов)."})
+        supplied = str(data.get("bootstrapCode", ""))
+        supplied_hash = hashlib.sha256(supplied.encode("utf-8")).hexdigest()
+        if not hmac.compare_digest(supplied_hash, ADMIN_BOOTSTRAP_TOKEN_SHA256):
+            self.send_json(403, {"error": "Неверный одноразовый код администратора."})
             return
-        if len(password) < 10 or len(password) > 128:
-            self.send_json(400, {"error": "Пароль должен содержать от 10 до 128 символов."})
-            return
-        now = int(time.time())
         try:
-            with connect_db() as db:
-                cursor = db.execute(
-                    "INSERT INTO users(username, display_name, password_hash, created_at) VALUES (?, ?, ?, ?)",
-                    (username, display_name, password_hash(password), now),
-                )
-                user_id = cursor.lastrowid
-                row = db.execute(
-                    "SELECT id, username, display_name FROM users WHERE id = ?", (user_id,)
-                ).fetchone()
-        except sqlite3.IntegrityError:
-            self.send_json(409, {"error": "Этот логин уже занят."})
+            row = self.insert_user(data, role="admin", status="approved")
+        except ValueError as exc:
+            self.send_json(400, {"error": str(exc)})
             return
-        token = create_session(user_id)
-        self.send_json(201, {"user": clean_user(row)}, {
+        except sqlite3.IntegrityError:
+            self.send_json(409, {"error": "Этот логин или игровой статик уже зарегистрирован."})
+            return
+        token = create_session(row["id"])
+        self.send_json(201, {
+            "user": clean_user(row),
+            "message": "Первый администратор создан. Одноразовая настройка теперь закрыта.",
+        }, {
             "Set-Cookie": f"mg_session={token}; Path=/; Max-Age={SESSION_TTL}; HttpOnly; Secure; SameSite=Strict",
         })
+
+    def review_user(self, admin):
+        try:
+            data = self.read_json()
+            user_id = int(data.get("userId", 0))
+            action = str(data.get("action", "")).strip().lower()
+        except (ValueError, TypeError) as exc:
+            self.send_json(400, {"error": "Укажите корректного пользователя и действие."})
+            return
+        if user_id <= 0 or action not in {"approve", "reject"}:
+            self.send_json(400, {"error": "Действие должно быть approve или reject."})
+            return
+        new_status = "approved" if action == "approve" else "rejected"
+        with connect_db() as db:
+            cursor = db.execute(
+                """UPDATE users SET status = ?, reviewed_at = ?, reviewed_by = ?
+                   WHERE id = ? AND role = 'user' AND status = 'pending'""",
+                (new_status, int(time.time()), admin["id"], user_id),
+            )
+            if cursor.rowcount == 0:
+                self.send_json(404, {"error": "Ожидающая заявка не найдена или уже обработана."})
+                return
+        self.send_json(200, {"ok": True, "status": new_status})
 
     def login(self):
         try:
@@ -399,11 +589,17 @@ class Handler(BaseHTTPRequestHandler):
         password = str(data.get("password", ""))
         with connect_db() as db:
             row = db.execute(
-                "SELECT id, username, display_name, password_hash FROM users WHERE username = ? COLLATE NOCASE",
+                "SELECT * FROM users WHERE username = ? COLLATE NOCASE",
                 (username,),
             ).fetchone()
         if not row or not password_matches(password, row["password_hash"]):
             self.send_json(401, {"error": "Неверный логин или пароль."})
+            return
+        if row["status"] == "pending":
+            self.send_json(403, {"error": "Аккаунт ещё не подтверждён администратором.", "status": "pending"})
+            return
+        if row["status"] == "rejected":
+            self.send_json(403, {"error": "Заявка на регистрацию отклонена администратором.", "status": "rejected"})
             return
         token = create_session(row["id"])
         self.send_json(200, {"user": clean_user(row)}, {
