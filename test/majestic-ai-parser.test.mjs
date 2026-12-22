@@ -183,18 +183,27 @@ test("uses the current user's RP name and static ID, without hard-coded employee
   assert.doesNotMatch(page, /Cobalt Majestic|Alexa Majestic|agent-preset|data-agent-preset/);
 });
 
-test("deduplicates OCR surname suffix noise and makes a separate recipient for each line", () => {
+test("keeps similar-looking names as separate recipients and creates one entry per line", () => {
   assert.deepEqual(
     splitRecipientInput("Nero Carderono\\nNero Cardero\\nLin Fox\\nJared Orlov"),
-    ["Nero Cardero", "Lin Fox", "Jared Orlov"]
+    ["Nero Carderono", "Nero Cardero", "Lin Fox", "Jared Orlov"]
   );
 });
 
-test("does not merge similar surnames when the first names differ", () => {
+test("does not merge different people solely because their surnames share a prefix", () => {
   assert.deepEqual(
-    deduplicateRecipients(["Nero Cardero", "Mero Carderono"]),
-    ["Nero Cardero", "Mero Carderono"]
+    deduplicateRecipients(["Nero Carderono", "Nero Cardero"]),
+    ["Nero Carderono", "Nero Cardero"]
   );
+});
+
+test("renders and copies one separate notice for every recipient line", () => {
+  const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
+  assert.ok(page.includes("return splitRecipientInput(value('recipient'));"));
+  assert.ok(page.includes("names.forEach((name, index) => {"));
+  assert.ok(page.includes("body.textContent = buildMessage(name);"));
+  assert.ok(page.includes("recipients().map(name => buildMessage(name))"));
+  assert.ok(page.includes("copyText(all, $('copyForm'))"));
 });
 
 test("deduplicates repeated recipient names from the notification list", () => {
