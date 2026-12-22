@@ -2565,7 +2565,7 @@ def _article_relationship_metadata(
     }
 
 
-def build_legal_window_articles(situation: str, matches: list[sqlite3.Row], selected_rows=None, limit: int = 4) -> list[dict]:
+def build_legal_window_articles(situation: str, matches: list[sqlite3.Row], selected_rows=None, limit: int = 12) -> list[dict]:
     """Return exact source text plus a bounded plain-language application note."""
     semantic_scores = _semantic_retrieval_scores(situation, matches)
     ranked = []
