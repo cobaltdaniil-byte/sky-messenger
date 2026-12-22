@@ -157,6 +157,7 @@ jobs:
         env:
           MAJESTIC_GROQ_API_KEY: ${{ secrets.MAJESTIC_GROQ_API_KEY }}
           MAJESTIC_SAMBANOVA_API_KEY: ${{ secrets.MAJESTIC_SAMBANOVA_API_KEY }}
+          MAJESTIC_GEMINI_API_KEY: ${{ secrets.MAJESTIC_GEMINI_API_KEY }}
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -169,6 +170,7 @@ jobs:
           values = {
               "MAJESTIC_GROQ_API_KEY": os.environ.get("MAJESTIC_GROQ_API_KEY", "").strip(),
               "MAJESTIC_SAMBANOVA_API_KEY": os.environ.get("MAJESTIC_SAMBANOVA_API_KEY", "").strip(),
+              "MAJESTIC_GEMINI_API_KEY": os.environ.get("MAJESTIC_GEMINI_API_KEY", "").strip(),
           }
           if not values["MAJESTIC_GROQ_API_KEY"]:
               raise SystemExit("Groq API key is empty.")
@@ -181,6 +183,7 @@ jobs:
           target.chmod(0o600)
           print("MAJESTIC_GROQ_CONFIGURED=1")
           print("MAJESTIC_SAMBANOVA_CONFIGURED=" + ("1" if values["MAJESTIC_SAMBANOVA_API_KEY"] else "0"))
+          print("MAJESTIC_GEMINI_CONFIGURED=" + ("1" if values["MAJESTIC_GEMINI_API_KEY"] else "0"))
           PY
           trap 'rm -f "$RUNNER_TEMP/majestic-groq.env"' EXIT
           sshpass -e scp -P "$VPS_SSH_PORT" \
