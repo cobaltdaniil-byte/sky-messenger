@@ -603,6 +603,12 @@ def init_db() -> None:
             );
             CREATE INDEX IF NOT EXISTS staff_task_documents_task
                 ON staff_task_documents(task_id, id);
+            CREATE TABLE IF NOT EXISTS staff_task_notice_analyses (
+                task_id INTEGER PRIMARY KEY REFERENCES staff_tasks(id) ON DELETE CASCADE,
+                analysis_json TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                created_by INTEGER NOT NULL REFERENCES users(id)
+            );
             """
         )
         # Migrate attachments from the original single-file task format without changing
@@ -3952,6 +3958,138 @@ class Handler(BaseHTTPRequestHandler):
         }
 
 
+    @staticmethod
+    def normalize_task_notice_analysis(raw: dict) -> dict:
+        if not isinstance(raw, dict):
+            raise ValueError("Некорректный результат анализа задания.")
+        parsed_raw = raw.get("parsed")
+        if not isinstance(parsed_raw, dict):
+            raise ValueError("В результате анализа отсутствуют реквизиты.")
+
+        def clean_text(value, label, limit=5000):
+            result = str(value or "").strip()
+            if len(result) > limit:
+                raise ValueError("Поле «" + label + "» превышает допустимую длину.")
+            return result
+
+        try:
+            documents_total = int(raw.get("documentsTotal", 0))
+            documents_read = int(raw.get("documentsRead", 0))
+        except (TypeError, ValueError):
+            raise ValueError("Некорректное количество обработанных файлов.")
+        if not 1 <= documents_total <= MAX_TASK_FILES or not 1 <= documents_read <= documents_total:
+            raise ValueError("В результат анализа должны входить прочитанные файлы задания.")
+
+        parsed = {
+            "caseType": clean_text(parsed_raw.get("caseType"), "вид дела", 120),
+            "documentType": clean_text(parsed_raw.get("documentType"), "вид документа", 120),
+            "usssInstructions": clean_text(parsed_raw.get("usssInstructions"), "поручения USSS", 12000),
+            "participantClarifications": clean_text(parsed_raw.get("participantClarifications"), "разъяснения", 12000),
+            "caseNumber": clean_text(parsed_raw.get("caseNumber"), "номер дела", 120),
+            "court": clean_text(parsed_raw.get("court"), "суд", 120),
+            "actDate": clean_text(parsed_raw.get("actDate"), "дата акта", 32),
+            "actNumber": clean_text(parsed_raw.get("actNumber"), "номер акта", 120),
+            "instructionRecipients": [],
+        }
+        raw_instruction_recipients = parsed_raw.get("instructionRecipients", [])
+        if isinstance(raw_instruction_recipients, list):
+            parsed["instructionRecipients"] = list(dict.fromkeys(
+                clean_text(name, "адресат из поручения", 150)
+                for name in raw_instruction_recipients[:100] if str(name or "").strip()
+            ))
+
+        raw_recipients = raw.get("recipients", [])
+        if not isinstance(raw_recipients, list) or len(raw_recipients) > 100:
+            raise ValueError("Список адресатов задания должен содержать не более 100 имён.")
+        recipients = list(dict.fromkeys(
+            clean_text(name, "получатель уведомления", 150)
+            for name in raw_recipients if str(name or "").strip()
+        ))
+
+        raw_contacts = raw.get("officeContacts", [])
+        if not isinstance(raw_contacts, list) or len(raw_contacts) > 20:
+            raise ValueError("Список ведомственных адресатов некорректен.")
+        contacts, seen = [], set()
+        for contact in raw_contacts:
+            if not isinstance(contact, dict):
+                continue
+            item = {
+                "name": clean_text(contact.get("name"), "имя контакта", 150),
+                "role": clean_text(contact.get("role"), "роль контакта", 160),
+                "number": clean_text(contact.get("number"), "номер контакта", 32),
+            }
+            key = item["name"].casefold()
+            if item["name"] and item["role"] and item["number"] and key not in seen:
+                contacts.append(item)
+                seen.add(key)
+
+        raw_failures = raw.get("failures", [])
+        if not isinstance(raw_failures, list) or len(raw_failures) > MAX_TASK_FILES:
+            raise ValueError("Список ошибок распознавания некорректен.")
+        failures = [
+            clean_text(item, "ошибка распознавания", 300)
+            for item in raw_failures if str(item or "").strip()
+        ]
+        return {
+            "documentsRead": documents_read,
+            "documentsTotal": documents_total,
+            "failures": failures,
+            "parsed": parsed,
+            "officeContacts": contacts,
+            "recipients": recipients,
+        }
+
+    def get_task_notice_analysis(self, task_id: int, user_id: int):
+        with connect_db() as db:
+            assigned = db.execute(
+                "SELECT 1 FROM staff_task_assignments WHERE task_id = ? AND user_id = ?",
+                (task_id, user_id),
+            ).fetchone()
+            if not assigned:
+                return None
+            row = db.execute(
+                "SELECT analysis_json, created_at FROM staff_task_notice_analyses WHERE task_id = ?",
+                (task_id,),
+            ).fetchone()
+        if not row:
+            return {"analysis": None, "created_at": None}
+        try:
+            analysis = json.loads(row["analysis_json"])
+        except (TypeError, json.JSONDecodeError):
+            return {"analysis": None, "created_at": None}
+        return {"analysis": analysis, "created_at": int(row["created_at"])}
+
+    def save_task_notice_analysis(self, task_id: int, user_id: int, raw_analysis: dict):
+        analysis = self.normalize_task_notice_analysis(raw_analysis)
+        encoded = json.dumps(analysis, ensure_ascii=False, separators=(",", ":"))
+        if len(encoded.encode("utf-8")) > 128 * 1024:
+            raise ValueError("Результат анализа задания превышает допустимый размер.")
+        now = int(time.time())
+        with connect_db() as db:
+            assigned = db.execute(
+                "SELECT 1 FROM staff_task_assignments WHERE task_id = ? AND user_id = ?",
+                (task_id, user_id),
+            ).fetchone()
+            if not assigned:
+                return None
+            cursor = db.execute(
+                """INSERT OR IGNORE INTO staff_task_notice_analyses
+                   (task_id, analysis_json, created_at, created_by)
+                   VALUES (?, ?, ?, ?)""",
+                (task_id, encoded, now, user_id),
+            )
+            row = db.execute(
+                "SELECT analysis_json, created_at FROM staff_task_notice_analyses WHERE task_id = ?",
+                (task_id,),
+            ).fetchone()
+        if not row:
+            return None
+        return {
+            "analysis": json.loads(row["analysis_json"]),
+            "created_at": int(row["created_at"]),
+            "saved": cursor.rowcount == 1,
+        }
+
     def edit_staff_task(self, task_id: int, data: dict):
         title = str(data.get("title") or "").strip()
         description = str(data.get("description") or "").strip()
@@ -4062,6 +4200,12 @@ class Handler(BaseHTTPRequestHandler):
                     "UPDATE staff_tasks SET title = ?, description = ? WHERE id = ?",
                     (title, description, task_id),
                 )
+                if remove_ids or stored_files:
+                    # Any attachment change invalidates the cached OCR/notice result.
+                    db.execute(
+                        "DELETE FROM staff_task_notice_analyses WHERE task_id = ?",
+                        (task_id,),
+                    )
                 if remove_ids:
                     placeholders = ",".join("?" for _ in remove_ids)
                     removed_rows = db.execute(
@@ -4196,6 +4340,17 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = urllib.parse.urlparse(self.path).path
+        task_analysis_match = re.fullmatch(r"/api/tasks/(\d+)/analysis", path)
+        if task_analysis_match:
+            user = self.require_user()
+            if not user:
+                return
+            result = self.get_task_notice_analysis(int(task_analysis_match.group(1)), int(user["id"]))
+            if result is None:
+                self.send_json(404, {"error": "Задание не найдено или не назначено вам."})
+                return
+            self.send_json(200, result)
+            return
         if path == "/api/tasks":
             user = self.require_user()
             if not user:
@@ -4349,6 +4504,30 @@ class Handler(BaseHTTPRequestHandler):
                 "ok": True,
                 "task": task,
                 "message": "Задание опубликовано и добавлено в кабинеты выбранных сотрудников.",
+            })
+            return
+        task_analysis_match = re.fullmatch(r"/api/tasks/(\d+)/analysis", path)
+        if task_analysis_match:
+            user = self.require_user()
+            if not user:
+                return
+            if not limited("task-analysis-save:" + str(user["id"]), 20):
+                self.send_json(429, {"error": "Слишком много сохранений анализа заданий. Повторите позже."})
+                return
+            try:
+                data = self.read_json(160 * 1024)
+                result = self.save_task_notice_analysis(
+                    int(task_analysis_match.group(1)), int(user["id"]), data.get("analysis")
+                )
+            except ValueError as exc:
+                self.send_json(400, {"error": str(exc)})
+                return
+            if result is None:
+                self.send_json(404, {"error": "Задание не найдено или не назначено вам."})
+                return
+            self.send_json(200, {
+                **result,
+                "message": "Результат распознавания сохранён для всех сотрудников, которым назначено это задание.",
             })
             return
         complete_match = re.fullmatch(r"/api/tasks/(\d+)/complete", path)
