@@ -2011,3 +2011,117 @@ if __name__ == "__main__":
         })
         self.assertEqual(status, 400, rejected)
         self.assertIn("Поддерживаются только PDF", rejected["error"])
+
+
+    def test_staff_task_supports_multiple_private_attachments(self):
+        employee, _ = self.register()
+        admin_status, admin = self.bootstrap()
+        self.assertEqual(admin_status, 201, admin)
+        admin_cookie = self.cookies.get("mg_admin_session")
+        user_id = self.approve_registered_user(employee)
+
+        sources = [
+            ("SC-811-01.pdf", b"%PDF-1.4\nfirst document\n%%EOF"),
+            ("court-page.png", b"\x89PNG\r\n\x1a\nsecond image"),
+            ("instructions.txt", "Третье вложение задания.".encode("utf-8")),
+        ]
+        status, created = self.call("/api/admin/tasks", {
+            "title": "Задание с тремя документами",
+            "description": "Изучить все три вложения.",
+            "files": [
+                {"documentName": name, "fileBase64": base64.b64encode(raw).decode("ascii")}
+                for name, raw in sources
+            ],
+            "assignToAll": False,
+            "userIds": [user_id],
+        })
+        self.assertEqual(status, 201, created)
+        self.assertEqual(created["task"]["document_count"], 3)
+        self.assertEqual(
+            [item["name"] for item in created["task"]["documents"]],
+            [name for name, _ in sources]
+        )
+
+        self.cookies = {"mg_admin_session": admin_cookie}
+        status, admin_history = self.call("/api/admin/tasks")
+        self.assertEqual(status, 200, admin_history)
+        task = admin_history["tasks"][0]
+        self.assertEqual([item["document_name"] for item in task["documents"]], [name for name, _ in sources])
+
+        self.cookies.clear()
+        status, login = self.call("/api/auth/login", {
+            "username": employee["username"], "password": employee["password"]
+        })
+        self.assertEqual(status, 200, login)
+        status, inbox = self.call("/api/tasks")
+        self.assertEqual(status, 200, inbox)
+        task = inbox["tasks"][0]
+        self.assertEqual(len(task["documents"]), 3)
+        self.assertEqual(
+            [item["document_name"] for item in task["documents"]],
+            [name for name, _ in sources]
+        )
+
+        # Every attachment can be fetched separately; the old /document URL remains
+        # compatible and serves the first file.
+        for document, (expected_name, expected_bytes) in zip(task["documents"], sources):
+            file_status, headers, payload = self.call_binary(
+                f"/api/tasks/{task['id']}/documents/{document['id']}"
+            )
+            self.assertEqual(file_status, 200)
+            self.assertEqual(payload, expected_bytes)
+            self.assertTrue(headers.get("Content-Disposition").endswith(
+                urllib.parse.quote(expected_name, safe="")
+            ))
+        first_status, _, first_payload = self.call_binary(f"/api/tasks/{task['id']}/document")
+        self.assertEqual(first_status, 200)
+        self.assertEqual(first_payload, sources[0][1])
+
+    def test_staff_task_rejects_more_than_ten_attachments(self):
+        self.assertEqual(self.bootstrap()[0], 201)
+        files = [
+            {"documentName": f"document-{index}.txt",
+             "fileBase64": base64.b64encode(f"file {index}".encode()).decode("ascii")}
+            for index in range(11)
+        ]
+        status, rejected = self.call("/api/admin/tasks", {
+            "title": "Слишком много вложений",
+            "description": "",
+            "files": files,
+            "assignToAll": True,
+            "userIds": [],
+        })
+        self.assertEqual(status, 400, rejected)
+        self.assertIn("от 1 до 10 файлов", rejected["error"])
+
+    def test_task_document_table_migrates_existing_single_file_tasks(self):
+        self.assertEqual(self.bootstrap()[0], 201)
+        source = b"existing task document"
+        service.TASK_DOCUMENTS_PATH.mkdir(parents=True, exist_ok=True)
+        storage_name = "pre-multi-file-existing.txt"
+        (service.TASK_DOCUMENTS_PATH / storage_name).write_bytes(source)
+        now = int(time.time())
+        with service.connect_db() as db:
+            cursor = db.execute(
+                """INSERT INTO staff_tasks
+                   (title, description, document_name, document_storage_name,
+                    document_mime_type, document_size, created_by, created_at)
+                   VALUES (?, '', ?, ?, 'text/plain; charset=utf-8', ?, 1, ?)""",
+                ("Старое задание", "existing.txt", storage_name, len(source), now),
+            )
+            task_id = int(cursor.lastrowid)
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS staff_task_documents_backup AS "
+                "SELECT * FROM staff_task_documents WHERE 0"
+            )
+            db.execute("DELETE FROM staff_task_documents WHERE task_id = ?", (task_id,))
+        service.init_db()
+        with service.connect_db() as db:
+            row = db.execute(
+                "SELECT document_name, document_storage_name FROM staff_task_documents WHERE task_id = ?",
+                (task_id,),
+            ).fetchone()
+        self.assertIsNotNone(row)
+        self.assertEqual(row["document_name"], "existing.txt")
+        self.assertEqual(row["document_storage_name"], storage_name)
+
