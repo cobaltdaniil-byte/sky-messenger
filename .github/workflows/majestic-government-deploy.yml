@@ -157,27 +157,6 @@ jobs:
             -o ConnectTimeout=10 -o LogLevel=ERROR \
             "root@$VPS_HOST" 'chmod 700 /tmp/majestic-diagnose-local-ai.sh && /tmp/majestic-diagnose-local-ai.sh'
 
-      - name: Diagnose task 830 saved court OCR archive
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          export SSHPASS="$VPS_ROOT_PASSWORD"
-          sshpass -e scp -P "$VPS_SSH_PORT" \\
-            -o StrictHostKeyChecking=yes \\
-            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \\
-            -o PreferredAuthentications=password \\
-            -o PubkeyAuthentication=no \\
-            -o ConnectTimeout=10 -o LogLevel=ERROR \\
-            deploy/majestic-government/diagnose-task-830.py \\
-            "root@$VPS_HOST:/tmp/majestic-diagnose-task-830.py"
-          sshpass -e ssh -p "$VPS_SSH_PORT" \\
-            -o StrictHostKeyChecking=yes \\
-            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \\
-            -o PreferredAuthentications=password \\
-            -o PubkeyAuthentication=no \\
-            -o ConnectTimeout=10 -o LogLevel=ERROR \\
-            "root@$VPS_HOST" 'python3 /tmp/majestic-diagnose-task-830.py; rm -f /tmp/majestic-diagnose-task-830.py'
-          
       - name: Upload the standalone page and installer
         env:
           MAJESTIC_GROQ_API_KEY: ${{ secrets.MAJESTIC_GROQ_API_KEY }}
