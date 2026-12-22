@@ -380,6 +380,44 @@ class Tests(unittest.TestCase):
             {"FBI"},
         )
 
+    def test_model_result_is_kept_short_and_citations_are_limited(self):
+        import sqlite3
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.execute(
+            "CREATE TABLE legal_articles (category TEXT, law_title TEXT, article TEXT, title TEXT, body TEXT)"
+        )
+        for number in range(1, 7):
+            connection.execute(
+                "INSERT INTO legal_articles VALUES (?, ?, ?, ?, ?)",
+                ("criminal", service.CRIMINAL_LAW_TITLE, str(number), "Article " + str(number), "Text " + str(number)),
+            )
+        rows = connection.execute("SELECT * FROM legal_articles").fetchall()
+        long_text = "Подробное объяснение. " * 100
+        result = service._validate_local_model_result({
+            "quick_reply": long_text,
+            "summary": long_text,
+            "legal_analysis": long_text,
+            "important_nuance": long_text,
+            "steps": [{"title": "Шаг " + str(i), "detail": long_text} for i in range(6)],
+            "checks_to_verify": [long_text for _ in range(6)],
+            "selected_references": [
+                {"category": "criminal", "article": str(i), "reason": long_text}
+                for i in range(1, 7)
+            ],
+        }, rows, situation="")
+        self.assertIsNotNone(result)
+        self.assertLessEqual(len(result["quick_reply"]), 650)
+        self.assertLessEqual(len(result["summary"]), 450)
+        self.assertLessEqual(len(result["legal_analysis"]), 1100)
+        self.assertLessEqual(len(result["important_nuance"]), 400)
+        self.assertEqual(len(result["steps"]), 3)
+        self.assertLessEqual(len(result["steps"][0]["detail"]), 420)
+        self.assertEqual(len(result["checks_to_verify"]), 3)
+        self.assertLessEqual(len(result["selected_references"]), 4)
+        self.assertLessEqual(len(result["selected_references"][0]["reason"]), 280)
+        connection.close()
+
     def test_local_model_result_cannot_cite_articles_outside_the_legal_candidates(self):
         import sqlite3
         connection = sqlite3.connect(":memory:")
@@ -1268,6 +1306,31 @@ class Tests(unittest.TestCase):
         self.assertNotIn("reasoning_format", payload)
         self.assertIn("candidate_legal_articles", payload["messages"][1]["content"])
 
+    def test_gemini_is_primary_provider_before_sambanova_and_groq(self):
+        response = mock.MagicMock()
+        response.__enter__.return_value.read.return_value = json.dumps({
+            "choices": [{"message": {"content": json.dumps({"model_test": True})}}]
+        }).encode()
+        validated = {"quick_reply": "Сначала зафиксируй обстоятельства.", "steps": [{"title": "Фиксация", "detail": "Запиши время и действия."}], "checks_to_verify": []}
+        with (
+            mock.patch.object(service, "GEMINI_ENABLED", True),
+            mock.patch.object(service, "GEMINI_API_KEY", "gemini-test-key"),
+            mock.patch.object(service, "SAMBANOVA_API_KEY", "sambanova-test-key"),
+            mock.patch.object(service, "GROQ_API_KEY", "gsk-test-only-not-a-real-key"),
+            mock.patch.object(service, "LOCAL_LLM_ENABLED", False),
+            mock.patch.object(service, "_validate_local_model_result", return_value=validated),
+            mock.patch.object(service.urllib.request, "urlopen", return_value=response) as urlopen,
+        ):
+            result = service._call_local_language_model(
+                "Я сотрудник USSS. Нужно проверить обстоятельства задержания.", {}, []
+            )
+        self.assertIsNotNone(result)
+        self.assertEqual(result["_provider"], "gemini")
+        self.assertEqual(
+            urlopen.call_args.args[0].full_url,
+            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+        )
+
     def test_sambanova_provider_uses_gpt_oss_and_takes_priority_over_groq(self):
         response = mock.MagicMock()
         response.__enter__.return_value.read.return_value = json.dumps({
@@ -1375,7 +1438,7 @@ class Tests(unittest.TestCase):
         self.assertTrue(health["gemini_enabled"])
         self.assertTrue(health["sambanova_enabled"])
         self.assertTrue(health["groq_enabled"])
-        self.assertEqual(health["language_model_provider"], "sambanova")
+        self.assertEqual(health["language_model_provider"], "gemini")
         serialized = json.dumps(health)
         self.assertNotIn(gemini_secret, serialized)
         self.assertNotIn(samba_secret, serialized)

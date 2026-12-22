@@ -950,7 +950,7 @@ def build_legal_relationship_groups(situation: str, matches: list[sqlite3.Row]) 
                 "key": group_key,
                 "title": group["title"],
                 "explanation": group["explanation"],
-                "references": references[:12],
+                "references": references[:4],
             })
     return groups
 
@@ -1134,10 +1134,10 @@ def _model_candidates(matches: list[sqlite3.Row], situation: str) -> list[dict]:
 def _call_local_language_model(situation: str, context: dict, matches: list[sqlite3.Row]) -> dict | None:
     """Use the VDS-reachable remote model first; legal citations remain corpus-grounded."""
     providers = []
-    if SAMBANOVA_API_KEY:
-        providers.append(("sambanova", SAMBANOVA_API_URL, SAMBANOVA_MODEL, SAMBANOVA_TIMEOUT, SAMBANOVA_API_KEY))
     if GEMINI_ENABLED and GEMINI_API_KEY:
         providers.append(("gemini", GEMINI_API_URL, GEMINI_MODEL, GEMINI_TIMEOUT, GEMINI_API_KEY))
+    if SAMBANOVA_API_KEY:
+        providers.append(("sambanova", SAMBANOVA_API_URL, SAMBANOVA_MODEL, SAMBANOVA_TIMEOUT, SAMBANOVA_API_KEY))
     if GROQ_API_KEY:
         providers.append(("groq", GROQ_API_URL, GROQ_MODEL, GROQ_TIMEOUT, GROQ_API_KEY))
     if LOCAL_LLM_ENABLED and _local_model_ready():
@@ -1147,69 +1147,62 @@ def _call_local_language_model(situation: str, context: dict, matches: list[sqli
     candidates = _model_candidates(matches, situation)
     entities = recognize_rp_entities(situation)
     system_prompt = (
-        "Ты — русскоязычный интеллектуальный помощник сотрудников MAJESTIC GOVERNMENT в ролевом игровом мире. "
-        "Это не реальная государственная служба; все нормы и подразделения относятся только к игровому миру сервера. "
-        "Ты работаешь как генеративная модель, подключённая к MAJESTIC GOVERNMENT. Все пользователи говорят по-русски, часто разговорно: "
-        "сокращают слова, используют жаргон, сленг, английские аббревиатуры, произносят их русскими названиями букв, "
-        "делают опечатки и ошибки голосовой диктовки. Понимай смысл фразы по контексту, а не только по точному совпадению слов. "
-        "Различай LSPD и общее PD; FIB и FBI — разные аббревиатуры; произнесённые «эл-эс-пи-ди», «эф-ай-би», "
-        "«эф-би-ай», «пи-ди» распознавай как соответствующие английские буквы. «Глава смены», «старший смены», "
-        "«начальник смены» — должностные роли, а не названия организаций и не автоматическое доказательство полномочий. "
-        "Не смешивай говорящего сотрудника, других сотрудников, граждан и свидетелей. "
-        "Отдельно определи служебную миссию и конкретный инцидент: выездная операция может одновременно включать задержание, "
-        "сопровождение, обыск, угрозу или другое событие. Учитывай отрицания, условные фразы, цитаты, последовательность событий "
-        "и различие между тем, что человек видел, что ему сообщили и что он предполагает. "
-        "Не задавай пользователю уточняющих вопросов. Если данных не хватает, дай рабочий предварительный план и перечисли "
-        "конкретные факты, которые сотрудник должен проверить на месте. "
-        "Правовой корпус ниже — единственный источник права для ответа. Не используй реальные законы США, интернет-знания "
-        "или вымышленные нормы. Конституция имеет высшую юридическую силу; учитывай установленную ею иерархию актов, права граждан и то, что внутренние приказы ведомства сами по себе не распространяются на граждан. Используй Процессуальный кодекс для проверки оснований, порядка, сроков и прав участников, а Этический кодекс — для проверки поведения сотрудника. Выбирай ссылки только из переданных статей. Перед цитированием проверь обязательные признаки нормы и её применимость к фактам; исключай статьи с неподтверждёнными элементами, отрицанием события или отсутствующей компетенцией. Не придумывай сроки, процедуры, полномочия, "
-        "санкции или содержание нормативных документов, отсутствующих в корпусе. Если подходящей статьи среди источников нет, "
-        "не выдавай общие слова за установленную норму; явно отделяй факт, версию, правовое условие и то, что ещё надо проверить. "
-        "честно укажи это. Сам факт присутствия, странное поведение, отсутствие цели визита, спор или отказ без проверки "
-        "законности требования не превращай автоматически в состав преступления. Удостоверение подтверждает личность, "
-        "но не создаёт полномочий. Не предлагай силу или задержание без самостоятельного основания. "
-        "Ответ должен быть конкретным и лаконичным. Сначала сформулируй готовую реплику, которую сотрудник может произнести "
-        "сейчас; затем 3–5 последовательных действий; затем правовую оценку и важный нюанс. "
-        "Не раскрывай внутренние рассуждения. Верни только корректный JSON, без Markdown и без текста до/после JSON."
+        "Ты — практический помощник сотрудника MAJESTIC GOVERNMENT в игровом мире. Отвечай только по-русски, "
+        "понимай разговорную речь, жаргон, опечатки и произнесённые русскими буквами английские аббревиатуры. "
+        "Различай PD и LSPD, FIB и FBI. Не путай говорящего сотрудника, граждан, свидетелей и других сотрудников. "
+        "Сначала пойми, что произошло фактически, что отрицается, что подтверждено и какую задачу выполняет сотрудник. "
+        "Не превращай предположение в факт и не считай само по себе присутствие, отказ или спор правонарушением. "
+        "Это игровая правовая система MAJESTIC GOVERNMENT: используй только переданный локальный корпус законов. "
+        "Не применяй реальные законы США, не выдумывай статьи, полномочия, сроки или процедуры. "
+        "Главная цель — дать сотруднику понятный и выполнимый ответ прямо сейчас, а не лекцию. "
+        "Сначала сформулируй готовую короткую реплику, затем не более трёх конкретных действий по порядку, "
+        "затем назови только действительно относящиеся к ситуации статьи. "
+        "Для каждой статьи простыми словами объясни: что она регулирует, почему относится к этим фактам "
+        "и какое обязательное условие ещё нужно проверить. Не перечисляй нормы просто на всякий случай. "
+        "Если точное основание ещё не подтверждено, прямо назови статью условной и укажи недостающий факт. "
+        "Внутренний приказ ведомства сам по себе не создаёт обязанностей для граждан; учитывай верховенство Конституции. "
+        "Не предлагай задержание, обыск, силу или ограничение свободы без установленного в корпусе самостоятельного основания. "
+        "Статью 17.6 УК упоминай только при фактическом неповиновении законному требованию или воспрепятствовании. "
+        "Статью 16.10.1 УК не применяй к обычному исполнению ордера: нужен подтверждённый злостный отказ или препятствие. "
+        "Не задавай встречных вопросов: неизвестные факты перечисли как короткую проверку на месте. "
+        "Тон уверенный, деловой, без канцелярских вступлений, длинных повторов и общих рассуждений. "
+        "Верни только корректный JSON по заданной схеме, без Markdown и текста вне JSON."
     )
     user_payload = {
         "situation_as_written": situation,
         "recognized_context_from_local_parser": context,
         "recognized_department_and_role_aliases": entities,
         "candidate_legal_articles": candidates,
-        "active_legal_relationships": build_legal_relationship_groups(situation, matches),
+        "active_legal_relationships": build_legal_relationship_groups(situation, matches)[:3],
         "output_schema": {
-            "quick_reply": "string: ready-to-say Russian phrase, no invented article numbers",
-            "summary": "string: one concise conclusion",
-            "mission_label": "string",
-            "incident_label": "string",
-            "steps": [{"title": "string", "detail": "string"}],
-            "checks_to_verify": ["string"],
-            "legal_analysis": "string: reasoned assessment; do not write article numbers here",
-            "selected_references": [{"category": "usss|criminal|administrative|constitution|procedural|ethics", "article": "string", "reason": "string"}],
-            "important_nuance": "string",
+            "quick_reply": "1–2 коротких готовых предложения, которые сотрудник может сказать прямо сейчас",
+            "summary": "один короткий вывод по ситуации",
+            "mission_label": "краткая служебная задача или пустая строка",
+            "incident_label": "краткое описание конкретного инцидента",
+            "steps": [{"title": "конкретное действие", "detail": "что именно сделать и в какой последовательности"}],
+            "checks_to_verify": ["не более 3 критически важных фактов для проверки на месте"],
+            "legal_analysis": "2–4 простых предложения: почему выбранные нормы подходят к фактам и каких условий не хватает",
+            "selected_references": [{"category": "usss|criminal|administrative|constitution|procedural|ethics", "article": "точный номер из candidate_legal_articles", "reason": "простое объяснение применения этой статьи к ситуации"}],
+            "important_nuance": "один важный запрет или условие, если оно действительно нужно, иначе пустая строка",
             "recognized_departments": ["LSPD", "PD", "FIB", "FBI", "LSCSD", "USSS"],
-            "recognized_positions": ["string"]
+            "recognized_positions": ["точно распознанная должность или роль"]
         },
         "rules": [
-            "Никаких встречных вопросов пользователю.",
-            "Не выдумывай участников, обстоятельства или полномочия.",
-            "Не считай слово «глава» или «старший» доказательством права отдавать обязательные приказы вне служебной компетенции.",
-            "Если пользователь говорит «ПД», сохраняй PD, если не сказал прямо LSPD.",
-            "Если пользователь говорит «ФИБ» или «эф-ай-би», распознавай FIB, а не FBI.",
-            "Не подменяй игровой закон реальными нормами полиции США.",
-            "Выбранные selected_references должны дословно совпадать по category и article с candidate_legal_articles.",
-            "Если статья не подходит по элементам состава, исключениям, компетенции или фактам, не включай её только ради количества.",
-            "Статью 17.6 УК применяй только при конкретном неповиновении законному требованию или фактическом воспрепятствовании; спокойное присутствие и отрицание помехи исключают её.",
-            "Статью 16.10.1 УК не применяй к обычному исполнению ордера: нужен подтверждённый злостный отказ или воспрепятствование исполнению документа.",
-            "Для неизвестных фактов используй checks_to_verify, а не вопросы.",
-            "quick_reply должна быть готовой фразой от лица того сотрудника, чью роль можно уверенно установить; при неясности используй нейтральную реплику.",
-            "Не пиши номера статей внутри quick_reply и legal_analysis: ссылки будут добавлены программно из проверенного корпуса.",
-            "Не называй лицо виновным: давай предварительную правовую оценку по установленным признакам.",
-            "Если фраза содержит PD, не заменяй её на LSPD. Если содержит FIB, не заменяй на FBI."
+            "Верни 2–3 действия, максимум 3; каждое действие должно быть выполнимым, а не общей рекомендацией.",
+            "Выбери не более 4 статей. Лучше 1–3 точных нормы, чем длинный список.",
+            "Каждую выбранную статью объясни именно применительно к описанным фактам; не копируй её заголовок вместо объяснения.",
+            "Номера статей и категории должны дословно совпадать с candidate_legal_articles.",
+            "Не цитируй статью, если не подтверждены её обязательные признаки; при нехватке фактов отметь условие.",
+            "Не повторяй один и тот же закон в quick_reply, summary, legal_analysis и steps.",
+            "Не пиши длинный пересказ закона: полный точный текст статьи сайт покажет отдельно из локальной базы.",
+            "Если подходящей нормы нет среди кандидатов, так и скажи; не подставляй похожую статью.",
+            "Не выдумывай имена, участников, обстоятельства, статусы, полномочия или содержание документов.",
+            "Различай фактическое наблюдение, слова участника, предположение и подтверждённый документ.",
+            "«ПД» сохраняй как PD, если пользователь прямо не сказал LSPD; «ФИБ» и «эф-ай-би» распознавай как FIB, не FBI.",
+            "Никаких встречных вопросов пользователю."
         ]
     }
-    for provider, request_url, request_model, request_timeout, request_api_key in providers:
+    for provider, request_url    for provider, request_url, request_model, request_timeout, request_api_key in providers:
         request_payload = {
             "model": request_model,
             "messages": [
@@ -1289,7 +1282,7 @@ def _validate_local_model_result(result: dict, matches: list[sqlite3.Row], recog
         seen.add(key)
         selected.append({
             "row": row,
-            "reason": str(item.get("reason", "")).strip()[:500],
+            "reason": str(item.get("reason", "")).strip()[:280],
         })
     steps = []
     raw_steps = result.get("steps", [])
@@ -1299,8 +1292,8 @@ def _validate_local_model_result(result: dict, matches: list[sqlite3.Row], recog
         title = str(item.get("title", "")).strip()
         detail = str(item.get("detail", "")).strip()
         if title and detail:
-            steps.append({"title": title[:110], "detail": detail[:950]})
-        if len(steps) >= 5:
+            steps.append({"title": title[:90], "detail": detail[:420]})
+        if len(steps) >= 3:
             break
     raw_checks = result.get("checks_to_verify", [])
     checks = [
@@ -1322,12 +1315,12 @@ def _validate_local_model_result(result: dict, matches: list[sqlite3.Row], recog
     def clean_text(key: str, limit: int) -> str:
         return str(result.get(key, "")).strip()[:limit]
     validated = {
-        "quick_reply": clean_text("quick_reply", 1400),
-        "summary": clean_text("summary", 1800),
+        "quick_reply": clean_text("quick_reply", 650),
+        "summary": clean_text("summary", 450),
         "mission_label": clean_text("mission_label", 120),
         "incident_label": clean_text("incident_label", 120),
-        "legal_analysis": clean_text("legal_analysis", 3000),
-        "important_nuance": clean_text("important_nuance", 1800),
+        "legal_analysis": clean_text("legal_analysis", 1100),
+        "important_nuance": clean_text("important_nuance", 400),
         "steps": steps,
         "checks_to_verify": checks,
         "selected_references": selected,
@@ -1335,39 +1328,33 @@ def _validate_local_model_result(result: dict, matches: list[sqlite3.Row], recog
         "recognized_departments": recognized_departments,
         "recognized_positions": positions,
     }
-    return validated if validated["quick_reply"] and steps else None
+    validated["selected_references"] = selected[:4]\n    return validated if validated["quick_reply"] and steps else None
 
 
 def _model_grounded_answer(result: dict) -> tuple[str, list[str]]:
-    """Compose the memo from model reasoning plus exact article identifiers/text from the legal DB."""
-    lines = ["КРАТКИЙ ВЫВОД", result["summary"] or "Оценка сформирована локальной языковой моделью по переданным фактам."]
+    """Compose a short plain-language assessment; exact article text is shown once in its own card."""
+    lines = []
+    if result["summary"]:
+        lines.extend(["ВЫВОД", result["summary"]])
     if result["legal_analysis"]:
-        prose = result["legal_analysis"]
-        prose = re.sub(r"стать[яеию]\s+\d+(?:\.\d+)*", "соответствующая норма", prose, flags=re.I)
-        lines.extend(["", "ПРАВОВАЯ ОЦЕНКА", prose])
+        lines.extend(["", "ПОЧЕМУ ЭТИ НОРМЫ", result["legal_analysis"]])
     refs = []
     if result["selected_references"]:
-        lines.extend(["", "ПРАВОВАЯ ОСНОВА"])
-        for selected in result["selected_references"]:
+        lines.extend(["", "ПРИМЕНИМЫЕ СТАТЬИ"])
+        for selected in result["selected_references"][:4]:
             row = selected["row"]
             ref = _article_reference(row)
             refs.append(ref)
-            lines.append("• " + ref + (": " + selected["reason"] if selected["reason"] else ""))
-            body = str(row["body"]).strip()
-            if body:
-                lines.append("  Текст источника: " + body[:850])
+            reason = str(selected.get("reason", "")).strip()
+            lines.append("• " + ref + (": " + reason if reason else ""))
     else:
-        lines.extend(["", "ПРАВОВАЯ ОСНОВА", "По переданным кандидату статьям модель не выбрала норму, которую можно уверенно применить. Проверьте раздел законодательства вручную; выдумывать статью нельзя."])
+        lines.extend(["", "ПРАВОВАЯ ОСНОВА", "Среди найденных норм нет статьи, которую можно уверенно применить к установленным фактам. Необходимо проверить основание по локальной базе вручную."])
     if result["important_nuance"]:
-        lines.extend(["", "ВАЖНЫЙ НЮАНС", result["important_nuance"]])
-    if result["checks_to_verify"]:
-        lines.extend(["", "ПРОВЕРЬ НА МЕСТЕ"])
-        lines.extend("• " + item for item in result["checks_to_verify"])
-    return "\n".join(lines), refs
+        lines.extend(["", "ВАЖНО", result["important_nuance"]])
+    return "\\n".join(lines), refs
 
 
-
-NEGATION_BEFORE_EVENT = re.compile(
+\n\n\nNEGATION_BEFORE_EVENT = re.compile(
     r"(?:\b(?:не|ни|без|нет|отсутств\w*|никто\s+не|никогда\s+не)\b"
     r"(?:\s+[\w-]+){0,3}\s*)$",
     re.I,
@@ -2570,19 +2557,22 @@ def _article_relationship_metadata(
         "applicability_status": status,
         "applicability_note": note,
         "relationship_groups": active_groups[:3],
-        "related_references": related[:5],
+        "related_references": related[:3],
     }
 
 
-def build_legal_window_articles(situation: str, matches: list[sqlite3.Row], selected_rows=None, limit: int = 12) -> list[dict]:
+def build_legal_window_articles(situation: str, matches: list[sqlite3.Row], selected_rows=None, limit: int = 4) -> list[dict]:
     """Return exact source text plus a bounded plain-language application note."""
     semantic_scores = _semantic_retrieval_scores(situation, matches)
     ranked = []
     seen = set()
     preferred = []
-    for row in (selected_rows or []):
-        if isinstance(row, dict) and isinstance(row.get("row"), sqlite3.Row):
-            preferred.append(row["row"])
+    selected_reason_by_key = {}
+    for selected in (selected_rows or []):
+        if isinstance(selected, dict) and isinstance(selected.get("row"), sqlite3.Row):
+            row = selected["row"]
+            preferred.append(row)
+            selected_reason_by_key[(str(row["category"]), str(row["article"]))] = str(selected.get("reason", "")).strip()
     for row in preferred + list(matches):
         key = (str(row["category"]), str(row["law_title"]), str(row["article"]))
         if key in seen or not _article_candidate_is_applicable(situation, row, semantic_scores):
@@ -2606,7 +2596,7 @@ def build_legal_window_articles(situation: str, matches: list[sqlite3.Row], sele
             "reference": _article_reference(row),
             "source": str(row["source"]),
             "text": str(row["body"]),
-            "explanation": _plain_article_explanation(row, situation),
+            "explanation": (selected_reason_by_key.get((str(row["category"]), str(row["article"])), "")[:360] or _plain_article_explanation(row, situation)),
             **metadata,
         })
     return output
@@ -3280,8 +3270,8 @@ class Handler(BaseHTTPRequestHandler):
                 "sambanova_enabled": bool(SAMBANOVA_API_KEY),
                 "groq_enabled": bool(GROQ_API_KEY),
                 "language_model_provider": (
-                    "sambanova" if SAMBANOVA_API_KEY else
                     "gemini" if GEMINI_ENABLED and GEMINI_API_KEY else
+                    "sambanova" if SAMBANOVA_API_KEY else
                     "groq" if GROQ_API_KEY else
                     "local" if _local_model_ready() else "rules"
                 ),
@@ -3706,7 +3696,7 @@ class Handler(BaseHTTPRequestHandler):
                 context["label"] = model_result["incident_label"]
             context["roles"] = list(dict.fromkeys(context["roles"] + model_result["recognized_positions"]))
             context["recognized_departments"] = model_result["recognized_departments"]
-            engine = "groq-language-model-grounded-v1" if model_result.get("_provider") == "groq" else "local-language-model-grounded-v1"
+            engine = str(model_result.get("_provider") or "local") + "-language-model-grounded-v2"
         else:
             answer = local_legal_analysis(situation, matches)
             quick_reply = primary_spoken_reply(situation, answer)
@@ -3753,7 +3743,7 @@ class Handler(BaseHTTPRequestHandler):
         legal_window = {
             "title": "Разбор законодательства",
             "explanation": answer,
-            "relationships": relationship_groups,
+            "relationships": relationship_groups[:2],
             "articles": legal_articles,
         }
         self.send_json(200, {
@@ -3778,7 +3768,7 @@ class Handler(BaseHTTPRequestHandler):
             },
             "references": refs,
             "engine": engine,
-            "ai_mode": ("groq-language-model" if model_result.get("_provider") == "groq" else "local-language-model") if model_result else "local-rules-fallback",
+            "ai_mode": (str(model_result.get("_provider") or "local") + "-language-model") if model_result else "local-rules-fallback",
             "sources": ["constitution", "procedural", "ethics", "usss", "criminal", "administrative"],
         })
 
