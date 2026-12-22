@@ -176,6 +176,42 @@ class Tests(unittest.TestCase):
         self.assertNotIn("РЕЖИМ РАБОТЫ", answer)
 
 
+    def test_usss_detention_plan_reads_the_full_miranda_warning_verbatim(self):
+        quote = service.MIRANDA_VERBATIM_TEXT
+        plan = service.employee_action_plan(
+            "Я сотрудник USSS. Нужно задержать гражданина, который напал на посетителя в холле."
+        )
+        step = next(
+            item for item in plan["steps"]
+            if "миранд" in item["title"].lower()
+        )
+        self.assertIn(quote, step["detail"])
+        self.assertIn("без пересказа", step["detail"].lower())
+        self.assertIn("первом отказе", step["detail"].lower())
+        self.assertIn("повторно", step["detail"].lower())
+
+    def test_model_detention_plan_cannot_omit_or_shorten_miranda(self):
+        context = {"key": "detention", "mission": "ordinary"}
+        original = {
+            "steps": [
+                {"title": "Представься", "detail": "Назови имя и подразделение."},
+                {"title": "Объяви причину", "detail": "Назови основание."},
+            ],
+            "checks_to_verify": [],
+        }
+        enforced = service.ensure_miranda_step(original, context)
+        miranda = next(item for item in enforced["steps"] if item["title"] == "Зачитай Миранду дословно")
+        self.assertEqual(miranda["detail"].count(quote := service.MIRANDA_VERBATIM_TEXT), 1)
+        self.assertLessEqual(len(miranda["detail"]), 650)
+        self.assertEqual(enforced["steps"][1]["title"], "Зачитай Миранду дословно")
+
+    def test_court_order_execution_also_includes_miranda_script(self):
+        plan = service.ensure_miranda_step(
+            {"steps": [{"title": "Подготовь исполнение судебного решения или ордера", "detail": "Проверь документ."}]},
+            {"key": "general", "mission": "court_order_execution"},
+        )
+        self.assertTrue(any(service.MIRANDA_VERBATIM_TEXT in item["detail"] for item in plan["steps"]))
+
     def test_staff_audio_uses_gemini_transcription_and_reports_the_engine(self):
         staff, _ = self.register()
         admin_status, admin = self.bootstrap()
