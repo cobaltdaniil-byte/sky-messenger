@@ -21,6 +21,41 @@ def read_env_value(name: str) -> str:
 
 
 def smoke(provider: str, key: str, url: str, model: str, token_field: str) -> bool:
+    if provider == "gemini":
+        catalog_url = "https://generativelanguage.googleapis.com/v1beta/openai/models"
+        catalog_request = urllib.request.Request(
+            catalog_url,
+            headers={
+                "Authorization": "Bearer " + key,
+                "Accept": "application/json",
+                "User-Agent": "MAJESTIC-GOVERNMENT/1.0 (+https://gov.cobaltinc.ru; API connectivity check)",
+            },
+        )
+        try:
+            with urllib.request.urlopen(catalog_request, timeout=30) as response:
+                catalog = json.loads(response.read(2_000_000).decode("utf-8"))
+            names = [
+                str(item.get("id", ""))
+                for item in catalog.get("data", [])
+                if isinstance(item, dict)
+            ]
+            print("MAJESTIC_GEMINI_MODEL_IN_CATALOG=" + ("1" if model in names else "0"))
+            if model not in names:
+                print("MAJESTIC_GEMINI_FLASH_MODELS=" + ",".join(
+                    name for name in names if "flash" in name.lower()
+                )[:600])
+        except urllib.error.HTTPError as exc:
+            raw = b""
+            try:
+                raw = exc.fp.read(4000) if exc.fp else exc.read(4000)
+            except Exception:
+                pass
+            print("MAJESTIC_GEMINI_CATALOG_HTTP=" + str(exc.code))
+            if raw:
+                print("MAJESTIC_GEMINI_CATALOG_BODY=" + raw.decode("utf-8", errors="replace")[:600])
+        except Exception as exc:
+            print("MAJESTIC_GEMINI_CATALOG_ERROR=" + type(exc).__name__)
+
     payload = {
         "model": model,
         "messages": [
@@ -56,16 +91,18 @@ def smoke(provider: str, key: str, url: str, model: str, token_field: str) -> bo
         return True
     except urllib.error.HTTPError as exc:
         print("MAJESTIC_" + provider.upper() + "_VDS_INFERENCE=failed HTTP=" + str(exc.code))
+        raw = b""
         try:
-            raw = exc.read(8000).decode("utf-8", errors="replace")
-            data = json.loads(raw)
-            error = data.get("error", data) if isinstance(data, dict) else {}
-            message = str(error.get("message", "") or error.get("status", "") or "")
-            message = message.replace(key, "[redacted]")[:500]
-            if message:
-                print("MAJESTIC_" + provider.upper() + "_VDS_DETAIL=" + message)
+            raw = exc.fp.read(8000) if exc.fp else exc.read(8000)
         except Exception:
             pass
+        message = raw.decode("utf-8", errors="replace").replace(key, "[redacted]")[:700]
+        if message:
+            print("MAJESTIC_" + provider.upper() + "_VDS_DETAIL=" + message)
+        for header in ("content-type", "server", "www-authenticate"):
+            value = str(exc.headers.get(header, ""))[:180]
+            if value:
+                print("MAJESTIC_" + provider.upper() + "_VDS_" + header.upper().replace("-", "_") + "=" + value)
     except Exception as exc:
         print("MAJESTIC_" + provider.upper() + "_VDS_INFERENCE=failed ERROR=" + type(exc).__name__)
     return False
