@@ -385,6 +385,40 @@ class Tests(unittest.TestCase):
         self.assertFalse(service.is_prosecutor_escort_interference_case(no_stop))
         self.assertEqual(service.interpret_situation_context(no_stop)["key"], "general")
 
+    def test_usss_employee_action_plan_identifies_and_guides_the_officer(self):
+        general = service.employee_action_plan(
+            "Я сотрудник USSS. Гражданин спорит со мной у входа в государственное здание."
+        )
+        titles = [step["title"] for step in general["steps"]]
+        self.assertIn("Представься и покажи удостоверение", titles)
+        identity_step = next(step for step in general["steps"] if "удостоверение" in step["title"].lower())
+        self.assertIn("предъяви служебное удостоверение", identity_step["detail"].lower())
+        self.assertIn("само по себе не создаёт дополнительных полномочий", identity_step["detail"].lower())
+        self.assertTrue(general["follow_up_question"])
+
+        escort = service.employee_action_plan(
+            "Я сотрудник ESS, сопровождаю прокурора, сотрудник ОСПД пытается остановить меня."
+        )
+        escort_text = " ".join(step["detail"] for step in escort["steps"]).lower()
+        self.assertIn("статус сопровождаемого лица", escort_text)
+        self.assertIn("не пытайся разрешить спор между ведомствами силой", escort_text)
+
+        detention = service.employee_action_plan(
+            "Я сотрудник USSS. Нужно задержать гражданина, который напал на посетителя в холле."
+        )
+        detention_text = " ".join(step["detail"] for step in detention["steps"]).lower()
+        self.assertIn("статье 1.14", detention_text)
+        self.assertIn("процессуальный кодекс в базе отсутствует", detention_text)
+
+        search = service.employee_action_plan(
+            "Сотрудник USSS должен провести досмотр личных вещей гражданина в здании."
+        )
+        search_text = " ".join(step["detail"] for step in search["steps"]).lower()
+        self.assertIn("не начинай досмотр без отдельного основания", " ".join(
+            step["title"].lower() for step in search["steps"]
+        ))
+        self.assertIn("цель, предмет и пределы", search_text)
+
     def test_password_hash(self):
         hashed = service.password_hash("CorrectHorseBattery9!")
         self.assertNotEqual(hashed, "CorrectHorseBattery9!")
@@ -442,6 +476,8 @@ class Tests(unittest.TestCase):
         self.assertEqual(answer["engine"], "local-legal-rules-v2")
         self.assertTrue(answer["quick_reply"])
         self.assertEqual(answer["scenario"]["key"], "violence_or_threat")
+        self.assertGreaterEqual(len(answer["employee_plan"]), 5)
+        self.assertIn("Представься и покажи удостоверение", [step["title"] for step in answer["employee_plan"]])
         self.assertIn("локальный правовой модуль не нашёл достаточно точного совпадения", answer["answer"].lower())
         self.assertIn("внешний AI API не используется", answer["answer"])
 
