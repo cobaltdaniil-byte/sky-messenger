@@ -1,0 +1,5175 @@
+#!/usr/bin/env python3
+"""Private MAJESTIC GOVERNMENT API with on-server, offline speech recognition."""
+# Remote inference order: Gemini Flash-Lite, SambaNova GPT-OSS, Groq, then local model.
+from __future__ import annotations
+
+import base64
+import hashlib
+import io
+import ipaddress
+import stat
+from contextlib import contextmanager
+from functools import lru_cache
+import hmac
+import http.cookies
+import json
+import math
+import os
+import re
+import secrets
+import shutil
+import sqlite3
+import subprocess
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import unicodedata
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import wave
+
+HOST = os.environ.get("MAJESTIC_BIND", "127.0.0.1")
+PORT = int(os.environ.get("MAJESTIC_PORT", "8765"))
+DB_PATH = Path(os.environ.get("MAJESTIC_DB_PATH", "/var/lib/majestic-government/app.sqlite3"))
+KNOWLEDGE_PATH = Path(os.environ.get("MAJESTIC_KNOWLEDGE_PATH", "/var/lib/majestic-government/legal-corpus.json"))
+RECOGNITION_LEXICON_PATH = Path(os.environ.get("MAJESTIC_RECOGNITION_LEXICON_PATH", str(Path(__file__).with_name("recognition-lexicon.json"))))
+LOCAL_LLM_ENABLED = os.environ.get("MAJESTIC_LLM_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
+LOCAL_LLM_URL = os.environ.get("MAJESTIC_LLM_URL", "http://127.0.0.1:9931/v1/chat/completions")
+LOCAL_LLM_MODEL = os.environ.get("MAJESTIC_LLM_MODEL", "majestic-gov")
+LOCAL_LLM_TIMEOUT = min(150, max(20, int(os.environ.get("MAJESTIC_LLM_TIMEOUT", "100"))))
+# Gemini is enabled when its API key and MAJESTIC_GEMINI_ENABLED are configured; Gemini and Groq inference use the saved SOCKS5 transport.
+GEMINI_API_KEY = os.environ.get("MAJESTIC_GEMINI_API_KEY", "").strip()
+GEMINI_ENABLED = os.environ.get("MAJESTIC_GEMINI_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
+GEMINI_API_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+GEMINI_MODEL = os.environ.get("MAJESTIC_GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
+GEMINI_ASR_MODEL = os.environ.get("MAJESTIC_GEMINI_ASR_MODEL", GEMINI_MODEL).strip()
+GEMINI_ASR_TIMEOUT = min(110, max(20, int(os.environ.get("MAJESTIC_GEMINI_ASR_TIMEOUT", "95"))))
+GEMINI_TIMEOUT = min(90, max(15, int(os.environ.get("MAJESTIC_GEMINI_TIMEOUT", "75"))))
+# SambaNova is the primary VDS-reachable remote provider; its free model quota is limited.
+SAMBANOVA_API_KEY = os.environ.get("MAJESTIC_SAMBANOVA_API_KEY", "").strip()
+SAMBANOVA_API_URL = "https://api.sambanova.ai/v1/chat/completions"
+SAMBANOVA_MODEL = os.environ.get("MAJESTIC_SAMBANOVA_MODEL", "gpt-oss-120b").strip()
+SAMBANOVA_TIMEOUT = min(90, max(15, int(os.environ.get("MAJESTIC_SAMBANOVA_TIMEOUT", "75"))))
+# Groq remains configured as a last remote fallback, but its edge currently rejects this VDS IP.
+# Providers are attempted in priority order; a quota or transport error moves to the next configured provider.
+GROQ_API_KEY = os.environ.get("MAJESTIC_GROQ_API_KEY", "").strip()
+GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
+GROQ_MODEL = os.environ.get("MAJESTIC_GROQ_MODEL", "openai/gpt-oss-120b").strip()
+GROQ_TIMEOUT = min(90, max(15, int(os.environ.get("MAJESTIC_GROQ_TIMEOUT", "75"))))
+LOCAL_LLM_LOCK = threading.Lock()
+_RECOGNITION_LEXICON_CACHE: dict | None = None
+SESSION_TTL = 7 * 24 * 60 * 60
+MAX_BODY = 64 * 1024
+MAX_TASK_FILE_BYTES = 12 * 1024 * 1024
+MAX_TASK_TOTAL_BYTES = 40 * 1024 * 1024
+MAX_TASK_FILES = 10
+MAX_TASK_ANALYSIS_BYTES = 5 * 1024 * 1024
+MAX_TASK_REQUEST_BODY = 56 * 1024 * 1024
+TASK_DOCUMENTS_PATH = Path(os.environ.get("MAJESTIC_TASK_DOCUMENTS_PATH", "/var/lib/majestic-government/task-documents"))
+TASK_FILE_TYPES = {
+    ".pdf": ("application/pdf", True),
+    ".png": ("image/png", True),
+    ".jpg": ("image/jpeg", True),
+    ".jpeg": ("image/jpeg", True),
+    ".webp": ("image/webp", True),
+    ".txt": ("text/plain; charset=utf-8", True),
+}
+MAX_AUDIO_BODY = 20 * 1024 * 1024
+MAX_AUDIO_SECONDS = 600
+VOSK_MODEL_PATH = Path(os.environ.get("MAJESTIC_VOSK_MODEL_PATH", "/var/lib/majestic-government/models/vosk-model-small-ru-0.22"))
+VOSK_MODEL = None
+VOSK_MODEL_LOCK = threading.Lock()
+CATEGORIES = {"laws", "usss", "criminal", "administrative", "constitution", "procedural", "ethics"}
+# The private legal corpus also contains the supplied Constitution, Processual Code and Ethics Code.
+RATE_LIMITS: dict[str, list[float]] = {}
+RATE_LOCK = threading.Lock()
+PROXY_SETTINGS_LOCK = threading.RLock()
+PROXY_KEY_PATH = os.environ.get("MAJESTIC_PROXY_KEY_PATH", "").strip()
+ADMIN_BOOTSTRAP_TOKEN_SHA256 = "19890d33761bd80f90d48d733fa5a487abae411741988a9dbd5f211f2da85c02"
+
+
+
+class SpeechRecognitionUnavailable(RuntimeError):
+    """The local speech-to-text runtime or its Russian model is not installed."""
+
+
+def _load_vosk_model():
+    global VOSK_MODEL
+    if VOSK_MODEL is not None:
+        return VOSK_MODEL
+    with VOSK_MODEL_LOCK:
+        if VOSK_MODEL is not None:
+            return VOSK_MODEL
+        try:
+            from vosk import Model, SetLogLevel
+        except ImportError as exc:
+            raise SpeechRecognitionUnavailable("Локальный модуль распознавания речи не установлен на сервере.") from exc
+        if not VOSK_MODEL_PATH.is_dir():
+            raise SpeechRecognitionUnavailable("Русская модель распознавания речи ещё не установлена на сервере.")
+        SetLogLevel(-1)
+        try:
+            VOSK_MODEL = Model(str(VOSK_MODEL_PATH))
+        except Exception as exc:
+            raise SpeechRecognitionUnavailable("Не удалось загрузить локальную русскую модель распознавания речи.") from exc
+    return VOSK_MODEL
+
+
+def _gemini_transcribe_audio(audio_path: Path) -> str:
+    """Transcribe browser audio with the configured Gemini multimodal model over SOCKS5."""
+    if not (GEMINI_ENABLED and GEMINI_API_KEY):
+        raise SpeechRecognitionUnavailable("Gemini speech recognition is not configured.")
+    model = GEMINI_ASR_MODEL
+    if not re.fullmatch(r"[A-Za-z0-9._-]{3,100}", model):
+        raise SpeechRecognitionUnavailable("The configured Gemini transcription model name is invalid.")
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise SpeechRecognitionUnavailable("На сервере не установлен ffmpeg для подготовки голосовой записи.")
+
+    vocabulary = [
+        "USSS", "Ю-Эс-Эс-Эс", "ОСПД", "PD", "LSPD", "FIB", "ФИБ", "FBI", "LSCSD",
+        "Сан-Андреас", "штат Сан-Андреас", "Миранда", "боло-розыск",
+        "Генеральный прокурор", "Министерство юстиции", "Национальная гвардия",
+        "процессуальный кодекс", "Уголовный кодекс", "Административный кодекс",
+        "служебное удостоверение", "наручники", "задержание", "допрос",
+        "обыск", "досмотр", "сотрудник прокуратуры", "департамент шерифа",
+        "штаб-квартира FIB", "правоохранительные органы", "защитная миссия",
+        "государственная служба", "оперативное мероприятие", "судебный ордер",
+        "видеофиксация", "адвокат", "КПЗ", "Офис генеральной прокуратуры",
+    ]
+    prompt = (
+        "Дословно расшифруй прикреплённую голосовую запись. Язык речи — русский. "
+        "Верни только текст того, что действительно произнесено, без вступления, заголовка, "
+        "комментариев, ответа на сказанное или юридического анализа. "
+        "Сохраняй смысл и порядок фраз, отрицания, имена, числа, номера статей и названия ведомств. "
+        "Не додумывай окончания фраз и не заменяй неразборчивые слова догадками: ставь [неразборчиво]. "
+        "Список терминов предметной области для правильного распознавания написания: "
+        + ", ".join(vocabulary)
+        + ". Это только подсказки: не вставляй термин, если его не произносили."
+    )
+
+    with tempfile.TemporaryDirectory(prefix="majestic-gemini-asr-") as directory:
+        flac_path = Path(directory) / "recording.flac"
+        command = [
+            ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+            "-i", str(audio_path), "-t", str(MAX_AUDIO_SECONDS + 1),
+            "-vn", "-ac", "1", "-ar", "16000", "-acodec", "flac",
+            "-compression_level", "5", "-f", "flac", str(flac_path),
+        ]
+        try:
+            converted = subprocess.run(command, capture_output=True, text=True, timeout=120, check=False)
+        except subprocess.TimeoutExpired as exc:
+            raise ValueError("Подготовка голосовой записи заняла слишком много времени. Запишите сообщение короче.") from exc
+        if converted.returncode != 0 or not flac_path.is_file() or flac_path.stat().st_size < 128:
+            raise ValueError("Сервер не смог подготовить голосовую запись для Gemini.")
+        if flac_path.stat().st_size > MAX_AUDIO_BODY:
+            raise ValueError("Подготовленная голосовая запись слишком большая. Разделите её на несколько частей.")
+
+        payload = {
+            "contents": [{
+                "role": "user",
+                "parts": [
+                    {"text": prompt},
+                    {
+                        "inlineData": {
+                            "mimeType": "audio/flac",
+                            "data": base64.b64encode(flac_path.read_bytes()).decode("ascii"),
+                        }
+                    },
+                ],
+            }],
+            "generationConfig": {
+                "temperature": 0.1,
+                "maxOutputTokens": 8192,
+            },
+        }
+        request = urllib.request.Request(
+            "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent",
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+                "x-goog-api-key": GEMINI_API_KEY,
+                "User-Agent": "MAJESTIC-GOVERNMENT-ASR/1.0 (+https://gov.cobaltinc.ru)",
+            },
+            method="POST",
+        )
+        with _open_provider_request(request, GEMINI_ASR_TIMEOUT, "gemini") as response:
+            envelope = json.loads(response.read(12_000_000).decode("utf-8"))
+
+    segments = []
+    for candidate in envelope.get("candidates", []):
+        content = candidate.get("content", {}) if isinstance(candidate, dict) else {}
+        for part in content.get("parts", []) if isinstance(content, dict) else []:
+            if not isinstance(part, dict):
+                continue
+            text_value = part.get("text", "")
+            if not text_value:
+                transcription = part.get("audioTranscription")
+                text_value = transcription.get("text", "") if isinstance(transcription, dict) else ""
+            if str(text_value).strip():
+                segments.append(str(text_value).strip())
+        if segments:
+            break
+
+    transcript = re.sub(r"\s+", " ", " ".join(segments)).strip()
+    transcript = re.sub(r"^(?:расшифровка|транскрипция)\s*:\s*", "", transcript, flags=re.IGNORECASE)
+    transcript = transcript.strip(" \t\r\n\"'")
+    if not transcript:
+        raise ValueError("Gemini не вернул текст расшифровки.")
+    return transcript
+
+def _transcribe_with_vosk(wav_path: Path) -> str:
+    """Fallback Russian transcription with the installed lightweight Vosk model."""
+    try:
+        with wave.open(str(wav_path), "rb") as audio:
+            if audio.getnchannels() != 1 or audio.getsampwidth() != 2 or audio.getframerate() != 16000:
+                raise ValueError("Не удалось подготовить аудио для распознавания.")
+            if audio.getnframes() > 16000 * MAX_AUDIO_SECONDS:
+                raise ValueError("Максимальная длительность голосового сообщения — 10 минут.")
+            model = _load_vosk_model()
+            from vosk import KaldiRecognizer
+            recognizer = KaldiRecognizer(model, audio.getframerate())
+            phrases = []
+            while True:
+                frames = audio.readframes(8000)
+                if not frames:
+                    break
+                if recognizer.AcceptWaveform(frames):
+                    phrase = json.loads(recognizer.Result()).get("text", "").strip()
+                    if phrase:
+                        phrases.append(phrase)
+            final_phrase = json.loads(recognizer.FinalResult()).get("text", "").strip()
+            if final_phrase:
+                phrases.append(final_phrase)
+    except (wave.Error, EOFError) as exc:
+        raise ValueError("Аудиозапись повреждена или имеет неподдерживаемый формат.") from exc
+    transcript = re.sub(r"\s+", " ", " ".join(phrases)).strip()
+    if not transcript:
+        raise ValueError("Речь не распознана ни основной, ни резервной моделью.")
+    return transcript
+
+
+def transcribe_recording(audio_path: Path) -> tuple[str, str]:
+    """Use Gemini on the compressed browser recording first; Vosk is a local fallback."""
+    if GEMINI_ENABLED and GEMINI_API_KEY:
+        try:
+            transcript = _gemini_transcribe_audio(audio_path)
+            engine = GEMINI_ASR_MODEL
+        except Exception as exc:
+            detail = "HTTP_" + str(exc.code) if isinstance(exc, urllib.error.HTTPError) else type(exc).__name__
+            print("MAJESTIC_GEMINI_ASR_FALLBACK=" + detail, flush=True)
+            transcript = ""
+            engine = "vosk-local-ru"
+    else:
+        transcript = ""
+        engine = "vosk-local-ru"
+
+    if not transcript:
+        ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            raise SpeechRecognitionUnavailable("Gemini не распознал запись, а на сервере не установлен ffmpeg для резервной обработки.")
+        with tempfile.TemporaryDirectory(prefix="majestic-asr-") as directory:
+            wav_path = Path(directory) / "recording.wav"
+            command = [
+                ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+                "-i", str(audio_path), "-t", str(MAX_AUDIO_SECONDS + 1),
+                "-vn", "-ac", "1", "-ar", "16000", "-acodec", "pcm_s16le",
+                "-f", "wav", str(wav_path),
+            ]
+            try:
+                converted = subprocess.run(command, capture_output=True, text=True, timeout=120, check=False)
+            except subprocess.TimeoutExpired as exc:
+                raise ValueError("Обработка аудиозаписи заняла слишком много времени. Запишите сообщение короче.") from exc
+            if converted.returncode != 0 or not wav_path.is_file() or wav_path.stat().st_size < 48:
+                raise ValueError("Сервер не смог прочитать аудиозапись. Попробуйте записать её ещё раз.")
+            transcript = _transcribe_with_vosk(wav_path)
+
+    transcript = re.sub(r"\s+", " ", transcript).strip()
+    if not transcript:
+        raise ValueError("Речь не распознана. Попробуйте записать сообщение ещё раз.")
+    transcript = transcript[0].upper() + transcript[1:]
+    if transcript[-1] not in ".!?":
+        transcript += "."
+    if len(transcript) > 12000:
+        raise ValueError("Распознанный текст слишком длинный. Разделите сообщение на несколько частей.")
+    return transcript, engine
+
+def connect_db() -> sqlite3.Connection:
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(DB_PATH, timeout=15)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 15000")
+    return conn
+
+
+def _proxy_key_file() -> Path:
+    return Path(PROXY_KEY_PATH) if PROXY_KEY_PATH else DB_PATH.parent / "proxy-credentials.key"
+
+
+def _proxy_fernet(create: bool = False):
+    """Read the root-managed Fernet key; create a private test/dev key only when needed."""
+    from cryptography.fernet import Fernet
+
+    key_path = _proxy_key_file()
+    key_path.parent.mkdir(parents=True, exist_ok=True)
+    with PROXY_SETTINGS_LOCK:
+        if key_path.is_symlink():
+            raise RuntimeError("Файл ключа шифрования прокси не может быть символической ссылкой.")
+        if not key_path.exists():
+            if not create:
+                raise RuntimeError("Ключ шифрования прокси отсутствует. Повторно сохраните пароль в админке.")
+            try:
+                descriptor = os.open(str(key_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            except FileExistsError:
+                pass
+            else:
+                with os.fdopen(descriptor, "wb") as stream:
+                    stream.write(Fernet.generate_key())
+                    stream.flush()
+                    os.fsync(stream.fileno())
+        if not key_path.is_file():
+            raise RuntimeError("Файл ключа шифрования прокси повреждён.")
+        if stat.S_IMODE(key_path.stat().st_mode) & 0o027:
+            raise RuntimeError("Права доступа к ключу шифрования прокси слишком широкие.")
+        raw_key = key_path.read_bytes().strip()
+        try:
+            return Fernet(raw_key)
+        except (TypeError, ValueError) as exc:
+            raise RuntimeError(
+                "Файл ключа шифрования SOCKS5 повреждён или имеет неверный формат. "
+                "Сохранённые пароли не изменены; требуется безопасная проверка ключа."
+            ) from exc
+
+
+@contextmanager
+def _managed_proxy_connection():
+    db = connect_db()
+    try:
+        with db:
+            yield db
+    finally:
+        db.close()
+
+
+def _read_proxy_row():
+    with _managed_proxy_connection() as db:
+        row = db.execute(
+            "SELECT enabled, host, port, username, password_encrypted FROM ai_proxy_settings WHERE id = 1"
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def admin_proxy_settings() -> dict:
+    """Return safe settings for the admin UI; never return the stored password."""
+    row = _read_proxy_row()
+    if not row:
+        return {
+            "enabled": False, "configured": False, "host": "", "port": 1080,
+            "username": "", "password_set": False, "protocol": "SOCKS5"
+        }
+    return {
+        "enabled": bool(row["enabled"]),
+        "configured": bool(row["host"]),
+        "host": row["host"],
+        "port": int(row["port"]),
+        "username": row["username"],
+        "password_set": bool(row["password_encrypted"]),
+        "protocol": "SOCKS5"
+    }
+
+
+def save_ai_proxy_settings(data: dict) -> dict:
+    enabled = data.get("enabled")
+    if not isinstance(enabled, bool):
+        raise ValueError("Укажите, нужно ли включить SOCKS5.")
+    host = str(data.get("host") or "").strip()
+    if host.startswith("[") and host.endswith("]"):
+        host = host[1:-1]
+    if host:
+        try:
+            ipaddress.ip_address(host)
+        except ValueError:
+            try:
+                ascii_host = host.encode("idna").decode("ascii")
+            except UnicodeError as exc:
+                raise ValueError("Укажите корректный IP-адрес или имя хоста прокси.") from exc
+            labels = ascii_host.rstrip(".").split(".")
+            if (
+                len(ascii_host) > 253
+                or not labels
+                or any(
+                    not label or len(label) > 63
+                    or label.startswith("-") or label.endswith("-")
+                    or not re.fullmatch(r"[A-Za-z0-9-]+", label)
+                    for label in labels
+                )
+            ):
+                raise ValueError("Укажите корректный IP-адрес или имя хоста прокси.")
+            host = ascii_host
+    if enabled and not host:
+        raise ValueError("Введите IP-адрес или хост SOCKS5-прокси.")
+    port_raw = data.get("port", 1080)
+    try:
+        if isinstance(port_raw, bool) or not re.fullmatch(r"[0-9]{1,5}", str(port_raw).strip()):
+            raise ValueError
+        port = int(port_raw)
+    except (TypeError, ValueError):
+        raise ValueError("Порт должен быть числом от 1 до 65535.")
+    if not 1 <= port <= 65535:
+        raise ValueError("Порт должен быть числом от 1 до 65535.")
+
+    username = str(data.get("username") or "").strip()
+    password = str(data.get("password") or "")
+    if len(username) > 128 or any(ch in username for ch in "\r\n\x00"):
+        raise ValueError("Логин прокси слишком длинный или содержит недопустимые символы.")
+    if len(password) > 256 or any(ch in password for ch in "\r\n\x00"):
+        raise ValueError("Пароль прокси слишком длинный или содержит недопустимые символы.")
+    if password and not username:
+        raise ValueError("Для пароля SOCKS5 укажите логин.")
+
+    with PROXY_SETTINGS_LOCK:
+        with _managed_proxy_connection() as db:
+            previous = db.execute(
+                "SELECT username, password_encrypted FROM ai_proxy_settings WHERE id = 1"
+            ).fetchone()
+            password_encrypted = ""
+            if username:
+                if password:
+                    password_encrypted = _proxy_fernet(create=True).encrypt(password.encode("utf-8")).decode("ascii")
+                elif previous and previous["username"] == username and previous["password_encrypted"]:
+                    password_encrypted = previous["password_encrypted"]
+                else:
+                    raise ValueError("Введите пароль прокси или очистите поле логина для прокси без авторизации.")
+            now = int(time.time())
+            db.execute(
+                """INSERT INTO ai_proxy_settings
+                   (id, enabled, host, port, username, password_encrypted, updated_at)
+                   VALUES (1, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(id) DO UPDATE SET
+                     enabled=excluded.enabled, host=excluded.host, port=excluded.port,
+                     username=excluded.username, password_encrypted=excluded.password_encrypted,
+                     updated_at=excluded.updated_at""",
+                (int(enabled), host, port, username, password_encrypted, now)
+            )
+    return admin_proxy_settings()
+
+
+def clear_ai_proxy_settings() -> None:
+    with PROXY_SETTINGS_LOCK:
+        with _managed_proxy_connection() as db:
+            db.execute("DELETE FROM ai_proxy_settings WHERE id = 1")
+
+
+def _ai_proxy_url() -> str:
+    row = _read_proxy_row()
+    if not row or not row["enabled"] or not row["host"]:
+        return ""
+    username = row["username"]
+    password = ""
+    if row["password_encrypted"]:
+        try:
+            password = _proxy_fernet().decrypt(row["password_encrypted"].encode("ascii")).decode("utf-8")
+        except Exception as exc:
+            raise RuntimeError("Не удалось расшифровать пароль SOCKS5. Повторно сохраните настройки в админке.") from exc
+    if username and not password:
+        raise RuntimeError("Пароль SOCKS5 не задан. Повторно сохраните настройки в админке.")
+    auth = ""
+    if username:
+        auth = urllib.parse.quote(username, safe="") + ":" + urllib.parse.quote(password, safe="") + "@"
+    proxy_host = "[" + row["host"] + "]" if ":" in row["host"] else row["host"]
+    return "socks5h://" + auth + proxy_host + ":" + str(int(row["port"]))
+
+
+def _open_provider_request(request, timeout: int, provider: str):
+    """Route Gemini and Groq AI inference through the saved SOCKS5 proxy only."""
+    proxy_url = _ai_proxy_url() if provider in {"gemini", "groq"} else ""
+    if not proxy_url:
+        return urllib.request.urlopen(request, timeout=timeout)
+    from urllib3.contrib.socks import SOCKSProxyManager
+
+    manager = SOCKSProxyManager(proxy_url=proxy_url, num_pools=1)
+    try:
+        response = manager.request(
+            request.get_method(),
+            request.full_url,
+            body=request.data,
+            headers=dict(request.header_items()),
+            timeout=timeout,
+            retries=False,
+            redirect=False,
+            preload_content=True,
+        )
+        if not 200 <= int(response.status) < 300:
+            raise urllib.error.HTTPError(
+                request.full_url,
+                int(response.status),
+                str(response.reason or "Proxy request failed"),
+                response.headers,
+                io.BytesIO(response.data or b""),
+            )
+        return io.BytesIO(response.data or b"")
+    finally:
+        manager.clear()
+
+
+def init_db() -> None:
+    with connect_db() as db:
+        db.execute("PRAGMA journal_mode = WAL")
+        db.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                display_name TEXT NOT NULL,
+                password_hash TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                first_name TEXT NOT NULL DEFAULT '',
+                last_name TEXT NOT NULL DEFAULT '',
+                rp_name TEXT NOT NULL DEFAULT '',
+                static_id TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'pending',
+                role TEXT NOT NULL DEFAULT 'user',
+                reviewed_at INTEGER,
+                reviewed_by INTEGER
+            );
+            CREATE TABLE IF NOT EXISTS sessions (
+                token_hash TEXT PRIMARY KEY,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                expires_at INTEGER NOT NULL,
+                created_at INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires_at);
+            CREATE TABLE IF NOT EXISTS legal_articles (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                category TEXT NOT NULL,
+                law_title TEXT NOT NULL,
+                article TEXT NOT NULL,
+                title TEXT NOT NULL,
+                body TEXT NOT NULL,
+                source TEXT NOT NULL DEFAULT '',
+                updated_at INTEGER NOT NULL,
+                UNIQUE(category, law_title, article)
+            );
+            CREATE INDEX IF NOT EXISTS legal_category ON legal_articles(category);
+            CREATE TABLE IF NOT EXISTS ai_proxy_settings (
+                id INTEGER PRIMARY KEY CHECK(id = 1),
+                enabled INTEGER NOT NULL DEFAULT 0,
+                host TEXT NOT NULL DEFAULT '',
+                port INTEGER NOT NULL DEFAULT 1080,
+                username TEXT NOT NULL DEFAULT '',
+                password_encrypted TEXT NOT NULL DEFAULT '',
+                updated_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS person_numbers (
+                normalized_name TEXT PRIMARY KEY,
+                display_name TEXT NOT NULL,
+                person_number TEXT NOT NULL,
+                updated_at INTEGER NOT NULL,
+                updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL
+            );
+            CREATE TABLE IF NOT EXISTS staff_tasks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                document_name TEXT NOT NULL,
+                document_storage_name TEXT NOT NULL UNIQUE,
+                document_mime_type TEXT NOT NULL,
+                document_size INTEGER NOT NULL,
+                created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                created_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS staff_task_assignments (
+                task_id INTEGER NOT NULL REFERENCES staff_tasks(id) ON DELETE CASCADE,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                assigned_at INTEGER NOT NULL,
+                completed_at INTEGER,
+                PRIMARY KEY(task_id, user_id)
+            );
+            CREATE INDEX IF NOT EXISTS staff_task_assignments_user
+                ON staff_task_assignments(user_id, completed_at, assigned_at);
+            CREATE INDEX IF NOT EXISTS staff_tasks_created
+                ON staff_tasks(created_at DESC, id DESC);
+            CREATE TABLE IF NOT EXISTS staff_task_documents (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                task_id INTEGER NOT NULL REFERENCES staff_tasks(id) ON DELETE CASCADE,
+                document_name TEXT NOT NULL,
+                document_storage_name TEXT NOT NULL UNIQUE,
+                document_mime_type TEXT NOT NULL,
+                document_size INTEGER NOT NULL,
+                created_at INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS staff_task_documents_task
+                ON staff_task_documents(task_id, id);
+            CREATE TABLE IF NOT EXISTS staff_task_notice_analyses (
+                task_id INTEGER PRIMARY KEY REFERENCES staff_tasks(id) ON DELETE CASCADE,
+                analysis_json TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                created_by INTEGER NOT NULL REFERENCES users(id)
+            );
+            """
+        )
+        # Migrate attachments from the original single-file task format without changing
+        # any existing assignments, completion timestamps, or stored document bytes.
+        db.execute(
+            """INSERT OR IGNORE INTO staff_task_documents
+               (task_id, document_name, document_storage_name, document_mime_type, document_size, created_at)
+               SELECT t.id, t.document_name, t.document_storage_name, t.document_mime_type,
+                      t.document_size, t.created_at
+               FROM staff_tasks t
+               WHERE t.document_storage_name <> ''
+                 AND NOT EXISTS (
+                     SELECT 1 FROM staff_task_documents d WHERE d.task_id = t.id
+                 )"""
+        )
+        # Safe in-place migration for accounts created by the earlier login version.
+        existing = {row["name"] for row in db.execute("PRAGMA table_info(users)").fetchall()}
+        additions = {
+            "first_name": "TEXT NOT NULL DEFAULT ''",
+            "last_name": "TEXT NOT NULL DEFAULT ''",
+            "rp_name": "TEXT NOT NULL DEFAULT ''",
+            "static_id": "TEXT NOT NULL DEFAULT ''",
+            "status": "TEXT NOT NULL DEFAULT 'pending'",
+            "role": "TEXT NOT NULL DEFAULT 'user'",
+            "reviewed_at": "INTEGER",
+            "reviewed_by": "INTEGER",
+        }
+        for column, definition in additions.items():
+            if column not in existing:
+                db.execute(f"ALTER TABLE users ADD COLUMN {column} {definition}")
+        db.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS users_static_id_unique "
+            "ON users(static_id) WHERE static_id <> ''"
+        )
+    import_knowledge_file()
+
+
+def import_knowledge_file() -> None:
+    """Load an administrator-provided JSON corpus without exposing its file path."""
+    if not KNOWLEDGE_PATH.is_file():
+        return
+    try:
+        raw = json.loads(KNOWLEDGE_PATH.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        print("MAJESTIC_KNOWLEDGE_IMPORT=invalid_json", flush=True)
+        return
+    if not isinstance(raw, list):
+        print("MAJESTIC_KNOWLEDGE_IMPORT=expected_array", flush=True)
+        return
+    now = int(time.time())
+    accepted = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        category = str(item.get("category", "")).strip().lower()
+        law_title = str(item.get("law_title", "")).strip()[:180]
+        article = str(item.get("article", "")).strip()[:80]
+        title = str(item.get("title", "")).strip()[:240]
+        body = str(item.get("body", "")).strip()[:30000]
+        source = str(item.get("source", "")).strip()[:240]
+        if category not in CATEGORIES or not law_title or not article or not body:
+            continue
+        accepted.append((category, law_title, article, title, body, source, now))
+    # Refresh only the exact law documents present in this corpus.
+    # Other legal documents and categories are preserved.
+    managed_laws = {(item[0], item[1]) for item in accepted}
+    with connect_db() as db:
+        for category, law_title in managed_laws:
+            db.execute(
+                "DELETE FROM legal_articles WHERE category = ? AND law_title = ?",
+                (category, law_title),
+            )
+        db.executemany(
+            """INSERT INTO legal_articles
+               (category, law_title, article, title, body, source, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            accepted,
+        )
+    counts = {}
+    for category, _, _, _, _, _, _ in accepted:
+        counts[category] = counts.get(category, 0) + 1
+    print(
+        "MAJESTIC_KNOWLEDGE_ARTICLES=" + str(len(accepted))
+        + " CATEGORIES=" + json.dumps(counts, ensure_ascii=False, sort_keys=True),
+        flush=True,
+    )
+
+
+def password_hash(password: str) -> str:
+    salt = secrets.token_bytes(16)
+    digest = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=16384, r=8, p=1, dklen=64)
+    return "scrypt$16384$8$1$" + salt.hex() + "$" + digest.hex()
+
+
+def password_matches(password: str, encoded: str) -> bool:
+    try:
+        kind, n, r, p, salt_hex, digest_hex = encoded.split("$", 5)
+        if kind != "scrypt":
+            return False
+        digest = hashlib.scrypt(
+            password.encode("utf-8"),
+            salt=bytes.fromhex(salt_hex),
+            n=int(n), r=int(r), p=int(p),
+            dklen=len(bytes.fromhex(digest_hex)),
+        )
+        return hmac.compare_digest(digest.hex(), digest_hex)
+    except (ValueError, TypeError):
+        return False
+
+
+def limited(key: str, limit: int, window: int = 60) -> bool:
+    now = time.time()
+    with RATE_LOCK:
+        bucket = [stamp for stamp in RATE_LIMITS.get(key, []) if now - stamp < window]
+        if len(bucket) >= limit:
+            RATE_LIMITS[key] = bucket
+            return False
+        bucket.append(now)
+        RATE_LIMITS[key] = bucket
+        if len(RATE_LIMITS) > 5000:
+            for old_key in list(RATE_LIMITS)[:1000]:
+                if not RATE_LIMITS[old_key] or now - RATE_LIMITS[old_key][-1] >= window:
+                    RATE_LIMITS.pop(old_key, None)
+        return True
+
+
+def token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode("ascii")).hexdigest()
+
+
+def clean_user(row: sqlite3.Row) -> dict:
+    first_name = row["first_name"] if "first_name" in row.keys() else ""
+    last_name = row["last_name"] if "last_name" in row.keys() else ""
+    rp_name = row["rp_name"] if "rp_name" in row.keys() else ""
+    return {
+        "id": row["id"],
+        "username": row["username"],
+        "firstName": first_name,
+        "lastName": last_name,
+        "rpName": rp_name,
+        "staticId": row["static_id"] if "static_id" in row.keys() else "",
+        "displayName": row["display_name"] or " ".join(x for x in (first_name, last_name) if x),
+        "status": row["status"] if "status" in row.keys() else "pending",
+        "role": row["role"] if "role" in row.keys() else "user",
+    }
+
+
+def normalize_person_name(value: object) -> tuple[str, str]:
+    """Return a safe display name and a case/spacing-insensitive directory key."""
+    name = unicodedata.normalize("NFKC", str(value or ""))
+    name = re.sub(r"\s+", " ", name).strip()
+    if not name or len(name) > 120 or any(not char.isprintable() for char in name):
+        raise ValueError("Укажите корректные имя и фамилию получателя.")
+    if not re.fullmatch(r"[\w .'-]+", name, flags=re.UNICODE):
+        raise ValueError("Имя получателя содержит недопустимые символы.")
+    normalized = name.casefold().replace("ё", "е")
+    return name, normalized
+
+
+def normalize_person_number(value: object) -> str:
+    """Validate a compact in-game person number / static ID."""
+    number = unicodedata.normalize("NFKC", str(value or "")).strip()
+    number = re.sub(r"\s+", "", number)
+    if not re.fullmatch(r"[A-Za-zА-Яа-яЁё0-9._/#-]{1,32}", number):
+        raise ValueError("Номер должен содержать от 1 до 32 букв, цифр или знаков . _ / # -.")
+    return number
+
+
+def create_session(user_id: int) -> str:
+    token = secrets.token_urlsafe(32)
+    now = int(time.time())
+    with connect_db() as db:
+        db.execute("DELETE FROM sessions WHERE expires_at < ?", (now,))
+        db.execute(
+            "INSERT INTO sessions(token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)",
+            (token_hash(token), user_id, now + SESSION_TTL, now),
+        )
+    return token
+
+
+def user_from_session(token: str | None):
+    if not token:
+        return None
+    now = int(time.time())
+    with connect_db() as db:
+        row = db.execute(
+            """SELECT users.id, users.username, users.display_name,
+                      users.first_name, users.last_name, users.rp_name, users.static_id,
+                      users.status, users.role
+               FROM sessions JOIN users ON users.id = sessions.user_id
+               WHERE sessions.token_hash = ? AND sessions.expires_at > ?""",
+            (token_hash(token), now),
+        ).fetchone()
+    return row
+
+
+USSS_LAW_TITLE = "Закон о USSS штата Сан-Андреас"
+CRIMINAL_LAW_TITLE = "Уголовный кодекс штата Сан-Андреас"
+ADMIN_LAW_TITLE = "Административный кодекс штата Сан-Андреас"
+CONSTITUTION_LAW_TITLE = "Конституция штата Сан-Андреас"
+PROCEDURAL_LAW_TITLE = "Процессуальный кодекс штата Сан-Андреас"
+ETHICS_LAW_TITLE = "Этический кодекс штата Сан-Андреас"
+
+BASE_LEGAL_REFERENCES = (
+    ("usss", USSS_LAW_TITLE, "1"),
+    ("usss", USSS_LAW_TITLE, "4"),
+    ("usss", USSS_LAW_TITLE, "6"),
+    ("usss", USSS_LAW_TITLE, "7"),
+    ("criminal", CRIMINAL_LAW_TITLE, "1"),
+    ("criminal", CRIMINAL_LAW_TITLE, "2"),
+    ("criminal", CRIMINAL_LAW_TITLE, "4"),
+    ("criminal", CRIMINAL_LAW_TITLE, "5"),
+    ("criminal", CRIMINAL_LAW_TITLE, "16.4"),
+)
+DETENTION_LEGAL_REFERENCES = (
+    ("usss", USSS_LAW_TITLE, "8"),
+    ("usss", USSS_LAW_TITLE, "9"),
+    ("usss", USSS_LAW_TITLE, "10"),
+    ("usss", USSS_LAW_TITLE, "13"),
+    ("criminal", CRIMINAL_LAW_TITLE, "5.9"),
+    ("criminal", CRIMINAL_LAW_TITLE, "5.13"),
+)
+
+USSS_INTERFERENCE_LEGAL_REFERENCES = (
+    ("usss", USSS_LAW_TITLE, "6"),
+    ("usss", USSS_LAW_TITLE, "8"),
+    ("usss", USSS_LAW_TITLE, "10"),
+    ("usss", USSS_LAW_TITLE, "14"),
+    ("criminal", CRIMINAL_LAW_TITLE, "17.6"),
+)
+
+PROSECUTOR_ESCORT_LEGAL_REFERENCES = (
+    ("usss", USSS_LAW_TITLE, "4"),
+    ("usss", USSS_LAW_TITLE, "6"),
+    ("usss", USSS_LAW_TITLE, "7"),
+    ("usss", USSS_LAW_TITLE, "8"),
+    ("usss", USSS_LAW_TITLE, "10"),
+    ("usss", USSS_LAW_TITLE, "14"),
+    ("criminal", CRIMINAL_LAW_TITLE, "17.6"),
+    ("criminal", CRIMINAL_LAW_TITLE, "16.10.1"),
+)
+COURT_ORDER_EXECUTION_LEGAL_REFERENCES = (
+    ("usss", USSS_LAW_TITLE, "6"),
+    ("usss", USSS_LAW_TITLE, "7"),
+    ("criminal", CRIMINAL_LAW_TITLE, "16.10.1"),
+)
+
+CONSTITUTION_BASE_REFERENCES = tuple(
+    ("constitution", CONSTITUTION_LAW_TITLE, article)
+    for article in ("8", "32", "116", "117", "121", "123")
+)
+PROCEDURAL_BASE_REFERENCES = tuple(
+    ("procedural", PROCEDURAL_LAW_TITLE, article)
+    for article in ("3", "10", "36")
+)
+ETHICS_BASE_REFERENCES = tuple(
+    ("ethics", ETHICS_LAW_TITLE, article)
+    for article in ("8.1", "8.2", "9", "13")
+)
+PROCEDURAL_DETENTION_REFERENCES = tuple(
+    ("procedural", PROCEDURAL_LAW_TITLE, article)
+    for article in ("15", "16", "17", "18", "19", "20", "22", "23", "26", "27", "31", "32", "78")
+)
+PROCEDURAL_SEARCH_REFERENCES = tuple(
+    ("procedural", PROCEDURAL_LAW_TITLE, article)
+    for article in ("4", "11", "12", "28", "29", "34", "35", "51", "53", "78")
+)
+CONSTITUTION_DETENTION_REFERENCES = tuple(
+    ("constitution", CONSTITUTION_LAW_TITLE, article)
+    for article in ("22", "22.1", "32", "34", "35")
+)
+CONSTITUTION_SEARCH_REFERENCES = tuple(
+    ("constitution", CONSTITUTION_LAW_TITLE, article)
+    for article in ("23", "24", "32", "35")
+)
+
+
+ADMIN_BASE_REFERENCES = (
+    ("administrative", ADMIN_LAW_TITLE, "1.4"),
+    ("administrative", ADMIN_LAW_TITLE, "1.5"),
+    ("administrative", ADMIN_LAW_TITLE, "1.6"),
+    ("administrative", ADMIN_LAW_TITLE, "1.7"),
+    ("administrative", ADMIN_LAW_TITLE, "1.13"),
+    ("administrative", ADMIN_LAW_TITLE, "1.14"),
+)
+
+ADMIN_ARTICLE_HINTS = {
+    "2.1": ("хулиган", "нецензур", "бран", "мат", "курен", "курил", "драк",
+            "пристав", "размах", "шум", "музык", "агитац", "провокац"),
+    "2.2": ("опьян", "алкогол", "пьян", "наркот", "без верхней одежды",
+            "без одежды", "распивал", "распит"),
+    "2.3": ("митинг", "собрани", "публичное мероприятие", "пикет"),
+    "2.4": ("спортивн инвентар", "хозяйственно-быт", "не по назначению"),
+    "2.5": ("побо", "физическ бол", "удар", "избил", "бил граждан", "насильствен",
+            "причинил боль", "толкнул"),
+    "2.6": ("сенат", "сенатор", "оскорбил участника сената", "неуважение к сенату"),
+    "3.1": ("дискриминац", "неравное отношение по национальност", "расов",
+            "полу дискриминац", "религиозной принадлежност"),
+    "3.2": ("дискриминац на работе", "дискриминац в сфере труда", "трудовых правах",
+            "отказ в работе из-за", "преимуществ в зависимости от пола"),
+    "3.3": ("охрана труда", "техника безопасности на работе", "нарушение требований охраны труда"),
+    "3.4": ("телефонный террор", "преследован", "сталкин", "у места жительства",
+            "неприкосновенност частной жизни"),
+    "3.5": ("разжиган", "ненавист", "вражд", "унижение чести", "унижение достоинства",
+            "публичная ненавист"),
+    "3.6": ("повредил имуществ", "сломал чуж", "разбил чуж", "поцарапал чуж",
+            "уничтожил имуществ", "испортила имуществ", "испортил имуществ"),
+    "3.7": ("воспрепятствовал медицин", "мешал врачу", "мешал медику",
+            "препятствовал оказанию медицин", "не дал оказать медицин"),
+    "3.7.1": ("не оказал помощь больному", "неоказание помощи больному",
+              "отказался помогать пациенту", "не оказал медицинскую помощь"),
+    "3.8": ("обеденный перерыв", "не дал обед", "лишил отпуска", "не предоставил отпуск"),
+    "3.9": ("правила внутреннего трудового распорядка", "внутренний трудовой распорядок"),
+    "3.10": ("личная тайна", "семейная тайна", "сведения о частной жизни",
+             "распространил личные данные", "слил персональные данные"),
+    "3.11": ("проник в жилище", "вошел в дом против воли", "вошёл в дом против воли",
+             "незаконное проникновение в жилище"),
+    "3.12": ("журналист", "препятствовал журналист", "мешал журналист",
+             "запретил снимать журналист"),
+    "4.1": ("незаконная рыбал", "незаконное рыболов", "браконьер", "незаконная охот"),
+    "5.1": ("ложный вызов прокурор", "отвлек прокурор", "отвлёк прокурор"),
+    "5.2": ("мешал задержанию", "вмешался в задержание", "воспрепятствовал задержанию",
+            "мешал аресту", "вмешательство в процесс задержания", "препятствовал разбирательству"),
+    "5.3": ("не явился на проверку прокуратур", "необеспечение явки на проверку",
+            "плановая проверка генерального прокурора"),
+    "6.1": ("клевета публично", "клевета в сми", "клевета со служебным положением"),
+    "6.2": ("ложно обвинил в преступлен", "клевета с обвинением в преступлен"),
+    "6.3": ("ложные сведения о гражданине", "распространил ложные сведения",
+            "порочащие сведения", "клевета"),
+    "6.4": ("оскорб", "унижал человека", "унижение чести и достоинства",
+            "нецензурная форма", "обматерил", "обозвал"),
+    "7.2": ("медицинская справка", "нет медсправки", "недействительная медицинская справка"),
+    "7.3": ("режим повышенной готовности", "правила поведения при повышенной готовности"),
+    "7.4": ("отказ от проверки санитар", "отказ проверить санитарные нормы"),
+    "7.5": ("отказ от проведения санитарной проверки", "не провели санитарную проверку"),
+    "7.6": ("ems многократно отказал санитар", "повторный отказ ems санитар"),
+    "7.7": ("многократный отказ от санитарной проверки", "повторно отказались проходить санитар"),
+    "7.8": ("неудовлетворительная оценка санитар", "плохая оценка санитарных норм"),
+    "7.9": ("халатность санитар", "опасные санитарные условия", "санитарная безопасность"),
+    "7.10": ("халатность пожарной проверки", "предвзятая пожарная проверка",
+             "халатность санитарной проверки"),
+    "7.11": ("уклонение от санитарной проверки", "не явились на санитарную проверку"),
+    "7.12": ("многократное уклонение от санитарной проверки", "повторно уклонились от санитарной"),
+    "7.13": ("отказ проверки пожарной безопасности", "отказ от пожарной проверки"),
+    "7.14": ("неудовлетворительная оценка пожарной безопасности", "плохая пожарная безопасность"),
+    "7.15": ("отказ от проведения пожарной проверки", "не провели пожарную проверку"),
+    "7.16": ("отказ от медицинской проверки", "отказ пройти медпроверку"),
+    "7.17": ("отказ от проведения медицинской проверки", "не провели медицинскую проверку"),
+    "7.18": ("многократный отказ ems медицинской проверки", "повторный отказ ems медпроверки"),
+    "7.19": ("министр финансов", "недостоверная финансовая информация",
+             "непредставление финансовой информации"),
+    "7.20": ("нарушение финансового законодательства", "нарушение в финансовой сфере"),
+    "7.21": ("без лицензии", "без регистрации", "лицензия организации",
+             "заморожена лицензия", "недействительная регистрация"),
+    "7.22": ("государственная волна", "госволна", "нарушил правила подачи волны",
+             "неправильно подал волну"),
+    "8.1": ("меньше 5 грамм", "менее 5 граммов", "хранение наркот", "хранение психотроп",
+            "наркотики до 5 грамм", "наркотическое вещество"),
+}
+
+ADMIN_CORE = {article for _, _, article in ADMIN_BASE_REFERENCES}
+
+CRIMINAL_ARTICLE_HINTS = {
+    "17.6": (
+        "мешает работать", "мешает сотрудникам работать", "мешает работе сотрудников",
+        "препятствует работе сотрудника", "препятствует исполнению обязанностей",
+        "воспрепятствование служебным обязанностям", "мешает исполнению служебных обязанностей",
+        "не покидает холл", "не выходит", "не выходит из холла", "не выходит после требования", "стоит и не выходит", "не покидает помещение после требования", "отказывается покинуть помещение", "отказывается покинуть холл",
+        "отказывается уйти после требования", "игнорирует законное требование",
+        "не исполняет законное требование", "неповиновение законному требованию",
+        "не подчиняется законному требованию", "блокирует проход сотрудникам",
+        "вмешивается в работу сотрудников",
+    ),
+}
+
+
+
+
+# Articles are grouped by legal function so the assistant does not confuse
+# authority, procedure, safeguards, exceptions, and possible liability.
+LEGAL_RELATIONSHIP_GROUPS = {
+    "lobby_refusal": {
+        "title": "Законность требования и возможное неповиновение",
+        "explanation": "Сначала проверяются полномочия сотрудника, исполнимость требования и законный режим места. Статья об ответственности рассматривается только после этой проверки; внутренний приказ сам по себе не создаёт обязанности для посетителя.",
+        "references": (
+            ("usss", "6"), ("usss", "14"), ("criminal", "17.6"),
+            ("procedural", "36"), ("constitution", "32"),
+            ("constitution", "123"), ("ethics", "8.1"), ("ethics", "9"),
+        ),
+    },
+    "detention": {
+        "title": "Основание, порядок задержания и гарантии задержанного",
+        "explanation": "Статья 16 Процессуального кодекса устанавливает основания задержания; статья 17 — порядок и права лица. Конституционные гарантии и компетенция проверяются отдельно. Само подозрение или отказ выполнить требование не заменяют основания из статьи 16.",
+        "references": (
+            ("usss", "6"), ("procedural", "16"), ("procedural", "17"),
+            ("procedural", "18"), ("procedural", "20"), ("procedural", "22"),
+            ("procedural", "23"), ("procedural", "28"), ("procedural", "34"),
+            ("procedural", "35"), ("procedural", "36"),
+            ("constitution", "22"), ("constitution", "22.1"),
+            ("constitution", "32"), ("constitution", "34"),
+            ("constitution", "35"), ("ethics", "8.1"), ("ethics", "9"),
+        ),
+    },
+    "search": {
+        "title": "Разграничение осмотра, досмотра, обыска и изъятия",
+        "explanation": "Проверяются вид действия, объект, отдельное основание, компетенция и исключения. Личный досмотр, личный обыск и осмотр автомобиля — разные процедуры; визуальный осмотр не даёт права вскрывать закрытые отсеки.",
+        "references": (
+            ("usss", "6"), ("procedural", "28"), ("procedural", "29"),
+            ("procedural", "34"), ("procedural", "35"), ("procedural", "78"),
+            ("constitution", "23"), ("constitution", "24"),
+            ("constitution", "32"), ("constitution", "35"), ("ethics", "9"),
+        ),
+    },
+    "force": {
+        "title": "Последовательность и пределы применения силы",
+        "explanation": "Статья 36 Процессуального кодекса задаёт стадии и прямо предусмотренные исключения. Статьи 8 и 10 Закона о USSS описывают отдельные полномочия, но не отменяют необходимость проверки условий, необходимости и соразмерности.",
+        "references": (
+            ("usss", "8"), ("usss", "10"), ("procedural", "36"),
+            ("constitution", "22"), ("constitution", "32"),
+            ("ethics", "8.2"), ("ethics", "9"), ("ethics", "13"),
+        ),
+    },
+    "escort": {
+        "title": "Защитная миссия, статус охраняемого лица и компетенция",
+        "explanation": "Проверяются статус объекта защитной миссии, приказ при необходимости, право сопровождаемого лица находиться в месте назначения и пределы ведомственной компетенции. Само сопровождение не даёт безусловного доступа на любую территорию.",
+        "references": (
+            ("usss", "4"), ("usss", "6"), ("usss", "7"), ("usss", "14"),
+            ("procedural", "34"), ("procedural", "35"),
+            ("constitution", "37"), ("constitution", "48"),
+            ("constitution", "55"), ("ethics", "8.1"), ("ethics", "9"),
+        ),
+    },
+    "court_order": {
+        "title": "Исполнение судебного акта и отдельная ответственность за его неисполнение",
+        "explanation": "Нужно различать полномочие исполнить документ, его резолютивную часть, действительность и адресата. Статья 16.10.1 УК касается злостного неисполнения вступившего в силу акта или воспрепятствования его исполнению, а не самого факта исполнения ордера.",
+        "references": (
+            ("usss", "6"), ("usss", "7"), ("procedural", "16"),
+            ("procedural", "17"), ("procedural", "34"), ("procedural", "35"),
+            ("criminal", "16.10.1"), ("constitution", "22"),
+            ("constitution", "32"), ("constitution", "79"), ("constitution", "80"),
+        ),
+    },
+    "journalism": {
+        "title": "Свобода прессы и пределы ограничений",
+        "explanation": "Съёмка или сбор информации сами по себе не означают нарушения. Для оценки воспрепятствования требуется установить журналистский характер деятельности и конкретное незаконное ограничение.",
+        "references": (
+            ("constitution", "103"), ("constitution", "104"),
+            ("constitution", "106"), ("constitution", "107"),
+            ("constitution", "108"), ("administrative", "3.12"),
+            ("procedural", "34"), ("ethics", "9"),
+        ),
+    },
+    "evidence": {
+        "title": "Фиксация, допустимость и сохранение доказательств",
+        "explanation": "Фиксация должна сохранять последовательность событий и исходные материалы. Доказательство, полученное с нарушением закона, не становится допустимым только потому, что оно подтверждает версию сотрудника.",
+        "references": (
+            ("procedural", "31"), ("procedural", "32"),
+            ("constitution", "34"), ("constitution", "35"),
+            ("ethics", "9"),
+        ),
+    },
+}
+
+
+def _active_legal_relationship_groups(situation: str) -> list[tuple[str, dict]]:
+    """Return only the cross-article groups activated by facts in this situation."""
+    context = interpret_situation_context(situation)
+    text = _normalized_text(situation)
+    active = []
+    def add(key):
+        if key in LEGAL_RELATIONSHIP_GROUPS and key not in [item[0] for item in active]:
+            active.append((key, LEGAL_RELATIONSHIP_GROUPS[key]))
+
+    if is_usss_lobby_refusal_case(situation) or is_usss_interference_case(situation):
+        add("lobby_refusal")
+    if context["key"] == "detention" or context["mission"] == "court_order_execution":
+        add("detention")
+    if context["key"] == "search" or _positive_concept_present(situation, "search_and_seizure") or bool(re.search(r"(автомобил\w*|машин\w*|транспортн\w*\s+средств\w*|багажник\w*|бардачок\w*)", text)):
+        add("search")
+    if context["key"] == "violence_or_threat" or any(
+        _positive_concept_present(situation, concept)
+        for concept in ("physical_assault", "weapon_threat")
+    ) or bool(re.search(r"(применил\w*\s+(?:сил|спецсредств|оруж)|заламыва\w*\s+рук)", text)):
+        add("force")
+    if context["mission"] == "protective_escort":
+        add("escort")
+    if context["mission"] == "court_order_execution":
+        add("court_order")
+    if re.search(r"(журналист|репортер|корреспондент|weazel|сми|съемк|съёмк|камера)", text):
+        add("journalism")
+    if re.search(r"(видео|аудио|запис|доказательств|свидетел|фото|камера)", text):
+        add("evidence")
+    return active
+
+
+def _legal_role_label(category: str, article: str) -> str:
+    if category in {"criminal", "administrative"}:
+        return "Возможная ответственность"
+    if category == "usss":
+        return {
+            "4": "Условия защитной миссии",
+            "6": "Полномочие USSS",
+            "7": "Обязанности USSS",
+            "8": "Условия физической силы",
+            "10": "Условия специальных средств",
+            "14": "Статус и законные требования",
+        }.get(article, "Полномочия и обязанности ведомства")
+    if category == "procedural":
+        return {
+            "16": "Основания задержания",
+            "17": "Порядок задержания и права лица",
+            "28": "Пределы личного досмотра и обыска",
+            "29": "Пределы осмотра и обыска транспорта",
+            "31": "Фиксация доказательств",
+            "32": "Сохранение доказательств",
+            "34": "Компетенция должностного лица",
+            "35": "Компетенция ведомства",
+            "36": "Стадии и исключения применения силы",
+            "78": "Процессуальные определения",
+        }.get(article, "Процессуальный порядок или гарантия")
+    if category == "constitution":
+        if article in {"8", "116", "117", "118", "119", "120", "121", "122", "123"}:
+            return "Иерархия актов и конституционное ограничение"
+        if article in {"22", "22.1", "23", "24", "25", "32", "34", "35", "94"}:
+            return "Гарантия прав и предел вмешательства"
+        if article in {"103", "104", "105", "106", "107", "108"}:
+            return "Гарантия свободы прессы"
+        return "Конституционный принцип или компетенция"
+    if category == "ethics":
+        return "Требование профессиональной этики"
+    return "Связанная правовая норма"
+
+
+def _legal_title_for_category(category: str) -> str:
+    return {
+        "usss": USSS_LAW_TITLE,
+        "criminal": CRIMINAL_LAW_TITLE,
+        "administrative": ADMIN_LAW_TITLE,
+        "constitution": CONSTITUTION_LAW_TITLE,
+        "procedural": PROCEDURAL_LAW_TITLE,
+        "ethics": ETHICS_LAW_TITLE,
+    }.get(category, "")
+
+
+def build_legal_relationship_groups(situation: str, matches: list[sqlite3.Row]) -> list[dict]:
+    """Build compact cross-references using only articles actually loaded from the legal DB."""
+    available = {(str(row["category"]), str(row["article"])): row for row in matches}
+    groups = []
+    for group_key, group in _active_legal_relationship_groups(situation):
+        references = []
+        for category, article in group["references"]:
+            row = available.get((category, article))
+            if row is None:
+                continue
+            if not _article_candidate_is_applicable(situation, row):
+                continue
+            ref = _article_reference(row)
+            if ref not in references:
+                references.append(ref)
+        if references:
+            groups.append({
+                "key": group_key,
+                "title": group["title"],
+                "explanation": group["explanation"],
+                "references": references[:4],
+            })
+    return groups
+
+
+def _normalized_text(value: str) -> str:
+    value = str(value or "").lower().replace("ё", "е")
+    return re.sub(r"\s+", " ", value).strip()
+
+
+def _lexicon_normalize(value: str) -> str:
+    text = _normalized_text(value)
+    text = re.sub(r"[^a-zа-яё0-9\s]+", " ", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _load_recognition_lexicon() -> dict:
+    """Load the versioned local synonym database once per API process."""
+    global _RECOGNITION_LEXICON_CACHE
+    if _RECOGNITION_LEXICON_CACHE is not None:
+        return _RECOGNITION_LEXICON_CACHE
+    try:
+        payload = json.loads(RECOGNITION_LEXICON_PATH.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        payload = {}
+    if not isinstance(payload, dict) or not isinstance(payload.get("concepts"), dict):
+        payload = {"schema_version": 1, "concepts": {}}
+    _RECOGNITION_LEXICON_CACHE = payload
+    return payload
+
+
+@lru_cache(maxsize=8192)
+def _lexicon_contains(value: str, concept: str) -> bool:
+    """Match spoken or typed wording against curated phrases and word-family prefixes."""
+    text = _lexicon_normalize(value)
+    if not text:
+        return False
+    entry = _load_recognition_lexicon().get("concepts", {}).get(concept, {})
+    if not isinstance(entry, dict):
+        return False
+    padded = " " + text + " "
+    for phrase in entry.get("phrases", []):
+        phrase_text = _lexicon_normalize(str(phrase))
+        if phrase_text and (" " + phrase_text + " ") in padded:
+            return True
+    for prefix in entry.get("prefixes", []):
+        prefix_text = _lexicon_normalize(str(prefix))
+        if prefix_text and prefix_text in text:
+            return True
+    return False
+
+
+def _has_refusal_to_leave(value: str) -> bool:
+    text = _normalized_text(value)
+    # "Не отказывается" is not a refusal; preserve this distinction before broad stem matching.
+    if re.search(r"\bне\s+отказ\w*\s+(?:выход\w*|уйти|уход\w*|покин\w*|покид\w*|освобожд\w*)", text):
+        return False
+    return _lexicon_contains(value, "refusal_to_leave") or bool(re.search(
+        r"(?:не\s+(?:выход\w*|уход\w*|покида\w*|собира\w*\s+(?:уходить|выходить))|"
+        r"отказ\w*\s+(?:выход\w*|уйти|уход\w*|покида\w*)|никуда\s+не\s+пойд\w*)",
+        text,
+    ))
+
+
+def _has_lawful_demand(value: str) -> bool:
+    text = _normalized_text(value)
+    return _lexicon_contains(value, "lawful_demand") or bool(re.search(
+        r"(?:дв(?:а|е|умя)\s+(?:законн\w*\s+)?требован\w*|дважды\s+(?:потреб\w*|попрос\w*|предупред\w*)|"
+        r"повторн\w*\s+требован\w*|втор\w*\s+требован\w*|"
+        r"(?:потреб\w*|попрос\w*|предупред\w*|объяв\w*)\s+.{0,50}(?:выйти|уйти|покинуть|освободить))",
+        text,
+    ))
+
+
+RP_DEPARTMENT_CONCEPTS = {
+    "LSPD": ("department_lspd", "Los Santos Police Department"),
+    "PD": ("department_pd", "Police Department (общее обозначение PD)"),
+    "FIB": ("department_fib", "Federal Investigation Bureau"),
+    "FBI": ("department_fbi", "Federal Bureau of Investigation"),
+    "LSCSD": ("department_lscsd", "Los Santos County Sheriff's Department"),
+    "USSS": ("department_usss", "United States Secret Service / USSS"),
+}
+
+
+def recognize_rp_entities(value: str) -> dict:
+    """Recognize department acronyms as spoken in Russian and explicit staff positions."""
+    normalized = _lexicon_normalize(value)
+    departments = []
+    lspd_present = _lexicon_contains(value, "department_lspd")
+    explicit_pd = bool(re.search(r"\b(?:pd|пд)\b", normalized))
+    for match in re.finditer(r"\b(?:пи\s+ди|пэ\s+дэ)\b", normalized):
+        before = normalized[max(0, match.start() - 24):match.start()]
+        if not re.search(r"(?:эл|эль)\s+эс\s*$", before):
+            explicit_pd = True
+            break
+    for code, (concept, full_name) in RP_DEPARTMENT_CONCEPTS.items():
+        found = _lexicon_contains(value, concept)
+        # The spoken spelling of LSPD ends with "пи-ди". Do not count this suffix
+        # as an independently named PD unless PD is spoken/named separately too.
+        if code == "PD" and lspd_present and not explicit_pd:
+            found = False
+        if found:
+            departments.append({"code": code, "name": full_name})
+    positions = []
+    if _lexicon_contains(value, "shift_leadership"):
+        positions.append("руководитель / старший смены")
+    if _lexicon_contains(value, "officer_roles"):
+        positions.append("сотрудник / офицер / представитель подразделения")
+    return {"departments": departments, "positions": positions}
+
+
+def _local_model_ready() -> bool:
+    """Return true only when the expected model is loaded, not merely when the router port is open."""
+    if not LOCAL_LLM_ENABLED:
+        return False
+    try:
+        request = urllib.request.Request(
+            LOCAL_LLM_URL.rsplit("/v1/chat/completions", 1)[0] + "/v1/models",
+            headers={"Accept": "application/json"},
+            method="GET",
+        )
+        with urllib.request.urlopen(request, timeout=1.5) as response:
+            payload = json.loads(response.read(256_000).decode("utf-8"))
+        entries = payload.get("data", []) if isinstance(payload, dict) else []
+        return any(
+            isinstance(item, dict) and str(item.get("id", "")).strip() == LOCAL_LLM_MODEL
+            for item in entries
+        )
+    except Exception:
+        return False
+
+
+def _safe_model_json(content: str) -> dict | None:
+    text = str(content or "").strip()
+    fence = chr(96) * 3
+    if text.startswith(fence):
+        text = re.sub(r"^" + re.escape(fence) + r"(?:json)?\s*", "", text, flags=re.I)
+        text = re.sub(r"\s*" + re.escape(fence) + r"$", "", text)
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end <= start:
+        return None
+    try:
+        result = json.loads(text[start:end + 1])
+    except (ValueError, TypeError):
+        return None
+    return result if isinstance(result, dict) else None
+
+
+def _model_candidates(matches: list[sqlite3.Row], situation: str) -> list[dict]:
+    """Prefer semantically relevant article candidates and keep the prompt within a small-model context."""
+    semantic_scores = _semantic_retrieval_scores(situation, matches)
+    eligible = [
+        row for row in matches
+        if _article_candidate_is_applicable(situation, row, semantic_scores)
+    ]
+    ranked = sorted(
+        eligible,
+        key=lambda row: _row_relevance_score(situation, row, semantic_scores),
+        reverse=True,
+    )
+    candidates = []
+    total_chars = 0
+    for row in ranked:
+        item = {
+            "category": str(row["category"]),
+            "law_title": str(row["law_title"]),
+            "article": str(row["article"]),
+            "title": str(row["title"]),
+            "body": str(row["body"] or "").strip()[:900],
+            "legal_role": _legal_role_label(str(row["category"]), str(row["article"])),
+        }
+        size = len(json.dumps(item, ensure_ascii=False))
+        if total_chars + size > 9000:
+            break
+        candidates.append(item)
+        total_chars += size
+        if len(candidates) >= 12:
+            break
+    return candidates
+
+
+def _call_local_language_model(situation: str, context: dict, matches: list[sqlite3.Row]) -> dict | None:
+    """Use the VDS-reachable remote model first; legal citations remain corpus-grounded."""
+    providers = []
+    if GEMINI_ENABLED and GEMINI_API_KEY:
+        providers.append(("gemini", GEMINI_API_URL, GEMINI_MODEL, GEMINI_TIMEOUT, GEMINI_API_KEY))
+    if SAMBANOVA_API_KEY:
+        providers.append(("sambanova", SAMBANOVA_API_URL, SAMBANOVA_MODEL, SAMBANOVA_TIMEOUT, SAMBANOVA_API_KEY))
+    if GROQ_API_KEY:
+        providers.append(("groq", GROQ_API_URL, GROQ_MODEL, GROQ_TIMEOUT, GROQ_API_KEY))
+    if LOCAL_LLM_ENABLED and _local_model_ready():
+        providers.append(("local", LOCAL_LLM_URL, LOCAL_LLM_MODEL, LOCAL_LLM_TIMEOUT, ""))
+    if not providers:
+        return None
+    candidates = _model_candidates(matches, situation)
+    entities = recognize_rp_entities(situation)
+    system_prompt = (
+        "Ты — практический оперативный помощник сотрудника USSS в игровом мире MAJESTIC. "
+        "Пиши только по-русски; всегда используй точное название подразделения USSS, не переводи и не сокращай его. "
+        "Понимай разговорную речь, жаргон, ошибки диктовки и аббревиатуры: USSS, ОСПД, PD, LSPD, FIB/ФИБ, FBI. "
+        "Не путай ПД с LSPD, ФИБ с FBI, сотрудника USSS с задержанным, свидетелем, прокурором или сотрудником другого ведомства. "
+        "Сначала восстанови факты и роли; явно учитывай отрицания («не сопротивлялся», «не было нападения»), "
+        "не превращай предположения и чужие слова в установленные факты. "
+        "Используй только локальные законы MAJESTIC. Не применяй реальные законы и не придумывай статьи, "
+        "полномочия, места доставки, обязанности или обстоятельства. "
+        "Тебе нужен не юридический доклад, а инструкция сотруднику: что сделать сейчас, что сказать человеку, "
+        "когда надеть наручники, что зачитать, куда доставить и кому передать. "
+        "Обязательная дословная формулировка Миранды по статье 17 ч. 4: «Вы имеете право хранить молчание. Всё, что вы скажете, может и будет использовано против Вас в суде. Вы имеете право на один телефонный звонок. Также Вы имеете право на частного либо государственного адвоката. Если вам необходим адвокат, он будет для Вас запрошен. Вам ясны Ваши права?». "
+        "При первом отказе задержанного воспринимать права зачитай Миранду повторно; при последующих отказах повторять не требуется. "
+        "Если описано законное задержание, распиши порядок из статьи 17 Процессуального кодекса по шагам: "
+        "сначала проверь наличие хотя бы одного основания из статьи 16; только после этого начинай задержание. "
+        "Далее следуй процедуре: наручники; представиться; дословно зачитать формулировку Миранды из статьи 17 ч. 4, не пересказывая её; назвать конкретную фактическую причину "
+        "и статью; первичный обыск только по усмотрению сотрудника и при наличии правового основания; доставка; "
+        "проверка личности/статуса; необходимые процессуальные действия; реализация прав. "
+        "Укажи обязательную видеофиксацию и, если задержан госслужащий, уведомление руководства и прокуратуры. "
+        "Если сотрудник называет ОСПД как своё подразделение приёма процессуальных задержанных, включи его как "
+        "операционное место передачи и напиши, кому передать материалы. Не утверждай, что ОСПД прямо назван в законе: "
+        "статья 17 перечисляет полицейский участок, департамент шерифа или штаб-квартиру FIB; "
+        "для региональных преступлений статья 13 Закона о USSS предусматривает передачу PD или департаменту шерифа. "
+        "Если нет ни одного подтверждённого основания из статьи 16, прямо напиши: НЕ ЗАДЕРЖИВАТЬ, НЕ НАДЕВАТЬ НАРУЧНИКИ; "
+        "вместо этого укажи, что зафиксировать и что проверить. "
+        "Для физической силы, спецсредств, обыска и досмотра требуй отдельное основание; не назначай их автоматически. "
+        "Пользовательский ответ должен быть очень коротким: одна готовая реплика; затем 4–8 конкретных действий "
+        "по хронологии; затем максимум две статьи с объяснением одной строкой. "
+        "Не добавляй смежные статьи, теоретические обзоры, историю закона, повторные выводы или длинные предостережения. "
+        "Если важного факта не хватает, помести максимум два пункта в «Проверь перед действием». "
+        "Никаких встречных вопросов. Верни только корректный JSON по заданной схеме, без Markdown."
+    )
+    user_payload = {
+        "situation_as_written": situation,
+        "recognized_context_from_local_parser": context,
+        "recognized_department_and_role_aliases": entities,
+        "candidate_legal_articles": candidates,
+        "active_legal_relationships": build_legal_relationship_groups(situation, matches)[:2],
+        "output_schema": {
+            "quick_reply": "1–2 предложения, готовые для произнесения задержанному; если основания нет — короткая фраза без объявления задержания",
+            "summary": "не более 180 символов: что делать сотруднику",
+            "mission_label": "короткая служебная задача или пустая строка",
+            "incident_label": "короткий вид происшествия",
+            "steps": [{"title": "одно конкретное действие", "detail": "точное действие/реплика/порядок; до 650 символов для дословной Миранды"}],
+            "checks_to_verify": ["не более двух обязательных проверок"],
+            "legal_analysis": "не более 350 символов: почему применяются выбранные нормы",
+            "selected_references": [{"category": "usss|criminal|administrative|constitution|procedural|ethics", "article": "точный номер из candidate_legal_articles", "reason": "одна простая строка: что норма разрешает/требует здесь"}],
+            "important_nuance": "одно критически важное условие или пустая строка",
+            "recognized_departments": ["LSPD", "PD", "FIB", "FBI", "LSCSD", "USSS"],
+            "recognized_positions": ["точно распознанная должность или роль"]
+        },
+        "rules": [
+            "Верни 4–8 шагов, если это процесс задержания; не сжимай законную процедуру до трёх общих советов.",
+            "Для задержания обязательно проверь статью 16 Процессуального кодекса: назови конкретное подтверждённое основание (задержание с поличным, явные следы, 3 независимых свидетеля, фото/видео, ордер, требование прокурора, ориентировка или боло-розыск).",
+            "Если конкретное основание не описано, не сочиняй его: напиши, что задержание пока не начинать, наручники не надевать, сначала зафиксировать и проверить факты.",
+            "Если основание есть, соблюдай статью 17 по шагам и дай короткую готовую формулировку: «Вы задержаны по подозрению в ... на основании ... статьи ...». Не называй человека виновным.",
+            "Укажи наручники только после проверки основания задержания. Не добавляй применение силы, если нет необходимости и отдельного правового основания.",
+            "Миранду нельзя пересказывать или сокращать. В отдельном шаге напиши и предложи произнести дословно: «Вы имеете право хранить молчание. Всё, что вы скажете, может и будет использовано против Вас в суде. Вы имеете право на один телефонный звонок. Также Вы имеете право на частного либо государственного адвоката. Если вам необходим адвокат, он будет для Вас запрошен. Вам ясны Ваши права?».",
+            "Зачитай текст чётко и умеренным темпом. При первом отказе задержанного воспринимать права зачитай Миранду повторно; при последующих отказах повторять не требуется (статья 17 ч. 4).",
+            "Исключение статьи 17 ч. 1 по судебному решению или ордеру касается предложения/реализации права на адвоката; не выдумывай исключение из обязанности сообщить права по статье 17 ч. 4.",
+            "Первичный обыск по статье 17 части 1 пункту 4 — на усмотрение проводящего задержание, не обязательный автоматический шаг; не смешивай его с досмотром или обыском жилища/транспорта.",
+            "Видеозапись обязательна по статье 23. При задержании госслужащего сразу укажи уведомление его руководства и прокуратуры по статье 19.",
+            "Для регионального преступления укажи передачу PD или департаменту шерифа по юрисдикции; не перечисляй все варианты без нужды.",
+            "Если в ситуации названо ОСПД, используй ОСПД как пункт внутренней передачи и напиши «передай уполномоченному процессуальному сотруднику ОСПД». Не приписывай ОСПД тексту статьи 17.",
+            "Выбери максимум две статьи. В обычном задержании приоритет — статья 16 (основание) и статья 17 (порядок); статью 13 Закона о USSS упоминай только когда решается передача регионального преступления.",
+            "Не перечисляй ссылки на связанные/смежные нормы. Не повторяй статьи в каждом шаге.",
+            "Номера статей и категории должны точно совпадать с candidate_legal_articles.",
+            "Не выдумывай факты, показания, содержание ордера, документы, должности и полномочия.",
+            "Различай факты, слова участника, предположения и отрицания.",
+            "Называй подразделения так, как сказано пользователем: ПД/PD не превращай в LSPD, ФИБ/FIB не превращай в FBI.",
+            "Никаких встречных вопросов пользователю."
+        ]
+    }
+
+    for provider, request_url, request_model, request_timeout, request_api_key in providers:
+        request_payload = {
+            "model": request_model,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
+            ],
+            "temperature": 0.15,
+            "top_p": 0.85,
+            "response_format": {"type": "json_object"},
+        }
+        if provider in {"groq", "sambanova"}:
+            request_payload.update({
+                "max_completion_tokens": 1800,
+                "reasoning_effort": "medium",
+            })
+            if provider == "groq":
+                request_payload["reasoning_format"] = "hidden"
+        else:
+            request_payload["max_tokens"] = 1100
+        try:
+            request = urllib.request.Request(
+                request_url,
+                data=json.dumps(request_payload, ensure_ascii=False).encode("utf-8"),
+                headers={
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                    "User-Agent": "MAJESTIC-GOVERNMENT/1.0 (+https://gov.cobaltinc.ru; server-to-server API client)",
+                    **({"Authorization": "Bearer " + request_api_key} if request_api_key else {}),
+                },
+                method="POST",
+            )
+            with LOCAL_LLM_LOCK:
+                with _open_provider_request(request, request_timeout, provider) as response:
+                    envelope = json.loads(response.read(2_000_000).decode("utf-8"))
+            content = envelope["choices"][0]["message"]["content"]
+            parsed = _safe_model_json(content)
+            if not parsed:
+                print("MAJESTIC_" + provider.upper() + "_LLM_ERROR=INVALID_JSON", flush=True)
+                continue
+            validated = _validate_local_model_result(parsed, matches, entities, situation=situation)
+            if validated:
+                validated["_provider"] = provider
+                return validated
+            print("MAJESTIC_" + provider.upper() + "_LLM_ERROR=INVALID_RESPONSE", flush=True)
+        except Exception as exc:
+            detail = "HTTP_" + str(exc.code) if isinstance(exc, urllib.error.HTTPError) else type(exc).__name__
+            print("MAJESTIC_" + provider.upper() + "_LLM_ERROR=" + detail, flush=True)
+            continue
+    return None
+
+
+def _validate_local_model_result(result: dict, matches: list[sqlite3.Row], recognized_entities: dict | None = None, situation: str = "") -> dict | None:
+    """Drop ungrounded law references and malformed fields before presenting model output."""
+    allowed = {
+        (str(row["category"]), str(row["article"])): row
+        for row in matches
+    }
+    selected = []
+    seen = set()
+    semantic_scores = _semantic_retrieval_scores(situation, matches) if situation else {}
+    rejected_references = []
+    raw_references = result.get("selected_references", [])
+    for item in raw_references if isinstance(raw_references, list) else []:
+        if not isinstance(item, dict):
+            continue
+        key = (str(item.get("category", "")).strip(), str(item.get("article", "")).strip())
+        if key not in allowed or key in seen:
+            rejected_references.append(key)
+            continue
+        row = allowed[key]
+        if situation and not _article_candidate_is_applicable(situation, row, semantic_scores):
+            rejected_references.append(key)
+            continue
+        if not str(row["title"] or "").strip() or not str(row["body"] or "").strip():
+            rejected_references.append(key)
+            continue
+        seen.add(key)
+        selected.append({
+            "row": row,
+            "reason": str(item.get("reason", "")).strip()[:280],
+        })
+    steps = []
+    raw_steps = result.get("steps", [])
+    for item in raw_steps if isinstance(raw_steps, list) else []:
+        if not isinstance(item, dict):
+            continue
+        title = str(item.get("title", "")).strip()
+        detail = str(item.get("detail", "")).strip()
+        if title and detail:
+            detail_limit = 650 if "миранд" in title.lower() else 340
+            steps.append({"title": title[:90], "detail": detail[:detail_limit]})
+        if len(steps) >= 8:
+            break
+    raw_checks = result.get("checks_to_verify", [])
+    checks = [
+        str(item).strip()[:240]
+        for item in (raw_checks if isinstance(raw_checks, list) else [])
+        if str(item).strip()
+    ][:2]
+    trusted_entities = recognized_entities if isinstance(recognized_entities, dict) else {}
+    recognized_departments = [
+        str(item.get("code", "")).strip()
+        for item in trusted_entities.get("departments", [])
+        if isinstance(item, dict) and str(item.get("code", "")).strip() in RP_DEPARTMENT_CONCEPTS
+    ][:6]
+    positions = [
+        str(item).strip()[:100]
+        for item in trusted_entities.get("positions", [])
+        if str(item).strip()
+    ][:6]
+    def clean_text(key: str, limit: int) -> str:
+        return str(result.get(key, "")).strip()[:limit]
+    validated = {
+        "quick_reply": clean_text("quick_reply", 650),
+        "summary": clean_text("summary", 450),
+        "mission_label": clean_text("mission_label", 120),
+        "incident_label": clean_text("incident_label", 120),
+        "legal_analysis": clean_text("legal_analysis", 450),
+        "important_nuance": clean_text("important_nuance", 220),
+        "steps": steps,
+        "checks_to_verify": checks,
+        "selected_references": selected,
+        "rejected_references": rejected_references[:12],
+        "recognized_departments": recognized_departments,
+        "recognized_positions": positions,
+    }
+    validated["selected_references"] = selected[:2]
+    return validated if validated["quick_reply"] and steps else None
+
+
+def _model_grounded_answer(result: dict) -> tuple[str, list[str]]:
+    """Compose a compact legal basis; operational actions remain the primary answer."""
+    lines = []
+    if result.get("summary"):
+        lines.append(result["summary"])
+    if result.get("legal_analysis"):
+        lines.append(result["legal_analysis"])
+    refs = []
+    for selected in result.get("selected_references", [])[:2]:
+        row = selected["row"]
+        ref = _article_reference(row)
+        refs.append(ref)
+        reason = str(selected.get("reason", "")).strip()
+        if reason:
+            lines.append(ref + " — " + reason)
+    if not refs and not lines:
+        lines.append("Законное основание пока не подтверждено. Принудительные меры не начинать.")
+    if result.get("important_nuance"):
+        lines.append("Важно: " + result["important_nuance"])
+    return "\n".join(lines), refs
+
+
+
+
+NEGATION_BEFORE_EVENT = re.compile(
+    r"(?:\b(?:не|ни|без|нет|отсутств\w*|никто\s+не|никогда\s+не)\b"
+    r"(?:\s+[\w-]+){0,3}\s*)$",
+    re.I,
+)
+NEGATION_AFTER_EVENT = re.compile(
+    r"^\W*(?:не\s+(?:было|произошло|подтвержден\w*|установлен\w*|"
+    r"совершен\w*|выявлен\w*|имел\w*|проводил\w*|выполнял\w*|"
+    r"осуществлял\w*|производил\w*|выдавал\w*|применял\w*|делал\w*)|"
+    r"нет\b|отсутств\w*|не\s+подтвержден\w*)",
+    re.I,
+)
+
+
+def _has_positive_action(value: str, pattern: str) -> bool:
+    """Match an event only when its local wording is not explicitly negated."""
+    text = _normalized_text(value)
+    try:
+        matches = list(re.finditer(pattern, text, re.I))
+    except re.error:
+        return False
+    for match in matches:
+        before = text[max(0, match.start() - 72):match.start()]
+        after = text[match.end():min(len(text), match.end() + 42)]
+        if re.search(r"\bне\s+только\b", before[-36:], re.I):
+            return True
+        if NEGATION_BEFORE_EVENT.search(before):
+            continue
+        if NEGATION_AFTER_EVENT.search(after):
+            continue
+        return True
+    return False
+
+
+def _phrase_pattern(value: str) -> str:
+    """Match complete Russian/English words while allowing inflectional endings."""
+    tokens = re.findall(r"[a-zа-яё0-9]+", _normalized_text(value))
+    if not tokens:
+        return r"(?!)"
+    parts = [re.escape(token) + r"[a-zа-яё0-9]*" for token in tokens]
+    return r"(?<![a-zа-яё0-9])" + r"\s+".join(parts) + r"(?![a-zа-яё0-9])"
+
+
+def _positive_concept_present(value: str, concept: str) -> bool:
+    terms = SEMANTIC_CONCEPT_GROUPS.get(concept, ())
+    return any(
+        _has_positive_action(value, _phrase_pattern(str(term)))
+        for term in terms if str(term).strip()
+    )
+
+
+SEMANTIC_STOP_WORDS = {
+    "когда", "если", "который", "которая", "которые", "чтобы", "после",
+    "перед", "этого", "этим", "также", "очень", "просто", "сейчас",
+    "человек", "люди", "лицо", "лицом", "было", "были", "есть",
+    "мне", "надо", "нужно", "сделать", "произошло", "ситуация",
+    "этот", "эта", "эти", "того", "тому", "здесь", "там", "где",
+    "при", "для", "или", "его", "него", "нее", "них", "она", "они",
+    "тот", "так", "как", "что", "это", "все", "всех", "ему", "им",
+    "the", "and", "that", "with", "from",
+}
+SEMANTIC_RU_SUFFIXES = tuple(sorted((
+    "иями", "ями", "ами", "ого", "его", "ому", "ему", "ыми", "ими",
+    "иях", "ях", "ах", "ией", "иям", "ием", "ью", "аться", "яться",
+    "иться", "ывается", "ивается", "овать", "евать", "ировать",
+    "ывание", "ивание", "ирование", "ение", "ание", "ая", "яя",
+    "ое", "ее", "ые", "ие", "ый", "ий", "ой", "ую", "юю",
+    "ым", "им", "ом", "ем", "ов", "ев", "ей", "ам", "ям",
+    "ы", "и", "а", "я", "у", "ю", "е", "о",
+), key=len, reverse=True))
+
+
+def _semantic_stem(token: str) -> str:
+    token = str(token or "").lower().replace("ё", "е")
+    if len(token) < 4:
+        return token
+    if re.fullmatch(r"[a-z0-9]+", token):
+        if token.endswith("ies") and len(token) > 5:
+            return token[:-3] + "y"
+        if token.endswith("s") and not token.endswith(("ss", "us")) and len(token) > 4:
+            return token[:-1]
+        return token
+    for suffix in SEMANTIC_RU_SUFFIXES:
+        if token.endswith(suffix) and len(token) - len(suffix) >= 3:
+            return token[:-len(suffix)]
+    return token
+
+
+def _semantic_tokens(value: str) -> set[str]:
+    tokens = set()
+    for token in re.findall(r"[a-zа-яё0-9]{3,}", _normalized_text(value)):
+        stem = _semantic_stem(token)
+        if stem and stem not in SEMANTIC_STOP_WORDS and len(stem) >= 3:
+            tokens.add(stem)
+    return tokens
+
+
+def _semantic_retrieval_scores(situation: str, rows: list[sqlite3.Row]) -> dict[tuple[str, str, str], float]:
+    """Local BM25-style retrieval with Russian word-family and colloquial aliases."""
+    if not rows:
+        return {}
+    query_weights = {token: 1.0 for token in _semantic_tokens(situation)}
+    for concept, terms in SEMANTIC_CONCEPT_GROUPS.items():
+        if not _positive_concept_present(situation, concept):
+            continue
+        for term in terms:
+            for token in _semantic_tokens(term):
+                query_weights[token] = max(query_weights.get(token, 0.0), 0.72)
+    if not query_weights:
+        return {}
+
+    documents = []
+    document_frequency: dict[str, int] = {}
+    for row in rows:
+        title_tokens = _semantic_tokens(str(row["title"] or ""))
+        law_tokens = _semantic_tokens(str(row["law_title"] or ""))
+        body_tokens = _semantic_tokens(str(row["body"] or ""))
+        all_tokens = title_tokens | law_tokens | body_tokens
+        documents.append((row, title_tokens, law_tokens, body_tokens, all_tokens))
+        for token in all_tokens:
+            document_frequency[token] = document_frequency.get(token, 0) + 1
+
+    total_documents = max(1, len(documents))
+    scores: dict[tuple[str, str, str], float] = {}
+    for row, title_tokens, law_tokens, body_tokens, all_tokens in documents:
+        score = 0.0
+        for token, query_weight in query_weights.items():
+            df = document_frequency.get(token, 0)
+            if not df:
+                continue
+            idf = math.log(1.0 + (total_documents - df + 0.5) / (df + 0.5))
+            if token in title_tokens:
+                field_weight = 4.8
+            elif token in law_tokens:
+                field_weight = 2.4
+            elif token in body_tokens:
+                field_weight = 1.0
+            elif len(token) >= 5 and any(
+                candidate.startswith(token[:5]) or token.startswith(candidate[:5])
+                for candidate in all_tokens if len(candidate) >= 5
+            ):
+                field_weight = 0.38
+            else:
+                continue
+            score += idf * field_weight * query_weight
+        key = (str(row["category"]), str(row["law_title"]), str(row["article"]))
+        scores[key] = score
+    return scores
+
+
+def _context_required_reference_keys(situation: str) -> set[tuple[str, str]]:
+    """Only add legal references required by the identified mission or incident."""
+    context = interpret_situation_context(situation)
+    required = {
+        ("usss", "1"), ("usss", "4"), ("usss", "6"), ("usss", "7"),
+        ("constitution", "8"), ("constitution", "32"),
+        ("procedural", "3"), ("procedural", "10"), ("procedural", "36"),
+        ("ethics", "8.1"), ("ethics", "9"),
+    }
+    if context["key"] in {"detention", "search", "violence_or_threat"}:
+        required.update({("usss", "8"), ("usss", "9"), ("usss", "10")})
+    if context["key"] == "detention" or context["mission"] == "court_order_execution":
+        required.update(
+            ("procedural", article) for article in
+            ("15", "16", "17", "18", "19", "20", "22", "23", "26", "27", "31", "32", "78")
+        )
+        required.update({("constitution", article) for article in ("22", "22.1", "32", "34", "35")})
+    if context["key"] == "search":
+        required.update(
+            ("procedural", article) for article in ("4", "11", "12", "28", "29", "34", "35", "51", "53", "78")
+        )
+        required.update({("constitution", article) for article in ("23", "24", "32", "35")})
+    if is_usss_lobby_refusal_case(situation):
+        required.update({
+            ("criminal", "17.6"), ("procedural", "16"), ("procedural", "31"),
+            ("procedural", "32"), ("constitution", "123"), ("ethics", "8.2"),
+        })
+    if context["mission"] == "protective_escort" or is_prosecutor_escort_interference_case(situation):
+        required.update({("usss", article) for article in ("4", "6", "7", "8", "10", "14")})
+        required.update({("procedural", "36"), ("ethics", "8.1"), ("ethics", "9")})
+    if context["mission"] == "court_order_execution":
+        required.add(("criminal", "16.10.1"))
+    for _, group in _active_legal_relationship_groups(situation):
+        required.update(group["references"])
+    return required
+
+
+
+def _court_act_obstruction_present(situation: str) -> bool:
+    """Detect concrete interference with execution of a judicial or other official act."""
+    return _has_positive_action(
+        situation,
+        r"((?:вос)?препятств\w*.{0,80}(?:исполн\w*|ордера|решени\w*|судебн\w*\s+акт)|"
+        r"меша\w*.{0,80}(?:исполн\w*|ордера|решени\w*|судебн\w*\s+акт))",
+    )
+
+
+def _article_specific_review(situation: str, row: sqlite3.Row) -> dict | None:
+    """Apply article-specific elements, exceptions, and non-equivalence safeguards."""
+    category, article = str(row["category"]), str(row["article"])
+    text = _normalized_text(situation)
+    context = interpret_situation_context(situation)
+
+    def result(status, note):
+        return {"status": status, "note": note}
+
+    if category == "criminal" and article == "17.6":
+        if not (
+            is_usss_interference_case(situation)
+            or is_usss_lobby_refusal_case(situation)
+            or is_prosecutor_escort_interference_case(situation)
+        ):
+            return result("excluded", "Нет подтверждённого описания неповиновения законному требованию или фактического воспрепятствования.")
+        return result(
+            "conditional",
+            "Возможная норма ответственности. До её применения отдельно проверь: требование было исполнимым и законным, сотрудник имел полномочие его предъявить, а отказ или препятствие были сознательными. Внутренний приказ, не распространяющийся на граждан, сам по себе не создаёт законного требования.",
+        )
+
+    if category == "criminal" and article == "16.10.1":
+        non_execution = _has_positive_action(
+            situation,
+            r"(отказ\w*|не\s+исполн\w*|уклон\w*|воспрепятств\w*|препятств\w*|злостн\w*|игнорир\w*)",
+        )
+        obstruction_of_execution = _court_act_obstruction_present(situation)
+        final_act = _has_positive_action(
+            situation,
+            r"(вступил\w*\s+в\s+законн\w*\s+силу|вступивш\w*\s+в\s+законн\w*\s+силу|действующ\w*\s+(?:судебн\w*\s+)?(?:акт|решени|ордер))",
+        )
+        malicious = _has_positive_action(
+            situation,
+            r"(злостн\w*|умышленн\w*\s+неисполн|сознательн\w*\s+игнорир|повторн\w*\s+отказ)",
+        )
+        if context["mission"] != "court_order_execution" or not (non_execution or obstruction_of_execution):
+            return result("excluded", "Статья относится к злостному неисполнению либо отдельному воспрепятствованию исполнению конкретного акта, а не к обычному исполнению ордера.")
+        if not final_act:
+            return result(
+                "conditional",
+                "Не подтверждено, что конкретный судебный или иной перечисленный документ вступил в законную силу и продолжает действовать. До проверки не квалифицируй ситуацию по статье 16.10.1.",
+            )
+        if non_execution and not obstruction_of_execution and not malicious:
+            return result(
+                "conditional",
+                "Для ветви неисполнения необходимо подтвердить именно злостность. Отдельно проверь, не является ли ситуация спором о содержании документа, ошибкой адресата или объективной невозможностью исполнения.",
+            )
+        return result(
+            "conditional",
+            "Если речь о воспрепятствовании исполнению, установи конкретные действия, роль сотрудника госструктуры и связь с действующим актом. Если речь о неисполнении — дополнительно докажи злостность. Сверь адресата и резолютивную часть документа.",
+        )
+
+    if category == "administrative" and article == "2.5":
+        if not _positive_concept_present(situation, "physical_assault"):
+            return result("excluded", "Нужны побои или иное насильственное действие; словесный конфликт сам по себе не подходит.")
+        if _has_positive_action(situation, r"(вред\w*\s+здоров\w*|тяжк\w*\s+травм|перелом\w*|кровотеч\w*|госпитализир\w*)"):
+            return result("excluded", "Статья 2.5 ограничена физической болью без вреда здоровью; при признаках вреда нужна отдельная проверка иной нормы.")
+        pain = _has_positive_action(
+            situation,
+            r"(физическ\w*\s+бол\w*|причинил\w*\s+бол\w*|жаловал\w*\s+на\s+бол\w*|бол\w*\s+после\s+(?:удара|побо))",
+        )
+        return result("applicable" if pain else "conditional",
+                      "Проверь физическую боль и отсутствие вреда здоровью; эти признаки разграничивают статью 2.5 и более тяжёлые составы.")
+
+    if category == "administrative" and article == "2.1":
+        conduct = _positive_concept_present(situation, "public_disorder") or _has_positive_action(
+            situation, r"(нецензурн\w*\s+бран\w*|курил\w*|курени\w*|драк\w*|оскорбительн\w*\s+приставал\w*|размахивал\w*\s+(?:рукам|кулак)|громк\w*\s+музык)"
+        )
+        if not conduct:
+            return result("excluded", "Не описано конкретное действие из перечня мелкого хулиганства.")
+        public_place = bool(re.search(
+            r"(общественн\w*\s+мест|публичн\w*\s+мест|улиц\w*|площад\w*|парк\w*|холл|вестибюл\w*|государственн\w*\s+(?:здани|учрежден)|правительственн\w*\s+(?:здани|учрежден))",
+            text,
+        ))
+        return result("applicable" if public_place else "conditional",
+                      "Проверь, относится ли место к общественным и подтверждено ли конкретное действие из перечня статьи.")
+
+    if category == "administrative" and article == "2.2":
+        intoxication = _has_positive_action(situation, r"(опьян\w*|пьян\w*|распивал\w*|распит\w*|употреблял\w*\s+алкогол\w*|наркотическ\w*\s+состояни)")
+        appearance = _has_positive_action(situation, r"(без\s+(?:верхн\w*\s+)?одежд\w*|раздет\w*|без\s+футболк\w*|без\s+рубашк\w*)")
+        if not (intoxication or appearance):
+            return result("excluded", "Нет положительно описанного опьянения, распития или неприемлемого вида.")
+        if re.search(r"(пляж\w*|водоем\w*|водоём\w*|развлекательн\w*\s+учрежден|увеселительн\w*\s+учрежден|дресс\s*-?код|регламент\w*\s+посещени)", text):
+            return result("excluded", "В описании может действовать прямо предусмотренное статьёй исключение для пляжа, развлекательного учреждения или установленного дресс-кода.")
+        public_place = bool(re.search(r"(общественн\w*\s+мест|публичн\w*\s+мест|улиц\w*|площад\w*|холл|вестибюл\w*|государственн\w*\s+(?:здани|учрежден))", text))
+        return result("applicable" if public_place else "conditional",
+                      "Проверь публичный характер места и исключения, прямо перечисленные в примечании к статье.")
+
+    if category == "administrative" and article == "2.3":
+        gathering = bool(re.search(r"(митинг\w*|собрани\w*|публичн\w*\s+мероприят\w*|пикет\w*|демонстрац\w*)", text))
+        breach = _has_positive_action(situation, r"(нарушил\w*\s+(?:установленн\w*\s+)?порядок|без\s+согласовани\w*|не\s+согласовал\w*|нарушени\w*\s+порядк\w*\s+проведен)")
+        if not gathering or not breach:
+            return result("excluded", "Само мирное собрание или присутствие на митинге не образует нарушение порядка его организации или проведения.")
+        return result("conditional", "Проверь конкретное нарушенное требование порядка проведения мероприятия и полномочия по его контролю.")
+
+    if category == "administrative" and article == "3.4":
+        stalking_or_privacy = _has_positive_action(situation, r"(преследу\w*|сталкин\w*|телефонн\w*\s+террор\w*|нарушил\w*\s+неприкосновенн\w*\s+частн\w*\s+жизн\w*|распространил\w*\s+сведени\w*\s+о\s+частн\w*\s+жизн\w*)")
+        return result("conditional" if stalking_or_privacy else "excluded",
+                      "Проверь содержание, повторяемость и направленность преследования либо конкретное вмешательство в частную жизнь.")
+
+    if category == "administrative" and article == "3.6":
+        damage = _positive_concept_present(situation, "property_damage")
+        if not damage:
+            return result("excluded", "Не описано повреждение чужого имущества.")
+        if _has_positive_action(situation, r"(случайн\w*|неумышленн\w*|не\s+специальн\w*)"):
+            return result("excluded", "Статья требует умышленного повреждения; описание указывает на случайность.")
+        intent = _has_positive_action(situation, r"(умышленн\w*|специальн\w*\s+сломал\w*|намеренн\w*)")
+        return result("applicable" if intent else "conditional",
+                      "Проверь чужую принадлежность имущества, умысел и отсутствие значительного ущерба.")
+
+    if category == "administrative" and article == "3.11":
+        dwelling = bool(re.search(r"(жилищ\w*|квартир\w*|жил\w*\s+дом|частн\w*\s+дом|дом\w*\s+(?:проживани|в\s+котором\s+жив))", text))
+        entry = _has_positive_action(situation, r"(проник\w*|вошел\w*|вошёл\w*|зашел\w*|зашёл\w*|вломил\w*)")
+        against_will = _has_positive_action(situation, r"(против\s+вол\w*|без\s+соглас\w*|не\s+разрешал\w*|запретил\w*\s+вход)")
+        if not (dwelling and entry and against_will):
+            return result("excluded", "Норма относится к жилищу и проникновению против воли проживающего; холл или офис сами по себе не являются жилищем.")
+        return result("conditional", "Установи статус помещения как жилища, волю проживающего и отсутствие законного основания входа.")
+
+    if category == "administrative" and article == "3.12":
+        journalist = bool(re.search(r"(журналист\w*|репортер\w*|корреспондент\w*|weazel\s*news|сотрудник\w*\s+сми)", text))
+        obstruction = _has_positive_action(situation, r"(запретил\w*\s+снимать|не\s+дал\w*\s+снимать|препятств\w*\s+(?:съемк|съёмк|работ|получени|распространени)|отобрал\w*\s+камер|удалил\w*\s+запис|незаконн\w*\s+огранич\w*\s+прав\w*\s+журналист)")
+        if not (journalist and obstruction):
+            return result("excluded", "Журналистская съёмка сама по себе не является воспрепятствованием; нужны конкретное незаконное ограничение и профессиональный контекст.")
+        return result("conditional", "Проверь законность журналистской деятельности, конкретное ограничение и необходимость/соразмерность вмешательства.")
+
+    if category == "administrative" and article == "5.2":
+        proceeding = bool(re.search(r"(задерж\w*|арест\w*|допрос\w*|разбирательств\w*|процессуальн\w*\s+действ\w*)", text))
+        obstruction = _has_positive_action(situation, r"(мешал\w*|препятств\w*|вмешал\w*|сорвал\w*|блокировал\w*)")
+        if not (proceeding and obstruction):
+            return result("excluded", "Статья относится к вмешательству именно в процесс задержания, ареста или разбирательства; обычный спор или присутствие недостаточны.")
+        return result("conditional", "Проверь, что вмешательство совершено гражданским лицом или госслужащим и не содержит признаков уголовно наказуемого деяния.")
+
+    if category == "administrative" and article == "6.4":
+        insult = _has_positive_action(situation, r"(оскорб\w*|обматерил\w*|обозвал\w*|унижал\w*|унижение\s+чест\w*|унижение\s+достоинств\w*)")
+        if not insult:
+            return result("excluded", "Несогласие, критика решения или спор без унижения чести и достоинства не равны оскорблению.")
+        return result("conditional", "Проверь адресность, форму и содержание высказывания; не приравнивай критику или несогласие к оскорблению.")
+
+    if category == "procedural" and article == "28":
+        personal_action = bool(re.search(r"(личн\w*\s+(?:обыск|досмотр)|прошмонал\w*|обыскал\w*\s+(?:карман|человек)|досмотрел\w*\s+(?:человек|граждан|посетител))", text))
+        if not personal_action:
+            return None
+        detained = context["key"] == "detention" or _has_positive_action(situation, r"(задержал\w*|арестовал\w*|фактическ\w*\s+задержан)")
+        listed_place = bool(re.search(r"(капитол\w*|зал\w*\s+суд\w*|контрольно\s*-?\s*пропускн\w*\s+пункт|\bкпп\b|форт\s+занкудо|непосредственн\w*\s+близост\w*\s+к\s+охраняем\w*\s+лиц\w*)", text))
+        if not (detained or listed_place):
+            return result("excluded", "Часть 5 статьи 28 запрещает требовать личный досмотр вне прямо перечисленных случаев; обычный холл правительства в этом перечне не указан.")
+        return result("conditional", "Установи точное основание: задержание/арест для личного обыска либо одно из специальных мест или условий для личного досмотра. Проверь исключение для госслужащих при исполнении и неприкосновенных лиц.")
+
+    if category == "procedural" and article == "29":
+        vehicle = bool(re.search(r"(автомобил\w*|машин\w*|транспортн\w*\s+средств\w*|багажник\w*|бардач\w*|капот\w*)", text))
+        if not vehicle:
+            return result("excluded", "Статья 29 относится к транспорту; к личному досмотру или обыску человека она не применяется.")
+        closed_compartment = _has_positive_action(situation, r"(открыл\w*\s+(?:багажник|бардачок|капот|закрыт\w*\s+отсек)|вскрыл\w*\s+(?:багажник|бардачок|закрыт\w*\s+отсек)|искал\w*\s+в\s+закрыт\w*)")
+        if closed_compartment and not _has_positive_action(situation, r"(ордер\w*\s+(?:car\s*search|cs)|ордер\w*\s+на\s+обыск\s+транспорт)"):
+            return result("conditional", "Визуальный осмотр не позволяет вскрывать закрытые отсеки. Проверь наличие ордера Car Search или иного прямо предусмотренного законом основания.")
+        return result("conditional", "Раздели визуальный осмотр и обыск транспорта; проверь ориентировку/информацию для осмотра либо ордер Car Search для обыска.")
+
+    if category == "procedural" and article == "36":
+        force_action = bool(re.search(r"(применил\w*\s+(?:физическ\w*\s+сил|спецсредств|оруж)|ударил\w*|заломил\w*\s+рук|надел\w*\s+наручник|выстрел\w*)", text))
+        if not force_action:
+            return None
+        exceptional = _has_positive_action(situation, r"(стал\w*\s+свидетел\w*\s+преступлен|непосредственн\w*\s+угроз\w*\s+жизн|вооруженн\w*\s+толп|вооружен\w*\s+групп)")
+        return result("conditional", "Проверь последовательность стадий 1→5. Переход через стадии допустим только при прямо описанных в статье исключениях (свидетельство преступления либо указанная опасность); каждое применение силы должно быть объяснимо.")
+
+    return None
+
+
+def _article_candidate_is_applicable(
+    situation: str,
+    row: sqlite3.Row,
+    semantic_scores: dict[tuple[str, str, str], float] | None = None,
+) -> bool:
+    """Verify source fields, factual elements, mission context and relevance before citing."""
+    row_keys = set(row.keys())
+    if not {"category", "law_title", "article", "title", "body"}.issubset(row_keys):
+        return False
+    if not str(row["law_title"] or "").strip() or not str(row["article"] or "").strip():
+        return False
+    if not str(row["title"] or "").strip() or not str(row["body"] or "").strip():
+        return False
+    category, article = str(row["category"]), str(row["article"])
+    specific_review = _article_specific_review(situation, row)
+    if specific_review and specific_review["status"] == "excluded":
+        return False
+    score = _row_relevance_score(situation, row, semantic_scores)
+    if category == "criminal" and article == "17.6":
+        return score > 0 and (
+            is_usss_interference_case(situation)
+            or is_usss_lobby_refusal_case(situation)
+            or is_prosecutor_escort_interference_case(situation)
+        )
+    if category == "criminal" and article == "16.10.1":
+        context = interpret_situation_context(situation)
+        non_execution = _has_positive_action(
+            situation,
+            r"(отказ\w*|не\s+исполн\w*|уклон\w*|воспрепятств\w*|препятств\w*|злостн\w*|игнорир\w*)"
+        )
+        obstruction_of_execution = _court_act_obstruction_present(situation)
+        return context["mission"] == "court_order_execution" and (non_execution or obstruction_of_execution) and score > 0
+    if category == "administrative":
+        explicit_hint = any(
+            _has_positive_action(situation, _phrase_pattern(hint))
+            for hint in ADMIN_ARTICLE_HINTS.get(article, ())
+        )
+        if explicit_hint:
+            return True
+        document_text = _normalized_text(
+            str(row["law_title"]) + " " + str(row["title"]) + " " + str(row["body"])
+        )
+        concept_match = any(
+            _positive_concept_present(situation, concept)
+            and any(_normalized_text(term) in document_text for term in terms)
+            for concept, terms in SEMANTIC_CONCEPT_GROUPS.items()
+        )
+        if concept_match and score >= 3.0:
+            return True
+        context = interpret_situation_context(situation)
+        general_admin = {"1.4", "1.5", "1.6", "1.7", "1.13"}
+        if context["key"] != "general" and article in general_admin:
+            return True
+        if context["key"] == "detention" and article == "1.14":
+            return True
+        return False
+    if score > 0:
+        return True
+    return (category, article) in _context_required_reference_keys(situation)
+
+
+def interpret_situation_context(value: str) -> dict:
+    """Infer mission and incident together on the first description; never ask follow-up questions."""
+    text = _normalized_text(value)
+    rp_entities = recognize_rp_entities(value)
+
+    roles = []
+    role_patterns = (
+        ("сотрудник USSS", r"(?:\busss\b|ю\s*эс\s*эс\s*эс|сотрудник\w*\s+секретн\w*\s+служб\w*)"),
+        ("сотрудник ОСПД", r"(?:оспд|о\s*с\s*п\s*д)"),
+        ("прокурор", r"(?:прокурор\w*)"),
+        ("Генеральный прокурор", r"(?:генеральн\w*\s+прокурор\w*)"),
+        ("губернатор / вице-губернатор", r"(?:губернатор\w*|вице[- ]губернатор\w*)"),
+        ("Министр национальной безопасности", r"министр\w*\s+национальн\w*\s+безопасност\w*"),
+        ("сотрудник LSPD", r"(?:\blspd\b|департамент\w*\s+полиц\w*)"),
+        ("сотрудник LSCSD", r"(?:\blscsd\b|департамент\w*\s+шериф\w*)"),
+        ("сотрудник FIB", r"(?:\bfib\b|фиб|эф\s*ай\s*би|федеральн\w*\s+расследовательн\w*\s+бюр\w*)"),
+        ("глава / старший смены", r"(?:глав\w*\s+смен\w*|начальник\w*\s+смен\w*|старш\w*\s+смен\w*|руководител\w*\s+смен\w*|командир\w*\s+смен\w*)"),
+        ("сотрудник PD", r"(?:\bpd\b|\bпд\b|пи\s+ди|пэ\s+дэ|сотрудник\w*\s+пд)"),
+        ("гражданин", r"(?:гражданин\w*|посетител\w*|человек\w*)"),
+    )
+    for label, pattern in role_patterns:
+        if re.search(pattern, text):
+            roles.append(label)
+    for department in rp_entities["departments"]:
+        code = department["code"]
+        label = "сотрудник " + code if re.search(r"(сотрудник\w*|офицер\w*|агент\w*|полицейск\w*|служащ\w*)", text) else "подразделение " + code
+        if label not in roles:
+            roles.append(label)
+    for position in rp_entities["positions"]:
+        if position not in roles:
+            roles.append(position)
+
+    def has(pattern: str) -> bool:
+        return _has_positive_action(value, pattern)
+
+    actions = []
+    escort = has(r"(сопровожд\w*|эскорт\w*)")
+    protectee = has(
+        r"(прокурор\w*|губернатор\w*|вице[- ]губернатор\w*|министр\w*\s+национальн\w*\s+безопасност\w*|"
+        r"объект\w*\s+(?:охраны|защитн\w*\s+мисс)|охраняем\w*\s+(?:лиц\w*|объект\w*))"
+    )
+    if escort:
+        actions.append("сопровождение / охрана")
+    elif has(r"(охраня\w*|защит\w*\s+объект|объект\w*\s+охраны)"):
+        actions.append("охрана объекта / лица")
+
+    explicit_no_stop = bool(re.search(
+        r"(?:не|но не)\s+(?:останавлива\w*|остановил\w*|препятств\w*|блокиру\w*)",
+        text,
+    ))
+    if not explicit_no_stop and has(r"(останавлива\w*|остановил\w*|остановить|не пропуска\w*|перекры\w*|не да\w* пройти)"):
+        actions.append("остановка / ограничение прохода")
+    if has(r"(задерж\w*|арест\w*|наручник\w*|достав\w*|не отпуска\w*)") or _positive_concept_present(value, "detention"):
+        actions.append("задержание / ограничение свободы")
+    if has(r"(обыск\w*|досмотр\w*|провер\w* вещ\w*|изъят\w*)") or _positive_concept_present(value, "search_and_seizure"):
+        actions.append("обыск / досмотр / изъятие")
+    if _has_refusal_to_leave(value):
+        actions.append("отказ покинуть помещение после требования")
+    if has(r"(меша\w*|препятств\w*|вмешива\w*|блокиру\w*|не исполня\w*|не подчиня\w*)") or _positive_concept_present(value, "obstruction") or _positive_concept_present(value, "noncompliance"):
+        actions.append("возможное воспрепятствование / неповиновение")
+    if has(r"(напал\w*|нападени\w*|удар\w*|избил\w*|оружи\w*|ствол\w*|пушк\w*|выстрел\w*|угрожа\w*)") or _positive_concept_present(value, "physical_assault") or _positive_concept_present(value, "weapon_threat") or _positive_concept_present(value, "injury"):
+        actions.append("насилие / угроза / оружие")
+    if has(r"(ордер\w*|постановлен\w*|решени\w* суда|судебн\w*\s+(?:решени|приказ)|приказ\w*|распоряж\w*|предписан\w*)") or _positive_concept_present(value, "official_documents"):
+        actions.append("исполнение официального документа или распоряжения")
+    if _positive_concept_present(value, "property_damage"):
+        actions.append("повреждение или уничтожение имущества")
+    if _positive_concept_present(value, "vehicle_incident"):
+        actions.append("дорожное происшествие / нарушение правил движения")
+    if _positive_concept_present(value, "controlled_substances"):
+        actions.append("обнаружение возможных запрещённых веществ")
+    if has(r"(материл\w*|ругал\w* матом|нецензурн\w* бран\w*|дебош|хулиган\w*|нарушал\w* общественн\w* поряд\w*)") or _positive_concept_present(value, "public_disorder"):
+        actions.append("нарушение общественного порядка")
+
+    incident_action_map = (
+        ("detention", "Задержание / ограничение свободы", "задержание / ограничение свободы"),
+        ("search", "Обыск / досмотр / изъятие", "обыск / досмотр / изъятие"),
+        ("lobby_refusal", "Отказ покинуть помещение после требования", "отказ покинуть помещение после требования"),
+        ("obstruction", "Возможное воспрепятствование / неповиновение", "возможное воспрепятствование / неповиновение"),
+        ("violence_or_threat", "Насилие / угроза / оружие", "насилие / угроза / оружие"),
+        ("property_damage", "Повреждение или уничтожение имущества", "повреждение или уничтожение имущества"),
+        ("vehicle_incident", "Дорожное происшествие / нарушение правил движения", "дорожное происшествие / нарушение правил движения"),
+        ("controlled_substances", "Обнаружение возможных запрещённых веществ", "обнаружение возможных запрещённых веществ"),
+        ("public_disorder", "Нарушение общественного порядка", "нарушение общественного порядка"),
+    )
+    incident_types = [
+        {"key": key, "label": label}
+        for key, label, action in incident_action_map
+        if action in actions
+    ]
+
+    locations = []
+    for label, pattern in (
+        ("правительственное здание / холл", r"(правительств\w*|государственн\w*\s+здани\w*|холл|лобби|вестибюл\w*|фойе|гавермент|говормент|говермент|говороминт|government|gov\s+building)"),
+        ("общественное место", r"(общественн\w*\s+мест\w*|улиц\w*|публичн\w*\s+мест\w*)"),
+        ("транспорт / маршрут", r"(автомобил\w*|машин\w*|транспорт\w*|маршрут\w*|трасс\w*)"),
+    ):
+        if re.search(pattern, text):
+            locations.append(label)
+
+    court_document = has(
+        r"(решени\w*\s+суд\w*|судебн\w*\s+(?:решени\w*|приказ\w*|акт\w*)|"
+        r"вступивш\w*\s+в\s+силу\s+(?:решени\w*|приговор\w*|судебн\w*)|"
+        r"ордер\w*|постановлени\w*\s+(?:суд\w*|прокуратур\w*))"
+    )
+    execution_action = has(r"(задерж\w*|арест\w*|достав\w*|исполн\w*|разыск\w*|розыск\w*)")
+    court_order_execution = court_document and execution_action
+    field_operation = has(
+        r"(выездн\w*\s+мероприяти\w*|оперативн\w*\s+мероприяти\w*|"
+        r"выездн\w*\s+(?:операци\w*|групп\w*)|патрул\w*|рейд\w*|"
+        r"выехал\w*\s+(?:на|для)|выезд\w*\s+на\s+(?:место|объект|мероприяти))"
+    )
+    investigative_action = has(
+        r"(следственн\w*\s+(?:действи\w*|мероприяти\w*)|расследовани\w*|"
+        r"допрос\w*|опрос\w*|розыскн\w*\s+мероприяти\w*)"
+    )
+
+    ospd_present = bool(re.search(r"(?:\bоспд\b|о\s*с\s*п\s*д)", text))
+    ospd_presence_question = ospd_present and bool(re.search(
+        r"(?:что\s+(?:я|ты|вы)\s+(?:тут|здесь)\s+дела\w*|"
+        r"что\s+дела\w*\s+(?:я|ты|вы)\s+(?:тут|здесь)|"
+        r"зачем\s+(?:я|ты|вы)\s+(?:тут|здесь)|"
+        r"почему\s+(?:я|ты|вы)\s+(?:тут|здесь)|"
+        r"что\s+вы\s+делаете\s+(?:тут|здесь)|"
+        r"на\s+каком\s+основани\w*\s+(?:я|ты|вы)\s+(?:тут|здесь))",
+        text,
+    ))
+
+    # Mission and incident are separate dimensions: a field operation may include
+    # a search, detention, escort or response to violence at the same time.
+    if court_order_execution:
+        mission = "court_order_execution"
+        mission_label = "Исполнение судебного решения / ордера"
+    elif escort and (protectee or ospd_present):
+        mission = "protective_escort"
+        mission_label = "Сопровождение в ОСПД" if ospd_present else "Сопровождение охраняемого лица"
+    elif field_operation:
+        mission = "field_operation"
+        mission_label = "Выездное / оперативное мероприятие"
+    elif investigative_action:
+        mission = "investigative_action"
+        mission_label = "Следственное / розыскное мероприятие"
+    elif has(r"(охраня\w*|защит\w*\s+объект|объект\w*\s+охраны)"):
+        mission = "protective_security"
+        mission_label = "Охрана объекта или лица"
+    else:
+        mission = "general"
+        mission_label = "Служебная задача определяется по обстоятельствам"
+
+    if mission == "protective_escort" and ospd_presence_question and not any(item["key"] == "violence_or_threat" for item in incident_types):
+        scenario = "escort_ospd_presence"
+        label = "Вопрос о присутствии USSS при сопровождении в ОСПД"
+    elif is_prosecutor_escort_interference_case(value):
+        scenario = "prosecutor_escort_stop"
+        label = "Остановка сотрудника во время сопровождения прокурора"
+    elif has(r"(задерж\w*|арест\w*|наручник\w*|достав\w*|не отпуска\w*)") or _positive_concept_present(value, "detention"):
+        scenario = "detention"
+        label = "Задержание или ограничение свободы"
+    elif is_usss_interference_case(value):
+        scenario = "usss_obstruction"
+        label = "Воспрепятствование исполнению обязанностей USSS"
+    elif has(r"(обыск\w*|досмотр\w*|провер\w* вещ\w*|изъят\w*)") or _positive_concept_present(value, "search_and_seizure"):
+        scenario = "search"
+        label = "Обыск, досмотр или изъятие"
+    elif _positive_concept_present(value, "property_damage"):
+        scenario = "property_damage"
+        label = "Повреждение или уничтожение имущества"
+    elif _positive_concept_present(value, "controlled_substances"):
+        scenario = "controlled_substances"
+        label = "Возможное обнаружение запрещённых веществ"
+    elif _positive_concept_present(value, "vehicle_incident"):
+        scenario = "vehicle_incident"
+        label = "Дорожное происшествие или нарушение правил движения"
+    elif has(r"(напал\w*|нападени\w*|удар\w*|избил\w*|оружи\w*|ствол\w*|пушк\w*|выстрел\w*|угрожа\w*)") or any(_positive_concept_present(value, concept) for concept in ("physical_assault", "weapon_threat", "injury")):
+        scenario = "violence_or_threat"
+        label = "Насилие, угроза или оружие"
+    elif has(r"(материл\w*|ругал\w* матом|нецензурн\w* бран\w*|дебош|хулиган\w*|нарушал\w* общественн\w* поряд\w*)") or _positive_concept_present(value, "public_disorder"):
+        scenario = "public_disorder"
+        label = "Нарушение общественного порядка"
+    elif has(r"(ордер\w*|постановлен\w*|решени\w* суда|приказ\w*|распоряж\w*|предписан\w*)") or _positive_concept_present(value, "official_documents"):
+        scenario = "official_document"
+        label = "Исполнение официального документа или распоряжения"
+    elif (_positive_concept_present(value, "noncompliance") and has(r"(требован\w*|приказ\w*|распоряж\w*|сотрудник\w*|офицер\w*|агент\w*)")) or _positive_concept_present(value, "obstruction"):
+        scenario = "possible_obstruction"
+        label = "Возможное воспрепятствование или неповиновение"
+    elif has(r"(меша\w*|препятств\w*|вмешива\w*|блокиру\w*|не исполня\w*|не подчиня\w*)"):
+        scenario = "possible_obstruction"
+        label = "Возможное воспрепятствование или неповиновение"
+    else:
+        scenario = "general"
+        label = "Общий правовой разбор ситуации"
+
+    return {
+        "key": scenario,
+        "label": label,
+        "mission": mission,
+        "mission_label": mission_label,
+        "roles": roles,
+        "actions": actions,
+        "incidents": incident_types,
+        "locations": locations,
+        "departments": rp_entities["departments"],
+        "positions": rp_entities["positions"],
+    }
+
+
+NOTIFICATION_CONTACTS = {
+    "general_prosecutor": {
+        "role": "Генеральный прокурор",
+        "name": "Kez Orlov",
+        "number": "27913542",
+        "title": "Уведоми Генерального прокурора",
+        "role_pattern": r"(?:генеральн\w*\s+прокурор\w*|генпрокурор\w*)",
+    },
+    "fib_leadership": {
+        "role": "Руководство FIB",
+        "name": "Nik Morn",
+        "number": "12221222",
+        "title": "Уведоми руководство FIB",
+        "role_pattern": r"(?:(?:руководств\w*|руководител\w*|начальник\w*|директор\w*|глава|командован\w*|старш\w*)\s+(?:подразделен\w*\s+)?(?:федеральн\w*\s+)?(?:бюр\w*\s+)?fib|fib\s+(?:руководств\w*|руководител\w*|начальник\w*|директор\w*|глава|командован\w*|старш\w*))",
+    },
+    "governor_administration": {
+        "role": "Администрация губернатора",
+        "name": "Leon Cardero",
+        "number": "55668603",
+        "title": "Уведоми Администрацию губернатора",
+        "role_pattern": r"(?:администрац\w*\s+(?:губернатор\w*|губернаторск\w*)|губернаторск\w*\s+администрац\w*)",
+    },
+}
+
+
+def _notification_requested(text: str, role_pattern: str) -> bool:
+    """Only add a named contact when the same sentence actually requests notification."""
+    actions = r"(?:уведом\w*|оповещ\w*|извест\w*|сообщ\w*|долож\w*|информир\w*|связ\w*|направ\w*|переда\w*)"
+    negative = r"(?:не\s+(?:нужно|следует|требуется|надо|стоит|должно|должен)\s+" + actions + r"|не\s+" + actions + r"|без\s+(?:уведомлен\w*|информирован\w*))"
+    for sentence in re.split(r"[\n.!?;]+", _normalized_text(str(text or ""))):
+        if not re.search(role_pattern, sentence, flags=re.IGNORECASE):
+            continue
+        if not re.search(actions, sentence, flags=re.IGNORECASE):
+            continue
+        if re.search(negative, sentence, flags=re.IGNORECASE):
+            continue
+        return True
+    return False
+
+
+def ensure_notification_contacts(action_plan: dict, explanation: str = "") -> tuple[dict, list[dict]]:
+    """Append the saved RP contact to any action that tells staff to notify that leadership."""
+    steps = [dict(item) for item in action_plan.get("steps", []) if isinstance(item, dict)]
+    checks = list(action_plan.get("checks_to_verify", []))
+    included = []
+    for key, contact in NOTIFICATION_CONTACTS.items():
+        step_indexes = [
+            index for index, step in enumerate(steps)
+            if _notification_requested(str(step.get("title", "")) + ". " + str(step.get("detail", "")), contact["role_pattern"])
+        ]
+        check_indexes = [
+            index for index, check in enumerate(checks)
+            if _notification_requested(str(check), contact["role_pattern"])
+        ]
+        explanation_match = _notification_requested(explanation, contact["role_pattern"])
+        if not (step_indexes or check_indexes or explanation_match):
+            continue
+        contact_line = f"Контакт для уведомления: {contact['name']} · номер {contact['number']}."
+        if step_indexes:
+            step = steps[step_indexes[0]]
+            detail = str(step.get("detail", "")).strip()
+            if contact_line not in detail:
+                step["detail"] = (detail + " " + contact_line).strip()
+        elif check_indexes:
+            index = check_indexes[0]
+            check = str(checks[index]).strip()
+            if contact_line not in check:
+                checks[index] = (check + " " + contact_line).strip()
+        else:
+            steps.append({"title": contact["title"], "detail": contact_line})
+        included.append({
+            "role": contact["role"],
+            "name": contact["name"],
+            "number": contact["number"],
+        })
+    action_plan["steps"] = steps
+    action_plan["checks_to_verify"] = checks
+    return action_plan, included
+
+
+MIRANDA_VERBATIM_TEXT = "Вы имеете право хранить молчание. Всё, что вы скажете, может и будет использовано против Вас в суде. Вы имеете право на один телефонный звонок. Также Вы имеете право на частного либо государственного адвоката. Если вам необходим адвокат, он будет для Вас запрошен. Вам ясны Ваши права?"
+
+
+def ensure_miranda_step(action_plan: dict, context: dict) -> dict:
+    """Guarantee the statutory verbatim Miranda script appears in every detention plan."""
+    if context.get("key") != "detention" and context.get("mission") != "court_order_execution":
+        return action_plan
+    steps = [dict(item) for item in action_plan.get("steps", []) if isinstance(item, dict)]
+    detail = (
+        "Назови задержанному права дословно, без пересказа: «" + MIRANDA_VERBATIM_TEXT + "» "
+        "Зачитай чётко и умеренным темпом. Если человек впервые отказывается воспринимать права, "
+        "зачитай Миранду повторно; при последующих отказах повторять не требуется (статья 17 ч. 4)."
+    )
+    mandatory = {"title": "Зачитай Миранду дословно", "detail": detail}
+    existing = next(
+        (i for i, item in enumerate(steps)
+         if "миранд" in str(item.get("title", "")).lower()
+         or "миранд" in str(item.get("detail", "")).lower()),
+        None,
+    )
+    if existing is not None:
+        steps[existing] = mandatory
+    else:
+        intro = next(
+            (i for i, item in enumerate(steps)
+             if any(word in str(item.get("title", "")).lower()
+                    for word in ("представ", "удостовер", "сверь документ"))),
+            None,
+        )
+        position = intro + 1 if intro is not None else min(2, len(steps))
+        if len(steps) >= 8:
+            steps = steps[:7]
+        steps.insert(position, mandatory)
+    action_plan["steps"] = steps
+    return action_plan
+
+
+def primary_spoken_reply(situation: str, answer: str, model_reply: str = "") -> str:
+    """Pick a phrase the employee can say immediately; keep it separate from the memo."""
+    context = interpret_situation_context(situation)
+    agency = "USSS"
+    incident_keys = {item["key"] for item in context.get("incidents", [])}
+    if context["key"] == "escort_ospd_presence" and "violence_or_threat" not in incident_keys:
+        return (
+            "Я сотрудник USSS. Нахожусь в ОСПД при исполнении и сопровождаю лицо в рамках служебного задания. "
+            "Готов предъявить удостоверение и подтвердить основание сопровождения. "
+            "Подскажите, пожалуйста, действует ли здесь конкретное ограничение на нахождение сопровождаемого лица "
+            "и каким распоряжением или нормой оно установлено?"
+        )
+    if "violence_or_threat" in incident_keys:
+        if context["mission"] == "protective_escort":
+            return (
+                f"Я сотрудник {agency}. Не приближайтесь к сопровождаемому лицу. "
+                "Прекратите физическое воздействие и отойдите на безопасное расстояние. "
+                "Я обеспечиваю безопасность людей, фиксирую происходящее и вызываю необходимую поддержку."
+            )
+        return (
+            f"Я сотрудник {agency}. Прекратите физическое воздействие и отойдите на безопасное расстояние. "
+            "Я обеспечиваю безопасность участников, фиксирую происходящее и вызываю необходимую поддержку."
+        )
+    if is_usss_lobby_refusal_case(situation):
+        text = _normalized_text(situation)
+        repeated = bool(re.search(r"(\bдва\b|\bдве\b|дважды|втор\w*\s+требован|повторн\w*\s+требован)", text))
+        count_phrase = "Вам уже дважды предъявили это требование. " if repeated else "Вам уже предъявлено требование. "
+        spoken = (
+            f"Я сотрудник {agency}. В этом холле действует установленный режим доступа. "
+            "На основании статьи 6, части 1, пункта «д» Закона о USSS требую покинуть холл "
+            "и проследовать в разрешённую для посетителей зону. "
+            + count_phrase
+            + "Отказ фиксируется; при подтверждении законности требования действия могут получить правовую оценку по статье 17.6 Уголовного кодекса штата Сан-Андреас."
+        )
+        return "Перед этой репликой убедись, что режим ограничения доступа в данном холле действительно установлен. Скажи посетителю: «" + spoken + "»."
+
+    if context["key"] == "prosecutor_escort_stop":
+        return (
+            f"Я сотрудник {agency}, нахожусь при исполнении и сопровождаю прокурора. "
+            "Уточните, пожалуйста, кого именно вы останавливаете — меня, сопровождаемого прокурора "
+            "или всю группу? На каком правовом основании вы ограничиваете проход и каким документом "
+            "это предусмотрено? Я готов взаимодействовать в рамках закона "
+            f"и сообщу руководству {agency}."
+        )
+
+    if context["key"] == "escort_ospd_presence":
+        return (
+            "Я сотрудник USSS, нахожусь в ОСПД при исполнении и сопровождаю лицо в рамках служебного задания. "
+            "Готов предъявить удостоверение и подтвердить основание сопровождения. "
+            "Подскажите, действует ли конкретное ограничение на нахождение сопровождаемого лица?"
+        )
+    if context["key"] == "detention" and context["mission"] != "court_order_execution":
+        return (
+            f"Я сотрудник {agency}. Сейчас проверяю фактическое основание и законность возможного задержания. "
+            "До подтверждения предусмотренного законом основания ограничение свободы не производится. "
+            "Если основание подтвердится, я сообщу его вам и разъясню дальнейший порядок."
+        )
+    if context["key"] == "search":
+        return (
+            f"Я сотрудник {agency}. Перед осмотром, досмотром или обыском я обязан установить точный вид процедуры, "
+            "проверить своё полномочие и отдельное правовое основание. Пока эти условия не подтверждены, "
+            "принудительное действие не начинаю."
+        )
+    if context["mission"] == "court_order_execution":
+        return (
+            f"Я сотрудник {agency}. Исполняю судебное решение или ордер в пределах полномочий USSS. "
+            "Сейчас сверю документ и личность лица, указанного в нём, затем разъясню правовое основание "
+            "предпринимаемых действий."
+        )
+    if context["mission"] == "protective_escort":
+        return (
+            f"Я сотрудник {agency}, выполняю задачу сопровождения охраняемого лица. "
+            "Нахожусь при исполнении служебных обязанностей. При необходимости готов предъявить "
+            "удостоверение и разъяснить правовое основание сопровождения."
+        )
+    if context["mission"] == "field_operation":
+        return (
+            f"Я сотрудник {agency}, нахожусь при исполнении и выполняю служебное выездное мероприятие. "
+            "Обозначу цель обращения и действую в пределах поставленной задачи и закона."
+        )
+
+    if context["key"] == "violence_or_threat":
+        return (
+            f"Я сотрудник {agency}. Прекратите физическое воздействие и отойдите от другого участника. "
+            "Я фиксирую обстоятельства, устанавливаю участников и проверяю основания для дальнейших мер. "
+            "Не предпринимайте действий, которые могут усугубить ситуацию."
+        )
+    if context["key"] == "public_disorder":
+        return (
+            f"Я сотрудник {agency}. Прошу прекратить действия, нарушающие общественный порядок. "
+            "Я фиксирую происходящее и разъясню дальнейшие законные требования после проверки обстоятельств."
+        )
+
+    # Scenario-specific scripts above always win. For other situations, retain the
+    # language model's dedicated spoken line when it is short and actually speakable.
+    prepared_model_reply = re.sub(r"\s+", " ", str(model_reply or "")).strip().strip('«»" ')
+    if (
+        prepared_model_reply
+        and len(prepared_model_reply) <= 520
+        and "\n" not in prepared_model_reply
+        and not re.match(
+            r"^(?:готовая реплика|скажи|ответь|произнеси|перед этой репликой|сотруднику следует)\b",
+            prepared_model_reply,
+            re.I,
+        )
+    ):
+        return prepared_model_reply
+
+    phrase_section = answer
+    if "ГОТОВЫЕ ФРАЗЫ ДЛЯ ОТЫГРОВКИ" in answer:
+        phrase_section = answer.split("ГОТОВЫЕ ФРАЗЫ ДЛЯ ОТЫГРОВКИ", 1)[1]
+    match = re.search(r"«([^»\n]{45,1000})»", phrase_section)
+    if match:
+        return match.group(1).strip()
+
+    if context["key"] == "detention":
+        return (
+            f"Я сотрудник {agency}. Проверяю предусмотренное законом основание и свою компетенцию. "
+            "До подтверждения основания задержание не начинаю; при его наличии сообщу вам конкретную причину "
+            "и разъясню порядок действий."
+        )
+    if context["key"] == "search":
+        return (
+            f"Я сотрудник {agency}. Сначала проверю основание и пределы предполагаемой процедуры. "
+            "Не буду проводить принудительный досмотр или обыск, пока не подтверждены полномочие и законное основание."
+        )
+    if context["key"] in {"possible_obstruction", "usss_obstruction"}:
+        return (
+            "Прошу конкретно назвать, какое действие вы считаете препятствованием, "
+            "какое законное требование не исполнено и на основании какой нормы оно предъявлено. "
+            "Я зафиксирую обстоятельства и буду действовать в пределах полномочий."
+        )
+    return (
+        f"Я сотрудник {agency}. Я установлю обстоятельства, представлюсь и объясню причину обращения. "
+        "Проверю свои полномочия и правовое основание; до этого не буду применять принудительные меры."
+    )
+
+
+# Scenario-first legal answers: protectee status, jurisdiction, exact dialogue, and proportionality.
+def is_prosecutor_escort_interference_case(value: str) -> bool:
+    """Recognize a concrete attempt to stop an officer while escorting a prosecutor."""
+    text = _normalized_text(value)
+    escort = bool(re.search(r"(сопровожд\w*|охраня\w*|эскорт\w*)", text))
+    prosecutor = bool(re.search(r"(прокурор\w*|генеральн\w* прокурор\w*)", text))
+    ospd = bool(re.search(r"(оспд|о\s*с\s*п\s*д)", text))
+    explicit_no_stop = bool(re.search(
+        r"(?:не|но не)\s+(?:останавлива\w*|остановил\w*|препятств\w*|блокиру\w*)",
+        text,
+    ))
+    stop = bool(re.search(
+        r"(останавлива\w*|остановил\w*|остановить|не пропуска\w*|не пуска\w*|перекры\w*|"
+        r"перегород\w*.{0,35}(?:путь|дорог\w*|проход)|загород\w*.{0,35}(?:путь|проход)|"
+        r"преградил\w*.{0,35}(?:путь|проход)|не да\w* пройти|требу\w*.{0,50}останов|препятств\w*|"
+        r"запреща\w*.{0,40}проход|блокиру\w*)",
+        text,
+    ))
+    return escort and prosecutor and ospd and stop and not explicit_no_stop
+
+
+def local_prosecutor_escort_analysis(situation: str) -> str:
+    """Produce a practical, legally qualified response for a prosecutor escort stop."""
+    text = _normalized_text(situation)
+    general_prosecutor = bool(re.search(r"генеральн\w* прокурор\w*", text))
+    has_written_order = bool(re.search(
+        r"(приказ\w*|указ\w*|распоряж\w*|письменн\w*).{0,100}"
+        r"(охра\w*|защитн\w* мисси\w*|прокурор\w*)",
+        text,
+    ))
+    lines = [
+        "ВЫВОД",
+        "Не вступай в конфликт и не пытайся силой продолжить движение. Сначала установи, кого именно сотрудник ОСПД требует остановить — тебя, прокурора или всю группу — и на каком правовом основании. Сам факт того, что сотрудник ОСПД произнёс требование «остановиться», ещё не доказывает ни его незаконность, ни состав правонарушения.",
+        "",
+        "1. СНАЧАЛА ПРОВЕРЬ СТАТУС СОПРОВОЖДЕНИЯ",
+        "Статья 4 ч. 2 Закона о USSS относит к защитной миссии должностных лиц с предусмотренным законом статусом неприкосновенности; другие лица и объекты могут быть взяты под государственную охрану по приказу Генерального прокурора или Министра национальной безопасности.",
+    ]
+    if general_prosecutor:
+        lines.append(
+            "В описании указан Генеральный прокурор. Примечание к статье 4 ч. 3 отдельно предусматривает особый порядок ограничения числа сопровождающих сотрудников при его сопровождении. Всё равно проверь, что сопровождение действительно выполняется как защитная миссия и что Генеральный прокурор вправе находиться в месте назначения."
+        )
+    else:
+        lines.append(
+            "В описании сказано просто «прокурор», не Генеральный прокурор. Не заявляй автоматически, что любой прокурор уже является объектом защитной миссии. Проверь приказ Генерального прокурора или Министра национальной безопасности о взятии этого лица под охрану либо иной подтверждённый законом статус. "
+            + ("В описании упоминается приказ/распоряжение — держи его реквизиты и подтверждение при себе." if has_written_order else "В самом описании такой приказ не указан; это нужно проверить до ссылки на право беспрепятственного сопровождения.")
+        )
+    lines.extend([
+        "Статья 4 ч. 3 п. «е» даёт сотрудникам USSS на время сопровождения объекта защитной миссии право беспрепятственно пересекать и занимать территории, на которых сопровождаемое лицо вправе находиться, по его приглашению. Это не безусловный пропуск на любую территорию: проверь право сопровождаемого лица находиться именно там.",
+        "",
+        "2. ЧТО ДЕЛАТЬ, КОГДА ОСПД ОСТАНАВЛИВАЕТ",
+        "1) Спокойно остановись в безопасном месте, сохрани возможность поддерживать связь с сопровождаемым лицом и не оставляй его без прикрытия.",
+        "2) Представься, уточни должность сотрудника ОСПД и спроси: требование адресовано только тебе, прокурору или всей группе?",
+        "3) Попроси назвать конкретную норму, распоряжение, ордер или решение, на основании которого ограничивается проход или сопровождение. Уточни, кто его издал, к кому оно относится и распространяется ли на сопровождаемого прокурора.",
+        "4) Если предъявлено законное и применимое к ситуации требование, не игнорируй его и не оказывай физического сопротивления. Уточни объём ограничения, сообщи руководству USSS и сопровождаемому лицу, зафиксируй основания и дальнейшие действия.",
+        "5) Если основание не названо или не относится к сопровождаемому лицу, спокойно разъясни статус охранной задачи, попроси не препятствовать проходу и зафиксируй разговор. Спор о полномочиях передай руководству и прокурору, а не разрешай силой.",
+        "",
+        "3. ГОТОВЫЕ ФРАЗЫ ДЛЯ ОТЫГРОВКИ",
+        "Первая реплика — выяснить основание:",
+        "«Сотрудник Секретной службы, нахожусь при исполнении и осуществляю сопровождение прокурора. Уточните, пожалуйста: вы требуете остановиться мне, сопровождаемому прокурору или всей группе? Назовите правовое основание и конкретное распоряжение, на которое вы ссылаетесь».",
+        "Если статус защитной миссии подтверждён:",
+        "«Сопровождаемое лицо находится под государственной охраной. Согласно статье 4, части 3, пункту „е“ Закона о USSS, на время сопровождения сотрудники Секретной службы вправе беспрепятственно пересекать и находиться на территории, где сопровождаемое лицо вправе находиться по его приглашению. Я готов соблюдать законные требования. Прошу пояснить, какое именно ограничение действует в данном месте и на каком основании».",
+        "Если сотрудник не предъявляет основания и фактически препятствует сопровождению:",
+        "«Повторно прошу не препятствовать выполнению служебной задачи по сопровождению. Согласно статье 14, части 1 Закона о USSS, законные требования сотрудника Секретной службы при исполнении обязательны для исполнения. Прошу назвать правовое основание вашего вмешательства. Разговор и обстоятельства остановки будут зафиксированы и переданы руководству для правовой оценки».",
+        "Если сотрудник предъявляет документ или распоряжение:",
+        "«Принял. Прошу уточнить, на кого распространяется это распоряжение и ограничивает ли оно проход сопровождаемого прокурора либо только мои действия. Я зафиксирую реквизиты документа и незамедлительно сообщу руководству и сопровождаемому лицу».",
+        "",
+        "4. КАКИЕ СТАТЬИ МОГУТ ИМЕТЬ ЗНАЧЕНИЕ",
+        "• Статья 4 Закона о USSS — статус защитной миссии и пределы права сопровождения.",
+        "• Статья 7 ч. 1 п. «б» и «в» Закона о USSS — обязанности по сопровождению транспортных средств объектов охраны и поддержанию общественного порядка, необходимого для их безопасности.",
+        "• Статья 14 ч. 1 Закона о USSS — сотрудник при исполнении является представителем власти; обязательны именно его законные требования.",
+        "• Статья 17.6 УК — может рассматриваться только при доказанном неповиновении законному требованию правомочного лица либо реальном воспрепятствовании исполнению служебных обязанностей. Сам спор или просьба остановиться не позволяют автоматически объявить сотруднику ОСПД обвинение по этой статье.",
+        "• Статья 16.10.1 УК — имеет значение только при злостном неисполнении или воспрепятствовании исполнению конкретного вступившего в силу судебного акта, постановления прокуратуры, ордера или другого прямо перечисленного в статье документа. Обычная остановка сопровождающего сама по себе под эту статью не подпадает.",
+        "• Статьи 8 и 10 Закона о USSS регулируют физическую силу и специальные средства. Они не дают права применять силу или наручники только потому, что сотрудник ОСПД остановил тебя; должны быть самостоятельные законные основания и соблюдены условия этих статей.",
+        "• Статья 14 ч. 2 Закона о USSS устанавливает защиту сотрудника при исполнении от привода, задержания и обыска с прямо указанными исключениями. Это не абсолютный иммунитет и не отменяет законные решения уполномоченных лиц.",
+        "",
+        "5. ЧЕГО НЕ ДЕЛАТЬ",
+        "Не задерживай сотрудника ОСПД только за то, что он попытался остановить сопровождение. Не доставай оружие, не применяй силу и не надевай наручники без отдельного основания. Не называй статью 17.6 уже совершённым преступлением до проверки законности требования, статуса сопровождаемого лица и фактического препятствования.",
+        "",
+        "ВАЖНОЕ ОГРАНИЧЕНИЕ ИСТОЧНИКОВ",
+        "В доступном правовом корпусе MAJESTIC есть Закон о USSS, УК и КоАП, но отдельного закона или регламента ОСПД нет. Поэтому я не буду выдумывать полномочия ОСПД или утверждать, что любой его сотрудник не вправе останавливать сопровождение. Для окончательного вывода нужна норма ОСПД, регулирующая его полномочия и основания остановки.",
+        "",
+    ])
+    return "\n".join(lines)
+
+
+def is_usss_interference_case(value: str) -> bool:
+    text = _normalized_text(value)
+    explicit_refusal = _has_refusal_to_leave(value)
+    explicit_non_interference = _lexicon_contains(value, "explicit_non_interference") or bool(re.search(
+        r"(?:никому\s+не\s+меша\w*|не\s+меша\w*|не\s+препятств\w*|не\s+вмешива\w*|не\s+блокиру\w*|не\s+созда\w*\s+помех)",
+        text,
+    ))
+    if explicit_non_interference and not explicit_refusal:
+        return False
+
+    government_place = _lexicon_contains(value, "government_building") or bool(re.search(
+        r"(холл|лобби|вестибюл\w*|фойе|правительств\w*|государственн\w*\s+здани\w*|правительственн\w*\s+здани\w*|госздани\w*|гавермент|говормент|говермент|говороминт|government)",
+        text,
+    ))
+    lawful_demand = _has_lawful_demand(value) or bool(re.search(
+        r"(законн\w*\s+требован\w*|устн\w*\s+требован\w*|предупрежд\w*|требован\w*)",
+        text,
+    ))
+    actual_obstruction = (_lexicon_contains(value, "actual_obstruction") or _lexicon_contains(value, "obstruction")) or bool(re.search(
+        r"(меша\w*|препятств\w*|вмешива\w*|блокиру\w*|перекрыл\w*\s+проход|не\s+пропуска\w*|не\s+да\w*\s+пройти).{0,100}(работ\w*|служеб\w*|исполн\w*|проход\w*)",
+        text,
+    ))
+
+    # Refusal in a government lobby after an explicit demand is a concrete incident signal.
+    # A visitor's lack of a stated purpose, by itself, is deliberately not enough.
+    if explicit_refusal and government_place and lawful_demand:
+        return True
+    if actual_obstruction and government_place:
+        return True
+
+    patterns = (
+        r"(меша\w*|препятств\w*|вмешива\w*|блокиру\w*).{0,100}(работ\w*|служеб\w*|исполн\w*)",
+        r"(не\s+покида\w*|не\s+уход\w*|не\s+выход\w*|отказыва\w*\s+(?:покинуть|уходить|выходить)|игнориру\w*).{0,100}(холл|лобби|вестибюл\w*|фойе|помещ\w*|здани\w*|требован\w*)",
+        r"(холл|лобби|вестибюл\w*|фойе|помещ\w*|здани\w*).{0,140}(меша\w*|препятств\w*|блокиру\w*|не\s+покида\w*|не\s+уход\w*|не\s+выход\w*|отказыва\w*)",
+        r"(игнориру\w*|не\s+исполня\w*|отказыва\w*\s+выполнять).{0,100}(законн\w*\s+требован\w*|требован\w*\s+сотрудник\w*)",
+    )
+    return any(re.search(pattern, text) for pattern in patterns)
+
+
+def is_usss_lobby_refusal_case(value: str) -> bool:
+    """Narrow case: person remains in a government lobby after an explicit leave demand."""
+    return (
+        _lexicon_contains(value, "government_building")
+        and _has_refusal_to_leave(value)
+        and _has_lawful_demand(value)
+    )
+
+
+SEMANTIC_CONCEPT_GROUPS = {
+    # Everyday wording -> legal language used in statute titles and article text.
+    "physical_assault": (
+        "ударил", "удар", "избил", "побил", "дрался", "напал",
+        "причинил физическую боль", "нанес боль", "нанёс боль", "побои",
+        "физическое насилие", "вмазал", "дал по лицу", "приложил", "махач",
+    ),
+    "injury": (
+        "травма", "перелом", "кровотечение", "ранение", "вред здоровью",
+        "повредил здоровье", "телесное повреждение", "увечье",
+    ),
+    "noncompliance": (
+        "не подчинился", "не подчиняется", "ослушался", "отказался выполнить",
+        "игнорировал требование", "игнорирует требование", "не исполнил приказ",
+        "не выполнил распоряжение", "неповиновение",
+    ),
+    "obstruction": (
+        "мешал работе", "мешал работать", "не давал работать", "блокировал проход",
+        "не пропускал", "сорвал работу", "вмешался в исполнение обязанностей",
+        "препятствовал исполнению", "воспрепятствование",
+    ),
+    "public_disorder": (
+        "матерился", "ругался матом", "нецензурная брань", "орал", "кричал",
+        "приставал", "нарушал порядок", "дебош", "хулиганил",
+    ),
+    "property_damage": (
+        "сломал", "разбил", "испортил", "повредил имущество", "уничтожил имущество",
+        "разрушил", "царапал автомобиль", "покорежил", "покоцал", "повреждение имущества",
+    ),
+    "weapon_threat": (
+        "пистолет", "огнестрельное оружие", "холодное оружие", "ствол", "пушка", "стрелял",
+        "выстрелил", "угрожал оружием", "направил оружие", "вооруженное нападение",
+        "вооружённое нападение", "достал ствол", "направил ствол",
+    ),
+    "search_and_seizure": (
+        "обыск", "досмотр", "проверить сумку", "проверить вещи", "личные вещи",
+        "изъять", "изъятие имущества", "изъял предмет", "прошмонал", "шмон",
+        "обыскал карманы", "перетряхнул сумку", "забрал телефон",
+    ),
+    "detention": (
+        "задержать", "задержание", "арестовать", "наручники", "доставить в участок",
+        "ограничить свободу", "не отпускать", "повязали", "забрали в участок",
+        "закрыли в кпз", "взяли под стражу", "посадили в изолятор",
+    ),
+    "controlled_substances": (
+        "наркотики", "наркотическое вещество", "психотропное вещество", "закладка", "закладку", "порошок", "пакет с порошком",
+        "запрещенные вещества", "запрещённые вещества", "хранение наркотиков",
+    ),
+    "official_documents": (
+        "ордер", "постановление", "приказ", "судебный акт", "предписание",
+        "повестка", "протокол", "решение суда", "вступил в силу",
+    ),
+    "vehicle_incident": (
+        "дтп", "авария", "сбил человека", "угнал автомобиль", "погоня",
+        "опасное вождение", "пьяный за рулём", "пьяный за рулем",
+    ),
+}
+
+
+def _row_relevance_score(
+    situation: str,
+    row: sqlite3.Row,
+    semantic_scores: dict[tuple[str, str, str], float] | None = None,
+) -> float:
+    text = _normalized_text(situation)
+    category = str(row["category"])
+    article = str(row["article"])
+    score = 0.0
+
+    if category == "criminal" and article == "17.6":
+        if (
+            is_usss_interference_case(situation)
+            or is_usss_lobby_refusal_case(situation)
+            or is_prosecutor_escort_interference_case(situation)
+        ):
+            # Refusal phrases often begin with a grammatical negation ("не выходит").
+            # Their meaning is verified by the dedicated scenario detector, not by
+            # _has_positive_action(), which intentionally suppresses negated events.
+            return 15.0
+        return 0.0
+
+    if category == "criminal" and article == "16.10.1":
+        context = interpret_situation_context(situation)
+        non_execution = _has_positive_action(
+            situation,
+            r"(отказ\w*|не\s+исполн\w*|уклон\w*|воспрепятств\w*|препятств\w*|злостн\w*|игнорир\w*)",
+        )
+        if context["mission"] != "court_order_execution" or not (non_execution or _court_act_obstruction_present(situation)):
+            return 0.0
+        score += 10.0
+
+    if category == "administrative":
+        for hint in ADMIN_ARTICLE_HINTS.get(article, ()):
+            if _has_positive_action(situation, _phrase_pattern(hint)):
+                score += 12.0
+        if score:
+            return score
+
+    semantic_key = (category, str(row["law_title"]), article)
+    if semantic_scores:
+        score += semantic_scores.get(semantic_key, 0.0)
+
+    searchable = _normalized_text(
+        str(row["law_title"]) + " " + article + " " + str(row["title"]) + " " + str(row["body"])
+    )
+    title = _normalized_text(str(row["title"]))
+    for concept_name, concept_terms in SEMANTIC_CONCEPT_GROUPS.items():
+        if not _positive_concept_present(situation, concept_name):
+            continue
+        article_has_concept = any(_normalized_text(term) in searchable for term in concept_terms)
+        if article_has_concept:
+            title_has_concept = any(_normalized_text(term) in title for term in concept_terms)
+            score += 7.0 if title_has_concept else 3.0
+
+    tokens = set(re.findall(r"[a-zа-яё0-9]{3,}", text))
+    tokens -= SEMANTIC_STOP_WORDS
+    for token in tokens:
+        if token in searchable:
+            score += 4.0 if token in title else 1.0
+        elif len(token) >= 5:
+            stem = _semantic_stem(token)
+            if stem and any(_semantic_stem(word) == stem for word in re.findall(r"[a-zа-яё0-9]{3,}", searchable)):
+                score += 3.0 if any(_semantic_stem(word) == stem for word in re.findall(r"[a-zа-яё0-9]{3,}", title)) else 1.0
+    return score
+
+
+def legal_matches(situation: str, limit: int = 28) -> list[sqlite3.Row]:
+    detention_request = _has_positive_action(
+        situation,
+        r"задерж\w*|арест\w*|достав\w*|обыск\w*|досмотр\w*|сопротив\w*|"
+        r"наруч\w*|спецсредств\w*|оружи\w*|применени[ея]\s+сил",
+    ) or any(_positive_concept_present(situation, concept) for concept in (
+        "detention", "search_and_seizure", "weapon_threat",
+    ))
+    with connect_db() as db:
+        rows = db.execute(
+            "SELECT category, law_title, article, title, body, source FROM legal_articles"
+        ).fetchall()
+    if not rows:
+        return []
+
+    by_key = {
+        (row["category"], row["law_title"], row["article"]): row
+        for row in rows
+    }
+    required = (
+        list(BASE_LEGAL_REFERENCES) + list(ADMIN_BASE_REFERENCES)
+        + list(CONSTITUTION_BASE_REFERENCES)
+        + list(PROCEDURAL_BASE_REFERENCES)
+        + list(ETHICS_BASE_REFERENCES)
+    )
+    if detention_request:
+        required.extend(DETENTION_LEGAL_REFERENCES)
+        required.extend(PROCEDURAL_DETENTION_REFERENCES)
+        required.extend(CONSTITUTION_DETENTION_REFERENCES)
+    if is_usss_interference_case(situation):
+        required.extend(USSS_INTERFERENCE_LEGAL_REFERENCES)
+        required.extend((("constitution", CONSTITUTION_LAW_TITLE, "123"), ("constitution", CONSTITUTION_LAW_TITLE, "32"), ("procedural", PROCEDURAL_LAW_TITLE, "36")))
+    if is_usss_lobby_refusal_case(situation):
+        required.extend((("procedural", PROCEDURAL_LAW_TITLE, "16"), ("procedural", PROCEDURAL_LAW_TITLE, "31"), ("procedural", PROCEDURAL_LAW_TITLE, "32")))
+        required.extend((("ethics", ETHICS_LAW_TITLE, "8.1"), ("ethics", ETHICS_LAW_TITLE, "8.2"), ("ethics", ETHICS_LAW_TITLE, "9")))
+        required.extend((("constitution", CONSTITUTION_LAW_TITLE, "123"), ("constitution", CONSTITUTION_LAW_TITLE, "32")))
+    if _has_positive_action(situation, r"обыск|досмотр|изъят|личн\w* вещ|транспортн\w* средств"):
+        required.extend(PROCEDURAL_SEARCH_REFERENCES)
+        required.extend(CONSTITUTION_SEARCH_REFERENCES)
+    mission_context = interpret_situation_context(situation)
+    if mission_context["mission"] == "protective_escort" or is_prosecutor_escort_interference_case(situation):
+        required.extend(PROSECUTOR_ESCORT_LEGAL_REFERENCES)
+        required.extend((("procedural", PROCEDURAL_LAW_TITLE, "36"), ("ethics", ETHICS_LAW_TITLE, "8.1"), ("ethics", ETHICS_LAW_TITLE, "9")))
+    if mission_context["mission"] == "court_order_execution":
+        required.extend(COURT_ORDER_EXECUTION_LEGAL_REFERENCES)
+        required.extend(PROCEDURAL_DETENTION_REFERENCES)
+        required.extend((("procedural", PROCEDURAL_LAW_TITLE, "34"), ("procedural", PROCEDURAL_LAW_TITLE, "35")))
+    for _, group in _active_legal_relationship_groups(situation):
+        for category, article in group["references"]:
+            required.extend(key for key in by_key if key[0] == category and key[2] == article)
+
+    selected = []
+    selected_keys = set()
+    for key in required:
+        row = by_key.get(key)
+        if row is not None and key not in selected_keys:
+            selected.append(row)
+            selected_keys.add(key)
+
+    semantic_scores = _semantic_retrieval_scores(situation, rows)
+    scored = []
+    for row in rows:
+        score = _row_relevance_score(situation, row, semantic_scores)
+        if score:
+            key = (row["category"], row["law_title"], row["article"])
+            scored.append((score, key, row))
+    scored.sort(key=lambda item: (-item[0], item[1][0], item[1][1], item[1][2]))
+    max_results = max(limit, len(selected))
+    for _, key, row in scored:
+        if key in selected_keys:
+            continue
+        if len(selected) >= max_results:
+            break
+        selected.append(row)
+        selected_keys.add(key)
+    return selected
+
+def _article_reference(row) -> str:
+    title = row["law_title"] + ", статья " + row["article"]
+    if row["title"]:
+        title += " — " + row["title"]
+    return title
+
+
+
+def _plain_article_explanation(row, situation: str) -> str:
+    """Explain a retrieved source in plain Russian without replacing its exact text."""
+    category = str(row["category"])
+    article = str(row["article"])
+    text = _normalized_text(situation)
+    if category == "constitution":
+        if article in {"8", "116", "117", "119", "120", "121"}:
+            return "Проверь юридическую силу применяемого правила. Нижестоящий акт или внутренний документ не может отменять Конституцию и акты более высокой силы."
+        if article == "123":
+            return "Внутренние приказы ведомства регулируют сотрудников ведомства и сами по себе не создают обязательных требований для граждан."
+        if article in {"22", "22.1", "32", "34", "35"}:
+            return "Любое ограничение свободы или вмешательство в права человека должно иметь конкретное законное основание; вина и допустимость доказательств не предполагаются заранее."
+        if article in {"23", "24", "25"}:
+            return "Проверь самостоятельное основание и пределы вмешательства в имущество, документы и личные данные; нельзя подменять досмотр обыском или изъятием."
+        if article in {"103", "104", "106", "107", "108"}:
+            return "При взаимодействии с журналистом необходимо учитывать свободу прессы; ограничение съёмки или распространения информации требует конкретного законного, необходимого и соразмерного основания."
+        if article in {"36", "37", "38", "48", "49", "53", "54", "55"}:
+            return "Норма описывает устройство органов и пределы их компетенции; сама по себе ведомственная принадлежность не даёт сотруднику дополнительных полномочий."
+    if category == "procedural":
+        if article in {"10", "15", "16", "17", "20", "22", "23", "26", "27"}:
+            return "Используй эту норму для проверки законного основания, последовательности задержания/ареста, прав задержанного и условий освобождения. Не переходи к лишению свободы по одному подозрению или отказу без предусмотренного основания."
+        if article in {"28", "29", "4", "51", "53", "54"}:
+            return "Норма разграничивает осмотр, досмотр, обыск и изъятие. Установи точный вид действия и отдельное правовое основание до вмешательства."
+        if article in {"31", "32"}:
+            return "Норма регулирует обязательную видеофиксацию и сохранение записи. Зафиксируй ход действий и сохрани доказательства в установленный срок."
+        if article in {"34", "35", "36", "61", "78"}:
+            return "Проверь компетенцию, законность распоряжения, применимую процедуру и определения терминов; не расширяй полномочие по аналогии."
+        if article in {"3", "6", "11", "12", "13", "13.1", "14"}:
+            return "Норма устанавливает требования к достоинству личности, доказательствам и доказыванию. Фиксируй факты и отделяй подтверждённое от предположений."
+    if category == "ethics":
+        if article in {"8.1", "8.2", "9", "13"}:
+            return "Сотрудник должен сохранять объективность и уважительный тон, действовать в пределах закона и не использовать должность или статус для давления."
+        if article in {"10", "11"}:
+            return "Сотрудник обязан добросовестно исполнять обязанности, соблюдать закон и сохранять конфиденциальную информацию."
+    return "Сопоставь факты ситуации со всеми условиями и исключениями нормы. Само наличие статьи не означает, что её состав или основание уже доказаны."
+
+
+def _action_step_legal_basis(situation: str, step: dict, matches: list[sqlite3.Row]) -> list[str]:
+    """Attach only exact references present in the retrieved legal corpus."""
+    context = interpret_situation_context(situation)
+    if context["key"] == "escort_ospd_presence":
+        title = _normalized_text(str(step.get("title", "")))
+        if "уточни основание вопроса" not in title:
+            return []
+        for row in matches:
+            if row["category"] == "usss" and row["article"] == "4":
+                return [_article_reference(row)]
+        return []
+    text = _normalized_text(str(step.get("title", "")) + " " + str(step.get("detail", "")))
+    available = {(str(row["category"]), str(row["article"])): row for row in matches}
+    semantic_scores = _semantic_retrieval_scores(situation, matches)
+    keys = []
+    def add(category, article):
+        key = (category, article)
+        row = available.get(key)
+        if row is not None and key not in keys and _article_candidate_is_applicable(situation, row, semantic_scores):
+            keys.append(key)
+
+    if re.search(r"удостовер|представ|личност|документ", text):
+        add("usss", "6")
+        add("procedural", "36")
+        add("constitution", "37")
+    if re.search(r"режим доступ|покин|холл|требован|отказ|неповинов|препятств", text):
+        for key in (("usss","6"),("usss","14"),("criminal","17.6"),
+                    ("constitution","32"),("constitution","123"),("procedural","36")):
+            add(*key)
+    if re.search(r"задерж|арест|достав|ограничен.*свобод", text):
+        for key in (("procedural","10"),("procedural","15"),("procedural","16"),
+                    ("procedural","17"),("procedural","20"),("procedural","22"),
+                    ("procedural","23"),("constitution","22"),("constitution","22.1"),
+                    ("constitution","34"),("usss","6"),("usss","8"),("usss","10")):
+            add(*key)
+    if re.search(r"обыск|досмотр|изъят|поиск.*вещ|личн.*вещ", text):
+        for key in (("procedural","4"),("procedural","28"),("procedural","29"),
+                    ("procedural","34"),("constitution","23"),("constitution","24"),
+                    ("constitution","35")):
+            add(*key)
+    if re.search(r"видео|запис|доказ|свидетел|зафикс|сохрани", text):
+        for key in (("procedural","11"),("procedural","12"),("procedural","13"),
+                    ("procedural","14"),("procedural","31"),("procedural","32"),
+                    ("constitution","35"),("ethics","6"),("ethics","9")):
+            add(*key)
+    if re.search(r"сопровожд|охран|маршрут|защитн.*мисси", text):
+        for key in (("usss","4"),("usss","7"),("constitution","39"),
+                    ("constitution","40"),("procedural","36"),("ethics","8.1")):
+            add(*key)
+    if re.search(r"компетен|ведомств|подразделен|юрисдикц", text):
+        for key in (("procedural","34"),("procedural","35"),
+                    ("constitution","36"),("constitution","37"),("constitution","48"),
+                    ("constitution","49"),("constitution","53"),("constitution","55")):
+            add(*key)
+    if re.search(r"журнал|сми|съемк|съёмк|сним|камера|weazel", text):
+        for key in (("constitution","103"),("constitution","104"),
+                    ("constitution","106"),("constitution","107"),("procedural","31")):
+            add(*key)
+    if re.search(r"сотрудник|граждан|уваж|спокой|долож|руковод", text):
+        for key in (("ethics","8.1"),("ethics","8.2"),("ethics","9"),("ethics","13")):
+            add(*key)
+
+    if not keys:
+        for key in (("constitution","8"),("procedural","3"),("procedural","36"),("ethics","9")):
+            add(*key)
+    # Keep one primary citation beside a step; the compact article cards below carry
+    # the full explanations and source text for the situation as a whole.
+    return [_article_reference(available[key]) for key in keys[:1]]
+
+
+def attach_action_step_legal_basis(situation: str, steps: list[dict], matches: list[sqlite3.Row]) -> list[dict]:
+    result = []
+    for raw in steps:
+        item = dict(raw)
+        item["legal_basis"] = _action_step_legal_basis(situation, item, matches)
+        result.append(item)
+    return result
+
+
+
+def _article_relationship_metadata(
+    situation: str,
+    row: sqlite3.Row,
+    matches: list[sqlite3.Row],
+) -> dict:
+    category, article = str(row["category"]), str(row["article"])
+    review = _article_specific_review(situation, row)
+    status = review["status"] if review else "relevant"
+    note = review["note"] if review else "Норма связана с описанной ситуацией; её конкретные элементы и условия применения всё равно проверяются по полному тексту."
+    key = (category, article)
+    active_groups = []
+    related = []
+    available = {(str(item["category"]), str(item["article"])): item for item in matches}
+    for group_key, group in _active_legal_relationship_groups(situation):
+        if key in group["references"]:
+            active_groups.append(group["title"])
+            for other_key in group["references"]:
+                other = available.get(other_key)
+                if other is None or other_key == key:
+                    continue
+                if _article_candidate_is_applicable(situation, other) and _article_reference(other) not in related:
+                    related.append(_article_reference(other))
+    return {
+        "legal_role": _legal_role_label(category, article),
+        "applicability_status": status,
+        "applicability_note": note,
+        "relationship_groups": active_groups[:3],
+        "related_references": related[:3],
+    }
+
+
+def build_legal_window_articles(situation: str, matches: list[sqlite3.Row], selected_rows=None, limit: int = 12) -> list[dict]:
+    """Return exact source text plus a bounded plain-language application note."""
+    context = interpret_situation_context(situation)
+    if context["key"] == "escort_ospd_presence":
+        row = next((item for item in matches if item["category"] == "usss" and item["article"] == "4"), None)
+        if row is None:
+            return []
+        return [{
+            "law_title": str(row["law_title"]),
+            "article": str(row["article"]),
+            "title": str(row["title"]),
+            "reference": _article_reference(row),
+            "source": str(row["source"]),
+            "text": str(row["body"]),
+            "explanation": "Статья 4 ч. 3 п. «е» разрешает не более чем двум сотрудникам USSS сопровождать объект защитной миссии на территории, где сам сопровождаемый вправе находиться, по его приглашению. Это не даёт безусловного доступа в закрытые помещения ОСПД.",
+            "legal_role": "Условия сопровождения",
+            "applicability_status": "conditional",
+            "applicability_note": "Сначала подтверди, что сопровождаемый имеет статус объекта защитной миссии и вправе находиться в ОСПД.",
+            "relationship_groups": [],
+            "related_references": [],
+        }]
+    if context["mission"] == "protective_escort" and context["key"] == "general":
+        available = {(str(row["category"]), str(row["article"])): row for row in matches}
+        escort_rows = [
+            available[key] for key in (("usss", "4"), ("usss", "7"))
+            if key in available
+        ]
+        if escort_rows:
+            output = []
+            for row in escort_rows[:2]:
+                metadata = _article_relationship_metadata(situation, row, matches)
+                article = str(row["article"])
+                explanation = (
+                    "Статья 4 ч. 2 определяет статус объекта защитной миссии, а ч. 3 п. «е» — право сопровождения не более чем двумя сотрудниками на территории, где сопровождаемый вправе находиться, по его приглашению."
+                    if article == "4"
+                    else "Статья 7 закрепляет обязанности USSS по выполнению защитной миссии. Применяй её вместе с условиями статуса объекта и права сопровождаемого находиться в конкретном месте."
+                )
+                output.append({
+                    "law_title": str(row["law_title"]),
+                    "article": str(row["article"]),
+                    "title": str(row["title"]),
+                    "reference": _article_reference(row),
+                    "source": str(row["source"]),
+                    "text": str(row["body"]),
+                    "explanation": explanation,
+                    **metadata,
+                })
+            return output
+
+    semantic_scores = _semantic_retrieval_scores(situation, matches)
+    ranked = []
+    seen = set()
+    preferred = []
+    selected_reason_by_key = {}
+    for selected in (selected_rows or []):
+        if isinstance(selected, dict) and isinstance(selected.get("row"), sqlite3.Row):
+            row = selected["row"]
+            preferred.append(row)
+            selected_reason_by_key[(str(row["category"]), str(row["article"]))] = str(selected.get("reason", "")).strip()
+    for row in preferred + list(matches):
+        key = (str(row["category"]), str(row["law_title"]), str(row["article"]))
+        if key in seen or not _article_candidate_is_applicable(situation, row, semantic_scores):
+            continue
+        seen.add(key)
+        ranked.append(row)
+    ranked.sort(
+        key=lambda row: (
+            0 if row in preferred else 1,
+            -_row_relevance_score(situation, row, semantic_scores),
+            str(row["category"]), str(row["law_title"]), str(row["article"])
+        )
+    )
+    output = []
+    for row in ranked[:limit]:
+        metadata = _article_relationship_metadata(situation, row, matches)
+        output.append({
+            "law_title": str(row["law_title"]),
+            "article": str(row["article"]),
+            "title": str(row["title"]),
+            "reference": _article_reference(row),
+            "source": str(row["source"]),
+            "text": str(row["body"]),
+            "explanation": (selected_reason_by_key.get((str(row["category"]), str(row["article"])), "")[:360] or _plain_article_explanation(row, situation)),
+            **metadata,
+        })
+    return output
+
+
+def _administrative_sanctions(row) -> list[str]:
+    result = []
+    for line in row["body"].splitlines():
+        stripped = line.strip()
+        if re.search(r"наказание|штраф", stripped, re.I):
+            result.append(stripped)
+    return result[:4]
+
+def employee_action_plan(situation: str) -> dict:
+    """Return a mission-aware officer plan and an on-scene verification checklist; never ask follow-up questions."""
+    context = interpret_situation_context(situation)
+    text = _normalized_text(situation)
+    scenario = context["key"]
+    mission = context["mission"]
+    immediate_risk = _has_positive_action(
+        situation,
+        r"(оружи\w*|выстрел\w*|стрел\w*|напал\w*|нападени\w*|драка|избил\w*|ударил\w*|"
+        r"угрожа\w*|кровотеч\w*|без сознани\w*|ранен\w*)",
+    ) or any(
+        _positive_concept_present(situation, concept)
+        for concept in ("physical_assault", "weapon_threat", "injury")
+    )
+
+    if context["key"] == "escort_ospd_presence" and not immediate_risk:
+        return {
+            "steps": [
+                {
+                    "title": "1. Объясни цель присутствия",
+                    "detail": "Ответь: «Я сотрудник USSS. Нахожусь в ОСПД при исполнении и сопровождаю лицо в рамках служебного задания. Готов предъявить удостоверение и подтвердить основание сопровождения. Подскажите, действует ли здесь конкретное ограничение на нахождение сопровождаемого лица?»"
+                },
+                {
+                    "title": "2. Подтверди личность и задачу",
+                    "detail": "Предъяви служебное удостоверение. Назови, кого сопровождаешь и цель присутствия в объёме, который разрешено раскрыть. Если требуется подтверждение приказа или статуса охраняемого лица — свяжись с руководителем USSS."
+                },
+                {
+                    "title": "3. Уточни основание вопроса ОСПД",
+                    "detail": "Спокойно попроси сотрудника назвать конкретное ограничение доступа или распоряжение и уточнить, распространяется ли оно на сопровождаемое лицо. Не спорь о полномочиях и не мешай работе ОСПД; до выяснения согласуй дальнейшие действия с руководителем и не оставляй охраняемое лицо без необходимого сопровождения."
+                }
+            ],
+            "checks_to_verify": [
+                "Подтверждён ли статус сопровождаемого лица как объекта защитной миссии по статье 4 ч. 2 Закона о USSS или отдельным приказом.",
+                "Вправе ли сопровождаемое лицо находиться в ОСПД: право сотрудников USSS следовать за ним по статье 4 ч. 3 п. «е» действует только на территории, где вправе находиться сам сопровождаемый."
+            ]
+        }
+
+    if context["key"] == "detention" and mission != "court_order_execution":
+        return {
+            "steps": [
+                {"title": "1. Подтверди основание", "detail": "До ограничения свободы проверь по статье 16 Процессуального кодекса одно конкретное основание: задержание с поличным, явные следы, три независимых свидетеля, фото/видео, действующий ордер, требование прокурора, ориентировка или боло-розыск. Если ни одного основания нет — не задерживай и не надевай наручники. Если дело квалифицируется как административное, отдельно проверь основания и порядок по статье 1.14 Административного кодекса: это другой вид кратковременного задержания, а не замена уголовной процедуре."},
+                {"title": "2. Начни задержание и включи видеозапись", "detail": "Только после подтверждения основания надень наручники по статье 17 ч. 1 п. 1 и непрерывно фиксируй процедуру на видео по статье 23. Не применяй силу автоматически: спецсредства и физическая сила требуют собственных условий."},
+                {"title": "3. Представься и зачитай Миранду дословно", "detail": "Назови имя, должность и USSS, предъяви служебное удостоверение. Затем произнеси без пересказа: «Вы имеете право хранить молчание. Всё, что вы скажете, может и будет использовано против Вас в суде. Вы имеете право на один телефонный звонок. Также Вы имеете право на частного либо государственного адвоката. Если вам необходим адвокат, он будет для Вас запрошен. Вам ясны Ваши права?» Зачитай чётко и умеренным темпом. При первом отказе воспринимать права зачитай их повторно; при последующих отказах повторять не требуется (ст. 17 ч. 4). "},
+                {"title": "4. Объяви причину задержания", "detail": "Скажи человеку, какое именно действие ему вменяется и по какой статье: «Вы задержаны по подозрению в [факт/событие] на основании [конкретное основание] и статьи [номер]». Не называй его виновным и не подменяй факты предположениями."},
+                {"title": "5. Выполни первичные действия и доставь", "detail": "Первичный обыск — только по усмотрению сотрудника в рамках статьи 17; не проводи автоматически обыск жилища или транспорта. Доставь в ОСПД, если это установленное место приёма и процессуального оформления; статья 17 прямо называет полицейский участок, департамент шерифа или штаб-квартиру FIB."},
+                {"title": "6. Передай дело процессуальному сотруднику", "detail": "Передай уполномоченному сотруднику ОСПД основания и материалы, видеозапись, данные свидетелей и изъятое в установленном порядке. На месте проверь документы/фоторобот, проведи необходимые процессуальные действия, обеспечь адвоката и звонок до 3 минут. Если задержан госслужащий — сразу уведомь руководство и прокуратуру по статье 19."}
+            ],
+            "checks_to_verify": [
+                "Есть ли конкретное и подтверждённое основание задержания из статьи 16; совпадает ли человек с ордером, ориентировкой или записью розыска.",
+                "ОСПД действительно принимает этот вид задержанных; если дело региональное, кому по юрисдикции передать лицо — PD или департаменту шерифа."
+            ]
+        }
+
+    if is_usss_lobby_refusal_case(situation):
+        repeated = bool(re.search(r"(\bдва\b|\bдве\b|дважды|втор\w*\s+требован|повторн\w*\s+требован)", text))
+        return {
+            "steps": [
+                {
+                    "title": "Проверь режим доступа и представься",
+                    "detail": "Убедись, что холл относится к помещению, вверенному Правительству, и что ограничение доступа/пребывания действительно установлено по статье 6 ч. 1 п. «д» Закона о USSS. Не подменяй режим доступа внутренним приказом для сотрудников: статья 123 Конституции не распространяет внутренние правила ведомства на граждан. Представься и при необходимости проверь документы по статье 6 ч. 1 п. «в» Закона о USSS."
+                },
+                {
+                    "title": "Зафиксируй отказ после требования",
+                    "detail": ("Запиши оба требования дословно, время каждого, ответ посетителя и отказ выйти. " if repeated else "Запиши точное требование, время, ответ посетителя и отказ выйти. ") + "Веди видеофиксацию по статье 31 Процессуального кодекса, сохрани запись по статье 32 и отметь свидетелей; не подменяй фактическое препятствование предположением о цели визита."
+                },
+                {
+                    "title": "Передай на правовую оценку",
+                    "detail": "При подтверждённой законности требования оцени признаки статьи 17.6 УК и доложи руководителю. До задержания проверь самостоятельное основание по статье 16 Процессуального кодекса; порядок задержания — статья 17; стадии силы и законность приказа — статья 36. Не задерживай и не применяй силу автоматически: для мер USSS нужны также основания и условия статей 6, 8 и 10 Закона о USSS."
+                }
+            ],
+            "checks_to_verify": [
+                "Холл действительно находится в помещении, вверенном Правительству, и на нём действует установленное ограничение доступа/пребывания по статье 6 ч. 1 п. «д».",
+                "Требование исходило от уполномоченного сотрудника, было конкретным, понятным и законным; человек понял, что именно от него требуют.",
+                "Подтверждены факт отказа и его обстоятельства; отсутствие цели визита не используется как единственное основание обвинения.",
+                "Для любой принудительной меры отдельно установлены её правовое основание, необходимость и пределы."
+            ]
+        }
+
+    plan: list[dict[str, str]] = []
+    if immediate_risk:
+        plan.append({
+            "title": "Сначала обеспечь безопасность",
+            "detail": "Оцени непосредственную угрозу, сохрани безопасную дистанцию и укрытие, защити людей, при необходимости запроси поддержку и медицинскую помощь. Не начинай спор или оформление, пока непосредственная опасность не контролируется.",
+        })
+    else:
+        plan.append({
+            "title": "Оцени обстановку",
+            "detail": "Убедись, что место безопасно, определи участников и не провоцируй конфликт. Если появляется непосредственная угроза, сначала переходи к мерам безопасности и вызову поддержки.",
+        })
+
+    plan.append({
+        "title": "Представься и покажи удостоверение",
+        "detail": "При первом безопасном контакте назови своё имя, должность и подразделение USSS, предъяви служебное удостоверение и кратко объясни причину обращения. При непосредственной опасности сделай это, как только станет безопасно. Удостоверение подтверждает личность и статус, но само по себе не создаёт дополнительных полномочий.",
+    })
+    plan.append({
+        "title": "Установи факты и роли",
+        "detail": "Определи участников, их роли, конкретные действия, время, место и последствия. Отделяй то, что сотрудник видел лично, от слов участников и уже подтверждённых документов. Не объявляй человека виновным до проверки.",
+    })
+
+    if mission == "court_order_execution":
+        plan.append({
+            "title": "Подготовь исполнение судебного решения или ордера",
+            "detail": "Изучи полный документ и его резолютивную часть. Сверь выдавший орган, реквизиты и действительность документа, вступление в силу, точные данные лица, место исполнения и конкретное предписанное действие. Убедись, что документ действительно предусматривает задержание/арест, а не иную меру, и что исполнение поручено USSS либо относится к полномочиям службы. Не задерживай человека только из-за совпадения имени или одного упоминания судебного дела.",
+        })
+    elif mission == "protective_escort":
+        plan.append({
+            "title": "Выполняй задачу сопровождения",
+            "detail": "Считай описанное сопровождение исходной служебной задачей. Проверь статус сопровождаемого лица как объекта защитной миссии и соответствующий приказ, если он необходим для этого лица. По статье 4 ч. 3 п. «е» Закона о USSS сотрудники могут сопровождать объект на территории, где он вправе находиться, по его приглашению; это правило не ограничено территорией USSS. Поддерживай контакт с охраняемым лицом, соблюдай согласованный маршрут и оцени угрозы.",
+        })
+    elif mission == "field_operation":
+        plan.append({
+            "title": "Подготовь выездное мероприятие",
+            "detail": "Уточни по имеющемуся служебному заданию цель выезда, роль своей группы, объект/адрес мероприятия и предусмотренные поручением действия. Подготовь связь, удостоверение и фиксацию происходящего. На месте действуй в пределах задачи и компетенции USSS; само обозначение мероприятия как оперативного не создаёт дополнительных полномочий.",
+        })
+    elif mission == "investigative_action":
+        plan.append({
+            "title": "Организуй следственное или розыскное мероприятие",
+            "detail": "Определи цель действия, фактическое основание, относящиеся к делу материалы, свою роль и пределы компетенции USSS. Разделяй сбор добровольных объяснений, допрос, досмотр, обыск и изъятие: для каждого принудительного действия требуется предусмотренное законом основание и соблюдение процедуры.",
+        })
+    elif mission == "protective_security":
+        plan.append({
+            "title": "Организуй охрану объекта или лица",
+            "detail": "Установи охраняемый объект, действующий режим, задачи группы, доступные силы и связь. Предупреждай угрозы и защищай объект в рамках статей 4 и 7 Закона о USSS. Не распространяй режим охраны на посторонних лиц или территории без предусмотренного законом основания.",
+        })
+
+    # The mission branch does not replace the incident branch: for example,
+    # an escort team may also encounter violence, and a field operation may include a search.
+    if scenario == "prosecutor_escort_stop":
+        plan.append({
+            "title": "При попытке остановить сопровождение",
+            "detail": "Спокойно остановись в безопасном месте, не оставляй сопровождаемое лицо без защиты, выясни, к кому относится требование и на какой норме или документе оно основано. Представься, предъяви удостоверение, сообщи руководителю USSS и зафиксируй реквизиты распоряжения. Не пытайся разрешить спор между ведомствами силой; передай его руководству и действуй по подтверждённому законному основанию.",
+        })
+    elif scenario == "detention" and mission != "court_order_execution":
+        plan.append({
+            "title": "До задержания проверь каждое условие",
+            "detail": "Установи конкретные факты, указывающие на правонарушение, проверь своё полномочие и цель задержания по статье 1.14 Административного кодекса либо соответствующей норме Закона о USSS. Объясни человеку основание и характер ограничения. Проверь основание задержания по статье 16 и порядок по статье 17 Процессуального кодекса; также учитывай статьи 10, 15, 20, 22–23 и 36 с учётом фактического основания и вида процессуального действия.",
+        })
+    elif scenario == "search":
+        plan.append({
+            "title": "Не начинай досмотр без отдельного основания",
+            "detail": "Определи конкретное правовое основание, цель, предмет и пределы действия. Отличай добровольную передачу вещи от принудительного досмотра или обыска. Если полномочие или основание не подтверждено, не расширяй вмешательство и доложи руководителю.",
+        })
+    elif scenario == "violence_or_threat":
+        plan.append({
+            "title": "Пресечь непосредственную угрозу соразмерно",
+            "detail": "Защити потерпевшего и окружающих, запроси помощь и медицинскую поддержку при необходимости. Применяй только предусмотренные законом и необходимые меры; физическую силу и специальные средства не используй для наказания, устрашения или из-за одного словесного конфликта.",
+        })
+    elif scenario in {"usss_obstruction", "possible_obstruction"}:
+        plan.append({
+            "title": "Сформулируй конкретное законное требование",
+            "detail": "Назови конкретное действие, которое мешает службе, объясни, что именно нужно прекратить или выполнить, и проверь полномочие USSS предъявить такое требование в данных обстоятельствах. Зафиксируй ответ и фактическое поведение. Само присутствие человека или спор не доказывают состав статьи 17.6 УК.",
+        })
+    elif scenario == "property_damage":
+        plan.append({
+            "title": "Пресекать дальнейшее повреждение имущества",
+            "detail": "Сначала оцени угрозу людям и обеспечь безопасную дистанцию. Зафиксируй, какое имущество повреждено, кому оно принадлежит, что именно сделал человек и продолжается ли повреждение. Сохрани фото/видео, установи свидетелей и не приписывай умысел без фактов.",
+        })
+    elif scenario == "controlled_substances":
+        plan.append({
+            "title": "Сохрани обстановку и зафиксируй обнаружение",
+            "detail": "Не делай вывод о составе вещества только по внешнему виду и не трогай неизвестное вещество без необходимости. Зафиксируй место, упаковку, обстоятельства обнаружения и участников, обеспечь безопасность и доложи руководителю. Изъятие и оформление проводи только при отдельном законном основании и по процедуре сервера.",
+        })
+    elif scenario == "vehicle_incident":
+        plan.append({
+            "title": "Обеспечь безопасность на месте происшествия",
+            "detail": "Оцени дорожную опасность, пострадавших и необходимость медицинской или дополнительной помощи. Зафиксируй место, транспорт, участников, повреждения, следы и свидетелей. Отдельно установи, было ли столкновение, наезд, опасное вождение, угон или оставление места происшествия; не объединяй разные действия в один состав.",
+        })
+    elif scenario == "public_disorder":
+        plan.append({
+            "title": "Обозначь конкретное нарушение порядка",
+            "detail": "Спокойно назови конкретное поведение, которое нужно прекратить, и разъясни требование без угроз и заранее назначенного наказания. Проверь место события, последствия и признаки конкретной статьи; не задерживай человека автоматически за грубость или спор.",
+        })
+    elif not any(step["title"] in {
+        "Подготовь исполнение судебного решения или ордера",
+        "Выполняй задачу сопровождения",
+        "Подготовь выездное мероприятие",
+        "Организуй следственное или розыскное мероприятие",
+        "Организуй охрану объекта или лица",
+    } for step in plan):
+        plan.append({
+            "title": "Проверь полномочия и применимую норму",
+            "detail": "Сопоставь установленные действия с конкретной статьёй и всеми её обязательными признаками, проверь территориальную и предметную компетенцию USSS. Если основание не подтверждено, не переходи к принудительным мерам.",
+        })
+
+    covered_incidents = {scenario}
+    if scenario in {"usss_obstruction", "possible_obstruction"}:
+        covered_incidents.add("obstruction")
+    if is_usss_lobby_refusal_case(situation):
+        covered_incidents.add("lobby_refusal")
+
+    for incident in context.get("incidents", []):
+        key = incident["key"]
+        if key in covered_incidents and not (key == "detention" and mission == "court_order_execution"):
+            continue
+        if key == "detention":
+            plan.append({
+                "title": "Отдельно проверь процедуру задержания",
+                "detail": "Даже при исполнении судебного акта проверь, что его резолютивная часть прямо предусматривает задержание, личность совпадает, документ действует и исполнение поручено USSS. Затем отдельно соблюдай основание и порядок задержания по статьям 16–17 Процессуального кодекса, права лица и фиксацию. Ордер не даёт автоматического разрешения на обыск или изъятие.",
+            })
+        elif key == "search":
+            plan.append({
+                "title": "Отдельно проверь основание для обыска или досмотра",
+                "detail": "Установи, что именно планируется: визуальный осмотр, личный досмотр, личный обыск, осмотр транспорта или вскрытие закрытого отсека. Проверь отдельное основание, компетенцию и пределы процедуры по статьям 28–29 Процессуального кодекса. Исполнение ордера на задержание само по себе не разрешает обыск.",
+            })
+        elif key == "violence_or_threat":
+            plan.append({
+                "title": "Отдельно оцени насилие или угрозу",
+                "detail": "Обеспечь безопасность потерпевшего и окружающих, при необходимости запроси медицинскую помощь и поддержку. Раздели фактическое нападение, угрозу оружием, словесный конфликт и последствия для потерпевшего. Каждую меру пресечения соотнеси с необходимостью и условиями статей 8 и 10 Закона о USSS и статьи 36 Процессуального кодекса.",
+            })
+        elif key == "obstruction":
+            plan.append({
+                "title": "Отдельно зафиксируй возможное воспрепятствование",
+                "detail": "Назови конкретное действие, которое мешает исполнению именно этой служебной задачи или судебного акта. Проверь законность требования, полномочия предъявившего его сотрудника и фактическую связь препятствия с исполнением. Спор, просьба остановиться или несогласие сами по себе не равны воспрепятствованию.",
+            })
+        elif key == "property_damage":
+            plan.append({
+                "title": "Отдельно зафиксируй повреждение имущества",
+                "detail": "Установи собственника, вид и стоимость повреждённого имущества, механизм и объём повреждений, свидетелей и возможную запись. Отдели умышленное повреждение от случайного; не выбирай состав и санкцию без проверки всех признаков.",
+            })
+        elif key == "controlled_substances":
+            plan.append({
+                "title": "Отдельно проверь обнаруженное вещество",
+                "detail": "Не определяй состав вещества только по внешнему виду. Зафиксируй место, упаковку и обстоятельства обнаружения; изъятие, досмотр и исследование проводи только в рамках отдельного основания и процедуры.",
+            })
+        elif key == "vehicle_incident":
+            plan.append({
+                "title": "Отдельно разберись с дорожным эпизодом",
+                "detail": "Установи, был ли наезд, столкновение, угон, опасное вождение или погоня; зафиксируй участников, транспорт, следы, повреждения и пострадавших. Не объединяй разные действия в один состав.",
+            })
+        elif key == "public_disorder":
+            plan.append({
+                "title": "Отдельно оцени нарушение общественного порядка",
+                "detail": "Зафиксируй конкретное поведение, место, продолжительность, последствия и свидетелей. Отличай грубую речь или спор от конкретного нарушения, предусмотренного статьёй; не назначай ответственность только за неприятное поведение.",
+            })
+
+    plan.append({
+        "title": "Зафиксируй результат и доложи",
+        "detail": "Запиши время и место, участников, последовательность действий, точные слова требований и ответов, реквизиты документов, свидетелей и доступные фото/видео. Сохрани материалы и сообщи руководителю USSS. Формы, сроки и передачу материалов сверяй с действующим Процессуальным кодексом и регламентом сервера.",
+    })
+
+    checks: list[str] = []
+    if mission == "court_order_execution":
+        checks.extend([
+            "Подлинность, действительность и статус вступления судебного акта/ордера в силу; отсутствие отмены или приостановления.",
+            "Точное совпадение личности и того действия, которое прямо предписано резолютивной частью; не расширять его до обыска или изъятия.",
+            "Полномочие USSS и адресат поручения; при несоответствии — остановить принудительную часть и доложить руководителю.",
+        ])
+    elif mission == "protective_escort":
+        checks.extend([
+            "Правовой статус сопровождаемого лица и наличие приказа о государственной охране, если закон требует его для данного лица.",
+            "Право сопровождаемого лица находиться в месте назначения и его приглашение сотрудникам сопровождения по статье 4 ч. 3 п. «е». Право сопровождения не ограничено территорией USSS; само отсутствие территории USSS не отменяет сопровождение.",
+            "Число сопровождающих, маршрут, связь и сведения об угрозах; отдельно фиксировать любые препятствия сопровождению.",
+        ])
+    elif mission == "field_operation":
+        checks.extend([
+            "Служебное задание: цель, объект/адрес, состав группы, роль каждого сотрудника и пределы поручения.",
+            "Территориальная и предметная компетенция USSS и наличие отдельного основания для каждого принудительного действия.",
+        ])
+    elif mission == "investigative_action":
+        checks.extend([
+            "Цель и предмет мероприятия, связь с задачами USSS, основание для конкретного следственного действия.",
+            "Не смешивать добровольный опрос с допросом, обыском, досмотром или изъятием; сверить процедуру с кодексом.",
+        ])
+    elif mission == "protective_security":
+        checks.extend([
+            "Статус и границы объекта охраны, действующий режим и конкретная задача группы.",
+            "Кто вправе находиться на территории и какие ограничения доступа оформлены законно.",
+        ])
+    else:
+        checks.append("Зафиксировать точное место события, участников и связь обстоятельств с задачами и компетенцией USSS.")
+
+    if not re.search(r"(видео|аудио|запис|свидетел|доказ|камера|фото|документ)", text):
+        checks.append("Отдельно отметить, какие доказательства, записи, документы и свидетели фактически имеются; отсутствие упоминания в описании не означает, что их нет.")
+    incident_keys = {item["key"] for item in context.get("incidents", [])}
+    if "detention" in incident_keys and mission != "court_order_execution":
+        checks.append("Отдельно проверить основание задержания по статье 16 и порядок по статье 17 Процессуального кодекса; не считать полномочие USSS само по себе достаточным основанием.")
+    if "search" in incident_keys:
+        checks.append("Отдельно установить вид досмотра/обыска и его самостоятельное основание; не выводить право на обыск из права задержать или исполнить ордер.")
+    if "violence_or_threat" in incident_keys:
+        checks.append("Проверить наличие реальной угрозы, фактического насилия, последствий, свидетелей и необходимость каждой меры; отрицание события не считать подтверждением угрозы.")
+    if scenario in {"detention", "search", "prosecutor_escort_stop"}:
+        checks.append("Перед принудительным действием повторно сверить конкретное законное основание, пределы полномочия и применимую процедуру; не восполнять пробелы предположениями.")
+
+    return {"steps": plan, "checks_to_verify": checks}
+
+
+
+
+def local_court_order_execution_analysis(situation: str) -> str:
+    """Explain how to handle a court-order execution task without inventing procedure."""
+    return "\n".join([
+        "ВЫВОД",
+        "По описанию сотрудник USSS направляется исполнять судебное решение или ордер, связанный с задержанием/арестом. Это отдельная служебная задача, а не обычная проверка гражданина.",
+        "",
+        "ПРАВОВАЯ ОСНОВА",
+        "• Статья 6 ч. 1 п. «е» Закона о USSS предусматривает право задерживать и доставлять лиц, подозреваемых в совершении правонарушений. Действуй в пределах именно предоставленного полномочия и конкретного поручения.",
+        "• Статья 7 Закона о USSS закрепляет обязанности Секретной службы по выявлению и пресечению правонарушений, а также отдельные следственные и розыскные задачи. Само упоминание судебного решения не расширяет компетенцию USSS сверх закона.",
+        "• Статья 16.10.1 Уголовного кодекса касается злостного неисполнения вступивших в законную силу судебных актов, постановлений и ордеров. Она не заменяет проверку того, что резолютивная часть именно этого документа предусматривает и кому поручено исполнение.",
+        "",
+        "ПОРЯДОК ДЕЙСТВИЙ СОТРУДНИКА",
+        "1. До выезда изучи полный текст решения/ордера и резолютивную часть. Установи, какое действие предписано: задержание, доставление, привод, обыск или иная мера. Не подменяй одну меру другой.",
+        "2. Сверь орган и должностное лицо, выдавшее документ, его реквизиты и статус вступления в силу/действия, точные данные лица, адрес или объект исполнения, пределы поручения и наличие отмены, приостановления либо изменения документа.",
+        "3. Проверь, что исполнение относится к полномочиям USSS и что поручение адресовано вашей службе либо законно передано ей. Если документ неясен, не действует или не охватывает нужное действие, доложи руководителю и запроси правовое решение до принудительных мер.",
+        "4. Подготовь состав группы, связь, безопасный маршрут и необходимую поддержку в пределах задания. Не расширяй поручение по собственной инициативе.",
+        "5. При контакте представься как сотрудник USSS, предъяви служебное удостоверение, сообщи человеку суть действия и основание в объёме, который не создаёт угрозы исполнению. Установи личность и сверь её с лицом, указанным в документе; одного сходства имени недостаточно.",
+        "6. Выполни только то, что прямо разрешено документом и законом. Судебное решение о задержании само по себе не означает автоматического разрешения на обыск, изъятие имущества или применение силы. Для каждого дополнительного вмешательства требуется отдельное правовое основание.",
+        "7. При сопротивлении или угрозе оцени необходимость и пределы мер по статьям 8–10 Закона о USSS. Не используй силу или специальные средства как наказание; фиксируй основания и ход действий.",
+        "8. Зафиксируй реквизиты документа, время и место исполнения, установленные данные лица, объявленное основание, действия, ответы, свидетелей и итог. Доложи руководителю и оформи передачу/дальнейшие действия по Процессуальному кодексу.",
+        "",
+        "ОГРАНИЧЕНИЕ ИСТОЧНИКОВ",
+        "Процессуальный кодекс загружен в локальный корпус. Для исполнения сверяй конкретную процедуру с применимыми статьями, включая основания задержания (ст. 16), порядок задержания (ст. 17), участников (ст. 18), уведомления (ст. 19), освобождение (ст. 20), фиксацию (ст. 23, 31–32) и стадии силы (ст. 36).",
+    ])
+
+
+def local_protective_escort_analysis(situation: str) -> str:
+    """Keep the legal assessment concise; the separate action window contains the operational plan."""
+    text = _normalized_text(situation)
+    general_prosecutor = bool(re.search(r"генеральн\w* прокурор\w*", text))
+    lines = [
+        "ВЫВОД",
+        "По описанию сотрудник USSS выполняет задачу сопровождения охраняемого лица. Само нахождение маршрута или сопровождаемого лица за пределами здания USSS не прекращает эту задачу.",
+        "",
+        "КЛЮЧЕВОЕ ПРАВОВОЕ ОСНОВАНИЕ",
+        "• Статья 4 ч. 2 Закона о USSS определяет, кто является объектом защитной миссии. Другие лица и объекты могут быть взяты под государственную охрану по приказу Генерального прокурора или Министра национальной безопасности.",
+        "• Статья 4 ч. 3 п. «е» разрешает не более чем двум сотрудникам USSS сопровождать объект на любой территории, где сам сопровождаемый вправе находиться, по его приглашению. Правило не ограничено территорией USSS.",
+        "• Статья 7 Закона о USSS закрепляет обязанности службы по обеспечению защитной миссии; конкретные действия должны соответствовать поставленной задаче.",
+    ]
+    if general_prosecutor:
+        lines.append("Для сопровождения Генерального прокурора закон предусматривает отдельное исключение из обычного ограничения по числу сопровождающих.")
+    lines.extend([
+        "",
+        "УСЛОВИЯ И ПРЕДЕЛЫ",
+        "Проверь статус сопровождаемого лица, наличие приказа о государственной охране, если он необходим, его право находиться в месте назначения и приглашение сотрудникам сопровождения. Статья 4 ч. 3 п. «е» не разрешает входить туда, куда сам сопровождаемый не вправе проходить. Сопровождение само по себе не даёт права на задержание, обыск или применение силы — для таких действий нужны отдельные основания.",
+    ])
+    return "\n".join(lines)
+
+
+def local_usss_lobby_refusal_analysis(situation: str) -> str:
+    """Concise, fact-specific legal answer for refusal to leave a government lobby."""
+    text = _normalized_text(situation)
+    repeated = bool(re.search(r"(\bдва\b|\bдве\b|дважды|втор\w*\s+требован|повторн\w*\s+требован)", text))
+    demand_text = "После двух предъявленных требований посетитель остаётся в холле." if repeated else "Посетитель остаётся в холле после предъявленного требования."
+    return "\n".join([
+        "ВЫВОД",
+        demand_text + " Это может иметь признаки неповиновения по статье 17.6 УК, но только если требование было законным, сотрудник действовал в пределах полномочий, а отказ подтверждён. Одно отсутствие цели визита нарушением не является.",
+        "",
+        "ЧТО СДЕЛАТЬ",
+        "1. Проверь, что холл относится к помещению, вверенному Правительству, и что для него действительно установлен режим ограничения доступа или пребывания.",
+        "2. Представься, предъяви удостоверение и при необходимости установи личность посетителя — статья 6, часть 1, пункт «в» Закона о USSS.",
+        "3. Зафиксируй точные формулировки обоих требований, время, ответы и сам отказ. Не называй отсутствие цели визита самостоятельным правонарушением.",
+        "4. Если законность требования и неповиновение подтверждаются, передай обстоятельства руководителю и оцени признаки статьи 17.6 УК. Задержание, специальные средства или физическую силу применяй только при наличии самостоятельных оснований и соблюдении условий закона.",
+        "",
+        "ПРАВОВАЯ ОСНОВА",
+        "• Закон о USSS, статья 6, часть 1, пункт «д» — полномочие определять лиц с ограниченным доступом и пребыванием в помещениях, вверенных Правительству.",
+        "• Закон о USSS, статья 6, часть 1, пункт «в» — проверка документов посетителей правительственных зданий после удостоверения личности сотрудника.",
+        "• Закон о USSS, статья 14, часть 1 — обязательны для исполнения именно законные требования сотрудника при исполнении.",
+        "• УК штата Сан-Андреас, статья 17.6 — неповиновение законному требованию правомочного лица либо воспрепятствование исполнению им служебных обязанностей.",
+        "• Закон о USSS, статья 6, часть 1, пункт «е» — задержание и доставление лиц, подозреваемых в правонарушении; статьи 8 и 10 — условия применения силы и специальных средств.",
+        "• Процессуальный кодекс, статья 36 — устное требование должно быть понятным, исполнимым, законным и направленным на охрану общественного порядка или общественной безопасности; стадийность силы соблюдается с оговорёнными в норме исключениями.",
+        "• Процессуальный кодекс, статьи 10 и 16 — лишение свободы возможно только при самостоятельном предусмотренном законом основании; сам отказ покинуть холл автоматически в перечень оснований не добавляет.",
+        "• Процессуальный кодекс, статьи 31–32 — фиксация действий и хранение записи; Конституция, статьи 32 и 123 — ограничения прав должны быть законными, а внутренние правила ведомства не распространяются на посетителей.",
+        "• Этический кодекс, статьи 8.1, 8.2 и 9 — объективное, уважительное поведение и действие строго в пределах полномочий.",
+        "• КоАП, статья 1.14 — административное задержание является кратковременным и допустимо только для предусмотренных этой статьёй целей.",
+        "",
+        "ВАЖНЫЙ НЮАНС",
+        "Два требования сами по себе не образуют автоматически статью 17.6: закон не устанавливает обязательное число предупреждений. Нужно доказать законность требования, полномочия сотрудника и сознательное неповиновение либо реальное воспрепятствование. Если режим доступа в холле не установлен, нельзя требовать ухода только потому, что посетитель пришёл «без цели».",
+    ])
+
+
+def local_legal_analysis(situation: str, matches: list[sqlite3.Row]) -> str:
+    context = interpret_situation_context(situation)
+    if context["key"] == "escort_ospd_presence":
+        return (
+            "Ты находишься в ОСПД при исполнении и выполняешь задачу сопровождения. "
+            "Спокойно представься, объясни цель присутствия и предъяви удостоверение. "
+            "Уточни, какое именно ограничение мешает сопровождению. "
+            "Правовая основа — статья 4 ч. 3 п. «е» Закона о USSS: она действует, только если сопровождаемый является объектом защитной миссии и сам вправе находиться на этой территории."
+        )
+    if is_usss_lobby_refusal_case(situation):
+        return local_usss_lobby_refusal_analysis(situation)
+    if context["mission"] == "court_order_execution":
+        return local_court_order_execution_analysis(situation)
+    if context["mission"] == "protective_escort" and not is_prosecutor_escort_interference_case(situation):
+        return local_protective_escort_analysis(situation)
+    if is_prosecutor_escort_interference_case(situation):
+        return local_prosecutor_escort_analysis(situation)
+    usss_interference = is_usss_interference_case(situation)
+    detention = bool(re.search(
+        r"задерж|арест|достав|наруч|обыск|досмотр|ограничил свободу|не отпуск",
+        situation, re.I
+    ))
+    text = _normalized_text(situation)
+    relevant = [
+        row for row in matches
+        if _row_relevance_score(situation, row) > 0
+        and not (row["category"] == "administrative" and row["article"] in ADMIN_CORE)
+    ]
+    relevant.sort(
+        key=lambda row: (
+            -_row_relevance_score(situation, row),
+            0 if row["category"] == "administrative" else 1,
+            row["law_title"], row["article"]
+        )
+    )
+    administrative = [row for row in relevant if row["category"] == "administrative"][:5]
+    criminal = [row for row in relevant if row["category"] == "criminal"][:3]
+    usss = [row for row in relevant if row["category"] == "usss"][:2]
+
+    lines = []
+    if usss_interference:
+        lines.append("ВЫВОД")
+        lines.append("Это ситуация возможного воспрепятствования работе USSS. Сначала необходимо подтвердить законность требования и полномочия сотрудника ограничить пребывание в конкретном помещении. Одно отсутствие у посетителя понятной цели само по себе ещё не доказывает состав преступления.")
+    elif administrative:
+        lines.append("ВЫВОД")
+        lines.append("По описанию есть признаки следующих административных составов. Это предварительная квалификация, а не вывод о виновности: каждый элемент состава и обстоятельства нужно подтвердить.")
+    elif criminal:
+        lines.append("ВЫВОД")
+        lines.append("По описанию найдено возможное совпадение с положениями Уголовного кодекса. Административную квалификацию по имеющимся фактам локальный модуль пока не подтверждает.")
+    else:
+        lines.append("ВЫВОД")
+        lines.append("По имеющемуся описанию локальный правовой модуль не нашёл достаточно точного совпадения с конкретным составом. Необходимо уточнить действия, место, последствия и доказательства; статью по аналогии назначать нельзя.")
+
+    lines.append("")
+    lines.append("КВАЛИФИКАЦИЯ И НОРМЫ")
+    if administrative:
+        for row in administrative:
+            lines.append("• " + _article_reference(row))
+            sanctions = _administrative_sanctions(row)
+            if sanctions:
+                lines.append("  Санкция по тексту кодекса: " + " / ".join(sanctions))
+    if usss_interference:
+        lines.append("• Возможная квалификация после подтверждения условий состава: " + CRIMINAL_LAW_TITLE + ", статья 17.6 — неповиновение законному распоряжению или требованию правомочного лица либо воспрепятствование исполнению им служебных обязанностей.")
+        lines.append("  Для применения статьи нужно подтвердить, что требование было законным, сотрудник действовал в пределах полномочий, а гражданин ему не подчинился либо реально препятствовал исполнению служебных обязанностей. До этого статья указывается как возможная, а не как уже установленная вина.")
+    if criminal:
+        for row in criminal:
+            if usss_interference and row["article"] == "17.6":
+                continue
+            lines.append("• Возможная уголовно-правовая проверка: " + _article_reference(row))
+            lines.append("  Административный кодекс отличает правонарушение от преступления по статье 1.2; оцените степень вреда и остальные обстоятельства.")
+    if not administrative and not criminal:
+        lines.append("• Административный кодекс: статья 1.4 определяет административное правонарушение; конкретная статья по описанию пока не установлена.")
+    lines.append("• Общие условия: статья 1.6 Административного кодекса — форма вины; статья 1.7 — пределы наказания, малозначительность и запрет повторного наказания за то же деяние; статьи 1.8 и 1.9 — смягчающие и отягчающие обстоятельства; статья 1.13 — срок давности 72 часа, если лицо намеренно не скрывалось.")
+
+    lines.append("")
+    lines.append("ПОЛНОМОЧИЯ USSS")
+    lines.append("• Статья 1.5 ч. 1 Административного кодекса прямо включает USSS в перечень должностных лиц, уполномоченных привлекать к административной ответственности.")
+    lines.append("• Статьи 6 и 7 Закона о USSS закрепляют полномочия и обязанности Секретной службы; конкретные действия должны оставаться в пределах её миссий и законных оснований.")
+    if usss_interference:
+        lines.append("• Статья 14 ч. 1 Закона о USSS: при исполнении обязанностей сотрудник является представителем власти, а его законные требования обязательны для исполнения.")
+        lines.append("• Статья 6 ч. 1 п. д Закона о USSS позволяет USSS определять перечень лиц с ограниченным доступом и пребыванием в помещениях, вверенных Правительству и указанным в законе органам. Проверьте, что холл относится к такой территории и ограничение пребывания установлено надлежащим образом.")
+        lines.append("• Если требуется персональный запрет на посещение территории правительственных зданий для лица, представляющего угрозу безопасности охраняемых объектов, статья 6 ч. 1 п. м предусматривает письменный указ Министра национальной безопасности, Директора USSS или Генерального прокурора.")
+        lines.append("• Статья 6 ч. 1 п. е даёт USSS право задерживать и доставлять лиц, подозреваемых в совершении правонарушений. Статья 10 ч. 1 п. а допускает специальные средства для обеспечения законных требований при отказе их выполнять; п. в — для задержания правонарушителей и лиц, намеренных воспрепятствовать обязанностям USSS. Статья 8 ч. 1 допускает физическую силу, когда ненасильственные способы не обеспечивают исполнение обязанностей.")
+    elif detention:
+        lines.append("• Статья 1.14 Административного кодекса допускает только кратковременное административное задержание для пресечения правонарушения, установления личности или составления протокола. В статье прямо описано ограничение свободы через законное требование следовать за должностным лицом, оставаться в месте или не покидать место события.")
+        lines.append("• Перечень лиц, имеющих право на административное задержание, отсылает к статье 1.5 ч. 1. Статья 6 Закона о USSS также содержит полномочие задерживать и доставлять подозреваемых в предусмотренных законом случаях.")
+    else:
+        lines.append("• Административное задержание не следует применять автоматически: статья 1.14 устанавливает для него специальные цели и кратковременный характер.")
+
+    lines.append("")
+    lines.append("ЧТО ДЕЛАТЬ ДАЛЬШЕ")
+    if usss_interference:
+        lines.append("1. Убедитесь, что холл действительно относится к зданию/помещению, вверенному Правительству, и что ограничение доступа или пребывания действует на этом объекте. Статья 6 ч. 1 п. д Закона о USSS не превращает само отсутствие цели визита в преступление.")
+        lines.append("2. Подойдите, представьтесь, спросите цель визита и конкретно назовите, как именно гражданин мешает работе. Если у USSS есть основание требовать прекращения пребывания/препятствования, объявите первое устное законное требование:")
+        lines.append("   «Я сотрудник USSS. Ваши действия препятствуют исполнению служебных обязанностей сотрудников. На основании полномочий USSS и действующего режима доступа/пребывания требую прекратить препятствование и покинуть холл (либо пройти в установленную зону для посетителей)».")
+        lines.append("3. При отказе ясно повторите второе устное законное требование:")
+        lines.append("   «Повторное законное требование USSS: прекратите препятствовать работе сотрудников и покиньте холл. В случае дальнейшего неповиновения ваши действия будут зафиксированы и получат правовую оценку по статье 17.6 УК Сан-Андреас».")
+        lines.append("4. Зафиксируйте оба требования дословно, время, место, ответ гражданина, конкретные помехи, свидетелей и видеозапись. Статья 17.6 УК применяется при доказанном неповиновении законному требованию правомочного лица либо фактическом воспрепятствовании исполнению служебных обязанностей. Сам факт отсутствия цели визита недостаточен.")
+        lines.append("5. При наличии оснований для задержания действуйте по статье 6 ч. 1 п. е Закона о USSS. Для обеспечения отказавшегося выполнять законное требование допускаются специальные средства по статье 10 ч. 1 п. а; для задержания лиц, препятствующих служебным обязанностям, также проверьте п. в. Наручники применяйте как специальное средство только если это предусмотрено правилами сервера и необходимо в данной ситуации. Физическую силу по статье 8 применяйте, когда ненасильственные способы не обеспечивают исполнение обязанностей.")
+        lines.append("6. После задержания соблюдайте Процессуальный кодекс. Статья 5.2.2 УК связывает применение ареста или уголовного штрафа с достаточными допустимыми доказательствами и отсылает процессуальный порядок к Процессуальному кодексу; для проверки используйте, в частности, статьи 16–20, 22–23 и 26–27.")
+        lines.append("Примечание: два требования — это рабочая последовательность для отыгрыша, которую вы указали; в тексте статьи 17.6 УК фиксированное число предупреждений/требований не установлено.")
+    else:
+        lines.append("1. Зафиксировать точные действия, время, место, участников, потерпевшего и последствия; сохранить видео, аудио, документы и показания.")
+        lines.append("2. Проверить обязательные признаки найденной статьи. Особо установить место события, форму вины и размер/характер вреда; для статей 2.5 и 3.6 важна граница между административным составом и признаками более тяжкого деяния.")
+        lines.append("3. Проверить полномочия конкретного сотрудника по статье 1.5 ч. 1 Административного кодекса и связь действий с задачами USSS.")
+        if detention:
+            lines.append("4. Использовать административное задержание только при необходимости и только для целей статьи 1.14; не превращать кратковременное ограничение свободы в неопределённое содержание.")
+        else:
+            lines.append("4. Не ограничивать свободу автоматически. Если достаточно пресечь нарушение, установить обстоятельства и оформить материалы в пределах полномочий, не добавлять задержание без основания.")
+        lines.append("5. Определить вид и размер меры только в рамках санкции конкретной статьи. Учесть статью 1.7, смягчающие обстоятельства по статье 1.8 и отягчающие по статье 1.9; при нескольких самостоятельных нарушениях проверить статью 1.11.")
+        lines.append("6. Проверить срок давности по статье 1.13. Не назначать административную ответственность дважды за одно и то же правонарушение (статья 1.7 ч. 5).")
+        lines.append("7. Сверить оформление, уведомления, права задержанного и сроки с Процессуальным кодексом; при задержании государственного служащего отдельно применяй статью 19, при видеофиксации — статьи 31–32.")
+    if re.search(r"региональн|город|округ|lspd|lscsd|шериф", text) and criminal:
+        lines.append("8. Если выявленное деяние относится к региональным преступлениям, проверить передачу задержанного в LSPD или LSCSD по юрисдикции — статья 13 Закона о USSS.")
+
+    lines.append("")
+    lines.append("ПРОВЕРЬ НА МЕСТЕ")
+    missing = []
+    if not re.search(r"где|место|улиц|публичн|обществен", text):
+        missing.append("точное место события и было ли оно общественным")
+    if not re.search(r"доказ|видео|аудио|свидетел|запис|фото", text):
+        missing.append("какие доказательства и свидетели имеются")
+    if not re.search(r"вред|ущерб|травм|боль|повреж|грамм|количеств", text):
+        missing.append("последствия и размер причинённого вреда")
+    if not re.search(r"намер|умышлен|случайн|неосторож|предупрежд", text):
+        missing.append("что подтверждает форму вины и было ли требование прекратить действия")
+    lines.append("• " + ("; ".join(missing) + "." if missing else "Сопоставить изложенные факты с доказательствами и проверить отсутствие обстоятельств, исключающих ответственность."))
+    lines.append("")
+    return "\n".join(lines)
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "MajesticGovernmentAPI/1.0"
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt, *args):
+        # Never log request bodies, passwords, or spoken situations.
+        print("MAJESTIC_API " + (fmt % args), flush=True)
+
+    def send_json(self, status: int, data: dict, headers: dict | None = None):
+        payload = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Cache-Control", "no-store, private")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "same-origin")
+        if headers:
+            for key, value in headers.items():
+                self.send_header(key, value)
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def read_json(self, max_length: int = MAX_BODY) -> dict:
+        if self.headers.get("Content-Length") is None:
+            raise ValueError("Пустой запрос.")
+        try:
+            length = int(self.headers["Content-Length"])
+        except ValueError as exc:
+            raise ValueError("Некорректный размер запроса.") from exc
+        if length < 1 or length > max_length:
+            raise ValueError("Слишком большой запрос.")
+        raw = self.rfile.read(length)
+        try:
+            data = json.loads(raw.decode("utf-8"))
+        except (UnicodeError, json.JSONDecodeError) as exc:
+            raise ValueError("Не удалось прочитать данные запроса.") from exc
+        if not isinstance(data, dict):
+            raise ValueError("Ожидался объект JSON.")
+        return data
+
+    def request_origin_valid(self) -> bool:
+        origin = self.headers.get("Origin")
+        if not origin:
+            return True
+        try:
+            parsed = urllib.parse.urlparse(origin)
+            return parsed.scheme == "https" and parsed.netloc.lower() == self.headers.get("Host", "").lower()
+        except ValueError:
+            return False
+
+    def client_key(self, suffix: str) -> str:
+        # X-Real-IP is set by the trusted local Nginx reverse proxy.
+        ip = self.headers.get("X-Real-IP") or self.client_address[0]
+        return ip + ":" + suffix
+
+    def cookie_token(self, name: str = "mg_session") -> str | None:
+        raw = self.headers.get("Cookie", "")
+        cookie = http.cookies.SimpleCookie()
+        try:
+            cookie.load(raw)
+        except http.cookies.CookieError:
+            return None
+        morsel = cookie.get(name)
+        return morsel.value if morsel else None
+
+    def require_user(self):
+        token = self.cookie_token("mg_session")
+        user = user_from_session(token)
+        if not user:
+            self.send_json(401, {"error": "Для доступа необходимо войти в аккаунт."})
+            return None
+        if user["role"] != "user":
+            self.send_json(403, {
+                "error": "Для входа администратора используйте отдельную страницу /admin."
+            }, {
+                "Set-Cookie": "mg_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict",
+            })
+            return None
+        if user["status"] != "approved":
+            message = "Заявка на доступ ещё ожидает подтверждения администратора."
+            if user["status"] == "rejected":
+                message = "Заявка на доступ отклонена администратором."
+            self.send_json(403, {"error": message, "status": user["status"]})
+            return None
+        return user
+
+    def require_admin(self):
+        user = user_from_session(self.cookie_token("mg_admin_session"))
+        if not user:
+            self.send_json(401, {"error": "Для доступа необходимо войти в аккаунт администратора."})
+            return None
+        if user["role"] != "admin":
+            self.send_json(403, {"error": "Этот раздел доступен только администратору."})
+            return None
+        if user["status"] != "approved":
+            self.send_json(403, {"error": "Учётная запись администратора не активна.", "status": user["status"]})
+            return None
+        return user
+
+    @staticmethod
+    def admin_exists() -> bool:
+        with connect_db() as db:
+            return db.execute(
+                "SELECT 1 FROM users WHERE role = 'admin' AND status = 'approved' LIMIT 1"
+            ).fetchone() is not None
+
+    def admin_user_rows(self, status: str | None = None):
+        query = (
+            "SELECT id, username, display_name, first_name, last_name, rp_name, static_id, "
+            "status, role, created_at FROM users WHERE role = 'user'"
+        )
+        params = ()
+        if status:
+            query += " AND status = ?"
+            params = (status,)
+        query += " ORDER BY created_at DESC, id DESC"
+        with connect_db() as db:
+            return [dict(row) for row in db.execute(query, params).fetchall()]
+
+
+
+    def send_task_file(
+        self, task_id: int, user_id: int | None = None, document_id: int | None = None
+    ):
+        with connect_db() as db:
+            if user_id is None:
+                access_join = ""
+                access_filter = "WHERE t.id = ?"
+                params = [task_id]
+            else:
+                access_join = "JOIN staff_task_assignments a ON a.task_id = t.id"
+                access_filter = "WHERE t.id = ? AND a.user_id = ?"
+                params = [task_id, user_id]
+
+            document_filter = " AND d.id = ?" if document_id is not None else ""
+            if document_id is not None:
+                params.append(document_id)
+            row = db.execute(
+                """SELECT d.document_name, d.document_storage_name, d.document_mime_type
+                   FROM staff_task_documents d
+                   JOIN staff_tasks t ON t.id = d.task_id
+                   """ + access_join + " " + access_filter + document_filter + " ORDER BY d.id LIMIT 1",
+                params,
+            ).fetchone()
+
+            # Backward compatibility for a pre-migration database or an older task record.
+            if row is None and document_id is None:
+                if user_id is None:
+                    row = db.execute(
+                        "SELECT document_name, document_storage_name, document_mime_type "
+                        "FROM staff_tasks WHERE id = ?",
+                        (task_id,),
+                    ).fetchone()
+                else:
+                    row = db.execute(
+                        """SELECT t.document_name, t.document_storage_name, t.document_mime_type
+                           FROM staff_tasks t
+                           JOIN staff_task_assignments a ON a.task_id = t.id
+                           WHERE t.id = ? AND a.user_id = ?""",
+                        (task_id, user_id),
+                    ).fetchone()
+        if not row:
+            self.send_json(404, {"error": "Документ задания не найден или недоступен."})
+            return
+        stored_path = TASK_DOCUMENTS_PATH / row["document_storage_name"]
+        try:
+            if not stored_path.is_file():
+                raise OSError("missing")
+            payload = stored_path.read_bytes()
+        except OSError:
+            self.send_json(404, {"error": "Файл задания временно недоступен."})
+            return
+        safe_name = str(row["document_name"]).replace("\r", "").replace("\n", "").replace('"', "'")
+        encoded_name = urllib.parse.quote(safe_name, safe="")
+        disposition = "inline" if row["document_mime_type"].startswith(("application/pdf", "image/", "text/plain")) else "attachment"
+        self.send_response(200)
+        self.send_header("Content-Type", row["document_mime_type"])
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Content-Disposition", disposition + "; filename=\"document\"; filename*=UTF-8''" + encoded_name)
+        self.send_header("Cache-Control", "no-store, private")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "same-origin")
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def task_documents_for_ids(self, db, task_ids: list[int]) -> dict[int, list[dict]]:
+        if not task_ids:
+            return {}
+        placeholders = ",".join("?" for _ in task_ids)
+        rows = db.execute(
+            """SELECT id, task_id, document_name, document_mime_type, document_size
+               FROM staff_task_documents WHERE task_id IN (""" + placeholders + """)
+               ORDER BY task_id, id""",
+            task_ids,
+        ).fetchall()
+        documents: dict[int, list[dict]] = {}
+        for row in rows:
+            documents.setdefault(int(row["task_id"]), []).append(dict(row))
+        return documents
+
+    def user_task_rows(self, user_id: int):
+        with connect_db() as db:
+            rows = db.execute(
+                """SELECT t.id, t.title, t.description, t.document_name,
+                          t.document_mime_type, t.document_size, t.created_at,
+                          a.assigned_at, a.completed_at,
+                          creator.display_name AS created_by_name
+                   FROM staff_tasks t
+                   JOIN staff_task_assignments a ON a.task_id = t.id
+                   LEFT JOIN users creator ON creator.id = t.created_by
+                   WHERE a.user_id = ?
+                   ORDER BY CASE WHEN a.completed_at IS NULL THEN 0 ELSE 1 END,
+                            t.created_at DESC, t.id DESC""",
+                (user_id,),
+            ).fetchall()
+            tasks = [dict(row) for row in rows]
+            documents = self.task_documents_for_ids(db, [int(task["id"]) for task in tasks])
+            for task in tasks:
+                task["documents"] = documents.get(int(task["id"]), [])
+        return tasks, sum(1 for task in tasks if task["completed_at"] is None)
+
+    def admin_task_rows(self):
+        with connect_db() as db:
+            rows = db.execute(
+                """SELECT t.id, t.title, t.description, t.document_name,
+                          t.document_mime_type, t.document_size, t.created_at,
+                          creator.display_name AS created_by_name,
+                          COUNT(a.user_id) AS assigned_count,
+                          SUM(CASE WHEN a.completed_at IS NOT NULL THEN 1 ELSE 0 END) AS completed_count
+                   FROM staff_tasks t
+                   LEFT JOIN staff_task_assignments a ON a.task_id = t.id
+                   LEFT JOIN users creator ON creator.id = t.created_by
+                   GROUP BY t.id
+                   ORDER BY t.created_at DESC, t.id DESC"""
+            ).fetchall()
+            tasks = [dict(row) for row in rows]
+            documents = self.task_documents_for_ids(db, [int(task["id"]) for task in tasks])
+            for task in tasks:
+                task["documents"] = documents.get(int(task["id"]), [])
+        return tasks
+
+    def create_staff_task(self, admin: dict, data: dict):
+        title = str(data.get("title") or "").strip()
+        description = str(data.get("description") or "").strip()
+        if not title or len(title) > 160:
+            raise ValueError("Укажите название задания (до 160 символов).")
+        if len(description) > 10000:
+            raise ValueError("Описание задания не должно превышать 10 000 символов.")
+
+        raw_files = data.get("files")
+        if raw_files is None:
+            # Accept the previous single-document request format for compatibility.
+            raw_files = [{
+                "documentName": data.get("documentName"),
+                "fileBase64": data.get("fileBase64"),
+            }]
+        if not isinstance(raw_files, list) or not 1 <= len(raw_files) <= MAX_TASK_FILES:
+            raise ValueError("К одному заданию можно прикрепить от 1 до 10 файлов.")
+
+        prepared_files = []
+        total_size = 0
+        for index, raw_file in enumerate(raw_files, start=1):
+            if not isinstance(raw_file, dict):
+                raise ValueError("Некорректное описание файла №" + str(index) + ".")
+            document_name = str(raw_file.get("documentName") or "").replace("\\", "/").split("/")[-1].strip()
+            if not document_name or len(document_name) > 180:
+                raise ValueError("Укажите корректное название файла №" + str(index) + ".")
+            extension = Path(document_name).suffix.lower()
+            file_type = TASK_FILE_TYPES.get(extension)
+            if not file_type:
+                raise ValueError("Файл «" + document_name + "»: поддерживаются только PDF, PNG, JPG, WEBP и TXT.")
+            raw_base64 = str(raw_file.get("fileBase64") or "").strip()
+            if not raw_base64 or len(raw_base64) > ((MAX_TASK_FILE_BYTES + 2) // 3) * 4 + 8:
+                raise ValueError("Файл «" + document_name + "» пустой или превышает ограничение 12 МБ.")
+            try:
+                document_bytes = base64.b64decode(raw_base64, validate=True)
+            except (ValueError, base64.binascii.Error) as exc:
+                raise ValueError("Не удалось прочитать файл «" + document_name + "».") from exc
+            if not document_bytes or len(document_bytes) > MAX_TASK_FILE_BYTES:
+                raise ValueError("Размер файла «" + document_name + "» должен быть от 1 байта до 12 МБ.")
+            total_size += len(document_bytes)
+            if total_size > MAX_TASK_TOTAL_BYTES:
+                raise ValueError("Общий размер всех вложений не должен превышать 40 МБ.")
+            prepared_files.append({
+                "name": document_name,
+                "mime_type": file_type[0],
+                "size": len(document_bytes),
+                "bytes": document_bytes,
+                "extension": extension,
+            })
+
+        assign_to_all = bool(data.get("assignToAll", True))
+        raw_ids = data.get("userIds", [])
+        if not isinstance(raw_ids, list) or len(raw_ids) > 200:
+            raise ValueError("Некорректный список сотрудников для назначения.")
+        selected_ids = []
+        for raw_id in raw_ids:
+            try:
+                user_id = int(raw_id)
+            except (TypeError, ValueError):
+                raise ValueError("В списке назначения найден некорректный сотрудник.")
+            if user_id not in selected_ids:
+                selected_ids.append(user_id)
+
+        TASK_DOCUMENTS_PATH.mkdir(parents=True, exist_ok=True, mode=0o700)
+        stored_files = []
+        final_paths = []
+        try:
+            for document in prepared_files:
+                storage_name = secrets.token_hex(24) + document["extension"]
+                descriptor, temporary_path = tempfile.mkstemp(prefix=".task-upload-", dir=str(TASK_DOCUMENTS_PATH))
+                try:
+                    with os.fdopen(descriptor, "wb") as stream:
+                        stream.write(document["bytes"])
+                        stream.flush()
+                        os.fsync(stream.fileno())
+                    final_path = TASK_DOCUMENTS_PATH / storage_name
+                    os.replace(temporary_path, final_path)
+                    final_paths.append(final_path)
+                finally:
+                    Path(temporary_path).unlink(missing_ok=True)
+                stored_files.append({
+                    "name": document["name"],
+                    "storage_name": storage_name,
+                    "mime_type": document["mime_type"],
+                    "size": document["size"],
+                })
+
+            first = stored_files[0]
+            with connect_db() as db:
+                if assign_to_all:
+                    recipients = db.execute(
+                        "SELECT id FROM users WHERE role = 'user' AND status = 'approved' ORDER BY id"
+                    ).fetchall()
+                else:
+                    if not selected_ids:
+                        raise ValueError("Выберите хотя бы одного сотрудника для задания.")
+                    placeholders = ",".join("?" for _ in selected_ids)
+                    recipients = db.execute(
+                        "SELECT id FROM users WHERE role = 'user' AND status = 'approved' "
+                        "AND id IN (" + placeholders + ") ORDER BY id",
+                        selected_ids,
+                    ).fetchall()
+                    if len(recipients) != len(selected_ids):
+                        raise ValueError("Список содержит неактивного или неизвестного сотрудника.")
+                recipient_ids = [int(row["id"]) for row in recipients]
+                if not recipient_ids:
+                    raise ValueError("Нет активных сотрудников, которым можно назначить задание.")
+
+                created_at = int(time.time())
+                cursor = db.execute(
+                    """INSERT INTO staff_tasks
+                       (title, description, document_name, document_storage_name,
+                        document_mime_type, document_size, created_by, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (title, description, first["name"], first["storage_name"],
+                     first["mime_type"], first["size"], admin["id"], created_at),
+                )
+                task_id = int(cursor.lastrowid)
+                db.executemany(
+                    """INSERT INTO staff_task_documents
+                       (task_id, document_name, document_storage_name,
+                        document_mime_type, document_size, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?)""",
+                    [(task_id, item["name"], item["storage_name"], item["mime_type"], item["size"], created_at)
+                     for item in stored_files],
+                )
+                db.executemany(
+                    """INSERT INTO staff_task_assignments
+                       (task_id, user_id, assigned_at) VALUES (?, ?, ?)""",
+                    [(task_id, user_id, created_at) for user_id in recipient_ids],
+                )
+        except Exception:
+            for final_path in final_paths:
+                final_path.unlink(missing_ok=True)
+            raise
+
+        return {
+            "id": task_id,
+            "title": title,
+            "assigned_count": len(recipient_ids),
+            "documents": [{"name": item["name"], "size": item["size"]} for item in stored_files],
+            "document_count": len(stored_files),
+            "total_size": total_size,
+            "created_at": created_at,
+        }
+
+
+    @staticmethod
+    def normalize_task_notice_analysis(raw: dict) -> dict:
+        if not isinstance(raw, dict):
+            raise ValueError("Некорректный результат анализа задания.")
+        parsed_raw = raw.get("parsed")
+        if not isinstance(parsed_raw, dict):
+            raise ValueError("В результате анализа отсутствуют реквизиты.")
+
+        def clean_text(value, label, limit=5000):
+            result = str(value or "").strip()
+            if len(result) > limit:
+                raise ValueError("Поле «" + label + "» превышает допустимую длину.")
+            return result
+
+        try:
+            documents_total = int(raw.get("documentsTotal", 0))
+            documents_read = int(raw.get("documentsRead", 0))
+        except (TypeError, ValueError):
+            raise ValueError("Некорректное количество обработанных файлов.")
+        if not 1 <= documents_total <= MAX_TASK_FILES or not 1 <= documents_read <= documents_total:
+            raise ValueError("В результат анализа должны входить прочитанные файлы задания.")
+
+        parsed = {
+            "caseType": clean_text(parsed_raw.get("caseType"), "вид дела", 120),
+            "documentType": clean_text(parsed_raw.get("documentType"), "вид документа", 120),
+            "usssInstructions": clean_text(parsed_raw.get("usssInstructions"), "поручения USSS", 12000),
+            "participantClarifications": clean_text(parsed_raw.get("participantClarifications"), "разъяснения", 12000),
+            "caseNumber": clean_text(parsed_raw.get("caseNumber"), "номер дела", 120),
+            "court": clean_text(parsed_raw.get("court"), "суд", 120),
+            "actDate": clean_text(parsed_raw.get("actDate"), "дата акта", 32),
+            "actNumber": clean_text(parsed_raw.get("actNumber"), "номер акта", 120),
+            "instructionRecipients": [],
+        }
+        raw_instruction_recipients = parsed_raw.get("instructionRecipients", [])
+        if isinstance(raw_instruction_recipients, list):
+            parsed["instructionRecipients"] = list(dict.fromkeys(
+                clean_text(name, "адресат из поручения", 150)
+                for name in raw_instruction_recipients[:100] if str(name or "").strip()
+            ))
+
+        raw_recipients = raw.get("recipients", [])
+        if not isinstance(raw_recipients, list) or len(raw_recipients) > 100:
+            raise ValueError("Список адресатов задания должен содержать не более 100 имён.")
+
+        def is_institution_fragment(name: str) -> bool:
+            normalized = unicodedata.normalize("NFKC", name).casefold().replace("ё", "е")
+            tokens = set(re.findall(r"[a-zа-я]+", normalized))
+            return bool(tokens & {
+                "офис", "office", "генеральный", "генерального", "генеральной",
+                "прокуратура", "прокуратуры", "прокуратуре", "prosecutor",
+                "prosecution", "attorney", "bureau", "administration", "governor"
+            })
+
+        recipients = list(dict.fromkeys(
+            name for name in (
+                clean_text(value, "получатель уведомления", 150)
+                for value in raw_recipients if str(value or "").strip()
+            )
+            if not is_institution_fragment(name)
+        ))
+
+        raw_contacts = raw.get("officeContacts", [])
+        if not isinstance(raw_contacts, list) or len(raw_contacts) > 20:
+            raise ValueError("Список ведомственных адресатов некорректен.")
+        contacts, seen = [], set()
+        for contact in raw_contacts:
+            if not isinstance(contact, dict):
+                continue
+            item = {
+                "name": clean_text(contact.get("name"), "имя контакта", 150),
+                "role": clean_text(contact.get("role"), "роль контакта", 160),
+                "number": clean_text(contact.get("number"), "номер контакта", 32),
+            }
+            key = item["name"].casefold()
+            if item["name"] and item["role"] and item["number"] and key not in seen:
+                contacts.append(item)
+                seen.add(key)
+
+        # A recognized institutional party is delivered to its saved named
+        # representative; never address the message to a truncated office caption.
+        for contact in contacts:
+            if contact["name"] not in recipients:
+                recipients.append(contact["name"])
+
+        raw_source_documents = raw.get("sourceDocuments", [])
+        if not isinstance(raw_source_documents, list) or len(raw_source_documents) > MAX_TASK_FILES:
+            raise ValueError("Архив распознанных документов некорректен.")
+        source_documents = []
+        source_characters = 0
+        for source_document in raw_source_documents:
+            if not isinstance(source_document, dict):
+                raise ValueError("Запись архива распознанного документа некорректна.")
+            source_name = clean_text(source_document.get("name"), "имя исходного документа", 200)
+            source_text = str(source_document.get("text") or "")
+            if len(source_text) > 250_000:
+                raise ValueError("Архивированный текст одного документа превышает допустимый размер.")
+            source_characters += len(source_text)
+            if source_characters > 1_500_000:
+                raise ValueError("Общий архив распознанных документов слишком велик.")
+            if source_name:
+                source_documents.append({"name": source_name, "text": source_text})
+
+        raw_failures = raw.get("failures", [])
+        if not isinstance(raw_failures, list) or len(raw_failures) > MAX_TASK_FILES:
+            raise ValueError("Список ошибок распознавания некорректен.")
+        failures = [
+            clean_text(item, "ошибка распознавания", 300)
+            for item in raw_failures if str(item or "").strip()
+        ]
+        return {
+            "documentsRead": documents_read,
+            "documentsTotal": documents_total,
+            "failures": failures,
+            "parsed": parsed,
+            "officeContacts": contacts,
+            "recipients": recipients,
+            "sourceDocuments": source_documents,
+        }
+
+    def get_task_notice_analysis(self, task_id: int, user_id: int):
+        with connect_db() as db:
+            assigned = db.execute(
+                "SELECT 1 FROM staff_task_assignments WHERE task_id = ? AND user_id = ?",
+                (task_id, user_id),
+            ).fetchone()
+            if not assigned:
+                return None
+            row = db.execute(
+                "SELECT analysis_json, created_at FROM staff_task_notice_analyses WHERE task_id = ?",
+                (task_id,),
+            ).fetchone()
+        if not row:
+            return {"analysis": None, "created_at": None}
+        try:
+            stored_analysis = json.loads(row["analysis_json"])
+            analysis = self.normalize_task_notice_analysis(stored_analysis)
+        except (TypeError, json.JSONDecodeError, ValueError):
+            return {"analysis": None, "created_at": None}
+        # Repair older saved analyses in-place (notably remove OCR fragments that
+        # were incorrectly interpreted as people). Preserve the original timestamp
+        # and all valid parsed fields; a refresh never starts OCR for this repair.
+        if analysis != stored_analysis:
+            with connect_db() as db:
+                db.execute(
+                    "UPDATE staff_task_notice_analyses SET analysis_json = ? WHERE task_id = ?",
+                    (json.dumps(analysis, ensure_ascii=False, separators=(",", ":")), task_id),
+                )
+        return {"analysis": analysis, "created_at": int(row["created_at"])}
+
+    def save_task_notice_analysis(self, task_id: int, user_id: int, raw_analysis: dict):
+        analysis = self.normalize_task_notice_analysis(raw_analysis)
+        encoded = json.dumps(analysis, ensure_ascii=False, separators=(",", ":"))
+        if len(encoded.encode("utf-8")) > MAX_TASK_ANALYSIS_BYTES:
+            raise ValueError("Результат анализа задания превышает допустимый размер.")
+        now = int(time.time())
+        with connect_db() as db:
+            assigned = db.execute(
+                "SELECT 1 FROM staff_task_assignments WHERE task_id = ? AND user_id = ?",
+                (task_id, user_id),
+            ).fetchone()
+            if not assigned:
+                return None
+            existing = db.execute(
+                "SELECT analysis_json FROM staff_task_notice_analyses WHERE task_id = ?",
+                (task_id,),
+            ).fetchone()
+            upgraded = False
+            cursor = None
+            if existing:
+                try:
+                    previous_analysis = json.loads(existing["analysis_json"])
+                except (TypeError, json.JSONDecodeError):
+                    previous_analysis = {}
+                # Backfill only the OCR text archive for legacy rows. Do not replace
+                # their already reviewed recipients, identifiers, or notice wording.
+                if analysis["sourceDocuments"] and not previous_analysis.get("sourceDocuments"):
+                    previous_analysis["sourceDocuments"] = analysis["sourceDocuments"]
+                    merged_analysis = self.normalize_task_notice_analysis(previous_analysis)
+                    merged_encoded = json.dumps(
+                        merged_analysis, ensure_ascii=False, separators=(",", ":")
+                    )
+                    if len(merged_encoded.encode("utf-8")) > MAX_TASK_ANALYSIS_BYTES:
+                        raise ValueError("Архив распознанных документов превышает допустимый размер.")
+                    db.execute(
+                        "UPDATE staff_task_notice_analyses SET analysis_json = ? WHERE task_id = ?",
+                        (merged_encoded, task_id),
+                    )
+                    upgraded = True
+            else:
+                cursor = db.execute(
+                    """INSERT OR IGNORE INTO staff_task_notice_analyses
+                       (task_id, analysis_json, created_at, created_by)
+                       VALUES (?, ?, ?, ?)""",
+                    (task_id, encoded, now, user_id),
+                )
+            row = db.execute(
+                "SELECT analysis_json, created_at FROM staff_task_notice_analyses WHERE task_id = ?",
+                (task_id,),
+            ).fetchone()
+        if not row:
+            return None
+        return {
+            "analysis": json.loads(row["analysis_json"]),
+            "created_at": int(row["created_at"]),
+            "saved": upgraded or (cursor is not None and cursor.rowcount == 1),
+        }
+
+    def edit_staff_task(self, task_id: int, data: dict):
+        title = str(data.get("title") or "").strip()
+        description = str(data.get("description") or "").strip()
+        if not title or len(title) > 160:
+            raise ValueError("Укажите название задания (до 160 символов).")
+        if len(description) > 10000:
+            raise ValueError("Описание задания не должно превышать 10 000 символов.")
+
+        raw_files = data.get("files", [])
+        if not isinstance(raw_files, list) or len(raw_files) > MAX_TASK_FILES:
+            raise ValueError("За одно редактирование можно добавить не более 10 файлов.")
+
+        raw_remove_ids = data.get("removeDocumentIds", [])
+        if not isinstance(raw_remove_ids, list) or len(raw_remove_ids) > MAX_TASK_FILES:
+            raise ValueError("Некорректный список удаляемых вложений.")
+        remove_ids = []
+        for raw_id in raw_remove_ids:
+            try:
+                document_id = int(raw_id)
+            except (TypeError, ValueError):
+                raise ValueError("Некорректный идентификатор вложения.")
+            if document_id <= 0:
+                raise ValueError("Некорректный идентификатор вложения.")
+            if document_id not in remove_ids:
+                remove_ids.append(document_id)
+
+        prepared_files = []
+        added_size = 0
+        for index, raw_file in enumerate(raw_files, start=1):
+            if not isinstance(raw_file, dict):
+                raise ValueError("Некорректное описание нового файла №" + str(index) + ".")
+            document_name = str(raw_file.get("documentName") or "").replace("\\", "/").split("/")[-1].strip()
+            if not document_name or len(document_name) > 180:
+                raise ValueError("Укажите корректное название файла №" + str(index) + ".")
+            extension = Path(document_name).suffix.lower()
+            file_type = TASK_FILE_TYPES.get(extension)
+            if not file_type:
+                raise ValueError("Файл «" + document_name + "»: поддерживаются только PDF, PNG, JPG, WEBP и TXT.")
+            raw_base64 = str(raw_file.get("fileBase64") or "").strip()
+            if not raw_base64 or len(raw_base64) > ((MAX_TASK_FILE_BYTES + 2) // 3) * 4 + 8:
+                raise ValueError("Файл «" + document_name + "» пустой или превышает ограничение 12 МБ.")
+            try:
+                document_bytes = base64.b64decode(raw_base64, validate=True)
+            except (ValueError, base64.binascii.Error) as exc:
+                raise ValueError("Не удалось прочитать файл «" + document_name + "».") from exc
+            if not document_bytes or len(document_bytes) > MAX_TASK_FILE_BYTES:
+                raise ValueError("Размер файла «" + document_name + "» должен быть от 1 байта до 12 МБ.")
+            added_size += len(document_bytes)
+            prepared_files.append({
+                "name": document_name,
+                "mime_type": file_type[0],
+                "size": len(document_bytes),
+                "bytes": document_bytes,
+                "extension": extension,
+            })
+
+        TASK_DOCUMENTS_PATH.mkdir(parents=True, exist_ok=True, mode=0o700)
+        stored_files = []
+        final_paths = []
+        removed_storage_names = []
+        now = int(time.time())
+        try:
+            for document in prepared_files:
+                storage_name = secrets.token_hex(24) + document["extension"]
+                descriptor, temporary_path = tempfile.mkstemp(prefix=".task-edit-", dir=str(TASK_DOCUMENTS_PATH))
+                try:
+                    with os.fdopen(descriptor, "wb") as stream:
+                        stream.write(document["bytes"])
+                        stream.flush()
+                        os.fsync(stream.fileno())
+                    final_path = TASK_DOCUMENTS_PATH / storage_name
+                    os.replace(temporary_path, final_path)
+                    final_paths.append(final_path)
+                finally:
+                    Path(temporary_path).unlink(missing_ok=True)
+                stored_files.append({
+                    "name": document["name"],
+                    "storage_name": storage_name,
+                    "mime_type": document["mime_type"],
+                    "size": document["size"],
+                })
+
+            with connect_db() as db:
+                task = db.execute(
+                    "SELECT id FROM staff_tasks WHERE id = ?", (task_id,)
+                ).fetchone()
+                if not task:
+                    raise ValueError("Задание не найдено.")
+                existing = db.execute(
+                    """SELECT id, document_name, document_storage_name,
+                              document_mime_type, document_size
+                       FROM staff_task_documents WHERE task_id = ? ORDER BY id""",
+                    (task_id,),
+                ).fetchall()
+                existing_ids = {int(row["id"]) for row in existing}
+                if any(document_id not in existing_ids for document_id in remove_ids):
+                    raise ValueError("Одно из выбранных вложений не относится к этому заданию.")
+                remaining = [row for row in existing if int(row["id"]) not in remove_ids]
+                if not remaining and not stored_files:
+                    raise ValueError("У задания должен остаться хотя бы один прикреплённый файл.")
+                if len(remaining) + len(stored_files) > MAX_TASK_FILES:
+                    raise ValueError("В одном задании не может быть больше 10 файлов.")
+                total_size = sum(int(row["document_size"]) for row in remaining) + added_size
+                if total_size > MAX_TASK_TOTAL_BYTES:
+                    raise ValueError("Общий размер всех вложений не должен превышать 40 МБ.")
+
+                db.execute(
+                    "UPDATE staff_tasks SET title = ?, description = ? WHERE id = ?",
+                    (title, description, task_id),
+                )
+                if remove_ids or stored_files:
+                    # Any attachment change invalidates the cached OCR/notice result.
+                    db.execute(
+                        "DELETE FROM staff_task_notice_analyses WHERE task_id = ?",
+                        (task_id,),
+                    )
+                if remove_ids:
+                    placeholders = ",".join("?" for _ in remove_ids)
+                    removed_rows = db.execute(
+                        "SELECT document_storage_name FROM staff_task_documents "
+                        "WHERE task_id = ? AND id IN (" + placeholders + ")",
+                        [task_id, *remove_ids],
+                    ).fetchall()
+                    removed_storage_names = [row["document_storage_name"] for row in removed_rows]
+                    db.execute(
+                        "DELETE FROM staff_task_documents WHERE task_id = ? AND id IN (" +
+                        placeholders + ")",
+                        [task_id, *remove_ids],
+                    )
+                db.executemany(
+                    """INSERT INTO staff_task_documents
+                       (task_id, document_name, document_storage_name,
+                        document_mime_type, document_size, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?)""",
+                    [(task_id, item["name"], item["storage_name"], item["mime_type"], item["size"], now)
+                     for item in stored_files],
+                )
+                first = db.execute(
+                    """SELECT document_name, document_storage_name,
+                              document_mime_type, document_size
+                       FROM staff_task_documents WHERE task_id = ? ORDER BY id LIMIT 1""",
+                    (task_id,),
+                ).fetchone()
+                if first:
+                    db.execute(
+                        """UPDATE staff_tasks SET document_name = ?,
+                           document_storage_name = ?, document_mime_type = ?, document_size = ?
+                           WHERE id = ?""",
+                        (first["document_name"], first["document_storage_name"],
+                         first["document_mime_type"], first["document_size"], task_id),
+                    )
+
+                assignments = db.execute(
+                    """SELECT COUNT(*) AS assigned_count,
+                              SUM(CASE WHEN completed_at IS NOT NULL THEN 1 ELSE 0 END) AS completed_count
+                       FROM staff_task_assignments WHERE task_id = ?""",
+                    (task_id,),
+                ).fetchone()
+                documents = db.execute(
+                    """SELECT id, document_name, document_mime_type, document_size
+                       FROM staff_task_documents WHERE task_id = ? ORDER BY id""",
+                    (task_id,),
+                ).fetchall()
+        except Exception:
+            for final_path in final_paths:
+                final_path.unlink(missing_ok=True)
+            raise
+
+        for storage_name in removed_storage_names:
+            (TASK_DOCUMENTS_PATH / storage_name).unlink(missing_ok=True)
+        return {
+            "id": task_id,
+            "title": title,
+            "description": description,
+            "assigned_count": int(assignments["assigned_count"] or 0),
+            "completed_count": int(assignments["completed_count"] or 0),
+            "documents": [dict(row) for row in documents],
+            "document_count": len(documents),
+            "total_size": total_size,
+        }
+
+
+    def admin_proxy_test(self):
+        settings = admin_proxy_settings()
+        if not settings["enabled"] or not settings["configured"]:
+            self.send_json(409, {"error": "Сначала заполните и включите SOCKS5, затем сохраните настройки."})
+            return
+
+        providers = []
+        if GEMINI_ENABLED and GEMINI_API_KEY:
+            providers.append(("gemini", "Gemini", GEMINI_API_URL, GEMINI_MODEL, GEMINI_API_KEY, GEMINI_TIMEOUT))
+        if GROQ_API_KEY:
+            providers.append(("groq", "Groq", GROQ_API_URL, GROQ_MODEL, GROQ_API_KEY, GROQ_TIMEOUT))
+        if not providers:
+            self.send_json(409, {"error": "Не настроены ключи активных провайдеров Gemini или Groq."})
+            return
+
+        results = []
+        for provider, label, url, model, api_key, timeout in providers:
+            payload = {
+                "model": model,
+                "messages": [{"role": "user", "content": 'Return exactly: {"proxy_ready": true}'}],
+                "response_format": {"type": "json_object"},
+            }
+            if provider == "groq":
+                payload.update({
+                    "max_completion_tokens": 128,
+                    "reasoning_effort": "low",
+                    "reasoning_format": "hidden",
+                })
+            else:
+                payload["max_tokens"] = 128
+            request = urllib.request.Request(
+                url,
+                data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                headers={
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                    "Authorization": "Bearer " + api_key,
+                    "User-Agent": "MAJESTIC-GOVERNMENT/1.0 proxy-check",
+                },
+                method="POST",
+            )
+            try:
+                with _open_provider_request(request, min(30, timeout), provider) as response:
+                    envelope = json.loads(response.read(256_000).decode("utf-8"))
+                choices = envelope.get("choices", []) if isinstance(envelope, dict) else []
+                if not choices or not isinstance(choices[0], dict):
+                    raise ValueError("Empty provider response")
+                results.append({"provider": provider, "ok": True, "model": model})
+            except urllib.error.HTTPError as exc:
+                results.append({"provider": provider, "ok": False, "status": "HTTP " + str(int(exc.code))})
+            except Exception:
+                results.append({"provider": provider, "ok": False, "status": "connection_error"})
+
+        successful = sum(1 for item in results if item["ok"])
+        summary = "; ".join(
+            ("Gemini" if item["provider"] == "gemini" else "Groq") + (
+                ": OK" if item["ok"] else ": " + str(item["status"])
+            )
+            for item in results
+        )
+        self.send_json(200 if successful else 502, {
+            "ok": successful == len(results),
+            "message": "Проверка SOCKS5 — " + summary,
+            "providers": results,
+        })
+
+    def do_GET(self):
+        path = urllib.parse.urlparse(self.path).path
+        task_analysis_match = re.fullmatch(r"/api/tasks/(\d+)/analysis", path)
+        if task_analysis_match:
+            user = self.require_user()
+            if not user:
+                return
+            result = self.get_task_notice_analysis(int(task_analysis_match.group(1)), int(user["id"]))
+            if result is None:
+                self.send_json(404, {"error": "Задание не найдено или не назначено вам."})
+                return
+            self.send_json(200, result)
+            return
+        if path == "/api/tasks":
+            user = self.require_user()
+            if not user:
+                return
+            tasks, pending_count = self.user_task_rows(int(user["id"]))
+            self.send_json(200, {"tasks": tasks, "pending_count": pending_count})
+            return
+        task_attachment_match = re.fullmatch(r"/api/tasks/(\d+)/documents/(\d+)", path)
+        if task_attachment_match:
+            user = self.require_user()
+            if not user:
+                return
+            self.send_task_file(
+                int(task_attachment_match.group(1)), int(user["id"]), int(task_attachment_match.group(2))
+            )
+            return
+        task_document_match = re.fullmatch(r"/api/tasks/(\d+)/document", path)
+        if task_document_match:
+            user = self.require_user()
+            if not user:
+                return
+            self.send_task_file(int(task_document_match.group(1)), int(user["id"]))
+            return
+        if path == "/api/admin/tasks":
+            if not self.require_admin():
+                return
+            self.send_json(200, {"tasks": self.admin_task_rows()})
+            return
+        admin_task_attachment_match = re.fullmatch(r"/api/admin/tasks/(\d+)/documents/(\d+)", path)
+        if admin_task_attachment_match:
+            if not self.require_admin():
+                return
+            self.send_task_file(
+                int(admin_task_attachment_match.group(1)), None, int(admin_task_attachment_match.group(2))
+            )
+            return
+        admin_task_document_match = re.fullmatch(r"/api/admin/tasks/(\d+)/document", path)
+        if admin_task_document_match:
+            if not self.require_admin():
+                return
+            self.send_task_file(int(admin_task_document_match.group(1)), None)
+            return
+        if path == "/api/health":
+            self.send_json(200, {
+                "ok": True,
+                "local_llm_enabled": LOCAL_LLM_ENABLED,
+                "local_llm_ready": _local_model_ready(),
+                "gemini_enabled": bool(GEMINI_ENABLED and GEMINI_API_KEY),
+                "sambanova_enabled": bool(SAMBANOVA_API_KEY),
+                "groq_enabled": bool(GROQ_API_KEY),
+                "language_model_provider": (
+                    "gemini" if GEMINI_ENABLED and GEMINI_API_KEY else
+                    "sambanova" if SAMBANOVA_API_KEY else
+                    "groq" if GROQ_API_KEY else
+                    "local" if _local_model_ready() else "rules"
+                ),
+            })
+            return
+        if path == "/api/admin/auth/me":
+            user = self.require_admin()
+            if user:
+                self.send_json(200, {"user": clean_user(user)})
+            return
+        if path == "/api/admin/settings/proxy":
+            if not self.require_admin():
+                return
+            self.send_json(200, {"settings": admin_proxy_settings()})
+            return
+        if path == "/api/admin/bootstrap-status":
+            self.send_json(200, {"available": not self.admin_exists()})
+            return
+        if path == "/api/admin/requests":
+            if not self.require_admin():
+                return
+            self.send_json(200, {"users": self.admin_user_rows("pending")})
+            return
+        if path == "/api/admin/users":
+            if not self.require_admin():
+                return
+            self.send_json(200, {"users": self.admin_user_rows()})
+            return
+        if path == "/api/auth/me":
+            user = self.require_user()
+            if user:
+                self.send_json(200, {"user": clean_user(user)})
+            return
+        if path.startswith("/api/library/"):
+            user = self.require_user()
+            if not user:
+                return
+            category = path.rsplit("/", 1)[-1]
+            if category not in CATEGORIES:
+                self.send_json(404, {"error": "Раздел не найден."})
+                return
+            with connect_db() as db:
+                rows = db.execute(
+                    """SELECT law_title, article, title, body, source
+                       FROM legal_articles WHERE category = ?
+                       ORDER BY law_title, id""",
+                    (category,),
+                ).fetchall()
+            self.send_json(200, {"articles": [dict(row) for row in rows]})
+            return
+        self.send_json(404, {"error": "Маршрут не найден."})
+
+    def do_POST(self):
+        path = urllib.parse.urlparse(self.path).path
+        if not self.request_origin_valid():
+            self.send_json(403, {"error": "Запрос отклонён проверкой источника."})
+            return
+        edit_task_match = re.fullmatch(r"/api/admin/tasks/(\d+)/edit", path)
+        if edit_task_match:
+            admin = self.require_admin()
+            if not admin:
+                return
+            if not limited("admin-task-edit:" + str(admin["id"]), 30):
+                self.send_json(429, {"error": "Слишком много изменений заданий. Повторите позже."})
+                return
+            try:
+                data = self.read_json(MAX_TASK_REQUEST_BODY)
+                task = self.edit_staff_task(int(edit_task_match.group(1)), data)
+            except ValueError as exc:
+                self.send_json(400, {"error": str(exc)})
+                return
+            except OSError:
+                self.send_json(500, {"error": "Не удалось сохранить вложения задания на сервере."})
+                return
+            self.send_json(200, {
+                "ok": True,
+                "task": task,
+                "message": "Изменения задания сохранены. Назначения и отметки выполнения сотрудников сохранены.",
+            })
+            return
+        if path == "/api/admin/tasks":
+            admin = self.require_admin()
+            if not admin:
+                return
+            if not limited("admin-task-create:" + str(admin["id"]), 20):
+                self.send_json(429, {"error": "Слишком много созданий заданий. Повторите позже."})
+                return
+            try:
+                data = self.read_json(MAX_TASK_REQUEST_BODY)
+                task = self.create_staff_task(admin, data)
+            except ValueError as exc:
+                self.send_json(400, {"error": str(exc)})
+                return
+            except OSError:
+                self.send_json(500, {"error": "Не удалось сохранить файл задания на сервере."})
+                return
+            self.send_json(201, {
+                "ok": True,
+                "task": task,
+                "message": "Задание опубликовано и добавлено в кабинеты выбранных сотрудников.",
+            })
+            return
+        task_analysis_match = re.fullmatch(r"/api/tasks/(\d+)/analysis", path)
+        if task_analysis_match:
+            user = self.require_user()
+            if not user:
+                return
+            if not limited("task-analysis-save:" + str(user["id"]), 20):
+                self.send_json(429, {"error": "Слишком много сохранений анализа заданий. Повторите позже."})
+                return
+            try:
+                data = self.read_json(MAX_TASK_ANALYSIS_BYTES)
+                result = self.save_task_notice_analysis(
+                    int(task_analysis_match.group(1)), int(user["id"]), data.get("analysis")
+                )
+            except ValueError as exc:
+                self.send_json(400, {"error": str(exc)})
+                return
+            if result is None:
+                self.send_json(404, {"error": "Задание не найдено или не назначено вам."})
+                return
+            self.send_json(200, {
+                **result,
+                "message": "Результат распознавания сохранён для всех сотрудников, которым назначено это задание.",
+            })
+            return
+        complete_match = re.fullmatch(r"/api/tasks/(\d+)/complete", path)
+        if complete_match:
+            user = self.require_user()
+            if not user:
+                return
+            task_id = int(complete_match.group(1))
+            now = int(time.time())
+            with connect_db() as db:
+                assignment = db.execute(
+                    "SELECT completed_at FROM staff_task_assignments WHERE task_id = ? AND user_id = ?",
+                    (task_id, int(user["id"])),
+                ).fetchone()
+                if not assignment:
+                    self.send_json(404, {"error": "Задание не найдено или не назначено вам."})
+                    return
+                if assignment["completed_at"] is None:
+                    db.execute(
+                        "UPDATE staff_task_assignments SET completed_at = ? WHERE task_id = ? AND user_id = ? AND completed_at IS NULL",
+                        (now, task_id, int(user["id"])),
+                    )
+            self.send_json(200, {"ok": True, "task_id": task_id, "completed_at": now})
+            return
+        if path == "/api/people/numbers/lookup":
+            user = self.require_user()
+            if not user:
+                return
+            if not limited("person-number-lookup:" + str(user["id"]), 20):
+                self.send_json(429, {"error": "Слишком много запросов к справочнику. Повторите позже."})
+                return
+            try:
+                data = self.read_json()
+                raw_names = data.get("names", [])
+                if not isinstance(raw_names, list) or len(raw_names) > 50:
+                    raise ValueError("Передайте список не более чем из 50 получателей.")
+                normalized_names = []
+                for raw_name in raw_names:
+                    try:
+                        display_name, normalized = normalize_person_name(raw_name)
+                    except ValueError:
+                        continue
+                    normalized_names.append((display_name, normalized))
+                keys = list(dict.fromkeys(normalized for _, normalized in normalized_names))
+                found = {}
+                if keys:
+                    placeholders = ",".join("?" for _ in keys)
+                    with connect_db() as db:
+                        rows = db.execute(
+                            "SELECT normalized_name, display_name, person_number FROM person_numbers "
+                            "WHERE normalized_name IN (" + placeholders + ")",
+                            keys,
+                        ).fetchall()
+                    found = {row["normalized_name"]: row for row in rows}
+                people = []
+                emitted = set()
+                for display_name, normalized in normalized_names:
+                    row = found.get(normalized)
+                    if row and normalized not in emitted:
+                        people.append({"name": display_name, "number": row["person_number"]})
+                        emitted.add(normalized)
+            except ValueError as exc:
+                self.send_json(400, {"error": str(exc)})
+                return
+            self.send_json(200, {"people": people})
+            return
+        if path == "/api/people/numbers/save":
+            user = self.require_user()
+            if not user:
+                return
+            if not limited("person-number-save:" + str(user["id"]), 30):
+                self.send_json(429, {"error": "Слишком много сохранений. Повторите позже."})
+                return
+            try:
+                data = self.read_json()
+                display_name, normalized = normalize_person_name(data.get("name"))
+                person_number = normalize_person_number(data.get("number"))
+            except ValueError as exc:
+                self.send_json(400, {"error": str(exc)})
+                return
+            now = int(time.time())
+            with connect_db() as db:
+                db.execute(
+                    """INSERT INTO person_numbers
+                       (normalized_name, display_name, person_number, updated_at, updated_by)
+                       VALUES (?, ?, ?, ?, ?)
+                       ON CONFLICT(normalized_name) DO UPDATE SET
+                         display_name = excluded.display_name,
+                         person_number = excluded.person_number,
+                         updated_at = excluded.updated_at,
+                         updated_by = excluded.updated_by""",
+                    (normalized, display_name, person_number, now, user["id"]),
+                )
+            self.send_json(200, {
+                "ok": True,
+                "person": {"name": display_name, "number": person_number},
+                "message": "Номер получателя сохранён в общей базе.",
+            })
+            return
+        if path == "/api/admin/auth/login":
+            if not limited(self.client_key("admin-login"), 10):
+                self.send_json(429, {"error": "Слишком много попыток входа администратора. Повторите позже."})
+                return
+            self.login(expected_role="admin", cookie_name="mg_admin_session")
+            return
+        if path == "/api/admin/auth/logout":
+            admin = self.require_admin()
+            if not admin:
+                return
+            token = self.cookie_token("mg_admin_session")
+            with connect_db() as db:
+                db.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash(token),))
+            self.send_json(200, {"ok": True}, {
+                "Set-Cookie": "mg_admin_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict",
+            })
+            return
+        if path == "/api/admin/settings/proxy":
+            if not self.require_admin():
+                return
+            if not limited(self.client_key("admin-proxy-settings"), 10):
+                self.send_json(429, {"error": "Слишком много изменений настроек прокси. Повторите позже."})
+                return
+            try:
+                settings = save_ai_proxy_settings(self.read_json())
+            except ValueError as exc:
+                self.send_json(400, {"error": str(exc)})
+                return
+            except Exception:
+                self.send_json(500, {"error": "Не удалось сохранить настройки SOCKS5."})
+                return
+            self.send_json(200, {"ok": True, "message": "Настройки SOCKS5 сохранены.", "settings": settings})
+            return
+        if path == "/api/admin/settings/proxy/clear":
+            if not self.require_admin():
+                return
+            clear_ai_proxy_settings()
+            self.send_json(200, {"ok": True})
+            return
+        if path == "/api/admin/settings/proxy/test":
+            if not self.require_admin():
+                return
+            if not limited(self.client_key("admin-proxy-test"), 4, 60):
+                self.send_json(429, {"error": "Слишком много проверок прокси. Повторите через минуту."})
+                return
+            self.admin_proxy_test()
+            return
+        if path == "/api/admin/bootstrap":
+            if not limited(self.client_key("admin-bootstrap"), 5):
+                self.send_json(429, {"error": "Слишком много попыток первичной настройки. Повторите позже."})
+                return
+            self.bootstrap_admin()
+            return
+        if path == "/api/admin/users/create":
+            admin = self.require_admin()
+            if not admin:
+                return
+            if not limited(self.client_key("admin-create-user"), 10):
+                self.send_json(429, {"error": "Слишком много попыток создания сотрудников. Повторите позже."})
+                return
+            self.create_staff(admin)
+            return
+        if path == "/api/admin/review":
+            admin = self.require_admin()
+            if not admin:
+                return
+            self.review_user(admin)
+            return
+        if path == "/api/auth/register":
+            if not limited(self.client_key("register"), 5):
+                self.send_json(429, {"error": "Слишком много попыток регистрации. Повторите позже."})
+                return
+            self.register()
+            return
+        if path == "/api/auth/login":
+            if not limited(self.client_key("login"), 10):
+                self.send_json(429, {"error": "Слишком много попыток входа. Повторите позже."})
+                return
+            self.login()
+            return
+        if path == "/api/auth/logout":
+            user = self.require_user()
+            if not user:
+                return
+            token = self.cookie_token()
+            with connect_db() as db:
+                db.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash(token),))
+            self.send_json(200, {"ok": True}, {
+                "Set-Cookie": "mg_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict",
+            })
+            return
+        if path == "/api/assistant/transcribe":
+            user = self.require_user()
+            if not user:
+                return
+            if not limited("assistant-transcribe:" + str(user["id"]), 3, 300):
+                self.send_json(429, {"error": "Лимит распознавания: 3 голосовых сообщения за 5 минут."})
+                return
+            self.transcribe_assistant_audio()
+            return
+        if path == "/api/assistant":
+            user = self.require_user()
+            if not user:
+                return
+            if not limited("assistant-user:" + str(user["id"]), 12):
+                self.send_json(429, {"error": "Лимит запросов помощнику: 12 обращений в минуту."})
+                return
+            self.ask_assistant()
+            return
+        self.send_json(404, {"error": "Маршрут не найден."})
+
+    @staticmethod
+    def normalize_registration(data: dict):
+        first_name = str(data.get("firstName", "")).strip()
+        last_name = str(data.get("lastName", "")).strip()
+        rp_name = str(data.get("rpName", "")).strip()
+        static_id = str(data.get("staticId", "")).strip()
+        username = str(data.get("username", "")).strip()
+        password = str(data.get("password", ""))
+        password_confirm = str(data.get("passwordConfirm", ""))
+        # Staff signup uses only the in-game name; civil name fields remain optional
+        # for the first administrator and for backward-compatible existing records.
+        if len(first_name) > 50 or len(last_name) > 50:
+            raise ValueError("Имя и фамилия не должны превышать 50 символов.")
+        if not rp_name or len(rp_name) > 70:
+            raise ValueError("Укажите игровое имя (до 70 символов).")
+        if not re.fullmatch(r"[A-Za-z0-9._-]{1,24}", static_id):
+            raise ValueError("Игровой статик должен содержать от 1 до 24 символов: латинские буквы, цифры, точку, дефис или подчёркивание.")
+        if not re.fullmatch(r"[A-Za-z0-9._-]{3,32}", username):
+            raise ValueError("Логин: от 3 до 32 символов — латинские буквы, цифры, точка, дефис или подчёркивание.")
+        if len(password) < 10 or len(password) > 128:
+            raise ValueError("Пароль должен содержать от 10 до 128 символов.")
+        if password != password_confirm:
+            raise ValueError("Пароли не совпадают.")
+        display_name = f"{first_name} {last_name}".strip() or rp_name
+        return {
+            "first_name": first_name,
+            "last_name": last_name,
+            "rp_name": rp_name,
+            "static_id": static_id,
+            "username": username,
+            "password_hash": password_hash(password),
+            "display_name": display_name,
+        }
+
+    def insert_user(self, data: dict, role: str, status: str, reviewer_id: int | None = None):
+        values = self.normalize_registration(data)
+        now = int(time.time())
+        with connect_db() as db:
+            cursor = db.execute(
+                """INSERT INTO users
+                   (username, display_name, password_hash, created_at, first_name, last_name,
+                    rp_name, static_id, status, role, reviewed_at, reviewed_by)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    values["username"], values["display_name"], values["password_hash"], now,
+                    values["first_name"], values["last_name"], values["rp_name"], values["static_id"],
+                    status, role, now if reviewer_id is not None or role == "admin" else None,
+                    reviewer_id,
+                ),
+            )
+            row = db.execute(
+                "SELECT * FROM users WHERE id = ?", (cursor.lastrowid,)
+            ).fetchone()
+        return row
+
+    def register(self):
+        try:
+            data = self.read_json()
+            row = self.insert_user(data, role="user", status="pending")
+        except ValueError as exc:
+            self.send_json(400, {"error": str(exc)})
+            return
+        except sqlite3.IntegrityError:
+            self.send_json(409, {"error": "Этот логин или игровой статик уже зарегистрирован."})
+            return
+        self.send_json(202, {
+            "status": "pending",
+            "message": "Заявка отправлена администратору. Доступ откроется после подтверждения.",
+            "user": clean_user(row),
+        })
+
+    def create_staff(self, admin):
+        try:
+            data = self.read_json()
+            row = self.insert_user(
+                data, role="user", status="approved", reviewer_id=admin["id"]
+            )
+        except ValueError as exc:
+            self.send_json(400, {"error": str(exc)})
+            return
+        except sqlite3.IntegrityError:
+            self.send_json(409, {"error": "Этот логин или игровой статик уже зарегистрирован."})
+            return
+        self.send_json(201, {
+            "user": clean_user(row),
+            "message": "Сотрудник создан. Он уже может войти в кабинет.",
+        })
+
+    def bootstrap_admin(self):
+        try:
+            data = self.read_json()
+        except ValueError as exc:
+            self.send_json(400, {"error": str(exc)})
+            return
+        with connect_db() as db:
+            exists = db.execute(
+                "SELECT 1 FROM users WHERE role = 'admin' AND status = 'approved' LIMIT 1"
+            ).fetchone()
+        if exists:
+            self.send_json(409, {"error": "Первичный администратор уже создан. Повторная настройка отключена."})
+            return
+        supplied = str(data.get("bootstrapCode", ""))
+        supplied_hash = hashlib.sha256(supplied.encode("utf-8")).hexdigest()
+        if not hmac.compare_digest(supplied_hash, ADMIN_BOOTSTRAP_TOKEN_SHA256):
+            self.send_json(403, {"error": "Неверный одноразовый код администратора."})
+            return
+        try:
+            row = self.insert_user(data, role="admin", status="approved")
+        except ValueError as exc:
+            self.send_json(400, {"error": str(exc)})
+            return
+        except sqlite3.IntegrityError:
+            self.send_json(409, {"error": "Этот логин или игровой статик уже зарегистрирован."})
+            return
+        token = create_session(row["id"])
+        self.send_json(201, {
+            "user": clean_user(row),
+            "message": "Первый администратор создан. Одноразовая настройка теперь закрыта.",
+        }, {
+            "Set-Cookie": f"mg_admin_session={token}; Path=/; Max-Age={SESSION_TTL}; HttpOnly; Secure; SameSite=Strict",
+        })
+
+    def review_user(self, admin):
+        try:
+            data = self.read_json()
+            user_id = int(data.get("userId", 0))
+            action = str(data.get("action", "")).strip().lower()
+        except (ValueError, TypeError) as exc:
+            self.send_json(400, {"error": "Укажите корректного пользователя и действие."})
+            return
+        if user_id <= 0 or action not in {"approve", "reject"}:
+            self.send_json(400, {"error": "Действие должно быть approve или reject."})
+            return
+        new_status = "approved" if action == "approve" else "rejected"
+        with connect_db() as db:
+            cursor = db.execute(
+                """UPDATE users SET status = ?, reviewed_at = ?, reviewed_by = ?
+                   WHERE id = ? AND role = 'user' AND status = 'pending'""",
+                (new_status, int(time.time()), admin["id"], user_id),
+            )
+            if cursor.rowcount == 0:
+                self.send_json(404, {"error": "Ожидающая заявка не найдена или уже обработана."})
+                return
+        self.send_json(200, {"ok": True, "status": new_status})
+
+    def login(self, expected_role: str = "user", cookie_name: str = "mg_session"):
+        try:
+            data = self.read_json()
+        except ValueError as exc:
+            self.send_json(400, {"error": str(exc)})
+            return
+        username = str(data.get("username", "")).strip()
+        password = str(data.get("password", ""))
+        with connect_db() as db:
+            row = db.execute(
+                "SELECT * FROM users WHERE username = ? COLLATE NOCASE",
+                (username,),
+            ).fetchone()
+        if not row or not password_matches(password, row["password_hash"]):
+            self.send_json(401, {"error": "Неверный логин или пароль."})
+            return
+        if row["role"] != expected_role:
+            if row["role"] == "admin":
+                message = "Для входа администратора используйте отдельную страницу /admin."
+            else:
+                message = "Для входа в административную панель нужна учётная запись администратора."
+            self.send_json(403, {"error": message})
+            return
+        if row["status"] == "pending":
+            self.send_json(403, {"error": "Аккаунт ещё не подтверждён администратором.", "status": "pending"})
+            return
+        if row["status"] == "rejected":
+            self.send_json(403, {"error": "Заявка на регистрацию отклонена администратором.", "status": "rejected"})
+            return
+        token = create_session(row["id"])
+        self.send_json(200, {"user": clean_user(row)}, {
+            "Set-Cookie": f"{cookie_name}={token}; Path=/; Max-Age={SESSION_TTL}; HttpOnly; Secure; SameSite=Strict",
+        })
+
+
+    def transcribe_assistant_audio(self):
+        content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+        suffixes = {
+            "audio/webm": ".webm",
+            "audio/mp4": ".mp4",
+            "audio/x-m4a": ".m4a",
+            "audio/ogg": ".ogg",
+            "audio/wav": ".wav",
+            "audio/mpeg": ".mp3",
+        }
+        suffix = suffixes.get(content_type)
+        if not suffix:
+            self.send_json(415, {"error": "Формат аудио не поддерживается. Запишите сообщение ещё раз."})
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            self.send_json(400, {"error": "Некорректный размер аудиозаписи."})
+            return
+        if length < 256:
+            self.send_json(400, {"error": "Аудиозапись пустая. Запишите сообщение ещё раз."})
+            return
+        if length > MAX_AUDIO_BODY:
+            self.send_json(413, {"error": "Аудиозапись слишком большая. Сократите запись и попробуйте снова."})
+            return
+        payload = self.rfile.read(length)
+        if len(payload) != length:
+            self.send_json(400, {"error": "Аудиозапись передана не полностью. Повторите отправку."})
+            return
+        try:
+            with tempfile.TemporaryDirectory(prefix="majestic-upload-") as directory:
+                audio_path = Path(directory) / ("recording" + suffix)
+                audio_path.write_bytes(payload)
+                transcript, transcription_engine = transcribe_recording(audio_path)
+        except SpeechRecognitionUnavailable as exc:
+            self.send_json(503, {"error": str(exc)})
+            return
+        except ValueError as exc:
+            self.send_json(422, {"error": str(exc)})
+            return
+        except Exception as exc:
+            print("MAJESTIC_ASR_ERROR=" + type(exc).__name__, flush=True)
+            self.send_json(500, {"error": "Локальное распознавание речи завершилось с ошибкой. Попробуйте ещё раз."})
+            return
+        self.send_json(200, {
+            "transcript": transcript,
+            "engine": transcription_engine,
+            "storage": "temporary-server-processing-only",
+        })
+
+    def ask_assistant(self):
+        try:
+            data = self.read_json()
+        except ValueError as exc:
+            self.send_json(400, {"error": str(exc)})
+            return
+        situation = str(data.get("situation", "")).strip()
+        if len(situation) < 8 or len(situation) > 12000:
+            self.send_json(400, {"error": "Опишите ситуацию подробнее (от 8 до 12 000 символов)."})
+            return
+        context = interpret_situation_context(situation)
+        matches = legal_matches(situation)
+        model_result = None if context["key"] == "escort_ospd_presence" else _call_local_language_model(situation, context, matches)
+        if model_result:
+            answer, refs = _model_grounded_answer(model_result)
+            quick_reply = model_result["quick_reply"]
+            action_plan = {
+                "steps": model_result["steps"],
+                "checks_to_verify": model_result["checks_to_verify"],
+            }
+            if model_result["mission_label"]:
+                context["mission_label"] = model_result["mission_label"]
+            if model_result["incident_label"]:
+                context["label"] = model_result["incident_label"]
+            context["roles"] = list(dict.fromkeys(context["roles"] + model_result["recognized_positions"]))
+            context["recognized_departments"] = model_result["recognized_departments"]
+            engine = str(model_result.get("_provider") or "local") + "-language-model-grounded-v2"
+        else:
+            answer = local_legal_analysis(situation, matches)
+            quick_reply = primary_spoken_reply(situation, answer)
+            action_plan = employee_action_plan(situation)
+            refs = []
+            semantic_scores = _semantic_retrieval_scores(situation, matches)
+            for item in matches:
+                if not _article_candidate_is_applicable(situation, item, semantic_scores):
+                    continue
+                ref = _article_reference(item)
+                if ref not in refs:
+                    refs.append(ref)
+            engine = "local-legal-rules-v4-lexicon-context"
+            if context["key"] == "escort_ospd_presence":
+                refs = []
+        # Always present a separate, ready-to-say line, even when the LLM is available.
+        model_spoken_reply = model_result.get("quick_reply", "") if model_result else ""
+        quick_reply = primary_spoken_reply(situation, answer, model_spoken_reply)
+
+        action_plan = ensure_miranda_step(action_plan, context)
+        action_plan, notification_contacts = ensure_notification_contacts(action_plan, answer + "\n" + situation)
+        action_steps = attach_action_step_legal_basis(situation, action_plan["steps"], matches)
+        selected_rows = model_result["selected_references"] if model_result else None
+        semantic_scores = _semantic_retrieval_scores(situation, matches)
+        applicable_candidates = [
+            item for item in matches
+            if _article_candidate_is_applicable(situation, item, semantic_scores)
+        ]
+        legal_articles = build_legal_window_articles(situation, matches, selected_rows=selected_rows, limit=1 if context["key"] == "escort_ospd_presence" else 2)
+        # The final article cards are the sole legal-citation list shown in the UI. Do not also
+        # emit every retrieved candidate as a second, sprawling "checked provisions" list.
+        refs = []
+        conditional_candidates = sum(
+            1 for item in applicable_candidates
+            if (review := _article_specific_review(situation, item)) and review["status"] == "conditional"
+        )
+        relationship_groups = []
+        legal_validation = {
+            "checked_candidates": len(matches),
+            "applicable_candidates": len(applicable_candidates),
+            "conditional_candidates": conditional_candidates,
+            "relationship_groups": len(relationship_groups),
+            "rejected_irrelevant_candidates": max(0, len(matches) - len(applicable_candidates)),
+            "rejected_model_references": len(model_result.get("rejected_references", [])) if model_result else 0,
+            "method": "local-relationship-and-element-gate-v2",
+        }
+        action_window = {
+            "title": "Конкретные действия",
+            "quick_reply": quick_reply,
+            "steps": action_steps,
+            "checks_to_verify": action_plan["checks_to_verify"],
+            "notification_contacts": notification_contacts,
+            "mission_label": context.get("mission_label", ""),
+            "incident_label": context.get("label", ""),
+        }
+        legal_window = {
+            "title": "Разбор законодательства",
+            "explanation": answer,
+            "relationships": [],
+            "articles": legal_articles,
+        }
+        self.send_json(200, {
+            "action_window": action_window,
+            "legal_window": legal_window,
+            "legal_validation": legal_validation,
+            "answer": answer,
+            "quick_reply": quick_reply,
+            "employee_plan": action_steps,
+            "checks_to_verify": action_plan["checks_to_verify"],
+            "notification_contacts": notification_contacts,
+            "scenario": {
+                "key": context["key"],
+                "label": context["label"],
+                "mission": context["mission"],
+                "mission_label": context["mission_label"],
+                "roles": context["roles"],
+                "actions": context["actions"],
+                "incidents": context.get("incidents", []),
+                "locations": context["locations"],
+                "departments": context.get("departments", []),
+                "positions": context.get("positions", []),
+            },
+            "references": refs,
+            "engine": engine,
+            "ai_mode": (str(model_result.get("_provider") or "local") + "-language-model") if model_result else "local-rules-fallback",
+            "sources": ["constitution", "procedural", "ethics", "usss", "criminal", "administrative"],
+        })
+
+    def do_OPTIONS(self):
+        self.send_json(405, {"error": "Метод не поддерживается."})
+
+
+def main():
+    init_db()
+    server = ThreadingHTTPServer((HOST, PORT), Handler)
+    server.daemon_threads = True
+    print(f"MAJESTIC_API_LISTENING={HOST}:{PORT}", flush=True)
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

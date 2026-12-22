@@ -1,0 +1,586 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
+import { parseCourtDocuments, deduplicateRecipients, splitRecipientInput, extractNamedRecipients } from "../deploy/majestic-government/majestic-ai.js";
+
+const pageOne =
+  "ОКРУЖНОЙ СУД ШТАТА САН-АНДРЕАС\n" +
+  "ОПРЕДЕЛЕНИЕ\n" +
+  "от 21.12.2026\n" +
+  "об удовлетворении ходатайства\n" +
+  "DC-828-03\n" +
+  "Окружной суд штата San Andreas в лице Окружного судьи Dobrynya Hatred, " +
+  "удостоверение №231112, рассмотрев ходатайство ответственного Прокурора Nero Cardero " +
+  "по делу № 828 Исковое заявление в Окружной суд №828 Lin Fox (211225) " +
+  "против (VS) Jared Orlov (249239). " +
+  "ОПРЕДЕЛИЛ: 1. Ходатайство удовлетворить. " +
+  "2. Продлить срок проведения проверки до 23 декабря 2026 года, 15 часов 00 минут. " +
+  "3. Обязать сотрудников USSS уведомить всех участников процесса и направить им копию настоящего определения. " +
+  "4. Разъяснить участникам процесса, что дальнейшее движение дела осуществляется с учётом настоящего определения.";
+
+test("extracts case details and three participants from the Majestic sample", () => {
+  const result = parseCourtDocuments(pageOne);
+  assert.equal(result.caseType, "иск");
+  assert.equal(result.documentType, "определение");
+  assert.match(result.usssInstructions, /направить им копию настоящего определения/i);
+  assert.match(result.participantClarifications, /дальнейшее движение дела/i);
+  assert.equal(result.caseNumber, "DC-828");
+  assert.equal(result.court, "Окружной");
+  assert.equal(result.documentType, "определение");
+  assert.equal(result.actDate, "2026-12-21");
+  assert.equal(result.actNumber, "DC-828-03");
+  assert.deepEqual(result.recipients, ["Nero Cardero", "Lin Fox", "Jared Orlov"]);
+});
+
+test("adds named people from additional USSS assignments to notification recipients", () => {
+  const source = "ОПРЕДЕЛИЛ: 1. Обязать сотрудников USSS обеспечить явку гражданина Nero Cardero " +
+    "и уведомить его о дате заседания. 2. Направить сотрудников USSS для сопровождения Jared Orlov.";
+  const result = parseCourtDocuments(source);
+  assert.match(result.usssInstructions, /Nero Cardero/i);
+  assert.match(result.usssInstructions, /Jared Orlov/i);
+  assert.deepEqual(result.instructionRecipients, ["Nero Cardero", "Jared Orlov"]);
+  assert.deepEqual(result.recipients, ["Nero Cardero", "Jared Orlov"]);
+});
+
+test("does not mistake the published act heading for the underlying case type", () => {
+  const result = parseCourtDocuments("ОПРЕДЕЛЕНИЕ от 21.12.2026 DC-828-03. Дело №828. Исковое заявление №828 Lin Fox (211225) против Jared Orlov (249239). Прокурор Nero Cardero.");
+  assert.equal(result.caseType, "иск");
+});
+
+test("recognizes a decision heading as a published document type", () => {
+  const result = parseCourtDocuments("ОКРУЖНОЙ СУД\nРЕШЕНИЕ\nот 22.12.2026\nDC-901-01\nпо делу №901.");
+  assert.equal(result.documentType, "решение");
+});
+
+test("does not copy unrelated case deadlines into USSS instructions", () => {
+  const result = parseCourtDocuments("ОПРЕДЕЛИЛ: 1. Продлить срок проверки до 23 декабря 2026 года. 2. Обязать сотрудников USSS предоставить копии материалов дела.");
+  assert.equal(result.usssInstructions, "Обязать сотрудников USSS предоставить копии материалов дела.");
+});
+
+test("recognizes court bailiffs as the USSS assignee in an operative notification order", () => {
+  const source = "ОПРЕДЕЛИЛ: 1. Обязать судебных приставов уведомить всех участников процесса " +
+    "и направить им копию настоящего определения.";
+  const result = parseCourtDocuments(source);
+  assert.match(result.usssInstructions, /судебных приставов уведомить всех участников процесса/i);
+});
+
+test("recognizes Secret Service agents and inflected instruction verbs as USSS tasks", () => {
+  const source = "ПОСТАНОВИЛ: 1. Поручить агентам Секретной службы осуществлять уведомление " +
+    "прокурора Lin Fox о принятом постановлении. " +
+    "2. Сотрудникам Секретной службы предписывается направлять гражданину Nero Cardero копию акта.";
+  const result = parseCourtDocuments(source);
+  assert.match(result.usssInstructions, /агентам Секретной службы осуществлять уведомление/i);
+  assert.match(result.usssInstructions, /Сотрудникам Секретной службы предписывается направлять/i);
+  assert.ok(result.recipients.includes("Lin Fox"));
+  assert.ok(result.recipients.includes("Nero Cardero"));
+});
+
+test("does not turn a negated court-bailiff instruction into a USSS task", () => {
+  const result = parseCourtDocuments(
+    "ОПРЕДЕЛИЛ: 1. Судебные приставы не обязаны уведомлять участников процесса."
+  );
+  assert.equal(result.usssInstructions, "");
+});
+
+test("removes seal watermark and judge signature OCR noise from the last operative point", () => {
+  const noisyDocument = pageOne +
+    " E OF 5 AON A удк, Rt с Cg БОДЕ 2 НЫ “ME Dobrynya Hatred zE| г WW 8 М ) № 5 Окружной Судья AE И ef ND 4 ИДИ A TES";
+  const result = parseCourtDocuments(noisyDocument);
+  assert.match(result.participantClarifications, /дальнейшее движение дела/i);
+  assert.doesNotMatch(result.participantClarifications, /E OF|AON|Dobrynya Hatred|Окружной Судья/i);
+  assert.match(result.usssInstructions, /направить им копию настоящего определения/i);
+  assert.doesNotMatch(result.usssInstructions, /E OF|AON|Dobrynya Hatred|Окружной Судья/i);
+});
+
+test("keeps unknown fields empty instead of inventing data", () => {
+  const result = parseCourtDocuments("В документе упоминается Dobrynya Hatred и Окружной суд.");
+  assert.equal(result.caseNumber, "");
+  assert.equal(result.documentType, "");
+  assert.equal(result.usssInstructions, "");
+  assert.equal(result.participantClarifications, "");
+  assert.equal(result.actNumber, "");
+  assert.equal(result.actDate, "");
+  assert.equal(result.court, "Окружной");
+  assert.deepEqual(result.recipients, []);
+});
+
+test("keeps per-recipient notice short and shows additional court information once below", () => {
+  const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
+  const start = page.indexOf("function buildMessage(recipient)");
+  const end = page.indexOf("function renderSharedActions()", start);
+  const builder = page.slice(start, end);
+  assert.doesNotMatch(builder, /usssInstructions|participantClarifications|Дополнительные поручения|Разъяснения суда/);
+  assert.match(builder, /\.join\('\\n'\)/);
+  assert.doesNotMatch(builder, /caseType/);
+  assert.match(builder, /по делу/);
+  assert.doesNotMatch(builder, /по ' \+ caseType/);
+  assert.match(page, /id="sharedActions"/);
+  assert.match(page, /ОДИН РАЗ ДЛЯ ВСЕГО ДЕЛА/);
+  assert.match(page, /id="copySharedActions"/);
+});
+
+test("extracts both a citizen and a prosecutor named in the same notification order", () => {
+  const source = "ОКРУЖНОЙ СУД\nОПРЕДЕЛЕНИЕ\nDC-828-03\n" +
+    "ОПРЕДЕЛИЛ: 1. Обязать сотрудников USSS уведомить гражданина Nero Cardero (123456) " +
+    "и прокурора Lin Fox (789012) о настоящем определении.";
+  const result = parseCourtDocuments(source);
+  assert.ok(result.recipients.includes("Nero Cardero"), "citizen must be included");
+  assert.ok(result.recipients.includes("Lin Fox"), "prosecutor must be included");
+  assert.equal(result.recipients.length, 2);
+});
+
+test("recognizes a female citizen as a notification recipient", () => {
+  const source = "ОПРЕДЕЛИЛ: 1. Уведомить гражданку Mary Fox о принятом определении.";
+  const result = parseCourtDocuments(source);
+  assert.ok(result.recipients.includes("Mary Fox"));
+});
+
+test("extracts a recipient written directly after the verb without a role", () => {
+  const source = "ОПРЕДЕЛИЛ: 1. Обязать сотрудников USSS уведомить Ник Мун о настоящем определении.";
+  const result = parseCourtDocuments(source);
+  assert.deepEqual(result.recipients, ["Ник Мун"]);
+});
+
+test("extracts a bare name and a role-labeled prosecutor from the same clause", () => {
+  const source = "ОПРЕДЕЛИЛ: 1. Уведомить Ник Мун и прокурора Nero Cardero о принятом определении.";
+  const result = parseCourtDocuments(source);
+  assert.ok(result.recipients.includes("Ник Мун"));
+  assert.ok(result.recipients.includes("Nero Cardero"));
+});
+
+test("extracts English Case No/SC identifiers containing letters and digits", () => {
+  const cases = [
+    ["Case No/SC-2026-0042", "SC-2026-0042"],
+    ["Case No. SC 12/2026", "SC 12/2026"],
+    ["Case No 56/SC-2", "56/SC-2"],
+    ["по делу № SC-12/2026", "SC-12/2026"]
+  ];
+  for (const [source, expected] of cases) {
+    const result = parseCourtDocuments(source);
+    assert.equal(result.caseNumber, expected, source);
+  }
+});
+
+test("does not mistake the Case No label for the full identifier", () => {
+  const result = parseCourtDocuments("Case No/SC-2026-0042. Окружной суд. Определение.");
+  assert.equal(result.caseNumber, "SC-2026-0042");
+});
+
+
+test("splits SC 806/06 into case number and published document number", () => {
+  const result = parseCourtDocuments("Case No/SC 806/06. ОПРЕДЕЛЕНИЕ от 22.12.2026.");
+  assert.equal(result.caseNumber, "SC 806");
+  assert.equal(result.actNumber, "SC 806/06");
+});
+
+test("corrects OCR-confused Cyrillic В to 8 inside SC identifiers only", () => {
+  const result = parseCourtDocuments("Case No/SC В06/О6. ОПРЕДЕЛЕНИЕ от 22.12.2026. В отделении суда.");
+  assert.equal(result.caseNumber, "SC 806");
+  assert.equal(result.actNumber, "SC 806/06");
+});
+
+test("keeps a four-digit slash suffix as part of a case number", () => {
+  const result = parseCourtDocuments("Case No. SC 12/2026. ОПРЕДЕЛЕНИЕ.");
+  assert.equal(result.caseNumber, "SC 12/2026");
+  assert.equal(result.actNumber, "");
+});
+
+test("extracts a plain SC case reference without a Case No label", () => {
+  const result = parseCourtDocuments("Рассмотрев дело SC 804, суд постановил.");
+  assert.equal(result.caseNumber, "SC 804");
+});
+
+test("keeps /06 only in the published document number and normalizes OCR B/В to 8", () => {
+  const sources = [
+    "Case No/SC/B06/06. ОПРЕДЕЛЕНИЕ от 22.12.2026.",
+    "Case No/SC/В06/06. ОПРЕДЕЛЕНИЕ от 22.12.2026.",
+    "Case No/SC В06/О6. ОПРЕДЕЛЕНИЕ от 22.12.2026."
+  ];
+  for (const source of sources) {
+    const result = parseCourtDocuments(source);
+    assert.equal(result.caseNumber, "SC 806", source);
+    assert.equal(result.actNumber, "SC 806/06", source);
+  }
+});
+
+test("does not invent a /06 suffix when the source contains only an SC case number", () => {
+  const result = parseCourtDocuments("Case No/SC 806. ОПРЕДЕЛЕНИЕ от 22.12.2026.");
+  assert.equal(result.caseNumber, "SC 806");
+  assert.equal(result.actNumber, "");
+});
+
+test("uses the current user's RP name and static ID, without hard-coded employee buttons", () => {
+  const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
+  assert.ok(page.includes('const rpName = String(profile.rpName || "").trim();'));
+  assert.ok(page.includes('const senderName = rpName || fullName || displayName;'));
+  assert.ok(page.includes('const staticId = String(profile.staticId || "").trim();'));
+  assert.ok(page.includes('window.addEventListener("majestic:staff-session-ready"'));
+  assert.ok(page.includes('window.addEventListener("majestic:staff-session-cleared"'));
+  assert.ok(page.includes('fetch("/api/auth/me"'));
+  assert.doesNotMatch(page, /Cobalt Majestic|Alexa Majestic|agent-preset|data-agent-preset/);
+});
+
+test("strips attached Cyrillic 'по' from an English surname", () => {
+  const source = "ОПРЕДЕЛИЛ: 1. Уведомить гражданина Nero Carderoпо делу DC-828. " +
+    "2. Уведомить прокурора Lin Fox о настоящем определении.";
+  const result = parseCourtDocuments(source);
+  assert.deepEqual(result.recipients, ["Nero Cardero", "Lin Fox"]);
+});
+
+test("recognizes OCR Latin 'no' as attached Cyrillic 'по' before the Russian word 'делу'", () => {
+  const source = "ОПРЕДЕЛИЛ: 1. Уведомить гражданина Nero Carderono делу DC-828.";
+  const result = parseCourtDocuments(source);
+  assert.deepEqual(result.recipients, ["Nero Cardero"]);
+});
+
+test("does not strip a real English surname ending in 'no' or 'po' without Russian continuation", () => {
+  const source = "ОПРЕДЕЛИЛ: 1. Уведомить гражданина Nero Carderono. " +
+    "2. Уведомить гражданина Alex Carderopo.";
+  const result = parseCourtDocuments(source);
+  assert.deepEqual(result.recipients, ["Nero Carderono", "Alex Carderopo"]);
+});
+
+test("keeps similar-looking names as separate recipients and creates one entry per line", () => {
+  assert.deepEqual(
+    splitRecipientInput("Nero Carderono\\nNero Cardero\\nLin Fox\\nJared Orlov"),
+    ["Nero Carderono", "Nero Cardero", "Lin Fox", "Jared Orlov"]
+  );
+});
+
+test("does not merge different people solely because their surnames share a prefix", () => {
+  assert.deepEqual(
+    deduplicateRecipients(["Nero Carderono", "Nero Cardero"]),
+    ["Nero Carderono", "Nero Cardero"]
+  );
+});
+
+test("renders and copies one separate notice for every recipient line", () => {
+  const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
+  assert.ok(page.includes("return splitRecipientInput(value('recipient'));"));
+  assert.ok(page.includes("names.forEach((name, index) => {"));
+  assert.ok(page.includes("body.textContent = buildMessage(name);"));
+  assert.ok(page.includes("recipients().map(name => buildMessage(name))"));
+  assert.ok(page.includes("copyText(all, $('copyForm'))"));
+});
+
+test("deduplicates repeated recipient names from the notification list", () => {
+  assert.deepEqual(
+    deduplicateRecipients(["Nari Cardero", "Nari Cardero", "  nari   cardero  "]),
+    ["Nari Cardero"]
+  );
+});
+
+test("deduplicates OCR names when one occurrence loses spaces or uses Cyrillic lookalikes", () => {
+  assert.deepEqual(
+    deduplicateRecipients(["Nari Carderono", "NariCarderono", "Narі Carderono"]),
+    ["Nari Carderono"]
+  );
+});
+
+test("deduplicates repeated recipient names before generating messages", () => {
+  const source = "ОПРЕДЕЛИЛ: 1. Уведомить гражданина Nari Cardero. " +
+    "2. Уведомить Nari Cardero и прокурора Nari Cardero.";
+  const result = parseCourtDocuments(source);
+  assert.deepEqual(result.recipients, ["Nari Cardero"]);
+});
+
+test("derives DC-828 as the case number from published act DC-828-03 when OCR missed the case line", () => {
+  const source = "ОПРЕДЕЛЕНИЕ от 21.12.2026 DC-828-03. По делу в, которое рассматривает Окружной суд.";
+  const result = parseCourtDocuments(source);
+  assert.equal(result.caseNumber, "DC-828");
+  assert.equal(result.actNumber, "DC-828-03");
+});
+
+test("extracts numeric hyphenated case numbers and rejects a lone OCR letter after 'по делу'", () => {
+  const numeric = parseCourtDocuments("ОПРЕДЕЛЕНИЕ. По делу 10-8-2-8 рассматривает Окружной суд.");
+  assert.equal(numeric.caseNumber, "10-8-2-8");
+  const noise = parseCourtDocuments("ОПРЕДЕЛЕНИЕ. По делу в, которое рассматривает Окружной суд.");
+  assert.equal(noise.caseNumber, "");
+});
+
+test("extracts DC-828 from an explicit case-number phrase while preserving the full document code", () => {
+  const result = parseCourtDocuments("По делу DC-828. ОПРЕДЕЛЕНИЕ DC-828-03 от 21.12.2026.");
+  assert.equal(result.caseNumber, "DC-828");
+  assert.equal(result.actNumber, "DC-828-03");
+});
+
+test("preserves the DC- prefix in the case number when the document act is DC-828-03", () => {
+  const result = parseCourtDocuments("ОПРЕДЕЛЕНИЕ от 21.12.2026. По делу №828, которое рассматривает Окружной суд. DC-828-03.");
+  assert.equal(result.caseNumber, "DC-828");
+  assert.equal(result.actNumber, "DC-828-03");
+});
+
+test("defines a pink-red M favicon matching the Majestic brand mark", () => {
+  const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
+  assert.ok(page.includes('rel="icon" type="image/svg+xml"'));
+  assert.ok(page.includes("%23ff2a73"));
+  assert.ok(page.includes("%23d9004b"));
+  assert.ok(page.includes("%3EM%3C/text%3E"));
+});
+
+test("styles the AI recognition button with the official Majestic pink-red logo gradient", () => {
+  const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
+  const buttonStyle = page.match(/\.btn-ai \{[^}]+\}/)?.[0] ?? "";
+  assert.ok(buttonStyle.includes("background:linear-gradient(110deg,#ff2a73,#d9004b)"));
+  assert.ok(buttonStyle.includes("color:#fff"));
+  assert.ok(page.includes(".btn-ai:hover { filter:brightness(1.06)"));
+});
+
+
+test("shows an animated person pointing at the upload control with a speech bubble", () => {
+  const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
+  assert.ok(page.includes('class="upload-guide"'));
+  assert.ok(page.includes('class="upload-guide-person"'));
+  assert.ok(page.includes('class="upload-guide-svg"'));
+  assert.ok(page.includes('class="upload-guide-bubble" role="note">Добавьте документ</div>'));
+  assert.ok(page.includes('class="upload-zone" for="documentFiles"'));
+  assert.ok(page.includes("@keyframes upload-guide-enter"));
+  assert.ok(page.includes("@keyframes upload-bubble-pop"));
+  assert.ok(page.includes("prefers-reduced-motion: reduce"));
+});
+
+
+
+test("deduplicates the same person when the operative order and prosecutor section use different name lengths", () => {
+  const source = "ОПРЕДЕЛИЛ: 1. Уведомить гражданина Ricardo Mateo Cardero " +
+    "и прокурора Ricardo Cardero о принятом определении.";
+  const result = parseCourtDocuments(source);
+  assert.deepEqual(result.recipients, ["Ricardo Mateo Cardero"]);
+});
+
+test("deduplicates a mixed Latin/Cyrillic OCR spelling of the same prosecutor name", () => {
+  const source = "ОПРЕДЕЛИЛ: 1. Уведомить гражданина Nero Cardero " +
+    "и прокурора Nеro Cardero о принятом определении.";
+  const result = parseCourtDocuments(source);
+  assert.deepEqual(result.recipients, ["Nero Cardero"]);
+});
+
+test("does not merge different people who share first and last names but have different middle names", () => {
+  const source = "ОПРЕДЕЛИЛ: 1. Уведомить гражданина Ricardo Mateo Cardero " +
+    "и прокурора Ricardo Daniel Cardero о принятом определении.";
+  const result = parseCourtDocuments(source);
+  assert.equal(result.recipients.length, 2);
+});
+
+test("extracts every person from a plural participant list with RP statics", () => {
+  const source = "ОПРЕДЕЛИЛ: 1. Обязать сотрудников USSS уведомить всех участников процесса: " +
+    "Walis Makleon (123456), Lin Fox (234567), Jared Orlov (345678) о настоящем определении.";
+  const result = parseCourtDocuments(source);
+  assert.deepEqual(result.recipients, ["Walis Makleon", "Lin Fox", "Jared Orlov"]);
+});
+
+test("recognizes participants listed after a plural role even without a notification verb", () => {
+  const source = "Участники дела: Walis Makleon (123456), Lin Fox (234567), Jared Orlov (345678).";
+  const result = parseCourtDocuments(source);
+  assert.deepEqual(result.recipients, ["Walis Makleon", "Lin Fox", "Jared Orlov"]);
+});
+
+test("does not treat an uppercase Russian OCR fragment as a person's name", () => {
+  const source = "ОПРЕДЕЛИЛ: 1. Уведомить гражданина ОЙ ПРОВЕРКИ о настоящем определении. " +
+    "2. Уведомить гражданина Walis Makleon о настоящем определении.";
+  const result = parseCourtDocuments(source);
+  assert.deepEqual(result.recipients, ["Walis Makleon"]);
+});
+
+test("extracts both parties when the case template omits the numbered case prefix", () => {
+  const source = "Дело SC 811. Walis Makleon (123456) против Lin Fox (234567).";
+  const result = parseCourtDocuments(source);
+  assert.deepEqual(result.recipients, ["Walis Makleon", "Lin Fox"]);
+});
+
+test("finds direct notification names in the full document outside numbered operative points", () => {
+  const source = "В тексте определения указано: уведомить Walis Makleon и Lin Fox о публикации акта. " +
+    "ОПРЕДЕЛИЛ: 1. Определение направить в архив.";
+  const result = parseCourtDocuments(source);
+  assert.deepEqual(result.recipients, ["Walis Makleon", "Lin Fox"]);
+});
+
+
+
+test("creates separate notices for the saved General Prosecutor, FIB director, and Governor's Administration contacts", () => {
+  const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
+  const startMarker = "// COURT_NOTICE_CONTACTS_BEGIN";
+  const endMarker = "// COURT_NOTICE_CONTACTS_END";
+  const start = page.indexOf(startMarker);
+  const end = page.indexOf(endMarker, start);
+  assert.ok(start >= 0 && end > start, "local court-notice matcher must be present");
+  const matcherSource = page.slice(start + startMarker.length, end) + "\nextractCourtNoticeContacts";
+  const extractCourtNoticeContacts = runInNewContext(matcherSource);
+  const contacts = extractCourtNoticeContacts(
+    "ОПРЕДЕЛИЛ: 1. Обязать сотрудников USSS уведомить администрацию губернатора, " +
+    "директора ФИБов и Генерального прокурора о настоящем определении."
+  );
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(contacts)).map(contact => [contact.name, contact.number]),
+    [
+      ["Kez Orlov", "27913542"],
+      ["Nik Morn", "12221222"],
+      ["Leon Cardero", "55668603"]
+    ]
+  );
+});
+
+test("recognizes formal FIB and General Prosecutor aliases in a court notification order", () => {
+  const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
+  const startMarker = "// COURT_NOTICE_CONTACTS_BEGIN";
+  const endMarker = "// COURT_NOTICE_CONTACTS_END";
+  const start = page.indexOf(startMarker);
+  const end = page.indexOf(endMarker, start);
+  const matcherSource = page.slice(start + startMarker.length, end) + "\nextractCourtNoticeContacts";
+  const extractCourtNoticeContacts = runInNewContext(matcherSource);
+  const contacts = extractCourtNoticeContacts(
+    "ПОСТАНОВИЛ: Поручить USSS направить уведомление руководителю Федерального бюро расследований " +
+    "и генпрокурору."
+  );
+  assert.deepEqual(JSON.parse(JSON.stringify(contacts)).map(contact => contact.name), ["Kez Orlov", "Nik Morn"]);
+});
+
+test("does not create agency notices for negated notification instructions or mere mentions", () => {
+  const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
+  const startMarker = "// COURT_NOTICE_CONTACTS_BEGIN";
+  const endMarker = "// COURT_NOTICE_CONTACTS_END";
+  const start = page.indexOf(startMarker);
+  const end = page.indexOf(endMarker, start);
+  const matcherSource = page.slice(start + startMarker.length, end) + "\nextractCourtNoticeContacts";
+  const extractCourtNoticeContacts = runInNewContext(matcherSource);
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(extractCourtNoticeContacts(
+      "Не требуется уведомлять администрацию губернатора. " +
+      "Директора ФИБов не нужно оповещать. Генерального прокурора не следует уведомлять."
+    ))),
+    []
+  );
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(extractCourtNoticeContacts("Администрация губернатора указана в деле, а FIB упоминается в приложении."))),
+    []
+  );
+});
+
+test("inserts required saved agency contacts into the NOTICE recipient list with their numbers", () => {
+  const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
+  assert.ok(page.includes("const officeContacts = extractCourtNoticeContacts(sourceText);"));
+  assert.ok(page.includes("...officeContacts.map(contact => contact.name)"));
+  assert.ok(page.includes("personNumberCache.set(key, contact.number);"));
+  assert.ok(page.includes("personNumberLookupDone.add(key);"));
+});
+
+
+const districtCourtSlashFormatSample =
+  "DC/829/01 - 22.12.2026 / Order\n" +
+  "DISTRICT COURT for the State of San Andreas\n" +
+  "Itto Divine\nPlaintiff\n" +
+  "Офис Генеральной прокуратуры штата San-Andreas\nDefendant\n" +
+  "Case No. DC/829/01\n" +
+  "ОПРЕДЕЛЕНИЕ о принятии административного иска к производству и об истребовании доказательств\n" +
+  "Окружной суд штата San-Andreas рассмотрел исковое заявление №829 и ходатайство Itto Divine.\n" +
+  "УСТАНОВИЛ: 22.12.2026 Itto Divine обратился в суд от собственного имени.\n" +
+  "ОПРЕДЕЛИЛ:\n" +
+  "1. Принять к производству административный иск №829 Itto Divine к Офису Генеральной прокуратуры штата San-Andreas.\n" +
+  "10. Поручить судебным приставам USSS незамедлительно уведомить стороны, вручить руководству ответчика копию определения и сообщить суду время уведомления. Судебные уведомления и доступные для выдачи копии актов направлять истцу.";
+
+test("parses slash-form DC act number, District Court caption, administrative claim, and Plaintiff label", () => {
+  const result = parseCourtDocuments(districtCourtSlashFormatSample);
+  assert.equal(result.caseNumber, "DC-829");
+  assert.equal(result.actNumber, "DC/829/01");
+  assert.equal(result.actDate, "2026-12-22");
+  assert.equal(result.court, "Окружной");
+  assert.equal(result.documentType, "определение");
+  assert.equal(result.caseType, "административный иск");
+  assert.ok(result.recipients.includes("Itto Divine"));
+  assert.ok(!result.recipients.some(name => /офис|прокуратур|general|prosecutor/i.test(name)),
+    "the General Prosecutor's Office caption must not be added as a human recipient");
+  assert.match(result.usssInstructions, /судебным приставам USSS незамедлительно уведомить стороны/i);
+});
+
+test("supports slash and dash mixed DC document-number separators", () => {
+  assert.equal(parseCourtDocuments("DC-829/01. ОПРЕДЕЛЕНИЕ от 22.12.2026.").actNumber, "DC-829/01");
+  assert.equal(parseCourtDocuments("DC/829-01. ОПРЕДЕЛЕНИЕ от 22.12.2026.").actNumber, "DC/829-01");
+  assert.equal(parseCourtDocuments("DC-829-01. ОПРЕДЕЛЕНИЕ от 22.12.2026.").actNumber, "DC-829-01");
+});
+
+test("maps an institutional General Prosecutor defendant to the saved contact for party-wide notice orders", () => {
+  const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
+  const startMarker = "// COURT_NOTICE_CONTACTS_BEGIN";
+  const endMarker = "// COURT_NOTICE_CONTACTS_END";
+  const start = page.indexOf(startMarker);
+  const end = page.indexOf(endMarker, start);
+  assert.ok(start >= 0 && end > start);
+  const matcherSource = page.slice(start + startMarker.length, end) + "\nextractCourtNoticeContacts";
+  const extractCourtNoticeContacts = runInNewContext(matcherSource);
+  const contacts = JSON.parse(JSON.stringify(extractCourtNoticeContacts(districtCourtSlashFormatSample)));
+  assert.deepEqual(contacts.map(contact => [contact.name, contact.number]), [
+    ["Kez Orlov", "27913542"]
+  ]);
+});
+
+test("keeps party-wide institutional contact matching subject to an affirmative order", () => {
+  const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
+  const startMarker = "// COURT_NOTICE_CONTACTS_BEGIN";
+  const endMarker = "// COURT_NOTICE_CONTACTS_END";
+  const start = page.indexOf(startMarker);
+  const end = page.indexOf(endMarker, start);
+  const matcherSource = page.slice(start + startMarker.length, end) + "\nextractCourtNoticeContacts";
+  const extractCourtNoticeContacts = runInNewContext(matcherSource);
+  const negative = districtCourtSlashFormatSample.replace(
+    "уведомить стороны, вручить руководству ответчика копию определения",
+    "не уведомлять стороны и не вручать руководству ответчика копию определения"
+  );
+  assert.deepEqual(JSON.parse(JSON.stringify(extractCourtNoticeContacts(negative))), []);
+});
+
+test("offers administrative claim as a selectable case type in the court notice form", () => {
+  const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
+  assert.ok(page.includes('<option value="административный иск">Административный иск</option>'));
+});
+
+
+test("does not turn a shortened General Prosecutor Office OCR caption into a person", () => {
+  const source = "ОПРЕДЕЛИЛ: 1. Уведомить стороны и вручить руководству ответчика копию определения. " +
+    "Офис Генеральной прокуратуры штата San-Andreas.";
+  const result = parseCourtDocuments(source);
+  assert.ok(!result.recipients.some(name => /офис|генеральной|прокуратур/i.test(name)));
+});
+
+
+test("extracts names from task descriptions and merges duplicates across sources", () => {
+  const documentRecipients = parseCourtDocuments(
+    "Исковое заявление №830 Lin Fox (211225) против Jared Orlov (249239). " +
+    "ОПРЕДЕЛИЛ: 1. Обязать USSS уведомить Nero Cardero."
+  ).recipients;
+  const descriptionRecipients = extractNamedRecipients(
+    "Дополнительно уведомить Nero Cardero и Lin Fox. Направить копию Jared Orlov."
+  );
+  const instructionRecipients = extractNamedRecipients(
+    "В дополнительной инструкции указать Lin Fox и нового адресата Max Stone."
+  );
+  assert.deepEqual(
+    deduplicateRecipients([...documentRecipients, ...descriptionRecipients, ...instructionRecipients]),
+    ["Lin Fox", "Jared Orlov", "Nero Cardero", "Max Stone"]
+  );
+});
+
+test("does not interpret institution and court labels as people in free-form descriptions", () => {
+  assert.deepEqual(extractNamedRecipients(
+    "Офис Генеральной прокуратуры штата San-Andreas. " +
+    "Секретная Служба США. Окружной Суд. Дополнительное Задание."
+  ), []);
+});
+
+
+test("uses the district court in the document heading, not a later appellate-court mention", () => {
+  const source = "ОКРУЖНОЙ СУД САН-АНДРЕАСА\\n" +
+    "ОПРЕДЕЛЕНИЕ\\nот 22.12.2026\\nDC-829-01\\n" +
+    "По делу, которое также рассматривалось Апелляционным судом штата San Andreas.\\n" +
+    "ОПРЕДЕЛИЛ: 1. Обязать сотрудников USSS уведомить участников дела.";
+  const result = parseCourtDocuments(source);
+  assert.equal(result.court, "Окружной");
+});
+
+test("uses the appellate court when it is actually named in the document heading", () => {
+  const source = "АПЕЛЛЯЦИОННЫЙ СУД САН-АНДРЕАСА\\n" +
+    "ОПРЕДЕЛЕНИЕ\\nот 22.12.2026\\nDC-829-01\\n" +
+    "Ранее дело рассматривал Окружной суд штата San Andreas.";
+  const result = parseCourtDocuments(source);
+  assert.equal(result.court, "Апелляционный");
+});

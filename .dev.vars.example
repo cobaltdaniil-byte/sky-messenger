@@ -1,0 +1,2 @@
+# Local-only example. Never put real secrets in this file or commit .dev.vars.
+# Runtime bindings and secrets will be added only when a reviewed feature needs them.

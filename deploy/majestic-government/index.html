@@ -1,0 +1,2363 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#e8e9ed" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop stop-color='%23ff2a73'/%3E%3Cstop offset='1' stop-color='%23d9004b'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='17' fill='url(%23g)'/%3E%3Ctext x='32' y='46' text-anchor='middle' font-family='Arial,sans-serif' font-size='43' font-weight='800' fill='white'%3EM%3C/text%3E%3C/svg%3E" />
+  <meta name="description" content="MAJESTIC GOVERNMENT — закрытый рабочий кабинет USSS: законодательная база, кодексы, конструктор документов и ИИ-помощник." />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>MAJESTIC GOVERNMENT — кабинет USSS</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #e8e9ed;
+      --surface: #ffffff;
+      --surface-2: #f4f5f7;
+      --ink: #24252b;
+      --muted: #777b85;
+      --line: #dfe1e6;
+      --pink: #ff0055;
+      --pink-dark: #d9004b;
+      --pink-soft: #ffe1ea;
+      --shadow: 0 22px 64px rgba(35, 38, 48, .10);
+      --radius: 24px;
+    }
+    * { box-sizing: border-box; }
+    html { font-size: 16px; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      color: var(--ink);
+      background:
+        radial-gradient(700px 360px at 100% 0%, rgba(255,0,85,.07), transparent 62%),
+        var(--bg);
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      letter-spacing: -.005em;
+      font-size: 15px;
+    }
+    body.has-session :is(.section-title,.section-description,.nav-button,.task-group-title,.task-card-title,.task-description,.task-notice-heading,.task-notice-status,.task-notice-recipient-name,.task-notice-recipient-role,.task-notice-message,.task-notice-field-label,.task-notice-field-value,.task-notice-section-title,.task-notice-section-text,.task-notice-warning,.task-notice-number,.task-notice-copy) {
+      font-size: calc(1em + 1px);
+    }
+    body.has-session :is(.task-notice-status,.task-notice-recipient-role,.task-notice-field-label,.task-notice-section-title) {
+      color: #625c67;
+    }
+    .task-notice-recipient-grid {
+      display: grid;
+      grid-template-columns: repeat(2,minmax(0,1fr));
+      gap: 12px;
+      width: 100%;
+    }
+    .task-notice-recipient-grid > .task-notice-recipient { min-width: 0; }
+    @media (max-width: 700px) {
+      .task-notice-recipient-grid { grid-template-columns: 1fr; }
+    }
+    .shell { width: min(1120px, calc(100% - 36px)); margin: 0 auto; padding: 34px 0 54px; }
+    .topbar { display:flex; align-items:center; justify-content:space-between; gap:18px; margin-bottom:30px; }
+    .brand { display:flex; align-items:center; gap:13px; }
+    .brand-mark {
+      width:46px; height:46px; display:grid; place-items:center; border-radius:15px;
+      color:#fff; font-weight:850; font-size:18px; letter-spacing:-.08em;
+      background:linear-gradient(145deg,#ff2a73,#d9004b 78%); box-shadow:0 10px 24px rgba(255,0,85,.30);
+    }
+    .brand-name { font-weight:800; letter-spacing:.08em; font-size:13px; }
+    .brand-sub { margin-top:3px; color:var(--muted); font-size:11px; letter-spacing:.16em; }
+    .rp-pill { display:inline-flex; align-items:center; gap:8px; border:1px solid #ffb6ca; background:#fff; color:#c90048; border-radius:999px; padding:9px 13px; font-size:11px; font-weight:750; letter-spacing:.1em; }
+    .rp-dot { width:7px; height:7px; border-radius:50%; background:#ff0055; box-shadow:0 0 0 4px rgba(255,0,85,.15); }
+    .intro { margin:0 0 24px; }
+    .eyebrow { color:var(--pink-dark); font-size:11px; font-weight:800; letter-spacing:.18em; text-transform:uppercase; margin-bottom:10px; }
+    h1 { margin:0; font-size:clamp(28px,4vw,42px); line-height:1.08; letter-spacing:-.055em; font-weight:800; }
+    .lead { max-width:650px; margin:12px 0 0; color:var(--muted); font-size:14px; line-height:1.65; }
+    .notice { display:flex; align-items:flex-start; gap:12px; margin:24px 0; padding:14px 16px; border:1px solid #ffbdce; border-radius:17px; background:#fff; color:#614b56; font-size:12px; line-height:1.55; }
+    .notice-icon { flex:0 0 24px; height:24px; display:grid; place-items:center; border-radius:8px; background:#ffe1ea; color:#d9004b; font-weight:900; }
+    .workspace { display:grid; grid-template-columns:minmax(0,1.02fr) minmax(0,.98fr); gap:20px; align-items:start; }
+    .panel { overflow:hidden; background:var(--surface); border:1px solid rgba(255,255,255,.85); border-radius:var(--radius); box-shadow:var(--shadow); backdrop-filter:blur(16px); }
+    .panel-head { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:22px 24px 18px; border-bottom:1px solid var(--line); }
+    .panel-title { font-size:14px; font-weight:800; }
+    .panel-caption { margin-top:4px; color:var(--muted); font-size:11px; }
+    .step { color:#d9004b; font-size:10px; font-weight:800; letter-spacing:.14em; }
+    .form-body { padding:22px 24px 24px; }
+    .section-label { display:flex; align-items:center; gap:9px; margin:4px 0 16px; color:#737782; font-size:10px; font-weight:850; letter-spacing:.15em; text-transform:uppercase; }
+    .section-label:after { content:""; height:1px; flex:1; background:var(--line); }
+    .preview-title-group { display:flex; align-items:center; gap:10px; min-width:0; flex-wrap:wrap; }
+    .field-grid { display:grid; grid-template-columns:1fr 1fr; gap:15px 13px; }
+    .field { min-width:0; }
+    .field.full { grid-column:1/-1; }
+    label { display:block; margin-bottom:7px; color:#555962; font-size:11px; font-weight:700; }
+    input, select {
+      width:100%; min-height:46px; appearance:none; border:1px solid #d9dbe2; border-radius:12px;
+      background:#fff; color:var(--ink); padding:0 13px; outline:none; font:500 13px inherit; font-size:13px;
+      transition:border-color .18s ease, box-shadow .18s ease, background .18s ease;
+    }
+    input::placeholder { color:#969aa4; }
+    input:focus, select:focus { border-color:#ff0055; box-shadow:0 0 0 4px rgba(255,0,85,.15); background:#fff; }
+    select { padding-right:38px; background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23777b85' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); background-repeat:no-repeat; background-position:right 13px center; }
+    .hint { margin-top:6px; color:#9296a0; font-size:10px; }
+    textarea {
+      width:100%; min-height:86px; resize:vertical; border:1px solid #d9dbe2; border-radius:12px;
+      background:#fff; color:var(--ink); padding:12px 13px; outline:none; font:500 13px/1.5 inherit;
+      font-size:13px; transition:border-color .18s ease, box-shadow .18s ease;
+    }
+    textarea:focus { border-color:#ff0055; box-shadow:0 0 0 4px rgba(255,0,85,.15); }
+    .ai-box { margin:0 0 24px; padding:18px; border:1px solid #f4b9cc; border-radius:18px; background:linear-gradient(145deg,#fff 0%,#fff7fa 100%); }
+    .ai-top { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+    .ai-kicker { color:#c90048; font-size:9px; font-weight:900; letter-spacing:.16em; }
+    .ai-title { margin-top:5px; font-size:14px; font-weight:850; }
+    .ai-badge { border-radius:999px; background:#ffe1ea; color:#c90048; padding:6px 9px; font-size:9px; font-weight:900; letter-spacing:.1em; }
+    .ai-description { color:#737782; font-size:11px; line-height:1.6; margin:11px 0 14px; }
+    .upload-guide { display:grid; grid-template-columns:104px minmax(0,1fr); align-items:end; gap:0; margin-top:12px; }
+    .upload-guide-person { position:relative; z-index:2; width:130px; height:118px; margin-left:-25px; margin-right:-8px; transform-origin:50% 100%; filter:drop-shadow(0 6px 6px rgba(67,39,55,.10)); animation:upload-guide-enter .9s cubic-bezier(.18,.82,.22,1.12) .12s both; }
+    .upload-guide-svg { display:block; width:100%; height:100%; overflow:visible; }
+    .upload-guide-main { display:grid; gap:9px; min-width:0; }
+    .upload-guide-bubble { position:relative; justify-self:start; padding:8px 13px; border:1px solid #f1b6c8; border-radius:16px 16px 16px 5px; background:#fff; color:#bd0044; font-size:11px; font-weight:850; box-shadow:0 7px 18px rgba(217,0,75,.09); animation:upload-bubble-pop .52s cubic-bezier(.18,.82,.22,1.12) .72s both; }
+    .upload-guide-bubble:after { content:""; position:absolute; left:12px; bottom:-7px; width:12px; height:12px; background:#fff; border-right:1px solid #f1b6c8; border-bottom:1px solid #f1b6c8; transform:rotate(45deg); }
+    @keyframes upload-guide-enter {
+      0% { opacity:0; transform:translateX(-112px) translateY(9px) scale(.92); }
+      68% { opacity:1; transform:translateX(7px) translateY(-2px) scale(1.025); }
+      100% { opacity:1; transform:translateX(0) translateY(0) scale(1); }
+    }
+    @keyframes upload-bubble-pop {
+      0% { opacity:0; transform:translateY(7px) scale(.86); }
+      100% { opacity:1; transform:translateY(0) scale(1); }
+    }
+    .upload-zone { display:flex; align-items:center; gap:12px; min-height:68px; padding:12px 14px; border:1px dashed #e59aae; border-radius:13px; background:#fff; cursor:pointer; }
+    .upload-zone:hover { border-color:#d9004b; background:#fffafd; }
+    .upload-guide .upload-zone { animation:upload-target-pulse 1.8s ease-out 1.25s 2; }
+    @keyframes upload-target-pulse {
+      0% { box-shadow:0 0 0 0 rgba(255,42,115,0); }
+      45% { box-shadow:0 0 0 4px rgba(255,42,115,.14); border-color:#ff2a73; }
+      100% { box-shadow:0 0 0 9px rgba(255,42,115,0); border-color:#e59aae; }
+    }
+    .upload-icon { width:34px; height:34px; display:grid; place-items:center; flex:0 0 34px; border-radius:11px; background:#ffe1ea; color:#d9004b; font-size:22px; }
+    .upload-zone b { display:block; font-size:11px; color:#35313a; }
+    .upload-zone small { display:block; margin-top:4px; font-size:9px; color:#9296a0; }
+    .upload-zone input { position:absolute; width:1px; height:1px; opacity:0; pointer-events:none; }
+    .file-list { display:grid; gap:6px; margin-top:10px; }
+    .file-item { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:7px 9px; border-radius:9px; background:#f4f5f7; color:#5f626b; font-size:10px; }
+    .file-item span:last-child { color:#9296a0; white-space:nowrap; }
+    .ai-actions { display:flex; align-items:center; gap:10px; margin-top:13px; }
+    .btn-ai { min-height:42px; padding:0 15px; border-radius:12px; color:#fff; background:linear-gradient(110deg,#ff2a73,#d9004b); box-shadow:0 9px 22px rgba(255,0,85,.25); white-space:nowrap; }
+    .btn-ai:hover { filter:brightness(1.06); box-shadow:0 12px 26px rgba(217,0,75,.30); }
+    .btn-ai:disabled { opacity:.55; cursor:wait; }
+    .ai-status { color:#777b85; font-size:10px; line-height:1.4; }
+    .privacy-note { margin-top:10px; color:#989ba4; font-size:9px; line-height:1.45; }
+    .message-list { display:grid; gap:13px; }
+    .message-card { border:1px solid #dfe1e6; border-radius:15px; overflow:hidden; background:#fff; }
+    .message-card-head { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:11px 14px; background:#faf9fb; border-bottom:1px solid #e8e8ed; }
+    .message-recipient { color:#c90048; font-size:11px; font-weight:850; }
+    .message-recipient-wrap { display:flex; align-items:center; flex-wrap:wrap; gap:9px; flex:1; min-width:0; }
+    .person-number-editor { display:flex; align-items:center; gap:5px; min-width:0; }
+    .person-number-input { width:104px; min-height:29px; padding:0 8px; border:1px solid #e3dce2; border-radius:8px; outline:none; background:#fff; color:#37313a; font:700 10px Inter,"Segoe UI",Arial,sans-serif; }
+    .person-number-input:focus { border-color:#d9004b; box-shadow:0 0 0 3px rgba(217,0,75,.08); }
+    .person-number-save { min-height:29px; padding:0 8px; border-radius:8px; background:#ffe1ea; color:#c90048; font-size:9px; }
+    .person-number-save:disabled { opacity:.55; cursor:wait; }
+    .person-number-status { color:#858993; font-size:9px; white-space:nowrap; }
+    .message-number { color:#9296a0; font-size:9px; font-weight:800; letter-spacing:.1em; white-space:nowrap; }
+    .message-text { padding:16px 15px; white-space:pre-wrap; color:#3e3540; font-family:Inter,"Segoe UI",Arial,sans-serif; font-size:13px; line-height:1.7; font-variant-numeric:lining-nums tabular-nums; }
+    .message-card-actions { display:flex; justify-content:flex-end; padding:0 12px 12px; }
+    .message-copy { min-height:34px; padding:0 12px; border-radius:9px; background:#ffe1ea; color:#c90048; font-size:10px; }
+    .message-copy:hover { background:#ffd0dc; }
+    .empty-messages { padding:28px 18px; border:1px dashed #dfe1e6; border-radius:14px; color:#9296a0; text-align:center; font-size:11px; line-height:1.6; }
+    .shared-actions { margin-top:18px; padding:17px; border:1px solid #e8c5d0; border-radius:16px; background:linear-gradient(145deg,#fff9fb,#fff); }
+    .shared-actions[hidden] { display:none; }
+    .shared-actions-head { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:13px; }
+    .shared-actions-kicker { color:#c90048; font-size:9px; font-weight:900; letter-spacing:.14em; }
+    .shared-actions-title { margin-top:4px; color:#302833; font-size:13px; font-weight:850; }
+    .shared-actions-badge { flex:0 0 auto; padding:6px 8px; border-radius:999px; background:#ffe1ea; color:#c90048; font-size:8px; font-weight:900; letter-spacing:.1em; }
+    .shared-action-content { display:grid; gap:10px; }
+    .shared-action-item { padding:12px 13px; border-radius:11px; background:#fff; border:1px solid #ece8eb; }
+    .shared-action-label { margin-bottom:6px; color:#78717b; font-size:9px; font-weight:850; letter-spacing:.1em; text-transform:uppercase; }
+    .shared-action-text { color:#3e3540; font-size:11px; line-height:1.65; white-space:pre-wrap; }
+    .shared-actions-footer { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:12px; color:#9296a0; font-size:9px; line-height:1.45; }
+    @media (max-width:520px) { .shared-actions { padding:13px; } .shared-actions-footer { align-items:flex-start; flex-direction:column; } .shared-actions-footer .message-copy { width:100%; } }
+    @media (max-width:520px) {
+      .ai-box { padding:14px; }
+      .ai-actions { align-items:flex-start; flex-direction:column; }
+      .btn-ai { width:100%; }
+      .ai-status { min-height:14px; }
+      .message-text { font-size:12px; }
+      .upload-guide { grid-template-columns:88px minmax(0,1fr); gap:0; }
+      .upload-guide-person { width:116px; height:110px; margin-left:-20px; margin-right:-8px; }
+      .upload-guide-main { gap:7px; }
+      .upload-guide-bubble { padding:7px 10px; font-size:10px; }
+    }
+    .actions { display:flex; gap:10px; margin-top:22px; }
+    button { border:0; cursor:pointer; font:inherit; font-size:12px; font-weight:800; transition:transform .16s ease, box-shadow .16s ease, background .16s ease; }
+    button:active { transform:translateY(1px); }
+    .btn-primary { flex:1; min-height:46px; padding:0 18px; border-radius:13px; color:#fff; background:linear-gradient(110deg,#ff0055,#d9004b); box-shadow:0 9px 22px rgba(255,0,85,.28); }
+    .btn-primary:hover { box-shadow:0 13px 28px rgba(255,0,85,.34); }
+    .btn-quiet { min-height:46px; padding:0 16px; border-radius:13px; color:#555962; background:#eceef1; }
+    .btn-quiet:hover { background:#e2e4e9; }
+    .preview-wrap { padding:24px; }
+    .preview-label { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:15px; }
+    .preview-label strong { font-size:13px; }
+    .preview-label { flex-wrap:wrap; }
+    .live { display:inline-flex; align-items:center; gap:6px; color:#737782; font-size:10px; font-weight:800; letter-spacing:.12em; }
+    .live:before { content:""; width:6px; height:6px; background:#ff0055; border-radius:50%; box-shadow:0 0 0 4px #ffe1ea; }
+    .document { position:relative; min-height:338px; padding:27px 25px 24px; border:1px solid #dfe1e6; border-radius:17px; background:#fff; box-shadow:0 12px 34px rgba(62,41,57,.045); }
+    .doc-top { display:flex; align-items:center; gap:10px; padding-bottom:17px; margin-bottom:20px; border-bottom:1px solid #e5e6eb; }
+    .doc-emblem { width:32px; height:32px; display:grid; place-items:center; border-radius:10px; background:#ffe1ea; color:#d9004b; font-weight:900; }
+    .doc-org { font-size:9px; font-weight:850; letter-spacing:.13em; color:#646873; }
+    .doc-tag { margin-left:auto; color:#d9004b; font-size:8px; font-weight:850; letter-spacing:.12em; }
+    #message { white-space:pre-wrap; color:#3e3540; font-family:Georgia, "Times New Roman", serif; font-size:14px; line-height:1.8; }
+    .placeholder { color:#d9004b; background:#ffe1ea; border-radius:3px; padding:0 2px; }
+    .doc-foot { margin-top:22px; padding-top:13px; border-top:1px solid #e5e6eb; display:flex; align-items:center; justify-content:space-between; gap:10px; color:#8c909a; font-size:9px; }
+    .preview-actions { display:flex; gap:10px; margin-top:15px; }
+    .copy-btn { flex:1; min-height:44px; border-radius:12px; color:#fff; background:#302833; }
+    .copy-btn:hover { background:#493947; }
+    .copy-btn.done { background:#6b947d; }
+    .small-btn { min-height:44px; padding:0 14px; border-radius:12px; color:#c90048; background:#ffe1ea; }
+    .small-btn:hover { background:#ffd0dc; }
+    .footer { margin-top:24px; text-align:center; color:#81858f; font-size:10px; line-height:1.6; }
+    .footer b { color:#d9004b; }
+    @media (max-width:820px) { .workspace { grid-template-columns:1fr; } .preview-wrap { padding:20px; } }
+    @media (max-width:520px) {
+      .shell { width:min(100% - 22px,1120px); padding-top:20px; }
+      .topbar { margin-bottom:25px; }
+      .rp-pill { font-size:9px; padding:8px 10px; }
+      .panel-head, .form-body { padding-left:17px; padding-right:17px; }
+      .field-grid { grid-template-columns:1fr; }
+      .field.full { grid-column:auto; }
+      .preview-label { align-items:flex-start; }
+      .preview-title-group { width:100%; align-items:center; gap:8px; }
+      .live { margin-left:auto; }
+      .preview-wrap { padding:17px; }
+      .document { padding:20px 17px; }
+      #message { font-size:13px; }
+      .message-card-head { align-items:flex-start; flex-wrap:wrap; }
+      .message-recipient-wrap { width:100%; }
+      .person-number-input { width:94px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .upload-guide-person, .upload-guide-bubble, .upload-guide .upload-zone { animation:none !important; }
+    }
+
+    [hidden]{display:none!important}
+    body:not(.has-session) .shell{display:none}
+    body.has-session .auth-screen{display:none}
+    .auth-screen{width:min(460px,calc(100% - 28px));margin:clamp(34px,9vh,100px) auto}
+    .auth-card{padding:28px;border:1px solid #fff;border-radius:26px;background:#fff;box-shadow:0 24px 70px rgba(35,38,48,.13)}
+    .auth-brand{display:flex;align-items:center;gap:13px;margin-bottom:22px}
+    .auth-heading{margin:0;font-size:24px;font-weight:850;letter-spacing:-.04em}
+    .auth-lead{margin:8px 0 22px;color:var(--muted);font-size:12px;line-height:1.6}
+    .auth-tabs{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:18px;padding:5px;border-radius:13px;background:#f2f2f5}
+    .auth-tabs button{min-height:38px;border-radius:9px;color:#777b85;background:transparent;font-size:11px}
+    .auth-tabs button.active{color:#c90048;background:#fff;box-shadow:0 2px 8px rgba(30,20,30,.07)}
+    .auth-form{display:grid;gap:12px}
+    .auth-form .field{display:grid;gap:7px}
+    .auth-form label{margin:0}
+    .auth-form input{min-height:47px}
+    .auth-submit{min-height:47px;margin-top:4px;border-radius:13px;color:#fff;background:linear-gradient(110deg,#ff2a73,#d9004b)}
+    .auth-submit:disabled{opacity:.6;cursor:wait}
+    .auth-feedback{min-height:18px;margin:13px 0 0;color:#c90048;font-size:11px;line-height:1.5}
+    .auth-footnote{margin:18px 0 0;color:#9296a0;font-size:10px;line-height:1.55}
+    .topbar-right{display:flex;align-items:center;justify-content:flex-end;gap:10px;flex-wrap:wrap}
+    .account-box{display:flex;align-items:center;gap:9px;padding:5px 6px 5px 12px;border:1px solid var(--line);border-radius:999px;background:#fff}
+    .account-name{max-width:170px;overflow:hidden;color:#4c4e57;font-size:10px;font-weight:800;text-overflow:ellipsis;white-space:nowrap}
+    .logout-btn{min-height:30px;padding:0 10px;border:1px solid #f1c0cf;border-radius:999px;background:#fff5f8;color:#c90048;font-size:9px}
+    .member-nav{display:flex;flex-wrap:wrap;gap:7px;margin:0 0 28px;padding:7px;border:1px solid #fff;border-radius:17px;background:rgba(255,255,255,.75);box-shadow:0 8px 24px rgba(35,38,48,.045)}
+    .member-nav button{min-height:38px;padding:0 13px;border-radius:11px;color:#6f727c;background:transparent;font-size:10px;font-weight:800}
+    .member-nav button:hover{color:#c90048;background:#fff5f8}
+    .member-nav button.active{color:#c90048;background:#ffe1ea;box-shadow:inset 0 0 0 1px #ffc5d5}
+    .view-panel[hidden]{display:none!important}
+    .library-head{margin:0 0 19px;padding:23px 25px;border:1px solid #f4c3d1;border-radius:20px;background:linear-gradient(135deg,#fff,#fff5f8);box-shadow:0 12px 32px rgba(62,41,57,.04)}
+    .library-kicker{color:#c90048;font-size:9px;font-weight:900;letter-spacing:.16em}
+    .library-title{margin:7px 0 6px;font-size:clamp(22px,3vw,30px);font-weight:850;letter-spacing:-.045em}
+    .library-description{max-width:720px;margin:0;color:#777b85;font-size:12px;line-height:1.65}
+    .article-list{display:grid;gap:11px}
+    .article-card{padding:18px 20px;border:1px solid #e1e2e7;border-radius:16px;background:#fff}
+    .article-card h3{margin:0 0 9px;color:#34313a;font-size:13px;line-height:1.5}
+    .article-card p{margin:0;color:#626671;font-size:12px;line-height:1.7;white-space:pre-wrap}
+    .article-source{margin-top:10px;color:#a0a2aa;font-size:9px}
+    .library-empty{padding:28px 20px;border:1px dashed #dfe1e6;border-radius:16px;background:rgba(255,255,255,.7);color:#8b8e98;font-size:12px;line-height:1.7;text-align:center}
+    .assistant-panel{padding:22px;border:1px solid #f0bfce;border-radius:20px;background:linear-gradient(145deg,#fff,#fff7fa)}
+    .assistant-panel textarea{min-height:180px;margin-top:10px}
+    .assistant-controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:13px}
+    .assistant-controls button{min-height:43px;padding:0 15px;border-radius:12px}
+    .assistant-send{color:#fff;background:linear-gradient(110deg,#ff2a73,#d9004b)}
+    .assistant-mic{border:1px solid #f1b6c8;background:#fff;color:#c90048}
+    .assistant-mic.listening{color:#fff;border-color:#d9004b;background:#d9004b}
+    .assistant-recorder{margin-top:14px;padding:14px;border:1px solid #f0d7e0;border-radius:15px;background:#fff}
+    .assistant-recorder-top{display:flex;align-items:center;justify-content:space-between;gap:12px;color:#68616a;font-size:11px;font-weight:700}
+    .assistant-recorder-state{display:flex;align-items:center;gap:8px}
+    .assistant-record-dot{width:8px;height:8px;border-radius:50%;background:#c9c4c9}
+    .assistant-recorder.recording .assistant-record-dot{background:#e0004d;box-shadow:0 0 0 4px rgba(224,0,77,.12);animation:assistantBlink 1s infinite}
+    .assistant-record-time{font-variant-numeric:tabular-nums;color:#9a3459;font-size:12px}
+    .assistant-wave{height:36px;margin:9px 0 11px;display:flex;align-items:center;justify-content:center;gap:4px;overflow:hidden}
+    .assistant-wave span{width:4px;height:7px;border-radius:8px;background:#edc2d0;transform:scaleY(.65)}
+    .assistant-recorder.recording .assistant-wave span{background:#e23d75;animation:assistantWave .55s ease-in-out infinite alternate}
+    .assistant-recorder.recording .assistant-wave span:nth-child(3n){animation-delay:.12s}
+    .assistant-recorder.recording .assistant-wave span:nth-child(3n + 1){animation-delay:.24s}
+    @keyframes assistantBlink{50%{opacity:.35}}
+    @keyframes assistantWave{to{transform:scaleY(3.2)}}
+    .assistant-recorder-actions,.assistant-preview-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+    .assistant-recorder-actions button,.assistant-preview-actions button{min-height:39px;padding:0 13px;border-radius:10px;font-size:11px;font-weight:750}
+    .assistant-stop{background:#cf0045;color:#fff}
+    .assistant-cancel,.assistant-retake,.assistant-discard{border:1px solid #e8e2e6;background:#faf8f9;color:#716974}
+    .assistant-preview{margin-top:12px;padding-top:12px;border-top:1px solid #f0e5e9}
+    .assistant-preview audio{display:block;width:100%;height:42px}
+    .assistant-preview-actions{margin-top:10px}
+    .assistant-audio-send{background:#d9004b;color:#fff}
+    .assistant-controls{margin-top:12px}
+    .assistant-status{min-height:17px;margin-top:12px;color:#858894;font-size:10px;line-height:1.5}
+    .assistant-answer{margin-top:17px;padding:18px;border:1px solid #e2dce0;border-radius:15px;background:#fff;color:#44414a;font-size:12px;line-height:1.75;white-space:pre-wrap}
+    .assistant-quick-reply{margin-top:15px;padding:18px;border:1px solid #f1a9c0;border-radius:16px;background:linear-gradient(140deg,#fff1f6 0%,#fff 78%);box-shadow:0 10px 24px rgba(217,0,75,.09)}
+    .assistant-quick-reply[hidden]{display:none}
+    .assistant-quick-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:11px}
+    .assistant-quick-kicker{display:flex;align-items:center;gap:8px;color:#b80042;font-size:10px;font-weight:950;letter-spacing:.11em}
+    .assistant-quick-kicker:before{content:"";width:8px;height:8px;border-radius:50%;background:#df0050;box-shadow:0 0 0 4px #ffdce8}
+    .assistant-quick-copy{flex:0 0 auto;min-height:34px;padding:0 11px;border-radius:9px;background:#d9004b;color:#fff;font-size:10px;font-weight:850}
+    .assistant-quick-copy.done{background:#397b5a}
+    .assistant-quick-text{color:#352631;font-size:14px;font-weight:650;line-height:1.7;white-space:pre-wrap}
+    .assistant-quick-scenario{margin-top:10px;color:#9a526d;font-size:9px;font-weight:750;line-height:1.5;letter-spacing:.04em}
+    .assistant-answer{margin-top:12px;padding:18px;border:1px solid #e2dce0;border-radius:15px;background:#fff;color:#44414a;font-size:12px;line-height:1.75;white-space:pre-wrap}
+    .assistant-action-plan{margin-top:16px;padding:18px;border:1px solid #d9e3ef;border-radius:16px;background:linear-gradient(145deg,#fff,#f8fbff)}
+    .assistant-action-plan[hidden]{display:none}
+    .assistant-plan-kicker{color:#315d8b;font-size:10px;font-weight:950;letter-spacing:.11em}
+    .assistant-plan-list{display:grid;gap:12px;margin:14px 0 0;padding:0;list-style:none;counter-reset:officer-step}
+    .assistant-plan-list li{position:relative;padding:0 0 0 38px;counter-increment:officer-step}
+    .assistant-plan-list li:before{content:counter(officer-step);position:absolute;left:0;top:0;width:26px;height:26px;display:grid;place-items:center;border-radius:9px;background:#e6eff9;color:#315d8b;font-size:11px;font-weight:900}
+    .assistant-plan-list b{display:block;color:#303d4b;font-size:12px}
+    .assistant-plan-list p{margin:4px 0 0;color:#626d79;font-size:11px;line-height:1.65}
+    .assistant-checks{margin-top:14px;padding:13px;border:1px solid #dfe7ef;border-radius:12px;background:#f8fbff}
+    .assistant-checks[hidden]{display:none}
+    .assistant-checks-title{color:#315d8b;font-size:10px;font-weight:900;letter-spacing:.08em}
+    .assistant-checks-list{display:grid;gap:7px;margin:9px 0 0;padding-left:17px;color:#586878;font-size:11px;line-height:1.6}
+    @media(max-width:520px){.assistant-quick-reply{padding:14px}.assistant-quick-head{align-items:flex-start}.assistant-quick-text{font-size:13px}.assistant-quick-copy{min-height:32px;padding:0 9px}}
+    .assistant-references{margin-top:11px;color:#838691;font-size:10px;line-height:1.6}
+    @media(max-width:620px){.auth-card{padding:21px}.member-nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}.member-nav button{padding:0 7px;font-size:9px}.topbar{align-items:flex-start;flex-direction:column}.topbar-right{width:100%;justify-content:space-between}.account-box{margin-left:auto}.library-head,.assistant-panel{padding:17px}.assistant-controls{align-items:stretch}.assistant-controls button{flex:1}}
+
+
+    .auth-setup-link{margin:14px auto 0;display:block;padding:8px 10px;background:transparent;color:#9b365d;font-size:10px;text-decoration:underline;text-underline-offset:3px}
+    .auth-back{margin-top:5px;background:#f3f3f6;color:#666;font-size:10px}
+    .auth-form .two-fields{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+    .auth-form input[readonly]{background:#f7f7f9}
+    .pending-note{margin-top:14px;padding:13px;border:1px solid #f1c3d1;border-radius:12px;background:#fff7fa;color:#8e3154;font-size:11px;line-height:1.55}
+    .admin-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+    .admin-card{padding:18px;border:1px solid #e1e2e7;border-radius:17px;background:#fff}
+    .admin-card h3{margin:0 0 12px;font-size:13px}
+    .admin-list{display:grid;gap:10px}
+    .admin-user{padding:13px;border:1px solid #ececf0;border-radius:12px;background:#fff}
+    .admin-user-title{font-size:12px;font-weight:850;color:#33313a}
+    .admin-user-meta{margin-top:5px;color:#777b85;font-size:10px;line-height:1.6;overflow-wrap:anywhere}
+    .admin-user-actions{display:flex;gap:7px;margin-top:10px}
+    .admin-user-actions button{min-height:32px;padding:0 11px;border-radius:9px;font-size:10px}
+    .admin-approve{background:#e8f5ed;color:#267348}
+    .admin-reject{background:#fff0f3;color:#b50042}
+    .admin-empty{padding:19px;border:1px dashed #dedfe4;border-radius:12px;color:#9296a0;font-size:11px;text-align:center;line-height:1.5}
+    @media(max-width:720px){.admin-grid{grid-template-columns:1fr}}
+    @media(max-width:520px){.auth-form .two-fields{grid-template-columns:1fr}}
+
+      .assistant-result-window { margin-top:18px; padding:18px; border:1px solid #e1dce3; border-radius:18px; background:#fff; box-shadow:0 12px 32px rgba(35,38,48,.07); }
+    .assistant-result-heading { display:flex; align-items:center; gap:12px; margin-bottom:15px; padding-bottom:13px; border-bottom:1px solid #e8e5e9; }
+    .assistant-result-heading > span { display:grid; place-items:center; width:30px; height:30px; border-radius:10px; background:#ffe1ea; color:#c90048; font-size:11px; font-weight:900; }
+    .assistant-result-heading b { display:block; color:#302833; font-size:11px; letter-spacing:.12em; }
+    .assistant-result-heading small { display:block; margin-top:4px; color:#83808a; font-size:10px; }
+    .assistant-step-legal { margin-top:8px; color:#8d244c; font-size:10px; line-height:1.55; }
+    .assistant-legal-validation { margin:0 0 12px; color:#77717d; font-size:10px; line-height:1.55; }
+    .assistant-legal-articles { display:grid; gap:10px; margin-top:14px; }
+    .assistant-legal-article { padding:12px 13px; border:1px solid #ece8ed; border-radius:12px; background:#fcfbfc; }
+    .assistant-legal-article h4 { margin:0 0 7px; color:#3e3540; font-size:11px; line-height:1.5; }
+    .assistant-legal-article p { margin:6px 0 0; color:#5f5a64; font-size:10px; line-height:1.65; white-space:pre-wrap; }
+    .assistant-legal-article .assistant-legal-quote { color:#45404a; }
+    .assistant-legal-article .assistant-legal-source { color:#96919a; font-size:9px; }
+    .assistant-legal-role { display:inline-block; margin:0 0 7px; color:#7a4056; font-size:9px; font-weight:800; letter-spacing:.04em; text-transform:uppercase; }
+    .assistant-legal-caution { padding:8px 9px; border-left:3px solid #d5a34b; border-radius:6px; background:#fff8e9; color:#765520!important; }
+    .assistant-legal-related { color:#7a6875!important; font-size:9px!important; }
+    .assistant-legal-relationships { display:grid; gap:9px; margin:12px 0 14px; }
+    .assistant-legal-relationship { padding:11px 12px; border:1px solid #e8e1e9; border-radius:12px; background:#f8f5f8; }
+    .assistant-legal-relationship b { display:block; color:#403542; font-size:10px; }
+    .assistant-legal-relationship p { margin:5px 0 0; color:#625965; font-size:10px; line-height:1.55; }
+    .assistant-legal-relationship small { display:block; margin-top:6px; color:#857b88; font-size:9px; line-height:1.5; }
+    .task-bell{position:relative;display:grid;place-items:center;width:42px;height:42px;flex:0 0 42px;border:1px solid #f1c0cf;border-radius:13px;background:#fff7fa;color:#c90048;cursor:pointer}
+    .task-bell:hover{background:#ffe5ed;box-shadow:0 5px 16px rgba(217,0,75,.12)}
+    .task-bell svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+    .task-bell-badge{position:absolute;top:-6px;right:-6px;min-width:19px;height:19px;padding:0 5px;display:grid;place-items:center;border:2px solid #fff;border-radius:999px;background:#e00045;color:#fff;font-size:10px;font-weight:900;line-height:1;font-variant-numeric:tabular-nums;box-shadow:0 2px 6px rgba(100,0,30,.18)}
+    .task-page-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;margin:0 0 18px;padding:23px 25px;border:1px solid #f4c3d1;border-radius:20px;background:linear-gradient(135deg,#fff,#fff5f8)}
+    .task-page-title{margin:6px 0 5px;font-size:clamp(22px,3vw,30px);font-weight:850;letter-spacing:-.045em;color:#302833}
+    .task-page-description{max-width:760px;margin:0;color:#777b85;font-size:12px;line-height:1.65}
+    .task-refresh{min-height:36px;padding:0 12px;border:1px solid #f1c0cf;border-radius:10px;background:#fff;color:#c90048;font-size:10px;font-weight:800;white-space:nowrap}
+    .task-columns{display:grid;grid-template-columns:1fr;gap:17px}
+    .task-group{padding:18px;border:1px solid #e6e1e5;border-radius:17px;background:#fff;box-shadow:0 8px 26px rgba(35,38,48,.04)}
+    .task-group-title{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 13px;color:#332d35;font-size:13px;font-weight:850}
+    .task-group-count{padding:5px 8px;border-radius:999px;background:#fff0f4;color:#c90048;font-size:9px;font-weight:900}
+    .task-list{display:grid;gap:11px}
+    .task-card{padding:15px;border:1px solid #e8e4e8;border-radius:14px;background:#fff}
+    .task-card-main{display:grid;grid-template-columns:minmax(0,1.08fr) minmax(310px,.92fr);gap:13px;align-items:start;margin-top:13px}
+    .task-card-documents{min-width:0}
+    .task-card-main .task-attachment-list{margin-top:0}
+    .task-notice-panel{min-width:0;padding:13px;border:1px solid #e5dce7;border-radius:13px;background:linear-gradient(150deg,#fff,#fbf8fd)}
+    .task-notice-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;color:#33283b;font-size:11px;font-weight:900}
+    .task-notice-status{margin:7px 0 10px;color:#77717d;font-size:10px;line-height:1.55}
+    .task-notice-content{display:grid;gap:9px}
+    .task-notice-summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;padding:9px;border:1px solid #eee8f0;border-radius:10px;background:#fff}
+    .task-notice-field{min-width:0}
+    .task-notice-field-label{color:#96909a;font-size:8px;font-weight:800;text-transform:uppercase;letter-spacing:.04em}
+    .task-notice-field-value{margin-top:3px;color:#3d3542;font-size:10px;font-weight:750;overflow-wrap:anywhere}
+    .task-notice-warning{padding:9px 10px;border:1px solid #f0d7b3;border-radius:9px;background:#fffaf1;color:#805c2b;font-size:9px;line-height:1.55}
+    .task-notice-section{padding:9px 10px;border:1px solid #ebe5ee;border-radius:10px;background:#fff}
+    .task-notice-section-title{margin-bottom:5px;color:#65556e;font-size:9px;font-weight:900}
+    .task-notice-section-text{color:#4d4651;font-size:10px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
+    .task-notice-recipient{padding:10px;border:1px solid #eae3ed;border-radius:10px;background:#fff}
+    .task-notice-recipient-head{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+    .task-notice-recipient-name{color:#342b39;font-size:10px;font-weight:900;overflow-wrap:anywhere}
+    .task-notice-recipient-role{margin-top:3px;color:#817987;font-size:9px;line-height:1.4}
+    .task-notice-number{flex:0 0 auto;color:#5a4567;font-size:9px;font-weight:850;text-align:right}
+    .task-notice-message{margin-top:8px;padding:9px;border-radius:8px;background:#f8f6fa;color:#4b4550;font-size:9px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}
+    .task-notice-actions{display:flex;gap:7px;flex-wrap:wrap;margin-top:8px}
+    .task-notice-copy{min-height:30px;padding:0 9px;border:1px solid #ded2e4;border-radius:8px;background:#fbf8fd;color:#5c4268;font-size:9px;font-weight:850}
+    .task-notice-copy.done{border-color:#b9d8c1;background:#f1faf3;color:#39734c}
+    .task-notice-file-errors{color:#88717a;font-size:9px;line-height:1.5}
+    @media(max-width:850px){.task-card-main{grid-template-columns:1fr}}
+    .task-card.pending{border-color:#f0bdcc;background:linear-gradient(145deg,#fff,#fff9fb)}
+    .task-card.completed{background:#fbfbfc}
+    .task-card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+    .task-card-title{color:#302833;font-size:13px;font-weight:850;line-height:1.45}
+    .task-status{flex:0 0 auto;padding:5px 8px;border-radius:999px;background:#fff0f4;color:#c90048;font-size:8px;font-weight:900;letter-spacing:.08em}
+    .task-card.completed .task-status{background:#e8f4ec;color:#39734c}
+    .task-card-description{margin:9px 0 0;color:#5f5962;font-size:11px;line-height:1.65;white-space:pre-wrap}
+    .task-card-meta{margin-top:8px;color:#9296a0;font-size:9px;line-height:1.5}
+    .task-card-actions{display:flex;align-items:center;flex-wrap:wrap;gap:9px;margin-top:12px}
+    .task-open-document{min-height:34px;padding:0 11px;border:1px solid #f1c0cf;border-radius:9px;background:#fff5f8;color:#c90048;font-size:10px;font-weight:800}
+    .task-complete-label{display:inline-flex;align-items:center;gap:8px;color:#3e654a;font-size:10px;font-weight:800;cursor:pointer}
+    .task-complete-label input{width:17px;height:17px;margin:0;accent-color:#24844a}
+    .task-complete-label input:disabled{opacity:.9}
+    .task-preview{margin-top:12px;padding:10px;border:1px solid #ebe7eb;border-radius:12px;background:#f8f7f9}
+    .task-attachment-list{display:grid;gap:9px;margin-top:12px}
+    .task-attachment-item{padding:10px;border:1px solid #ebe7eb;border-radius:12px;background:#fbfafc}
+    .task-attachment-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+    .task-attachment-name{color:#4d4650;font-size:10px;font-weight:750;overflow-wrap:anywhere}
+    .task-attachment-head .task-card-actions{margin-top:0}
+    .task-preview iframe{display:block;width:100%;height:min(68vh,620px);border:0;border-radius:8px;background:#fff}
+    .task-preview img{display:block;max-width:100%;max-height:620px;margin:auto;border-radius:8px}
+    .task-download-link{display:inline-flex;margin-top:9px;color:#c90048;font-size:10px;font-weight:800;text-decoration:none}
+    .task-empty{padding:22px 14px;border:1px dashed #e2dce2;border-radius:12px;color:#9296a0;text-align:center;font-size:11px;line-height:1.6}
+    @media(max-width:600px){.task-page-head{align-items:flex-start;flex-direction:column;padding:18px}.task-refresh{width:100%}.task-group{padding:13px}.task-card-head{flex-direction:column}.task-status{align-self:flex-start}}
+  </style>
+</head>
+<body>
+  <section class="auth-screen" id="authScreen" aria-label="Вход в MAJESTIC GOVERNMENT">
+    <div class="auth-card">
+      <div class="auth-brand"><div class="brand-mark">M</div><div><div class="brand-name">MAJESTIC GOVERNMENT</div><div class="brand-sub">ЗАКРЫТЫЙ РАБОЧИЙ КАБИНЕТ</div></div></div>
+      <h1 class="auth-heading" id="authHeading">Вход в систему</h1>
+      <p class="auth-lead">Для регистрации укажите свои игровые данные и отдельный логин. После отправки заявки дождитесь подтверждения администратора.</p>
+      <div class="auth-tabs" role="tablist"><button type="button" class="active" data-auth-mode="login" aria-selected="true">Вход</button><button type="button" data-auth-mode="register" aria-selected="false">Регистрация</button></div>
+      <form class="auth-form" id="loginForm">
+        <div class="field"><label for="loginUsername">Логин</label><input id="loginUsername" autocomplete="username" required maxlength="32" placeholder="Ваш отдельный логин"></div>
+        <div class="field"><label for="loginPassword">Пароль</label><input id="loginPassword" type="password" autocomplete="current-password" required maxlength="128" placeholder="Ваш пароль"></div>
+        <button class="auth-submit" type="submit">Войти в кабинет</button>
+      </form>
+      <form class="auth-form" id="registerForm" hidden>
+        <div class="two-fields"><div class="field"><label for="registerFirstName">Имя</label><input id="registerFirstName" required maxlength="50" autocomplete="given-name" placeholder="Имя"></div><div class="field"><label for="registerLastName">Фамилия</label><input id="registerLastName" required maxlength="50" autocomplete="family-name" placeholder="Фамилия"></div></div>
+        <div class="field"><label for="registerRpName">Игровое имя</label><input id="registerRpName" required maxlength="70" placeholder="Например, John Smith"></div>
+        <div class="field"><label for="registerStaticId">Игровой статик</label><input id="registerStaticId" required maxlength="24" placeholder="Ваш игровой статик"></div>
+        <div class="field"><label for="registerUsername">Логин для входа</label><input id="registerUsername" autocomplete="username" required minlength="3" maxlength="32" pattern="[A-Za-z0-9._-]{3,32}" placeholder="От 3 символов, латиница"></div>
+        <div class="field"><label for="registerPassword">Пароль</label><input id="registerPassword" type="password" autocomplete="new-password" required minlength="10" maxlength="128" placeholder="Минимум 10 символов"></div>
+        <div class="field"><label for="registerPasswordConfirm">Повторите пароль</label><input id="registerPasswordConfirm" type="password" autocomplete="new-password" required minlength="10" maxlength="128" placeholder="Повторите пароль"></div>
+        <button class="auth-submit" type="submit">Отправить заявку</button>
+      </form>
+      <p class="auth-feedback" id="authFeedback" role="status" aria-live="polite"></p>
+      <p class="auth-footnote">Кабинет предназначен для сотрудников USSS на Majestic RP. Электронная почта не требуется. Не используйте пароли от других сервисов.</p>
+    </div>
+  </section>
+  <main class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">M</div>
+        <div><div class="brand-name">MAJESTIC GOVERNMENT</div><div class="brand-sub">GOVERNMENT · SAN ANDREAS</div></div>
+      </div>
+      <div class="topbar-right"><div class="rp-pill"><span class="rp-dot"></span> GOVERNMENT RP BUILDER</div><button class="task-bell" type="button" id="taskBellButton" data-view="tasks" aria-label="Открыть задания" title="Задания" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></svg><span class="task-bell-badge" id="taskBellBadge" hidden>0</span></button><div class="account-box" id="accountBox" hidden><span class="account-name" id="accountName"></span><button class="logout-btn" id="logoutButton" type="button">Выйти</button></div></div>
+    </header>
+
+      <nav class="member-nav" aria-label="Разделы кабинета">
+        <button type="button" class="active" data-view="builder">Конструктор</button><button type="button" data-view="constitution">Конституция</button><button type="button" data-view="procedural">Процессуальный кодекс</button><button type="button" data-view="ethics">Этический кодекс</button><button type="button" data-view="usss">Закон о USSS</button><button type="button" data-view="criminal">Уголовный кодекс</button><button type="button" data-view="administrative">Административный кодекс</button><button type="button" data-view="assistant">ИИ-помощник</button><button type="button" data-view="tasks">Задания</button>
+      </nav>
+
+    <div class="view-panel" id="view-tasks" data-view-panel="tasks" hidden>
+      <section class="task-page-head">
+        <div><div class="library-kicker">ЗАДАНИЯ СОТРУДНИКУ USSS</div><h1 class="task-page-title">Уведомления и задания</h1><p class="task-page-description">Здесь находятся документы и поручения, назначенные вам администратором. Открытие документа не закрывает уведомление: оно пропадёт из новых только после вашей отметки «Выполнено». Все завершённые задания сохраняются в истории.</p></div>
+        <button class="task-refresh" id="taskRefreshButton" type="button">Обновить задания</button>
+      </section>
+      <div class="task-columns">
+        <section class="task-group">
+          <h2 class="task-group-title">Требуют выполнения <span class="task-group-count" id="taskPendingCount">0</span></h2>
+          <div class="task-list" id="taskPendingList"><div class="task-empty">Загружаем задания…</div></div>
+        </section>
+        <section class="task-group">
+          <h2 class="task-group-title">История выполнения</h2>
+          <div class="task-list" id="taskHistoryList"><div class="task-empty">Загружаем историю…</div></div>
+        </section>
+      </div>
+    </div>
+
+    <div class="view-panel" id="view-builder" data-view-panel="builder">
+    <section class="intro">
+      <div class="eyebrow">Система подготовки документов</div>
+      <h1>Конструктор уведомлений</h1>
+      <p class="lead">Данные отправителя — имя, фамилия и статик — подставляются из вашего профиля. Заполните сведения о судебном акте: уведомления сформируются автоматически.</p>
+    </section>
+
+    <div class="notice" role="note">
+      <div class="notice-icon">i</div>
+      <div><b>Только для ролевой игры на Majestic RP.</b> Все организации, суды и уведомления на этой странице вымышлены и относятся к игровому миру San Andreas. Это не официальный документ и не сообщение реальных государственных органов.</div>
+    </div>
+
+    <section class="workspace">
+      <section class="panel" aria-labelledby="form-heading">
+        <div class="panel-head">
+          <div><div class="panel-title" id="form-heading">Данные уведомления</div><div class="panel-caption">Поля с параметрами будущего сообщения</div></div>
+          <div class="step">01 / FORM</div>
+        </div>
+        <div class="form-body">
+          <section class="ai-box" aria-labelledby="ai-heading">
+            <div class="ai-top">
+              <div>
+                <div class="ai-kicker">SMART DOCUMENT READER</div>
+                <div class="ai-title" id="ai-heading">AI — разбор судебных документов</div>
+              </div>
+              <span class="ai-badge">BETA</span>
+            </div>
+            <p class="ai-description">Загрузите до 4 файлов одновременно. Распознаются сканы и фотографии, а также PDF с текстом. Система найдёт участников дела и заполнит поля уведомления.</p>
+            <div class="upload-guide">
+              <div class="upload-guide-person" aria-hidden="true">
+                <svg class="upload-guide-svg" viewBox="0 0 142 132" role="img" aria-label="Человек указывает на поле загрузки">
+                  <ellipse cx="57" cy="124" rx="39" ry="5" fill="#c6a9b5" opacity=".23"/>
+                  <path d="M31 54 Q43 45 59 51 L75 115 H18 L25 73Z" fill="#fff" stroke="#d8cbd1" stroke-width="2"/>
+                  <path d="M47 54 L54 54 L61 114 L43 114Z" fill="#ffe1ea"/>
+                  <path d="M49 58 L55 58 L59 78 L53 87 L46 78Z" fill="#d9004b"/>
+                  <path d="M31 59 Q21 67 19 89 L14 116 L27 119 L40 84 L43 68Z" fill="#fff" stroke="#d8cbd1" stroke-width="2"/>
+                  <path d="M68 57 C78 52 88 48 99 46 L114 44 Q118 44 119 47 L119 50 L132 50 Q137 50 137 54 L137 56 Q136 60 132 60 L116 60 L106 62 L95 69 L83 78 L71 71Z" fill="#efc4a6" stroke="#d5a589" stroke-width="1.5" stroke-linejoin="round"/>
+                  <path d="M29 114 L55 114 L53 127 H28Z" fill="#283344"/>
+                  <path d="M55 114 L75 114 L81 127 H53Z" fill="#283344"/>
+                  <path d="M27 126 Q40 122 54 126 L57 130 H22Z" fill="#202a39"/>
+                  <path d="M72 126 Q81 123 88 128 L90 131 H72Z" fill="#202a39"/>
+                  <rect x="39" y="39" width="13" height="17" rx="6" fill="#efc4a6"/>
+                  <circle cx="45" cy="25" r="20" fill="#efc4a6"/>
+                  <path d="M25 25 Q22 7 39 3 Q57 -1 64 14 Q67 22 63 30 Q59 16 48 14 Q38 22 26 20Z" fill="#293142"/>
+                  <path d="M28 21 Q31 7 44 7 Q57 7 62 20" fill="none" stroke="#293142" stroke-width="4" stroke-linecap="round"/>
+                  <circle cx="38" cy="27" r="1.6" fill="#293142"/>
+                  <circle cx="52" cy="27" r="1.6" fill="#293142"/>
+                  <path d="M40 35 Q46 39 52 34" fill="none" stroke="#9e5e55" stroke-width="1.7" stroke-linecap="round"/>
+                  <path d="M31 48 Q45 43 59 50" fill="none" stroke="#f4b9cc" stroke-width="2"/>
+                  <circle cx="27" cy="32" r="3" fill="#efc4a6"/>
+                  <path d="M91 67 L82 76" stroke="#d5a589" stroke-width="1.5" stroke-linecap="round"/>
+                </svg>
+              </div>
+              <div class="upload-guide-main">
+                <div class="upload-guide-bubble" role="note">Добавьте документ</div>
+                <label class="upload-zone" for="documentFiles">
+                  <span class="upload-icon">↑</span>
+                  <span><b>Выбрать документы</b><small>PDF, JPG, PNG, WEBP или TXT · до 20 МБ каждый</small></span>
+                  <input id="documentFiles" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.bmp,.txt,application/pdf,image/*,text/plain" multiple />
+                </label>
+              </div>
+            </div>
+            <div id="fileList" class="file-list" aria-live="polite"></div>
+            <div class="ai-actions">
+              <button type="button" class="btn-ai" id="runAI">✦ Распознать и заполнить</button>
+              <span id="aiStatus" class="ai-status" role="status">Файлы обрабатываются в браузере.</span>
+            </div>
+            <div class="privacy-note">Документы не отправляются на сервер. Для распознавания браузер загружает OCR-библиотеки и языковые данные с CDN.</div>
+          </section>
+
+          <div class="section-label">Получатели — по одному на строку</div>
+          <div class="field-grid">
+            <div class="field full"><label for="recipient">Имена и фамилии получателей</label><textarea id="recipient" rows="3" placeholder="Nero Cardero&#10;Lin Fox&#10;Jared Orlov" autocomplete="off"></textarea><div class="hint">Для каждого имени будет создано отдельное уведомление.</div></div>
+          </div>
+
+          <div class="section-label" style="margin-top:24px">Судебное дело</div>
+          <div class="field-grid">
+            <div class="field"><label for="caseType">Тип документа</label><select id="caseType"><option value="иск">Иск</option><option value="административный иск">Административный иск</option><option value="определение">Определение</option><option value="решение">Решение</option></select></div>
+            <div class="field"><label for="caseNumber">Номер дела</label><input id="caseNumber" placeholder="Например, 24-01852" autocomplete="off" /></div>
+            <div class="field full"><label for="court">Суд штата San-Andreas</label><select id="court"><option value="Верховный">Верховный суд</option><option value="Апелляционный">Апелляционный суд</option><option value="Окружной">Окружной суд</option></select></div>
+          </div>
+
+          <div class="section-label" style="margin-top:24px">Опубликованный документ</div>
+          <div class="field-grid">
+            <div class="field full"><label for="documentType">Вид документа</label><select id="documentType">
+              <option value="">Не определён — выберите вручную</option>
+              <option value="определение">Определение</option>
+              <option value="решение">Решение</option>
+              <option value="постановление">Постановление</option>
+              <option value="приговор">Приговор</option>
+              <option value="судебный приказ">Судебный приказ</option>
+              <option value="исковое заявление">Исковое заявление</option>
+              <option value="ходатайство">Ходатайство</option>
+            </select></div>
+            <div class="field"><label for="actDate">Дата публикации</label><input id="actDate" type="date" /></div>
+            <div class="field"><label for="actNumber">Номер документа</label><input id="actNumber" placeholder="Например, DC-828-03" autocomplete="off" /></div>
+          </div>
+
+          <div class="section-label" style="margin-top:24px">Дополнительные указания суда</div>
+          <div class="field-grid">
+            <div class="field full"><label for="usssInstructions">Дополнительные поручения USSS</label><textarea id="usssInstructions" rows="3" placeholder="AI извлечёт действия, которые суд возложил на сотрудников USSS."></textarea></div>
+            <div class="field full"><label for="participantClarifications">Разъяснения участникам дела</label><textarea id="participantClarifications" rows="3" placeholder="AI извлечёт дополнительные разъяснения суда для участников."></textarea></div>
+          </div>
+
+          <div class="section-label" style="margin-top:24px">Сотрудник USSS (RP)</div>
+          <div class="field-grid">
+            <div class="field"><label for="agent">Имя агента</label><input id="agent" placeholder="Имя Фамилия" autocomplete="off" /></div>
+            <div class="field"><label for="staticId">Статик агента</label><input id="staticId" placeholder="Например, 123456" autocomplete="off" /></div>
+          </div>
+
+          <div class="actions">
+            <button type="button" class="btn-primary" id="copyForm">Сформировать и скопировать</button>
+            <button type="button" class="btn-quiet" id="resetForm">Сбросить</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="preview-heading">
+        <div class="panel-head">
+          <div><div class="panel-title" id="preview-heading">Предпросмотр уведомлений</div><div class="panel-caption">Каждый участник получит отдельный текст</div></div>
+          <div class="step">02 / PREVIEW</div>
+        </div>
+        <div class="preview-wrap">
+          <div class="preview-label">
+            <div class="preview-title-group">
+              <strong>Сформированные сообщения</strong>
+            </div>
+            <span class="live">LIVE PREVIEW</span>
+          </div>
+          <div id="messages" class="message-list" aria-live="polite"></div>
+          <section id="sharedActions" class="shared-actions" hidden aria-live="polite">
+            <div class="shared-actions-head">
+              <div>
+                <div class="shared-actions-kicker">ОДИН РАЗ ДЛЯ ВСЕГО ДЕЛА</div>
+                <div class="shared-actions-title">Что необходимо выполнить по определению</div>
+              </div>
+              <span class="shared-actions-badge">ОБЩИЙ БЛОК</span>
+            </div>
+            <div id="sharedActionContent" class="shared-action-content"></div>
+            <div class="shared-actions-footer">
+              <span>Этот блок не включается в персональные уведомления.</span>
+              <button type="button" class="message-copy" id="copySharedActions">Копировать поручения и разъяснения</button>
+            </div>
+          </section>
+          <div class="preview-actions">
+            <button class="copy-btn" id="copyPreview" type="button">Копировать все уведомления</button>
+            <button class="small-btn" id="selectText" type="button">Выделить все</button>
+          </div>
+        </div>
+      </section>
+    </section>
+    </div>
+
+    <section class="view-panel" id="view-usss" data-view-panel="usss" hidden><div class="library-head"><div class="library-kicker">ВНУТРЕННИЙ РЕГЛАМЕНТ</div><h2 class="library-title">Закон о USSS</h2><p class="library-description">Полномочия, обязанности, порядок действий и внутренние положения Секретной службы штата.</p></div><div class="article-list" id="library-usss"><div class="library-empty">Загружаем закон о USSS…</div></div></section>
+    <section class="view-panel" id="view-criminal" data-view-panel="criminal" hidden><div class="library-head"><div class="library-kicker">УГОЛОВНОЕ ПРАВО</div><h2 class="library-title">Уголовный кодекс</h2><p class="library-description">Статьи, части, составы нарушений и предусмотренные ими игровые санкции.</p></div><div class="article-list" id="library-criminal"><div class="library-empty">Загружаем уголовный кодекс…</div></div></section>
+    <section class="view-panel" id="view-administrative" data-view-panel="administrative" hidden><div class="library-head"><div class="library-kicker">АДМИНИСТРАТИВНОЕ ПРАВО</div><h2 class="library-title">Административный кодекс</h2><p class="library-description">Административные нарушения, условия применения статей и меры ответственности.</p></div><div class="article-list" id="library-administrative"><div class="library-empty">Загружаем административный кодекс…</div></div></section>
+     <section class="view-panel" id="view-constitution" data-view-panel="constitution" hidden><div class="library-head"><div class="library-kicker">ОСНОВНОЙ ЗАКОН</div><h2 class="library-title">Конституция штата Сан-Андреас</h2><p class="library-description">Приоритет Конституции, права человека, пределы полномочий, устройство органов власти и свобода прессы. В библиотеке доступен полный текст: 130 основных статей и шесть дополнительных нумерованных положений.</p></div><div class="article-list" id="library-constitution"><div class="library-empty">Загружаем Конституцию…</div></div></section>
+     <section class="view-panel" id="view-procedural" data-view-panel="procedural" hidden><div class="library-head"><div class="library-kicker">ПРОЦUSSSУАЛЬНЫЕ ПРАВИЛА</div><h2 class="library-title">Процессуальный кодекс</h2><p class="library-description">Основания и порядок задержания, права участников, доказательства, обыск, компетенция, фиксация и стадии применения силы.</p></div><div class="article-list" id="library-procedural"><div class="library-empty">Загружаем Процессуальный кодекс…</div></div></section>
+     <section class="view-panel" id="view-ethics" data-view-panel="ethics" hidden><div class="library-head"><div class="library-kicker">ПРОФUSSSИОНАЛЬНОЕ ПОВЕДЕНИЕ</div><h2 class="library-title">Этический кодекс</h2><p class="library-description">Объективность, уважительное общение, добросовестное исполнение обязанностей и запрет злоупотребления статусом.</p></div><div class="article-list" id="library-ethics"><div class="library-empty">Загружаем Этический кодекс…</div></div></section>
+    <section class="view-panel" id="view-assistant" data-view-panel="assistant" hidden>
+      <div class="library-head"><div class="library-kicker">AI LEGAL ASSISTANT</div><h2 class="library-title">ИИ-помощник USSS</h2><p class="library-description">Опишите ситуацию обычными словами — помощник определит служебную задачу, участников и происшествия. Он различает миссию и события внутри неё: одна выездная операция может одновременно включать задержание, досмотр, сопровождение или угрозу. Не превращает отрицание события («нападения не было») в подтверждённый факт. В первом окне покажет готовую фразу, последовательность действий и правовые основания каждого шага. Во втором объяснит применимые статьи, приведёт их текст и укажет условия и ограничения. Учитывает разговорную речь, жаргон, сокращения, названия подразделений и ошибки диктовки. Не задаёт дополнительных вопросов: недостающие обстоятельства выводит отдельным списком для проверки на месте. Для правового ответа и расшифровки голоса используется Gemini с подсказками по терминологии USSS, ОСПД и ведомств; локальная модель остаётся резервом. Не указывайте пароли и реальные персональные данные.</p></div>
+      <div class="assistant-panel"><label for="assistantSituation">Что произошло?</label><textarea id="assistantSituation" rows="7" maxlength="12000" placeholder="Например: во время сопровождения гражданин дважды ударил сопровождаемое лицо. Опишите участников, действия, место, обстоятельства и доказательства…"></textarea>
+        <div class="assistant-recorder" id="assistantRecorder">
+          <div class="assistant-recorder-top"><div class="assistant-recorder-state"><span class="assistant-record-dot"></span><span id="assistantRecordLabel">Голосовая запись не начата</span></div><span class="assistant-record-time" id="assistantRecordTime">00:00</span></div>
+          <div class="assistant-wave" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+          <div class="assistant-recorder-actions">
+            <button type="button" class="assistant-mic" id="assistantMic">🎙 Начать запись</button>
+            <button type="button" class="assistant-stop" id="assistantStop" hidden>■ Остановить</button>
+            <button type="button" class="assistant-cancel" id="assistantCancelRecording" hidden>Отменить</button>
+          </div>
+          <div class="assistant-preview" id="assistantRecordingPreview" hidden>
+            <audio id="assistantAudioPlayer" controls preload="metadata"></audio>
+            <div class="assistant-preview-actions">
+              <button type="button" class="assistant-retake" id="assistantRetake">↻ Записать заново</button>
+              <button type="button" class="assistant-discard" id="assistantDiscard">Удалить</button>
+              <button type="button" class="assistant-audio-send" id="assistantSendAudio">Распознать и передать на правовой анализ</button>
+            </div>
+          </div>
+        </div>
+        <div class="assistant-controls"><button type="button" class="assistant-send" id="assistantSend">✦ Разобрать текст</button></div>
+        <div class="assistant-status" id="assistantStatus" role="status" aria-live="polite">Нажмите «Начать запись», расскажите, что произошло, затем остановите запись, прослушайте её и отправьте на анализ.</div>
+        <section class="assistant-result-window assistant-action-window" id="assistantActionWindow" hidden aria-label="Первое окно: конкретные действия">
+          <div class="assistant-result-heading"><span>01</span><div><b>КОНКРЕТНЫЕ ДЕЙСТВИЯ</b><small>Сначала — что сказать и что сделать сейчас</small></div></div>
+        <section class="assistant-quick-reply" id="assistantQuickReply" hidden aria-live="polite" aria-label="Первая реплика для ситуации">
+          <div class="assistant-quick-head">
+            <div class="assistant-quick-kicker">СНАЧАЛА СКАЖИ ЭТО</div>
+            <button type="button" class="assistant-quick-copy" id="assistantQuickCopy">Копировать фразу</button>
+          </div>
+          <div class="assistant-quick-text" id="assistantQuickReplyText"></div>
+          <div class="assistant-quick-scenario" id="assistantScenario"></div>
+        </section>
+        <section class="assistant-action-plan" id="assistantActionPlan" hidden aria-label="План действий сотрудника USSS">
+          <div class="assistant-plan-kicker">ПОРЯДОК ДЕЙСТВИЙ СОТРУДНИКА USSS</div>
+          <ol class="assistant-plan-list" id="assistantActionSteps"></ol>
+          <div class="assistant-checks" id="assistantChecks" hidden>
+            <div class="assistant-checks-title">ПРОВЕРЬ НА МЕСТЕ — БЕЗ ДОПОЛНИТЕЛЬНЫХ ВОПРОСОВ</div>
+            <ul class="assistant-checks-list" id="assistantCheckList"></ul>
+          </div>
+        </section>
+        </section>
+        <section class="assistant-result-window assistant-legal-window" id="assistantLegalWindow" hidden aria-label="Второе окно: разбор законодательства">
+          <div class="assistant-result-heading"><span>02</span><div><b>ПРАВОВОЕ ОСНОВАНИЕ</b><small>Только ключевые статьи, без перечня смежных норм</small></div></div>
+          <div class="assistant-legal-validation" id="assistantLegalValidation" hidden role="status"></div>
+          <div class="assistant-answer" id="assistantAnswer" hidden></div>
+          <div class="assistant-references" id="assistantReferences" hidden></div>
+          <div class="assistant-legal-relationships" id="assistantLegalRelationships" hidden></div>
+          <div class="assistant-legal-articles" id="assistantLegalArticles"></div>
+        </section>
+      </div>
+    </section>
+
+
+    <footer class="footer"><b>MAJESTIC GOVERNMENT</b> · Инструмент для внутриигрового отыгрыша.<br />Не связан с реальной Секретной службой США, судами или государственными порталами.</footer>
+  </main>
+
+  <script>
+    (() => {
+      const $ = id => document.getElementById(id);
+      let loaded = new Set();
+      let mediaRecorder = null, mediaStream = null, audioChunks = [];
+      let audioBlob = null, audioObjectUrl = null, recordingTimer = null;
+      let recordingStartedAt = 0, discardRecording = false;
+      const feedback = $("authFeedback");
+      const message = text => feedback.textContent = text || "";
+      async function api(url, options = {}) {
+        const response = await fetch(url, {credentials:"same-origin",cache:"no-store",...options,headers:{"Content-Type":"application/json",...(options.headers||{})}});
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || "Не удалось выполнить запрос.");
+        return data;
+      }
+      function mode(value) {
+        const register = value === "register";
+        $("loginForm").hidden = register; $("registerForm").hidden = !register;
+        $("authHeading").textContent = register ? "Регистрация сотрудника" : "Вход в систему";
+        document.querySelectorAll("[data-auth-mode]").forEach(b=>{const yes=b.dataset.authMode===value;b.classList.toggle("active",yes);b.setAttribute("aria-selected",yes?"true":"false");});
+        message("");
+      }
+      document.querySelectorAll("[data-auth-mode]").forEach(button => {
+        button.addEventListener("click", () => mode(button.dataset.authMode));
+      });
+      function show(user) {
+        document.body.classList.add("has-session");
+        $("accountName").textContent=user.displayName||user.username;
+        $("accountBox").hidden=false;$("authScreen").hidden=true;
+        $("taskBellButton").hidden=false;
+        const requestedView = decodeURIComponent(location.hash.replace(/^#/, ""));
+        const availableViews = new Set([...document.querySelectorAll("[data-view]")].map(item => item.dataset.view));
+        setView(availableViews.has(requestedView) ? requestedView : "builder", true);
+        loadTaskCenter();
+        // Keep the separately loaded notice builder synchronized with the active staff account.
+        window.__majesticCurrentStaffProfile = user || {};
+        window.dispatchEvent(new CustomEvent("majestic:staff-session-ready", { detail: window.__majesticCurrentStaffProfile }));
+      }
+      function loginView() {
+        document.body.classList.remove("has-session");
+        $("accountBox").hidden=true;$("authScreen").hidden=false;
+        $("taskBellButton").hidden=true;$("taskBellBadge").hidden=true;
+        $("taskBellBadge").textContent="0";
+        mode("login");
+        window.__majesticCurrentStaffProfile = null;
+        window.dispatchEvent(new CustomEvent("majestic:staff-session-cleared"));
+      }
+      function setView(view, restoring = false) {
+        if (!restoring && location.hash !== "#" + encodeURIComponent(view)) {
+          history.replaceState(null, "", location.pathname + location.search + "#" + encodeURIComponent(view));
+        }
+        document.querySelectorAll("[data-view-panel]").forEach(p=>p.hidden=p.dataset.viewPanel!==view);
+        document.querySelectorAll("[data-view]").forEach(b=>{const yes=b.dataset.view===view;b.classList.toggle("active",yes);b.setAttribute("aria-current",yes?"page":"false");});
+        if(view==="tasks")loadTaskCenter();
+        else if(view!=="builder"&&view!=="assistant")loadLibrary(view);
+      }
+      const taskDocumentUrls = new Map();
+      function taskDate(timestamp) {
+        if (!timestamp) return "";
+        return new Date(Number(timestamp) * 1000).toLocaleString("ru-RU", { dateStyle:"short", timeStyle:"short" });
+      }
+      function setTaskBadge(count) {
+        const amount = Math.max(0, Number(count) || 0);
+        const badge = $("taskBellBadge");
+        badge.textContent = amount > 99 ? "99+" : String(amount);
+        badge.hidden = amount === 0;
+      }
+      function revokeTaskDocumentUrls() {
+        for (const url of taskDocumentUrls.values()) URL.revokeObjectURL(url);
+        taskDocumentUrls.clear();
+      }
+      function makeTaskCard(task, completed) {
+        const card = document.createElement("article");
+        card.className = "task-card" + (completed ? " completed" : " pending");
+        const head = document.createElement("div");
+        head.className = "task-card-head";
+        const title = document.createElement("div");
+        title.className = "task-card-title";
+        title.textContent = task.title;
+        const status = document.createElement("span");
+        status.className = "task-status";
+        status.textContent = completed ? "ВЫПОЛНЕНО" : "НОВОЕ ЗАДАНИЕ";
+        head.append(title,status);
+
+        const description = document.createElement("div");
+        description.className = "task-card-description";
+        description.textContent = task.description || "Дополнительных инструкций нет. Ознакомьтесь с приложенными документами.";
+        const documents = Array.isArray(task.documents) && task.documents.length
+          ? task.documents
+          : [{
+              id: null,
+              document_name: task.document_name || "Документ задания",
+              document_mime_type: task.document_mime_type || "application/octet-stream"
+            }];
+        const meta = document.createElement("div");
+        meta.className = "task-card-meta";
+        meta.textContent = "Файлов: " + documents.length + " · Получено: " + taskDate(task.assigned_at) +
+          " · От: Директор USSS" +
+          (completed ? " · Выполнено: " + taskDate(task.completed_at) : "");
+
+        const taskMain = document.createElement("div");
+        taskMain.className = "task-card-main";
+        const documentsColumn = document.createElement("div");
+        documentsColumn.className = "task-card-documents";
+        const attachmentList = document.createElement("div");
+        attachmentList.className = "task-attachment-list";
+        documents.forEach((documentInfo,index) => {
+          const item = document.createElement("div");
+          item.className = "task-attachment-item";
+          const attachmentHead = document.createElement("div");
+          attachmentHead.className = "task-attachment-head";
+          const name = document.createElement("div");
+          name.className = "task-attachment-name";
+          name.textContent = (index + 1) + ". " + documentInfo.document_name;
+          const actions = document.createElement("div");
+          actions.className = "task-card-actions";
+          const open = document.createElement("button");
+          open.type = "button";
+          open.className = "task-open-document";
+          open.textContent = "Открыть файл";
+          const preview = document.createElement("div");
+          preview.className = "task-preview";
+          preview.hidden = true;
+          open.addEventListener("click", async () => {
+            if (!preview.hidden) { preview.hidden = true; open.textContent = "Открыть файл"; return; }
+            open.disabled = true;
+            open.textContent = "Загружаем…";
+            try {
+              const cacheKey = String(task.id) + ":" + String(documentInfo.id ?? "legacy");
+              let objectUrl = taskDocumentUrls.get(cacheKey);
+              if (!objectUrl) {
+                const route = documentInfo.id
+                  ? "/api/tasks/" + encodeURIComponent(task.id) + "/documents/" + encodeURIComponent(documentInfo.id)
+                  : "/api/tasks/" + encodeURIComponent(task.id) + "/document";
+                const response = await fetch(route, {credentials:"same-origin",cache:"no-store"});
+                if (!response.ok) {
+                  const error = await response.json().catch(() => ({}));
+                  throw new Error(error.error || "Не удалось открыть документ.");
+                }
+                objectUrl = URL.createObjectURL(await response.blob());
+                taskDocumentUrls.set(cacheKey, objectUrl);
+              }
+              preview.replaceChildren();
+              if (documentInfo.document_mime_type.startsWith("image/")) {
+                const image = document.createElement("img");
+                image.src = objectUrl;
+                image.alt = documentInfo.document_name;
+                preview.append(image);
+              } else if (documentInfo.document_mime_type.startsWith("application/pdf") || documentInfo.document_mime_type.startsWith("text/plain")) {
+                const frame = document.createElement("iframe");
+                frame.src = objectUrl;
+                frame.title = documentInfo.document_name;
+                preview.append(frame);
+              }
+              const download = document.createElement("a");
+              download.className = "task-download-link";
+              download.href = objectUrl;
+              download.download = documentInfo.document_name;
+              download.target = "_blank";
+              download.rel = "noopener";
+              download.textContent = "Скачать файл";
+              preview.append(download);
+              preview.hidden = false;
+              open.textContent = "Скрыть файл";
+            } catch (error) {
+              open.textContent = error.message || "Ошибка загрузки";
+            } finally {
+              open.disabled = false;
+            }
+          });
+          actions.append(open);
+          attachmentHead.append(name,actions);
+          item.append(attachmentHead,preview);
+          attachmentList.append(item);
+        });
+
+        const cardActions = document.createElement("div");
+        cardActions.className = "task-card-actions";
+        if (!completed) {
+          const label = document.createElement("label");
+          label.className = "task-complete-label";
+          const checkbox = document.createElement("input");
+          checkbox.type = "checkbox";
+          checkbox.addEventListener("change", async () => {
+            if (!checkbox.checked) return;
+            checkbox.disabled = true;
+            label.append(document.createTextNode(" Сохраняем…"));
+            try {
+              await api("/api/tasks/" + encodeURIComponent(task.id) + "/complete", {
+                method:"POST",body:"{}"
+              });
+              await loadTaskCenter();
+            } catch (error) {
+              checkbox.checked = false;
+              checkbox.disabled = false;
+              label.lastChild.textContent = " Отметить выполненным";
+              window.alert(error.message || "Не удалось сохранить выполнение.");
+            }
+          });
+          const text = document.createTextNode(" Отметить выполненным");
+          label.append(checkbox,text);
+          cardActions.append(label);
+        }
+        documentsColumn.append(attachmentList);
+
+        const noticePanel = document.createElement("aside");
+        noticePanel.className = "task-notice-panel";
+        noticePanel.dataset.taskId = String(task.id);
+        const noticeHeading = document.createElement("div");
+        noticeHeading.className = "task-notice-heading";
+        noticeHeading.textContent = "Уведомления по документам";
+        const noticeStatus = document.createElement("div");
+        noticeStatus.className = "task-notice-status";
+        noticeStatus.textContent = completed
+          ? "Задание уже выполнено. Повторный разбор документов не запускается."
+          : "Проверяем сохранённые уведомления в базе. Повторное чтение файлов не запускается, если разбор уже сохранён.";
+        const noticeContent = document.createElement("div");
+        noticeContent.className = "task-notice-content";
+        if (completed) {
+          const note = document.createElement("div");
+          note.className = "task-notice-warning";
+          note.textContent = "Это задание находится в истории выполненных. Готовые уведомления формируются для активных заданий.";
+          noticeContent.append(note);
+        }
+        noticePanel.append(noticeHeading,noticeStatus,noticeContent);
+        taskMain.append(documentsColumn,noticePanel);
+
+        card.append(head,description,meta,taskMain,cardActions);
+        if (!completed) {
+          const startTaskAnalysis = () => {
+            if (typeof window.__majesticAnalyzeTaskCard === "function") {
+              void window.__majesticAnalyzeTaskCard(task, noticePanel);
+            } else {
+              noticeStatus.textContent = "Подключаем модуль распознавания документов…";
+            }
+          };
+          if (typeof window.__majesticAnalyzeTaskCard === "function") startTaskAnalysis();
+          else window.addEventListener("majestic:task-analysis-ready", startTaskAnalysis, { once: true });
+        }
+        return card;
+      }
+
+
+      async function loadTaskCenter() {
+        const pendingList = $("taskPendingList");
+        const historyList = $("taskHistoryList");
+        if (!pendingList || !historyList || !document.body.classList.contains("has-session")) return;
+        try {
+          const data = await api("/api/tasks");
+          const tasks = data.tasks || [];
+          const pending = tasks.filter(task => !task.completed_at);
+          const completed = tasks.filter(task => !!task.completed_at);
+          setTaskBadge(data.pending_count ?? pending.length);
+          $("taskPendingCount").textContent = String(data.pending_count ?? pending.length);
+          revokeTaskDocumentUrls();
+          pendingList.replaceChildren();
+          historyList.replaceChildren();
+          if (!pending.length) {
+            const empty = document.createElement("div");
+            empty.className = "task-empty";
+            empty.textContent = "Новых заданий нет. Когда администратор назначит вам документ, он появится здесь.";
+            pendingList.append(empty);
+          } else pending.forEach(task => pendingList.append(makeTaskCard(task,false)));
+          if (!completed.length) {
+            const empty = document.createElement("div");
+            empty.className = "task-empty";
+            empty.textContent = "Выполненные задания будут сохраняться здесь.";
+            historyList.append(empty);
+          } else completed.forEach(task => historyList.append(makeTaskCard(task,true)));
+        } catch (error) {
+          pendingList.replaceChildren();
+          historyList.replaceChildren();
+          const failure = document.createElement("div");
+          failure.className = "task-empty";
+          failure.textContent = error.message || "Не удалось загрузить задания.";
+          pendingList.append(failure);
+          setTaskBadge(0);
+        }
+      }
+      async function refreshTaskBadge() {
+        if (!document.body.classList.contains("has-session")) return;
+        try {
+          const data = await api("/api/tasks");
+          setTaskBadge(data.pending_count || 0);
+        } catch (error) {}
+      }
+      $("taskRefreshButton").addEventListener("click",loadTaskCenter);
+      async function loadLibrary(category) {
+        if(loaded.has(category))return;
+        const list=$("library-"+category);if(!list)return;
+        list.replaceChildren();const loading=document.createElement("div");loading.className="library-empty";loading.textContent="Загружаем документы…";list.append(loading);
+        try{
+          const data=await api("/api/library/"+encodeURIComponent(category));list.replaceChildren();
+          if(!data.articles?.length){const empty=document.createElement("div");empty.className="library-empty";empty.textContent="Документы ещё не добавлены. После получения и проверки исходных законов статьи появятся в этом разделе.";list.append(empty);}
+          else data.articles.forEach(a=>{const card=document.createElement("article");card.className="article-card";const title=document.createElement("h3");title.textContent=a.law_title+" · статья "+a.article+(a.title?" — "+a.title:"");const body=document.createElement("p");body.textContent=a.body;card.append(title,body);if(a.source){const source=document.createElement("div");source.className="article-source";source.textContent="Источник: "+a.source;card.append(source);}list.append(card);});
+          loaded.add(category);
+        }catch(e){list.replaceChildren();const fail=document.createElement("div");fail.className="library-empty";fail.textContent=e.message;list.append(fail);}
+      }
+      $("loginForm").addEventListener("submit",async e=>{
+        e.preventDefault();const b=$("loginForm").querySelector("button[type=submit]");b.disabled=true;message("Проверяем данные…");
+        try{const data=await api("/api/auth/login",{method:"POST",body:JSON.stringify({username:$("loginUsername").value.trim(),password:$("loginPassword").value})});$("loginPassword").value="";show(data.user);}
+        catch(err){message(err.message);}finally{b.disabled=false;}
+      });
+      $("registerForm").addEventListener("submit",async e=>{
+        e.preventDefault();const payload={firstName:$("registerFirstName").value.trim(),lastName:$("registerLastName").value.trim(),rpName:$("registerRpName").value.trim(),staticId:$("registerStaticId").value.trim(),username:$("registerUsername").value.trim(),password:$("registerPassword").value,passwordConfirm:$("registerPasswordConfirm").value};
+        if(payload.password!==payload.passwordConfirm){message("Пароли не совпадают.");return;}
+        const b=$("registerForm").querySelector("button[type=submit]");b.disabled=true;message("Отправляем заявку…");
+        try{const data=await api("/api/auth/register",{method:"POST",body:JSON.stringify(payload)});$("registerForm").reset();mode("login");message(data.message||"Заявка отправлена. Дождитесь подтверждения администратора.");}
+        catch(err){message(err.message);}finally{b.disabled=false;}
+      });
+      $("logoutButton").addEventListener("click",async()=>{try{await api("/api/auth/logout",{method:"POST",body:"{}"});}catch(e){}loaded.clear();$("loginPassword").value="";loginView();});
+      document.querySelectorAll("[data-view]").forEach(b=>b.addEventListener("click",()=>setView(b.dataset.view)));
+      function releaseMicrophone(){
+        if(mediaStream){mediaStream.getTracks().forEach(track=>track.stop());mediaStream=null;}
+        if(recordingTimer){clearInterval(recordingTimer);recordingTimer=null;}
+      }
+      function clearAudioPreview(){
+        if(audioObjectUrl){URL.revokeObjectURL(audioObjectUrl);audioObjectUrl=null;}
+        audioBlob=null;audioChunks=[];
+        const player=$("assistantAudioPlayer");player.pause();player.removeAttribute("src");player.load();
+        $("assistantRecordingPreview").hidden=true;
+        $("assistantRecordLabel").textContent="Голосовая запись не начата";
+        $("assistantRecordTime").textContent="00:00";
+        $("assistantRecorder").classList.remove("recording");
+        $("assistantMic").hidden=false;$("assistantMic").textContent="🎙 Начать запись";
+        $("assistantStop").hidden=true;$("assistantCancelRecording").hidden=true;
+        $("assistantSendAudio").disabled=true;
+      }
+      function updateRecordingClock(){
+        const seconds=Math.max(0,Math.floor((Date.now()-recordingStartedAt)/1000));
+        $("assistantRecordTime").textContent=String(Math.floor(seconds/60)).padStart(2,"0")+":"+String(seconds%60).padStart(2,"0");
+        if(seconds>=600 && mediaRecorder && mediaRecorder.state==="recording"){
+          $("assistantStatus").textContent="Достигнут лимит записи 10 минут. Останавливаем запись.";
+          mediaRecorder.stop();
+        }
+      }
+      async function startAudioRecording(){
+        if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia||!window.MediaRecorder){
+          $("assistantStatus").textContent="Браузер не поддерживает запись аудио. Введите ситуацию текстом.";
+          return;
+        }
+        clearAudioPreview();
+        $("assistantMic").disabled=true;
+        $("assistantStatus").textContent="Запрашиваем доступ к микрофону…";
+        try{
+          mediaStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+          const supported=["audio/webm;codecs=opus","audio/mp4","audio/webm","audio/ogg;codecs=opus"];
+          const mimeType=supported.find(type=>MediaRecorder.isTypeSupported(type))||"";
+          const options=mimeType?{mimeType,audioBitsPerSecond:128000}:{audioBitsPerSecond:128000};
+          mediaRecorder=new MediaRecorder(mediaStream,options);
+          audioChunks=[];discardRecording=false;
+          mediaRecorder.ondataavailable=event=>{if(event.data&&event.data.size)audioChunks.push(event.data);};
+          mediaRecorder.onerror=()=>{
+            releaseMicrophone();mediaRecorder=null;clearAudioPreview();
+            $("assistantStatus").textContent="Не удалось записать аудио. Проверьте разрешение на микрофон.";
+          };
+          mediaRecorder.onstop=()=>{
+            const recorder=mediaRecorder;
+            const type=(recorder&&recorder.mimeType)||"audio/webm";
+            mediaRecorder=null;releaseMicrophone();
+            $("assistantRecorder").classList.remove("recording");
+            $("assistantStop").hidden=true;$("assistantCancelRecording").hidden=true;
+            $("assistantMic").hidden=false;$("assistantMic").disabled=false;$("assistantMic").textContent="🎙 Записать ещё";
+            if(discardRecording){discardRecording=false;clearAudioPreview();$("assistantStatus").textContent="Запись отменена.";return;}
+            audioBlob=new Blob(audioChunks,{type});
+            if(audioBlob.size<256){clearAudioPreview();$("assistantStatus").textContent="Запись получилась пустой. Попробуйте ещё раз.";return;}
+            if(audioObjectUrl)URL.revokeObjectURL(audioObjectUrl);
+            audioObjectUrl=URL.createObjectURL(audioBlob);
+            $("assistantAudioPlayer").src=audioObjectUrl;
+            $("assistantRecordingPreview").hidden=false;
+            $("assistantRecordLabel").textContent="Запись готова · ждёт распознавания";
+            $("assistantSendAudio").disabled=false;
+            $("assistantStatus").textContent="Аудио сохранено. Прослушайте запись и нажмите «Распознать и передать на правовой анализ». Запись обрабатывается сервером через Gemini.";
+            audioChunks=[];
+          };
+          mediaRecorder.start(250);
+          recordingStartedAt=Date.now();
+          $("assistantRecorder").classList.add("recording");
+          $("assistantRecordLabel").textContent="Идёт запись голоса";
+          $("assistantMic").hidden=true;$("assistantMic").disabled=false;
+          $("assistantStop").hidden=false;$("assistantCancelRecording").hidden=false;
+          $("assistantStatus").textContent="Запись идёт. Говорите спокойно и подробно. После остановки аудио будет распознано Gemini через сервер.";
+          updateRecordingClock();recordingTimer=setInterval(updateRecordingClock,500);
+        }catch(error){
+          releaseMicrophone();mediaRecorder=null;$("assistantMic").disabled=false;
+          $("assistantRecordLabel").textContent="Микрофон недоступен";
+          $("assistantStatus").textContent=error&&error.name==="NotAllowedError"?"Разрешите сайту доступ к микрофону в настройках браузера.":"Не удалось включить микрофон. Проверьте его подключение и разрешения.";
+        }
+      }
+      $("assistantMic").addEventListener("click",startAudioRecording);
+      $("assistantStop").addEventListener("click",()=>{
+        if(mediaRecorder&&mediaRecorder.state==="recording"){
+          $("assistantStatus").textContent="Останавливаем запись и готовим прослушивание…";
+          mediaRecorder.stop();
+        }
+      });
+      $("assistantCancelRecording").addEventListener("click",()=>{
+        if(mediaRecorder&&mediaRecorder.state==="recording"){
+          discardRecording=true;$("assistantStatus").textContent="Отменяем запись…";
+          mediaRecorder.stop();
+        }
+      });
+      $("assistantRetake").addEventListener("click",()=>{clearAudioPreview();startAudioRecording();});
+      $("assistantDiscard").addEventListener("click",()=>{
+        clearAudioPreview();$("assistantStatus").textContent="Запись удалена. Можно начать новую.";
+      });
+      $("assistantQuickCopy").addEventListener("click",async()=>{
+        const phrase=$("assistantQuickReplyText").textContent.trim();
+        if(!phrase)return;
+        const copyButton=$("assistantQuickCopy");
+        try{
+          await navigator.clipboard.writeText(phrase);
+        }catch(error){
+          const box=document.createElement("textarea");box.value=phrase;box.style.position="fixed";box.style.opacity="0";
+          document.body.appendChild(box);box.select();const ok=document.execCommand("copy");box.remove();
+          if(!ok){$("assistantStatus").textContent="Не удалось скопировать автоматически. Выделите реплику и скопируйте вручную.";return;}
+        }
+        copyButton.textContent="Скопировано";copyButton.classList.add("done");
+        setTimeout(()=>{copyButton.textContent="Копировать фразу";copyButton.classList.remove("done");},1500);
+      });
+      async function analyzeSituation(situation){
+        if(situation.length<8){$("assistantStatus").textContent="Опишите ситуацию подробнее.";return;}
+        const button=$("assistantSend");button.disabled=true;
+        $("assistantQuickReply").hidden=true;$("assistantQuickReplyText").textContent="";$("assistantScenario").textContent="";
+        $("assistantActionPlan").hidden=true;$("assistantActionSteps").replaceChildren();$("assistantChecks").hidden=true;$("assistantCheckList").replaceChildren();
+        $("assistantActionWindow").hidden=true;$("assistantLegalWindow").hidden=true;
+        $("assistantAnswer").hidden=true;$("assistantReferences").hidden=true;$("assistantLegalRelationships").replaceChildren();$("assistantLegalRelationships").hidden=true;$("assistantLegalArticles").replaceChildren();$("assistantLegalValidation").hidden=true;$("assistantLegalValidation").textContent="";
+        $("assistantStatus").textContent="Определяем порядок действий USSS и два ключевых правовых основания…";
+        try{
+          const data=await api("/api/assistant",{method:"POST",body:JSON.stringify({situation})});
+          const quickReply=String(data.quick_reply||"").trim();
+          if(quickReply){
+            $("assistantQuickReplyText").textContent=quickReply;
+            const missionLabel=String(data.scenario?.mission_label||"").trim();
+            const incidentLabel=String(data.scenario?.label||"").trim();
+            const departments=Array.isArray(data.scenario?.departments)?data.scenario.departments.map(item=>String(item?.code||"").trim()).filter(Boolean):[];
+            const positions=Array.isArray(data.scenario?.positions)?data.scenario.positions.map(item=>String(item||"").trim()).filter(Boolean):[];
+            const incidents=Array.isArray(data.scenario?.incidents)?data.scenario.incidents.map(item=>String(item?.label||"").trim()).filter(Boolean):[];
+            const incidentSummary=incidents.length>1?"Одновременно: "+incidents.join(", "):"";
+            $("assistantScenario").textContent=[missionLabel?"Задача: "+missionLabel:"",incidentLabel?"Ситуация: "+incidentLabel:"",incidentSummary,departments.length?"Подразделения: "+departments.join(", "):"",positions.length?"Роли: "+positions.join(", "):""].filter(Boolean).join(" · ");
+            $("assistantQuickReply").hidden=false;
+          }
+          const actionSteps=Array.isArray(data.action_window?.steps)?data.action_window.steps:(Array.isArray(data.employee_plan)?data.employee_plan:[]);
+          const actionList=$("assistantActionSteps");actionList.replaceChildren();
+          actionSteps.forEach(step=>{
+            const item=document.createElement("li");
+            const heading=document.createElement("b");heading.textContent=String(step.title||"Действие");
+            const detail=document.createElement("p");detail.textContent=String(step.detail||"");
+            item.append(heading,detail);
+            const legalBasis=Array.isArray(step.legal_basis)?step.legal_basis.filter(Boolean):[];
+            if(legalBasis.length){const basis=document.createElement("div");basis.className="assistant-step-legal";basis.textContent="Правовое основание: "+legalBasis.join(" · ");item.append(basis);}
+            actionList.append(item);
+          });
+          if(actionSteps.length){
+            $("assistantActionWindow").hidden=false;
+            $("assistantActionPlan").hidden=false;
+            const checks=Array.isArray(data.checks_to_verify)?data.checks_to_verify:[];
+            const checkList=$("assistantCheckList");checkList.replaceChildren();
+            checks.forEach(check=>{
+              const item=document.createElement("li");item.textContent=String(check||"");checkList.append(item);
+            });
+            if(checks.length){$("assistantChecks").hidden=false;}
+          }
+          $("assistantAnswer").textContent=data.legal_window?.explanation||data.answer||"Помощник не вернул правовой разбор.";
+          $("assistantAnswer").hidden=false;$("assistantLegalWindow").hidden=false;
+          // Keep the result focused on the officer's actions and the actual legal articles.
+          $("assistantLegalValidation").textContent="";
+          $("assistantLegalValidation").hidden=true;
+          const relationshipHost=$("assistantLegalRelationships");relationshipHost.replaceChildren();
+          (Array.isArray(data.legal_window?.relationships)?data.legal_window.relationships:[]).forEach(group=>{
+            const block=document.createElement("section");block.className="assistant-legal-relationship";
+            const heading=document.createElement("b");heading.textContent=String(group.title||"Связанные нормы");
+            const explanation=document.createElement("p");explanation.textContent=String(group.explanation||"");
+            const refs=document.createElement("small");refs.textContent=Array.isArray(group.references)?group.references.join(" · "):"";
+            block.append(heading,explanation,refs);relationshipHost.append(block);
+          });
+          relationshipHost.hidden=!relationshipHost.childElementCount;
+          const legalCards=$("assistantLegalArticles");legalCards.replaceChildren();
+          (Array.isArray(data.legal_window?.articles)?data.legal_window.articles:[]).forEach(article=>{
+            const card=document.createElement("article");card.className="assistant-legal-article";
+            const title=document.createElement("h4");title.textContent=String(article.reference||article.law_title||"Норма");
+            const role=document.createElement("small");role.className="assistant-legal-role";role.textContent=String(article.legal_role||"Роль нормы");
+            const explanation=document.createElement("p");explanation.textContent=String(article.explanation||"");
+            const caution=document.createElement("p");caution.className=article.applicability_status==="conditional"?"assistant-legal-caution":"assistant-legal-related";
+            const status=article.applicability_status==="conditional"?"УСЛОВИЯ ТРЕБУЮТ ПРОВЕРКИ · ":article.applicability_status==="applicable"?"ПРИЗНАКИ ОПИСАНЫ · ":"СВЯЗЬ С СИТУАЦИЕЙ · ";
+            caution.textContent=status+String(article.applicability_note||"");
+            const quote=document.createElement("p");quote.className="assistant-legal-quote";quote.textContent=String(article.text||"");
+            const source=document.createElement("p");source.className="assistant-legal-source";source.textContent=String(article.source||"Локальная правовая база");
+            const details=document.createElement("details");details.className="assistant-legal-fulltext";
+            const summary=document.createElement("summary");summary.textContent="Показать полный текст статьи";
+            details.append(summary,quote,source);
+            card.append(title,role,explanation,caution,details);legalCards.append(card);
+          });
+          if(data.references?.length){$("assistantReferences").textContent="Проверенные положения: "+data.references.join("; ");$("assistantReferences").hidden=false;}
+          $("assistantStatus").textContent="Готово: сначала показан порядок действий USSS, ниже — не более двух ключевых правовых оснований.";
+        }catch(err){$("assistantStatus").textContent=err.message;}
+        finally{button.disabled=false;}
+      }
+      $("assistantSend").addEventListener("click",()=>analyzeSituation($("assistantSituation").value.trim()));
+      $("assistantSendAudio").addEventListener("click",async()=>{
+        const button=$("assistantSendAudio");button.disabled=true;
+        $("assistantMic").disabled=true;$("assistantRetake").disabled=true;$("assistantDiscard").disabled=true;
+        try{
+          let situation=$("assistantSituation").value.trim();
+          if(audioBlob){
+            $("assistantStatus").textContent="Передаём аудиозапись на сервер. Распознавание Gemini…";
+            const response=await fetch("/api/assistant/transcribe",{
+              method:"POST",credentials:"same-origin",cache:"no-store",
+              headers:{"Content-Type":audioBlob.type||"audio/webm"},body:audioBlob
+            });
+            const result=await response.json().catch(()=>({}));
+            if(!response.ok)throw new Error(result.error||"Не удалось распознать голосовое сообщение.");
+            const transcript=String(result.transcript||"").trim();
+            if(transcript.length<8)throw new Error("В записи не удалось разобрать достаточно слов. Попробуйте записать сообщение ещё раз.");
+            situation=(situation?situation+"\n\nТекст голосового сообщения:\n":"")+transcript;
+            if(situation.length>12000)throw new Error("Общий текст слишком длинный. Удалите лишний текст или запишите голосовое сообщение короче.");
+            $("assistantSituation").value=situation;
+            $("assistantRecordLabel").textContent=String(result.engine||"").startsWith("gemini")?"Речь распознана Gemini":"Использована резервная локальная модель";
+          }else if(situation.length<8){
+            throw new Error("Сначала запишите голосовое сообщение или опишите ситуацию текстом.");
+          }
+          await analyzeSituation(situation);
+        }catch(error){
+          $("assistantStatus").textContent=error.message||"Не удалось обработать голосовое сообщение.";
+        }finally{
+          button.disabled=false;$("assistantMic").disabled=false;
+          $("assistantRetake").disabled=false;$("assistantDiscard").disabled=false;
+        }
+      });
+      setInterval(refreshTaskBadge, 60000);
+      (async()=>{try{const data=await api("/api/auth/me");if(data.user.status!=="approved")throw new Error("Аккаунт ещё ожидает подтверждения администратора.");show(data.user);}
+      catch(e){loginView();const errorMessage=String(e.message);if(errorMessage.includes("страницу /admin"))message(errorMessage);else if(!errorMessage.includes("войти в аккаунт")&&!errorMessage.includes("подтверждён"))message("Сервис авторизации пока недоступен. Обновите страницу позднее.");}})();
+    })();
+  </script>
+
+  <script type="module">
+    import { parseCourtDocuments, deduplicateRecipients, splitRecipientInput, extractNamedRecipients } from "./majestic-ai.js";
+
+    (() => {
+      const ids = ['recipient', 'caseType', 'caseNumber', 'court', 'documentType', 'actDate', 'actNumber', 'usssInstructions', 'participantClarifications', 'agent', 'staticId'];
+      const $ = id => document.getElementById(id);
+      const value = id => $(id).value.trim();
+      const safe = (id, fallback) => value(id) || fallback;
+      const dateInput = $('actDate');
+      const today = new Date();
+      const localIso = new Date(today.getTime() - today.getTimezoneOffset() * 60000).toISOString().slice(0,10);
+      let selectedFiles = [];
+      let recognitionWorkerPromise = null;
+      const taskAnalysisCache = new Map();
+      const taskAnalysisDataByPanel = new WeakMap();
+      let taskAnalysisQueue = Promise.resolve();
+      const personNumberCache = new Map();
+      const personNumberSaved = new Set();
+      const personNumberLookupDone = new Set();
+      const personNumberLookupPending = new Set();
+      const normalizePersonKey = name => String(name || '').normalize('NFKC').replace(/\s+/g, ' ').trim().toLocaleLowerCase('ru').replace(/ё/g, 'е');
+
+      // COURT_NOTICE_CONTACTS_BEGIN
+      // Keep these locally saved RP contacts in sync with api.py's NOTIFICATION_CONTACTS.
+      const courtNoticeContacts = [
+        {
+          role: 'Генеральный прокурор',
+          name: 'Kez Orlov',
+          number: '27913542',
+          pattern: /(?:генеральн[а-яё]*\s+прокурор[а-яё]*|генпрокурор[а-яё]*|офис\s+генеральн[а-яё]*\s+прокуратур[а-яё]*)/iu,
+          partyPattern: /(?:офис\s+генеральн[а-яё]*\s+прокуратур[а-яё]*|office\s+of\s+the\s+general\s+prosecutor)[\s\S]{0,100}(?:defendant|ответчик[а-яё]*)/iu
+        },
+        {
+          role: 'Руководство FIB',
+          name: 'Nik Morn',
+          number: '12221222',
+          pattern: /(?:\bFIB\b|\bFBI\b|Ф[ИI]Б[А-ЯЁ]*|федеральн[а-яё]*\s+бюр[а-яё]*(?:\s+расследован[а-яё]*)?)/iu,
+          partyPattern: /(?:\bFIB\b|\bFBI\b|Ф[ИI]Б[А-ЯЁ]*|федеральн[а-яё]*\s+бюр[а-яё]*(?:\s+расследован[а-яё]*)?)[\s\S]{0,100}(?:defendant|ответчик[а-яё]*)/iu
+        },
+        {
+          role: 'Администрация губернатора',
+          name: 'Leon Cardero',
+          number: '55668603',
+          pattern: /(?:администрац[а-яё]*\s+(?:губернатор[а-яё]*|губернаторск[а-яё]*)|губернаторск[а-яё]*\s+администрац[а-яё]*|администрац[а-яё]*\s+при\s+губернатор[а-яё]*)/iu,
+          partyPattern: /(?:администрац[а-яё]*\s+(?:губернатор[а-яё]*|губернаторск[а-яё]*)|губернаторск[а-яё]*\s+администрац[а-яё]*)[\s\S]{0,100}(?:defendant|ответчик[а-яё]*)/iu
+        }
+      ];
+
+      function extractCourtNoticeContacts(sourceText) {
+        const normalizedSource = String(sourceText || '')
+          .normalize('NFKC')
+          .replace(/\u00a0/g, ' ')
+          .replace(/\s+/g, ' ');
+        const sentences = normalizedSource.split(/[.!?;]+/u);
+        const operativeStart = normalizedSource.search(/(?:ОПРЕДЕЛИЛ|ПОСТАНОВИЛ|РЕШИЛ)\s*:?/iu);
+        const operativeText = operativeStart >= 0 ? normalizedSource.slice(operativeStart) : normalizedSource;
+        // Generic "notify the parties / serve the defendant's leadership" language
+        // must be linked back to a named institutional defendant in the case caption.
+        const partyNoticeNegative = /(?:не\s+(?:(?:нужно|следует|требуется|надо|стоит)\s+)?уведом[а-яё]*\s+(?:всех\s+)?сторон[а-яё]*|без\s+уведомлен[а-яё]*)/iu;
+        const partyNoticeRequested =
+          /(?:уведом[а-яё]*\s+(?:(?:всех|обеих|указанных)\s+)?сторон[а-яё]*|вруч[а-яё]*[\s\S]{0,100}(?:руководств[а-яё]*\s+ответчик[а-яё]*|ответчик[а-яё]*[\s\S]{0,30}копи[а-яё]*)|копи[а-яё]*[\s\S]{0,60}вруч[а-яё]*[\s\S]{0,60}руководств[а-яё]*\s+ответчик[а-яё]*)/iu.test(operativeText) &&
+          !partyNoticeNegative.test(operativeText);
+        const requestedAction = /(?:обяз[а-яё]*|поруч[а-яё]*|предпис[а-яё]*|возлож[а-яё]*|обеспеч[а-яё]*|уведом[а-яё]*|оповещ[а-яё]*|извест[а-яё]*|сообщ[а-яё]*|долож[а-яё]*|информир[а-яё]*|направ[а-яё]*|перед[а-яё]*|связ[а-яё]*|довест[а-яё]*\s+до\s+сведен[а-яё]*)/iu;
+        const negativeBefore = /(?:^|[^а-яё])не\s+(?:(?:нужно|следует|требуется|надо|стоит|должно|должен)\s+)?(?:обяз[а-яё]*|поруч[а-яё]*|предпис[а-яё]*|возлож[а-яё]*|уведом[а-яё]*|оповещ[а-яё]*|извест[а-яё]*|сообщ[а-яё]*|долож[а-яё]*|информир[а-яё]*|направ[а-яё]*|перед[а-яё]*)|без\s+(?:уведомлен[а-яё]*|оповещен[а-яё]*|информирован[а-яё]*)/iu;
+        const negativeAfter = /(?:уведом[а-яё]*|оповещ[а-яё]*|извест[а-яё]*|сообщ[а-яё]*|долож[а-яё]*|информир[а-яё]*)\s+не\s+(?:нужно|следует|требуется|надо|стоит|должно|должен)/iu;
+
+        return courtNoticeContacts
+          .map(contact => {
+            const directMatchIndex = sentences.findIndex(sentence =>
+              contact.pattern.test(sentence) &&
+              requestedAction.test(sentence) &&
+              !negativeBefore.test(sentence) &&
+              !negativeAfter.test(sentence)
+            );
+            const partyCaptionMatch =
+              Boolean(contact.partyPattern?.test(normalizedSource)) &&
+              partyNoticeRequested;
+            if (directMatchIndex < 0 && !partyCaptionMatch) return null;
+            return {
+              ...contact,
+              matchIndex: directMatchIndex >= 0 ? directMatchIndex : sentences.length + 1
+            };
+          })
+          .filter(Boolean)
+          .sort((left, right) => left.matchIndex - right.matchIndex)
+          .map(({ role, name, number }) => ({ role, name, number }));
+      }
+      // COURT_NOTICE_CONTACTS_END
+
+      async function personDirectoryRequest(path, payload) {
+        const response = await fetch(path, {
+          method: 'POST',
+          credentials: 'same-origin',
+          cache: 'no-store',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || 'Не удалось обратиться к справочнику получателей.');
+        return data;
+      }
+
+      async function lookupPersonNumbers(names) {
+        const missing = names.filter(name => {
+          const key = normalizePersonKey(name);
+          return key && !personNumberLookupDone.has(key) && !personNumberLookupPending.has(key);
+        });
+        if (!missing.length) return;
+        missing.forEach(name => personNumberLookupPending.add(normalizePersonKey(name)));
+        try {
+          const data = await personDirectoryRequest('/api/people/numbers/lookup', { names: missing });
+          (data.people || []).forEach(person => {
+            const key = normalizePersonKey(person.name);
+            if (!key) return;
+            personNumberCache.set(key, String(person.number || ''));
+            personNumberSaved.add(key);
+          });
+          document.querySelectorAll('.person-number-input').forEach(input => {
+            const key = input.dataset.personKey;
+            if (personNumberCache.has(key) && input.dataset.edited !== 'true') {
+              input.value = personNumberCache.get(key);
+              const status = input.parentElement.querySelector('.person-number-status');
+              if (status) status.textContent = 'Из базы';
+            }
+          });
+        } catch (error) {
+          document.querySelectorAll('.person-number-status[data-lookup-for]').forEach(status => {
+            if (missing.some(name => normalizePersonKey(name) === status.dataset.lookupFor)) {
+              status.textContent = 'Не удалось загрузить';
+            }
+          });
+        } finally {
+          missing.forEach(name => {
+            const key = normalizePersonKey(name);
+            personNumberLookupPending.delete(key);
+            personNumberLookupDone.add(key);
+          });
+        }
+      }
+
+      dateInput.value = localIso;
+
+      function formatDate(v) {
+        if (!v) return '[ДД.ММ.ГГГГ]';
+        const [year, month, day] = v.split('-');
+        return day + '.' + month + '.' + year;
+      }
+      function recipients() {
+        return splitRecipientInput(value('recipient'));
+      }
+      let activeStaffProfile = null;
+      function applyStaffProfile(user) {
+        activeStaffProfile = user || null;
+        const profile = activeStaffProfile || {};
+        const rpName = String(profile.rpName || "").trim();
+        const fullName = [profile.firstName, profile.lastName].filter(Boolean).join(" ").trim();
+        const displayName = String(profile.displayName || "").trim();
+        const senderName = rpName || fullName || displayName;
+        const staticId = String(profile.staticId || "").trim();
+        $("agent").value = senderName;
+        $("staticId").value = staticId;
+        $("agent").readOnly = Boolean(senderName);
+        $("staticId").readOnly = Boolean(staticId);
+        $("agent").title = "RP-имя автоматически загружено из профиля сотрудника";
+        $("staticId").title = "Статик автоматически загружен из профиля сотрудника";
+        render();
+        refreshTaskNoticePanels();
+      }
+      function clearStaffProfile() {
+        activeStaffProfile = null;
+        $("agent").value = "";
+        $("staticId").value = "";
+        $("agent").readOnly = false;
+        $("staticId").readOnly = false;
+        $("agent").title = "";
+        $("staticId").title = "";
+        render();
+        refreshTaskNoticePanels();
+      }
+      window.addEventListener("majestic:staff-session-ready", event => applyStaffProfile(event.detail));
+      window.addEventListener("majestic:staff-session-cleared", clearStaffProfile);
+      async function hydrateStaffProfile() {
+        try {
+          const existingProfile = window.__majesticCurrentStaffProfile;
+          if (existingProfile) {
+            applyStaffProfile(existingProfile);
+            return;
+          }
+          const response = await fetch("/api/auth/me", { credentials: "same-origin", cache: "no-store" });
+          if (!response.ok) return;
+          const data = await response.json();
+          applyStaffProfile(data.user || {});
+        } catch (error) {
+          // Keep manual fallback if profile lookup is unavailable.
+        }
+      }
+
+      function buildMessage(recipient) {
+        const caseNumber = safe('caseNumber', '[номер дела]');
+        const court = safe('court', '[Верховный / Апелляционный / Окружной]');
+        const documentType = safe('documentType', '[вид документа]');
+        const date = formatDate(value('actDate'));
+        const actNumber = safe('actNumber', '[номер документа]');
+        const agent = safe('agent', '[имя]');
+        const staticId = safe('staticId', '[статик]');
+        return [
+          'Уважаемый(ая) ' + recipient + '!',
+          'Секретная служба США уведомляет Вас по делу ' + caseNumber +
+            ', которое рассматривает ' + court + ' суд штата San-Andreas.',
+          date + ' суд опубликовал ' + documentType + ' ' + actNumber +
+            '. Ознакомьтесь с ним на портале штата.',
+          'С уважением, агент USSS ' + agent + ' ' + staticId
+        ].join('\n');
+      }
+
+      function renderSharedActions() {
+        const block = $('sharedActions');
+        const content = $('sharedActionContent');
+        content.replaceChildren();
+        const sections = [
+          { label: 'Дополнительные поручения USSS', text: value('usssInstructions') },
+          { label: 'Разъяснения суда участникам', text: value('participantClarifications') }
+        ].filter(item => item.text);
+        if (!sections.length) {
+          block.hidden = true;
+          return;
+        }
+        block.hidden = false;
+        sections.forEach(item => {
+          const card = document.createElement('section');
+          card.className = 'shared-action-item';
+          const title = document.createElement('div');
+          title.className = 'shared-action-label';
+          title.textContent = item.label;
+          const body = document.createElement('div');
+          body.className = 'shared-action-text';
+          body.textContent = item.text;
+          card.append(title, body);
+          content.appendChild(card);
+        });
+      }
+
+      function render() {
+        const list = $('messages');
+        list.replaceChildren();
+        const names = recipients();
+        if (!names.length) {
+          const empty = document.createElement('div');
+          empty.className = 'empty-messages';
+          empty.textContent = 'Загрузите документы и нажмите «Распознать и заполнить» либо введите получателей вручную.';
+          list.appendChild(empty);
+          renderSharedActions();
+          return;
+        }
+        names.forEach((name, index) => {
+          const card = document.createElement('article');
+          card.className = 'message-card';
+          const head = document.createElement('div');
+          head.className = 'message-card-head';
+          const identity = document.createElement('div');
+          identity.className = 'message-recipient-wrap';
+          const label = document.createElement('div');
+          label.className = 'message-recipient';
+          label.textContent = name;
+          const personEditor = document.createElement('div');
+          personEditor.className = 'person-number-editor';
+          const personInput = document.createElement('input');
+          personInput.type = 'text';
+          personInput.className = 'person-number-input';
+          personInput.maxLength = 32;
+          personInput.placeholder = 'Номер';
+          personInput.autocomplete = 'off';
+          personInput.setAttribute('aria-label', 'Номер получателя ' + name);
+          const personKey = normalizePersonKey(name);
+          personInput.dataset.personKey = personKey;
+          personInput.dataset.edited = 'false';
+          personInput.value = personNumberCache.get(personKey) || '';
+          const personStatus = document.createElement('span');
+          personStatus.className = 'person-number-status';
+          personStatus.dataset.lookupFor = personKey;
+          personStatus.textContent = personNumberSaved.has(personKey) ? 'Из базы' : '';
+          personInput.addEventListener('input', () => {
+            personNumberCache.set(personKey, personInput.value);
+            personNumberSaved.delete(personKey);
+            personInput.dataset.edited = 'true';
+            personStatus.textContent = personInput.value.trim() ? 'Не сохранено' : '';
+          });
+          const personSave = document.createElement('button');
+          personSave.type = 'button';
+          personSave.className = 'person-number-save';
+          personSave.textContent = 'Сохранить';
+          personSave.addEventListener('click', async () => {
+            const personNumber = personInput.value.trim();
+            if (!personNumber) {
+              personStatus.textContent = 'Введите номер';
+              personInput.focus();
+              return;
+            }
+            personSave.disabled = true;
+            personStatus.textContent = 'Сохраняю…';
+            try {
+              const result = await personDirectoryRequest('/api/people/numbers/save', { name, number: personNumber });
+              const savedNumber = String(result.person?.number || personNumber);
+              personNumberCache.set(personKey, savedNumber);
+              personNumberSaved.add(personKey);
+              personInput.value = savedNumber;
+              personInput.dataset.edited = 'false';
+              personStatus.textContent = 'Сохранено';
+            } catch (error) {
+              personStatus.textContent = error.message || 'Ошибка сохранения';
+            } finally {
+              personSave.disabled = false;
+            }
+          });
+          personEditor.append(personInput, personSave, personStatus);
+          identity.append(label, personEditor);
+          const number = document.createElement('div');
+          number.className = 'message-number';
+          number.textContent = 'NOTICE ' + String(index + 1).padStart(2, '0');
+          head.append(identity, number);
+
+          const body = document.createElement('div');
+          body.className = 'message-text';
+          body.textContent = buildMessage(name);
+
+          const actions = document.createElement('div');
+          actions.className = 'message-card-actions';
+          const copy = document.createElement('button');
+          copy.type = 'button';
+          copy.className = 'message-copy';
+          copy.textContent = 'Копировать это уведомление';
+          copy.addEventListener('click', () => copyText(buildMessage(name), copy));
+          actions.appendChild(copy);
+          card.append(head, body, actions);
+          list.appendChild(card);
+        });
+        renderSharedActions();
+      }
+
+      async function copyText(text, button) {
+        try {
+          await navigator.clipboard.writeText(text);
+        } catch (error) {
+          const box = document.createElement('textarea');
+          box.value = text;
+          box.style.position = 'fixed';
+          box.style.opacity = '0';
+          document.body.appendChild(box);
+          box.select();
+          const ok = document.execCommand('copy');
+          box.remove();
+          if (!ok) {
+            alert('Не удалось скопировать автоматически. Выделите текст и скопируйте вручную.');
+            return;
+          }
+        }
+        if (button) {
+          const old = button.textContent;
+          button.textContent = 'Скопировано';
+          button.classList.add('done');
+          setTimeout(() => { button.textContent = old; button.classList.remove('done'); }, 1500);
+        }
+      }
+
+      function loadScript(id, src, readyCheck) {
+        if (readyCheck()) return Promise.resolve();
+        const existing = document.getElementById(id);
+        if (existing) return new Promise((resolve, reject) => {
+          existing.addEventListener('load', resolve, { once: true });
+          existing.addEventListener('error', () => reject(new Error('Не удалось загрузить библиотеку распознавания.')), { once: true });
+        });
+        return new Promise((resolve, reject) => {
+          const script = document.createElement('script');
+          script.id = id;
+          script.src = src;
+          script.async = true;
+          script.onload = resolve;
+          script.onerror = () => reject(new Error('Не удалось загрузить библиотеку распознавания. Проверьте подключение к интернету.'));
+          document.head.appendChild(script);
+        });
+      }
+
+      async function getOcrWorker() {
+        if (!recognitionWorkerPromise) {
+          recognitionWorkerPromise = (async () => {
+            await loadScript('tesseractScript', 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js', () => Boolean(window.Tesseract));
+            return window.Tesseract.createWorker('rus+eng', 1, {
+              logger: message => {
+                if (message.status === 'recognizing text' && Number.isFinite(message.progress)) {
+                  $('aiStatus').textContent = 'Распознавание текста: ' + Math.round(message.progress * 100) + '%';
+                }
+              }
+            });
+          })().catch(error => {
+            recognitionWorkerPromise = null;
+            throw error;
+          });
+        }
+        return recognitionWorkerPromise;
+      }
+
+      function prepareOcrCanvas(source) {
+        const width = Number(source.width || source.naturalWidth);
+        const height = Number(source.height || source.naturalHeight);
+        if (!width || !height) throw new Error('Не удалось определить размер изображения для распознавания.');
+        const narrowTallScan = height > width * 2.2 && width < 1000;
+        // Very narrow full-page scans need stronger enlargement before local OCR.
+        const scale = narrowTallScan
+          ? Math.min(3, 7200 / height)
+          : Math.min(3, Math.max(1, 2400 / Math.max(width, height)));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(width * scale);
+        canvas.height = Math.round(height * scale);
+        const context = canvas.getContext('2d', { willReadFrequently: true });
+        context.imageSmoothingEnabled = true;
+        context.imageSmoothingQuality = 'high';
+        context.drawImage(source, 0, 0, canvas.width, canvas.height);
+
+        // Mild grayscale/contrast enhancement improves thin printed digits without hard thresholding.
+        const image = context.getImageData(0, 0, canvas.width, canvas.height);
+        const pixels = image.data;
+        for (let i = 0; i < pixels.length; i += 4) {
+          const gray = pixels[i] * 0.299 + pixels[i + 1] * 0.587 + pixels[i + 2] * 0.114;
+          const enhanced = Math.max(0, Math.min(255, (gray - 128) * 1.18 + 128));
+          pixels[i] = enhanced;
+          pixels[i + 1] = enhanced;
+          pixels[i + 2] = enhanced;
+        }
+        context.putImageData(image, 0, 0);
+        return canvas;
+      }
+
+      // Tall, narrow scans are OCRed in overlapping strips so each line occupies
+      // more of the recognition viewport instead of shrinking into a full-page image.
+      async function recognizeCanvasInSections(worker, source) {
+        const sectionCount = Math.min(6, Math.max(1,
+          Math.ceil(source.height / Math.max(source.width * 1.7, 1100))
+        ));
+        if (sectionCount === 1) {
+          const result = await worker.recognize(source);
+          return result.data.text || "";
+        }
+
+        const sectionHeight = Math.min(source.height,
+          Math.ceil(source.height / sectionCount * 1.08)
+        );
+        const recognized = [];
+        for (let index = 0; index < sectionCount; index++) {
+          const top = Math.round((source.height - sectionHeight) * index / (sectionCount - 1));
+          const section = document.createElement('canvas');
+          section.width = source.width;
+          section.height = sectionHeight;
+          const context = section.getContext('2d', { willReadFrequently: true });
+          context.drawImage(source, 0, top, source.width, sectionHeight,
+            0, 0, source.width, sectionHeight);
+          try {
+            const result = await worker.recognize(section);
+            if (result.data.text) recognized.push(result.data.text);
+          } finally {
+            section.width = 1;
+            section.height = 1;
+          }
+        }
+        // Add a focused sparse-text pass for the upper caption on tall, narrow scans.
+        // This is where slash-form case/act IDs and Plaintiff/Defendant labels usually sit.
+        // It stays entirely in the browser and complements the normal full-width strips.
+        if (source.height > source.width * 2.2 && source.width < 2000 &&
+            typeof worker.setParameters === 'function') {
+          const headerHeight = Math.min(source.height, Math.max(900, Math.round(source.width * 1.15)));
+          const header = document.createElement('canvas');
+          header.width = source.width;
+          header.height = headerHeight;
+          const headerContext = header.getContext('2d', { willReadFrequently: true });
+          headerContext.drawImage(source, 0, 0, source.width, headerHeight,
+            0, 0, header.width, header.height);
+          try {
+            await worker.setParameters({ tessedit_pageseg_mode: '11' });
+            const headerResult = await worker.recognize(header);
+            if (headerResult.data.text) recognized.unshift(headerResult.data.text);
+          } finally {
+            try { await worker.setParameters({ tessedit_pageseg_mode: '3' }); } catch (error) {}
+            header.width = 1;
+            header.height = 1;
+          }
+        }
+        return recognized.join('\n');
+      }
+
+      async function readPdf(file) {
+        await loadScript('pdfJsScript', 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js', () => Boolean(window.pdfjsLib));
+        window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+        const pdf = await window.pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+        const maxPages = Math.min(pdf.numPages, 8);
+        let allText = '';
+        const pagesWithTextLayer = [];
+        let workerPromise = null;
+        const getWorker = () => workerPromise || (workerPromise = getOcrWorker());
+        for (let pageNumber = 1; pageNumber <= maxPages; pageNumber++) {
+          $('aiStatus').textContent = file.name + ': страница ' + pageNumber + '/' + maxPages;
+          const page = await pdf.getPage(pageNumber);
+          const content = await page.getTextContent();
+          // Preserve PDF text-line boundaries: bilingual captions place a party name
+          // and its Plaintiff/Defendant label on separate visual lines.
+          const pageParts = [];
+          let previousY = null;
+          for (const item of content.items) {
+            const itemText = String(item.str || "").trim();
+            if (!itemText) continue;
+            const y = Number(item.transform?.[5]);
+            if (pageParts.length) {
+              const lineBreak = Number.isFinite(y) && Number.isFinite(previousY) &&
+                Math.abs(y - previousY) > 2.5;
+              pageParts.push(lineBreak ? "\n" : " ");
+            }
+            pageParts.push(itemText);
+            if (Number.isFinite(y)) previousY = y;
+          }
+          const pageText = pageParts.join("").replace(/[ \t]+/g, " ").replace(/ *\n */g, "\n").trim();
+          if (pageText.length > 60) {
+            allText += '\n' + pageText;
+            pagesWithTextLayer.push({ page, pageNumber });
+          } else {
+            const worker = await getWorker();
+            const scale = 2.4;
+            const viewport = page.getViewport({ scale });
+            const canvas = document.createElement('canvas');
+            const context = canvas.getContext('2d', { willReadFrequently: true });
+            canvas.width = Math.ceil(viewport.width);
+            canvas.height = Math.ceil(viewport.height);
+            await page.render({ canvasContext: context, viewport }).promise;
+            const ocrCanvas = prepareOcrCanvas(canvas);
+            const recognized = await recognizeCanvasInSections(worker, ocrCanvas);
+            allText += '\n' + recognized;
+            ocrCanvas.width = 1;
+            ocrCanvas.height = 1;
+            canvas.width = 1;
+            canvas.height = 1;
+          }
+        }
+
+        // If the PDF text layer yielded fewer than three participants, cross-check
+        // text-bearing pages with local OCR. This recovers names omitted by partial
+        // or broken embedded text layers without sending the document to a provider.
+        if (pagesWithTextLayer.length && parseCourtDocuments(allText).recipients.length < 3) {
+          const worker = await getWorker();
+          for (const item of pagesWithTextLayer) {
+            $('aiStatus').textContent = file.name + ': дополнительная локальная проверка страницы ' +
+              item.pageNumber + '/' + maxPages;
+            const viewport = item.page.getViewport({ scale: 2.4 });
+            const canvas = document.createElement('canvas');
+            const context = canvas.getContext('2d', { willReadFrequently: true });
+            canvas.width = Math.ceil(viewport.width);
+            canvas.height = Math.ceil(viewport.height);
+            await item.page.render({ canvasContext: context, viewport }).promise;
+            const ocrCanvas = prepareOcrCanvas(canvas);
+            const recognized = await recognizeCanvasInSections(worker, ocrCanvas);
+            if (recognized.trim()) allText += '\n' + recognized;
+            ocrCanvas.width = 1;
+            ocrCanvas.height = 1;
+            canvas.width = 1;
+            canvas.height = 1;
+          }
+        }
+
+        if (pdf.numPages > maxPages) {
+          $('aiStatus').textContent = file.name + ': обработаны первые ' + maxPages + ' страниц из ' + pdf.numPages + '.';
+        }
+        return allText;
+      }
+
+      async function readFile(file) {
+        if (file.type === 'text/plain' || file.name.toLowerCase().endsWith('.txt')) return file.text();
+        if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) return readPdf(file);
+        const worker = await getOcrWorker();
+        if (typeof createImageBitmap !== 'function') {
+          const result = await worker.recognize(file);
+          return result.data.text || '';
+        }
+        const bitmap = await createImageBitmap(file);
+        const canvas = prepareOcrCanvas(bitmap);
+        try {
+          return await recognizeCanvasInSections(worker, canvas);
+        } finally {
+          canvas.width = 1;
+          canvas.height = 1;
+          bitmap.close?.();
+        }
+      }
+
+      function taskNoticeMessage(recipient, parsed) {
+        const profile = activeStaffProfile || window.__majesticCurrentStaffProfile || {};
+        const agentName = String(profile.rpName || [profile.firstName, profile.lastName].filter(Boolean).join(" ") || profile.displayName || "").trim();
+        const staticId = String(profile.staticId || "").trim();
+        const caseNumber = parsed.caseNumber || "[номер дела не распознан]";
+        const court = parsed.court || "[суд не распознан]";
+        const documentType = parsed.documentType || "[вид документа не распознан]";
+        const date = parsed.actDate ? formatDate(parsed.actDate) : "[дата не распознана]";
+        const actNumber = parsed.actNumber || "[номер акта не распознан]";
+        return [
+          "Уважаемый(ая) " + recipient + "!",
+          "Секретная служба США уведомляет Вас по делу " + caseNumber +
+            ", которое рассматривает " + court + " суд штата San-Andreas.",
+          date + " суд опубликовал " + documentType + " " + actNumber +
+            ". Ознакомьтесь с ним на портале штата.",
+          "С уважением, агент USSS " + (agentName || "[имя сотрудника]") +
+            " " + (staticId || "[статик]")
+        ].join("\n");
+      }
+
+      async function buildTaskAnalysis(task, statusElement, options = {}) {
+        const documents = Array.isArray(task.documents) && task.documents.length
+          ? task.documents
+          : [{
+              id: null,
+              document_name: task.document_name || "Документ задания",
+              document_mime_type: task.document_mime_type || "application/octet-stream"
+            }];
+        const extractedTexts = [];
+        const sourceDocuments = [];
+        let sourceCharacters = 0;
+        const failures = [];
+        for (let index = 0; index < documents.length; index++) {
+          const item = documents[index];
+          if (statusElement?.isConnected) {
+            statusElement.textContent = "Читаем документ " + (index + 1) + " из " + documents.length + ": " + item.document_name;
+          }
+          try {
+            const route = item.id
+              ? "/api/tasks/" + encodeURIComponent(task.id) + "/documents/" + encodeURIComponent(item.id)
+              : "/api/tasks/" + encodeURIComponent(task.id) + "/document";
+            const response = await fetch(route, { credentials: "same-origin", cache: "no-store" });
+            if (!response.ok) {
+              const error = await response.json().catch(() => ({}));
+              throw new Error(error.error || "HTTP " + response.status);
+            }
+            const blob = await response.blob();
+            const file = new File([blob], item.document_name || "document", {
+              type: item.document_mime_type || blob.type || "application/octet-stream"
+            });
+            const recognized = String(await readFile(file) || "");
+            const remainingArchive = Math.max(0, 1_500_000 - sourceCharacters);
+            const archivedText = recognized.slice(0, Math.min(250_000, remainingArchive));
+            sourceDocuments.push({ name: file.name, text: archivedText });
+            sourceCharacters += archivedText.length;
+            if (recognized.trim()) extractedTexts.push("\n\n--- " + file.name + " ---\n" + recognized);
+            else failures.push(file.name + ": текст не распознан");
+          } catch (error) {
+            failures.push((item.document_name || "Документ") + ": " + (error?.message || "ошибка чтения"));
+          }
+        }
+        if (options.archiveOnly) {
+          return {
+            documentsRead: extractedTexts.length,
+            documentsTotal: documents.length,
+            failures,
+            sourceDocuments
+          };
+        }
+        const sourceText = extractedTexts.join("\n");
+        if (!sourceText.trim()) {
+          return {
+            documentsRead: 0,
+            documentsTotal: documents.length,
+            failures,
+            sourceDocuments,
+            error: "Не удалось прочитать текст ни в одном приложенном файле. Проверьте качество скана или откройте документ вручную.",
+            recipients: [],
+            parsed: {}
+          };
+        }
+        const parsed = parseCourtDocuments(sourceText);
+        const officeContacts = extractCourtNoticeContacts(sourceText);
+        officeContacts.forEach(contact => {
+          const key = normalizePersonKey(contact.name);
+          personNumberCache.set(key, contact.number);
+          personNumberLookupDone.add(key);
+        });
+        const descriptionNames = extractNamedRecipients([
+          task.description || "",
+          task.instructions || "",
+          parsed.usssInstructions || "",
+          parsed.participantClarifications || "",
+          ...(parsed.instructionRecipients || [])
+        ].join("\n"));
+        const recipients = deduplicateRecipients([
+          ...(parsed.recipients || []),
+          ...descriptionNames,
+          ...officeContacts.map(contact => contact.name)
+        ]);
+        if (recipients.length) await lookupPersonNumbers(recipients);
+        return {
+          documentsRead: extractedTexts.length,
+          documentsTotal: documents.length,
+          failures,
+          parsed,
+          officeContacts,
+          recipients,
+          sourceDocuments
+        };
+      }
+
+      function renderTaskNoticePanel(panel, result) {
+        const status = panel.querySelector(".task-notice-status");
+        const content = panel.querySelector(".task-notice-content");
+        if (!status || !content) return;
+        taskAnalysisDataByPanel.set(panel, result);
+        panel.dataset.analysisReady = "true";
+        content.replaceChildren();
+        if (result.error) {
+          status.textContent = "Не удалось подготовить уведомления.";
+          const error = document.createElement("div");
+          error.className = "task-notice-warning";
+          error.textContent = result.error;
+          content.append(error);
+          return;
+        }
+        const parsed = result.parsed || {};
+        status.textContent = (result.persisted ? "Сохранено в базе · " : "") +
+          "Прочитано файлов: " + result.documentsRead + " из " + result.documentsTotal +
+          " · Найдено адресатов: " + result.recipients.length + "." +
+          (result.saveError ? " Не удалось сохранить анализ: " + result.saveError : "");
+        const missing = [];
+        if (!parsed.caseNumber) missing.push("номер дела");
+        if (!parsed.actNumber) missing.push("номер акта");
+        if (!parsed.actDate) missing.push("дату публикации");
+        if (!result.recipients.length) missing.push("адресатов");
+        if (missing.length) {
+          const warning = document.createElement("div");
+          warning.className = "task-notice-warning";
+          warning.textContent = "Нужно проверить вручную: " + missing.join(", ") +
+            ". Система не стала придумывать отсутствующие сведения.";
+          content.append(warning);
+        }
+        const summary = document.createElement("div");
+        summary.className = "task-notice-summary";
+        [
+          ["Номер дела", parsed.caseNumber || "Не найден"],
+          ["Суд", parsed.court || "Не найден"],
+          ["Дата акта", parsed.actDate ? formatDate(parsed.actDate) : "Не найдена"],
+          ["Номер акта", parsed.actNumber || "Не найден"],
+          ["Документ", parsed.documentType || "Не определён"]
+        ].forEach(([labelText,valueText]) => {
+          const field = document.createElement("div");
+          field.className = "task-notice-field";
+          const label = document.createElement("div");
+          label.className = "task-notice-field-label";
+          label.textContent = labelText;
+          const value = document.createElement("div");
+          value.className = "task-notice-field-value";
+          value.textContent = valueText;
+          field.append(label,value);
+          summary.append(field);
+        });
+        content.append(summary);
+        const sourceDocuments = Array.isArray(result.sourceDocuments) ? result.sourceDocuments : [];
+        if (sourceDocuments.length) {
+          const archive = document.createElement("details");
+          archive.className = "task-notice-section task-notice-ocr-archive";
+          const archiveTitle = document.createElement("summary");
+          archiveTitle.className = "task-notice-section-title";
+          archiveTitle.textContent = "Сохранённый текст прочитанных документов (" + sourceDocuments.length + ")";
+          archive.append(archiveTitle);
+          sourceDocuments.forEach(sourceDocument => {
+            const item = document.createElement("section");
+            item.className = "task-notice-section";
+            const name = document.createElement("div");
+            name.className = "task-notice-section-title";
+            name.textContent = sourceDocument.name || "Документ";
+            const body = document.createElement("pre");
+            body.className = "task-notice-section-text";
+            body.style.whiteSpace = "pre-wrap";
+            body.style.overflowWrap = "anywhere";
+            body.textContent = sourceDocument.text || "Текст не распознан.";
+            item.append(name, body);
+            archive.append(item);
+          });
+          content.append(archive);
+        }
+        if (result.failures?.length) {
+          const errors = document.createElement("div");
+          errors.className = "task-notice-file-errors";
+          errors.textContent = "Не удалось прочитать: " + result.failures.join("; ");
+          content.append(errors);
+        }
+        [
+          ["Поручения USSS", parsed.usssInstructions],
+          ["Разъяснения участникам", parsed.participantClarifications]
+        ].filter(([,text]) => String(text || "").trim()).forEach(([labelText,textValue]) => {
+          const section = document.createElement("section");
+          section.className = "task-notice-section";
+          const label = document.createElement("div");
+          label.className = "task-notice-section-title";
+          label.textContent = labelText;
+          const body = document.createElement("div");
+          body.className = "task-notice-section-text";
+          body.textContent = textValue;
+          section.append(label,body);
+          content.append(section);
+        });
+        if (!result.recipients.length) {
+          const empty = document.createElement("div");
+          empty.className = "task-notice-warning";
+          empty.textContent = "В распознанном тексте не удалось подтвердить, кому направлять уведомления. Ознакомьтесь с документом вручную.";
+          content.append(empty);
+          return;
+        }
+        const allMessages = [];
+        const recipientGrid = document.createElement("div");
+        recipientGrid.className = "task-notice-recipient-grid";
+        result.recipients.forEach((name,index) => {
+          const personKey = normalizePersonKey(name);
+          const contact = result.officeContacts?.find(item => normalizePersonKey(item.name) === personKey);
+          const phone = personNumberCache.get(personKey) || contact?.number || "";
+          const message = taskNoticeMessage(name, parsed);
+          allMessages.push(message);
+          const recipient = document.createElement("article");
+          recipient.className = "task-notice-recipient";
+          const recipientHead = document.createElement("div");
+          recipientHead.className = "task-notice-recipient-head";
+          const identity = document.createElement("div");
+          const personName = document.createElement("div");
+          personName.className = "task-notice-recipient-name";
+          personName.textContent = (index + 1) + ". " + name;
+          const role = document.createElement("div");
+          role.className = "task-notice-recipient-role";
+          role.textContent = contact?.role || "Участник судебного дела";
+          identity.append(personName,role);
+          const number = document.createElement("div");
+          number.className = "task-notice-number";
+          number.textContent = phone ? "№ " + phone : "Номер не найден";
+          recipientHead.append(identity,number);
+          const body = document.createElement("div");
+          body.className = "task-notice-message";
+          body.textContent = message;
+          const actions = document.createElement("div");
+          actions.className = "task-notice-actions";
+          const copy = document.createElement("button");
+          copy.type = "button";
+          copy.className = "task-notice-copy";
+          copy.textContent = "Копировать уведомление";
+          copy.addEventListener("click", () => copyText(message,copy));
+          actions.append(copy);
+          recipient.append(recipientHead,body,actions);
+          recipientGrid.append(recipient);
+        });
+        content.append(recipientGrid);
+        const copyAll = document.createElement("button");
+        copyAll.type = "button";
+        copyAll.className = "task-notice-copy";
+        copyAll.textContent = "Копировать все уведомления";
+        copyAll.addEventListener("click", () => copyText(allMessages.join("\n\n——————————\n\n"),copyAll));
+        content.insertBefore(copyAll, content.children[1] || null);
+      }
+
+      function refreshTaskNoticePanels() {
+        document.querySelectorAll(".task-notice-panel[data-analysis-ready='true']").forEach(panel => {
+          const result = taskAnalysisDataByPanel.get(panel);
+          if (result) renderTaskNoticePanel(panel,result);
+        });
+      }
+
+      async function taskNoticeApi(taskId, method, analysis) {
+        const options = {
+          method: method || "GET",
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: {}
+        };
+        if (analysis) {
+          options.headers["Content-Type"] = "application/json";
+          options.body = JSON.stringify({ analysis });
+        }
+        const response = await fetch("/api/tasks/" + encodeURIComponent(taskId) + "/analysis", options);
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || "Не удалось получить сохранённый анализ задания.");
+        return data;
+      }
+
+      async function analyzeTaskCard(task, panel) {
+        const documents = Array.isArray(task.documents) ? task.documents : [];
+        const cacheKey = String(task.id) + ":" + documents.map(item => String(item.id || item.document_name || "")).join("|");
+        let analysis = taskAnalysisCache.get(cacheKey);
+        if (!analysis) {
+          const status = panel.querySelector(".task-notice-status");
+          analysis = (async () => {
+            status.textContent = "Проверяем сохранённые уведомления…";
+            const saved = await taskNoticeApi(task.id, "GET");
+            if (saved.analysis) {
+              const savedParsed = saved.analysis.parsed || {};
+              const archivedText = (Array.isArray(saved.analysis.sourceDocuments) ? saved.analysis.sourceDocuments : [])
+                .map(item => String(item?.text || "")).join("\\n");
+              const archivedParsed = archivedText ? parseCourtDocuments(archivedText) : {};
+              const extraSavedNames = extractNamedRecipients([
+                task.description || "",
+                task.instructions || "",
+                savedParsed.usssInstructions || "",
+                savedParsed.participantClarifications || "",
+                ...(savedParsed.instructionRecipients || [])
+              ].join("\\n"));
+              const restoredRecipients = deduplicateRecipients([
+                ...(saved.analysis.recipients || []),
+                ...(archivedParsed.recipients || []),
+                ...extraSavedNames
+              ]);
+              return {
+                ...saved.analysis,
+                recipients: restoredRecipients,
+                // Legacy records contain the saved notice data but not the OCR
+                // archive. Never re-read files on refresh just to fill that gap.
+                sourceDocuments: Array.isArray(saved.analysis.sourceDocuments)
+                  ? saved.analysis.sourceDocuments : [],
+                persisted: true,
+                persistedAt: saved.created_at
+              };
+            }
+            status.textContent = "Задание поставлено в очередь на первое чтение документов…";
+            const queuedBuild = taskAnalysisQueue.then(() => buildTaskAnalysis(task,status));
+            taskAnalysisQueue = queuedBuild.then(() => undefined, () => undefined);
+            const generated = await queuedBuild;
+            if (generated.documentsRead > 0) {
+              try {
+                const stored = await taskNoticeApi(task.id, "POST", generated);
+                return {
+                  ...stored.analysis,
+                  persisted: true,
+                  persistedAt: stored.created_at
+                };
+              } catch (error) {
+                generated.persisted = false;
+                generated.saveError = error?.message || "ошибка сохранения";
+              }
+            }
+            return generated;
+          })();
+          taskAnalysisCache.set(cacheKey,analysis);
+          analysis.catch(() => taskAnalysisCache.delete(cacheKey));
+        }
+        try {
+          const result = await analysis;
+          renderTaskNoticePanel(panel,result);
+        } catch (error) {
+          renderTaskNoticePanel(panel,{
+            error: error?.message || "Не удалось разобрать документы задания.",
+            documentsRead: 0,
+            documentsTotal: documents.length,
+            recipients: [],
+            parsed: {}
+          });
+        }
+      }
+
+      window.__majesticAnalyzeTaskCard = analyzeTaskCard;
+      window.dispatchEvent(new Event("majestic:task-analysis-ready"));
+
+      function renderFiles() {
+        const list = $('fileList');
+        list.replaceChildren();
+        selectedFiles.forEach(file => {
+          const item = document.createElement('div');
+          item.className = 'file-item';
+          const name = document.createElement('span');
+          name.textContent = file.name;
+          const size = document.createElement('span');
+          size.textContent = (file.size / 1024 / 1024).toFixed(1) + ' МБ';
+          item.append(name, size);
+          list.appendChild(item);
+        });
+        if (!selectedFiles.length) {
+          const empty = document.createElement('div');
+          empty.className = 'hint';
+          empty.textContent = 'Файлы пока не выбраны.';
+          list.appendChild(empty);
+        }
+      }
+
+      $('documentFiles').addEventListener('change', event => {
+        const files = Array.from(event.target.files || []);
+        if (files.length > 4) {
+          $('aiStatus').textContent = 'Можно загрузить не более четырёх файлов за один раз.';
+          event.target.value = '';
+          selectedFiles = [];
+          renderFiles();
+          return;
+        }
+        const tooLarge = files.find(file => file.size > 20 * 1024 * 1024);
+        if (tooLarge) {
+          $('aiStatus').textContent = 'Файл ' + tooLarge.name + ' больше 20 МБ. Уменьшите файл и выберите его снова.';
+          event.target.value = '';
+          selectedFiles = [];
+          renderFiles();
+          return;
+        }
+        const unsupported = files.find(file => {
+          const name = file.name.toLowerCase();
+          return !(file.type.startsWith('image/') || file.type === 'application/pdf' || file.type === 'text/plain' || /\.(pdf|jpe?g|png|webp|bmp|txt)$/.test(name));
+        });
+        if (unsupported) {
+          $('aiStatus').textContent = 'Формат ' + unsupported.name + ' не поддерживается. Используйте PDF, изображения или TXT.';
+          event.target.value = '';
+          selectedFiles = [];
+          renderFiles();
+          return;
+        }
+        selectedFiles = files;
+        $('aiStatus').textContent = files.length ? 'Выбрано файлов: ' + files.length + '. Нажмите кнопку распознавания.' : 'Файлы не выбраны.';
+        renderFiles();
+      });
+
+      $('runAI').addEventListener('click', async () => {
+        if (!selectedFiles.length) {
+          $('aiStatus').textContent = 'Сначала выберите от одного до четырёх файлов.';
+          return;
+        }
+        const button = $('runAI');
+        button.disabled = true;
+        const texts = [];
+        try {
+          for (let index = 0; index < selectedFiles.length; index++) {
+            const file = selectedFiles[index];
+            $('aiStatus').textContent = 'Обрабатываю файл ' + (index + 1) + '/' + selectedFiles.length + ': ' + file.name;
+            const text = await readFile(file);
+            if (text.trim()) texts.push(text);
+          }
+          if (!texts.length) throw new Error('В файлах не удалось распознать текст.');
+          const sourceText = texts.join("\n");
+          const parsed = parseCourtDocuments(sourceText);
+          const officeContacts = extractCourtNoticeContacts(sourceText);
+          officeContacts.forEach(contact => {
+            const key = normalizePersonKey(contact.name);
+            personNumberCache.set(key, contact.number);
+            // These are pre-approved saved RP contacts, so the asynchronous directory
+            // lookup must not overwrite their known numbers.
+            personNumberLookupDone.add(key);
+          });
+          const uniqueRecipients = splitRecipientInput([
+            ...parsed.recipients,
+            ...officeContacts.map(contact => contact.name)
+          ].join("\n"));
+          if (uniqueRecipients.length) $('recipient').value = uniqueRecipients.join("\n");
+          if (parsed.caseType) $('caseType').value = parsed.caseType;
+          if (parsed.documentType) $('documentType').value = parsed.documentType;
+          if (parsed.usssInstructions) $('usssInstructions').value = parsed.usssInstructions;
+          if (parsed.participantClarifications) $('participantClarifications').value = parsed.participantClarifications;
+          if (parsed.caseNumber) $('caseNumber').value = parsed.caseNumber;
+          if (parsed.court) $('court').value = parsed.court;
+          if (parsed.actDate) $('actDate').value = parsed.actDate;
+          if (parsed.actNumber) $('actNumber').value = parsed.actNumber;
+          render();
+          void lookupPersonNumbers(uniqueRecipients);
+
+          const missing = [];
+          if (!parsed.recipients.length) missing.push('участники');
+          if (!parsed.caseNumber) missing.push('номер дела');
+          if (!parsed.actNumber) missing.push('номер акта');
+          if (!parsed.actDate) missing.push('дату');
+          $('aiStatus').textContent = missing.length
+            ? 'Распознавание завершено. Не удалось уверенно определить: ' + missing.join(', ') + '. Проверьте и заполните эти поля вручную.'
+            : 'Готово: найдено уникальных получателей — ' + uniqueRecipients.length + '.' +
+              (officeContacts.length
+                ? ' Добавлены уведомления ведомствам: ' + officeContacts.map(contact => contact.role + ' — ' + contact.name).join('; ') + '.'
+                : '') +
+              ' Проверьте тексты перед отправкой.';
+        } catch (error) {
+          $('aiStatus').textContent = error?.message || 'Не удалось обработать документы.';
+        } finally {
+          if (recognitionWorkerPromise) {
+            try {
+              const worker = await recognitionWorkerPromise;
+              await worker.terminate();
+            } catch (error) {}
+            recognitionWorkerPromise = null;
+          }
+          button.disabled = false;
+        }
+      });
+
+      ids.forEach(id => $(id).addEventListener('input', render));
+      $('recipient').addEventListener('blur', () => { void lookupPersonNumbers(recipients()); });
+      $('copySharedActions').addEventListener('click', () => {
+        const parts = [];
+        if (value('usssInstructions')) parts.push('Дополнительные поручения USSS:\n' + value('usssInstructions'));
+        if (value('participantClarifications')) parts.push('Разъяснения суда участникам:\n' + value('participantClarifications'));
+        if (parts.length) copyText(parts.join('\n\n'), $('copySharedActions'));
+      });
+      $('copyPreview').addEventListener('click', () => {
+        const all = recipients().map(name => buildMessage(name)).join('\n\n——————————\n\n');
+        if (all) copyText(all, $('copyPreview'));
+      });
+      $('copyForm').addEventListener('click', () => {
+        const all = recipients().map(name => buildMessage(name)).join('\n\n——————————\n\n');
+        if (all) copyText(all, $('copyForm'));
+      });
+      $('selectText').addEventListener('click', () => {
+        const range = document.createRange();
+        range.selectNodeContents($('messages'));
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+      });
+      $('resetForm').addEventListener('click', () => {
+        ids.forEach(id => {
+          if (id === 'agent' || id === 'staticId') return;
+          if (id === 'caseType') $(id).value = 'иск';
+          else if (id === 'court') $(id).value = 'Верховный';
+          else if (id === 'actDate') $(id).value = localIso;
+          else $(id).value = '';
+        });
+        if (activeStaffProfile) applyStaffProfile(activeStaffProfile);
+        $('documentFiles').value = '';
+        selectedFiles = [];
+        renderFiles();
+        $('aiStatus').textContent = 'Форма очищена.';
+        render();
+      });
+      renderFiles();
+      render();
+      hydrateStaffProfile();
+    })();
+  </script>
+</body>
+</html>

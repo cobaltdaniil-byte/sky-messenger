@@ -1,0 +1,350 @@
+name: Deploy Majestic Government page
+
+on:
+  push:
+    branches: [main, majestic-government-auth-ai]
+    paths:
+      - "deploy/majestic-government/**"
+      - "docs/majestic-legal-corpus.json"
+      - "docs/administrative-code.md"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: majestic-government-vds-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Publish MAJESTIC GOVERNMENT and its new HTTPS domain on the existing VDS
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      VPS_HOST: "194.147.114.241"
+      VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT || '22' }}
+      VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+    steps:
+      - name: Checkout deployment files
+        uses: actions/checkout@v4
+
+      - name: Test court document parser
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          node --check deploy/majestic-government/majestic-ai.js
+          node --test test/majestic-ai-parser.test.mjs
+          python3 -m pip install --disable-pip-version-check --no-cache-dir "cryptography==51.0.0" "urllib3[socks]==2.8.1"
+          bash -n deploy/majestic-government/install-nginx.sh
+          python3 -m py_compile deploy/majestic-government/api.py deploy/majestic-government/verify-ai-provider.py
+          python3 -m unittest discover -s tests -p "test_majestic_government_api.py" -v
+      - name: Validate existing VDS credential
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test -n "${VPS_ROOT_PASSWORD:-}" || {
+            echo "::error::VPS_ROOT_PASSWORD is not available from SKY repository secrets."
+            exit 1
+          }
+          echo "Existing SKY VDS root credential is available; its value will not be printed."
+
+      - name: Validate Groq API key and GPT-OSS model access
+        # The deployment can still publish the proxy controls when Groq is rate-limited;
+        # the authenticated admin panel has its own end-to-end SOCKS5 inference test.
+        continue-on-error: true
+        env:
+          MAJESTIC_GROQ_API_KEY: ${{ secrets.MAJESTIC_GROQ_API_KEY }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test -n "${MAJESTIC_GROQ_API_KEY:-}" || {
+            echo "::error::MAJESTIC_GROQ_API_KEY is missing from repository Actions secrets."
+            exit 1
+          }
+          python3 - <<'PY'
+          import json, os, sys, urllib.error, urllib.request
+          key = os.environ["MAJESTIC_GROQ_API_KEY"].strip()
+          if not key:
+              print("::error::Groq API key is empty after trimming.")
+              sys.exit(1)
+          payload = {
+              "model": "openai/gpt-oss-120b",
+              "messages": [
+                  {"role": "user", "content": 'Return exactly this JSON object: {"ready": true}'}
+              ],
+              "response_format": {"type": "json_object"},
+              "max_completion_tokens": 256,
+              "reasoning_effort": "low",
+              "reasoning_format": "hidden",
+              "temperature": 0.2,
+          }
+          request = urllib.request.Request(
+              "https://api.groq.com/openai/v1/chat/completions",
+              data=json.dumps(payload).encode("utf-8"),
+              headers={
+                  "Authorization": "Bearer " + key,
+                  "Content-Type": "application/json",
+                  "Accept": "application/json",
+                  "User-Agent": "MAJESTIC-GOVERNMENT/1.0 (+https://gov.cobaltinc.ru; server-to-server API client)",
+              },
+              method="POST",
+          )
+          try:
+              with urllib.request.urlopen(request, timeout=45) as response:
+                  result = json.loads(response.read(1_000_000).decode("utf-8"))
+              content = result["choices"][0]["message"]["content"]
+              decoded = json.loads(content)
+              if decoded.get("ready") is not True:
+                  raise RuntimeError("The GPT-OSS JSON smoke test returned an unexpected response.")
+          except urllib.error.HTTPError as exc:
+              details = {}
+              try:
+                  details = json.loads(exc.read().decode("utf-8"))
+              except Exception:
+                  pass
+              error = details.get("error", {}) if isinstance(details, dict) else {}
+              code = str(error.get("code", "") or "")
+              message = str(error.get("message", "") or "").replace(key, "[redacted]")[:500]
+              print("::error::Groq inference request rejected (HTTP " + str(exc.code) + ", code=" + (code or "not-provided") + ").")
+              if message:
+                  print("Groq detail: " + message)
+              sys.exit(1)
+          except Exception as exc:
+              print("::error::Groq inference smoke test failed (" + type(exc).__name__ + ").")
+              sys.exit(1)
+          print("GROQ_API_KEY_VALID=1")
+          print("GROQ_INFERENCE_SMOKE_TEST=ok MODEL=openai/gpt-oss-120b")
+
+      - name: Install SSH password client
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+
+      - name: Verify the pinned VDS host fingerprint
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$RUNNER_TEMP/vps_known_hosts"
+          test -s "$RUNNER_TEMP/vps_known_hosts"
+          ACTUAL_FP="$(ssh-keygen -lf "$RUNNER_TEMP/vps_known_hosts" -E sha256 | awk '{print $2}' | sort -u)"
+          if [[ "$ACTUAL_FP" != "SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8" ]]; then
+            echo "::error::The SSH host fingerprint for $VPS_HOST does not match the previously verified VDS. No SSH login or server change was attempted."
+            echo "Observed fingerprint: $ACTUAL_FP"
+            exit 1
+          fi
+          echo "Pinned VDS host fingerprint verified."
+
+      - name: Inspect installed AI services and VDS capacity
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e scp -P "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            deploy/majestic-government/diagnose-local-ai.sh \
+            "root@$VPS_HOST:/tmp/majestic-diagnose-local-ai.sh"
+          sshpass -e ssh -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            "root@$VPS_HOST" 'chmod 700 /tmp/majestic-diagnose-local-ai.sh && /tmp/majestic-diagnose-local-ai.sh'
+
+      - name: Upload the standalone page and installer
+        env:
+          MAJESTIC_GROQ_API_KEY: ${{ secrets.MAJESTIC_GROQ_API_KEY }}
+          MAJESTIC_SAMBANOVA_API_KEY: ${{ secrets.MAJESTIC_SAMBANOVA_API_KEY }}
+          MAJESTIC_GEMINI_API_KEY: ${{ secrets.MAJESTIC_GEMINI_API_KEY }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          umask 077
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          values = {
+              "MAJESTIC_GROQ_API_KEY": os.environ.get("MAJESTIC_GROQ_API_KEY", "").strip(),
+              "MAJESTIC_SAMBANOVA_API_KEY": os.environ.get("MAJESTIC_SAMBANOVA_API_KEY", "").strip(),
+              "MAJESTIC_GEMINI_API_KEY": os.environ.get("MAJESTIC_GEMINI_API_KEY", "").strip(),
+          }
+          if not values["MAJESTIC_GROQ_API_KEY"]:
+              raise SystemExit("Groq API key is empty.")
+          for name, value in values.items():
+              if chr(10) in value or chr(13) in value:
+                  raise SystemExit(name + " contains an invalid line break.")
+          lines = [name + "=" + value for name, value in values.items() if value]
+          if values["MAJESTIC_GEMINI_API_KEY"]:
+              lines.append("MAJESTIC_GEMINI_ENABLED=1")
+          target = Path(os.environ["RUNNER_TEMP"]) / "majestic-groq.env"
+          target.write_text(chr(10).join(lines) + chr(10), encoding="utf-8")
+          target.chmod(0o600)
+          print("MAJESTIC_GROQ_CONFIGURED=1")
+          print("MAJESTIC_SAMBANOVA_CONFIGURED=" + ("1" if values["MAJESTIC_SAMBANOVA_API_KEY"] else "0"))
+          print("MAJESTIC_GEMINI_CONFIGURED=" + ("1" if values["MAJESTIC_GEMINI_API_KEY"] else "0"))
+          PY
+          trap 'rm -f "$RUNNER_TEMP/majestic-groq.env"' EXIT
+          sshpass -e scp -P "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            "$RUNNER_TEMP/majestic-groq.env" \
+            "root@$VPS_HOST:/tmp/majestic-groq.env"
+          sshpass -e scp -P "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            deploy/majestic-government/index.html \
+            "root@$VPS_HOST:/tmp/majestic-government-index.html"
+          sshpass -e scp -P "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            deploy/majestic-government/admin.html \
+            "root@$VPS_HOST:/tmp/majestic-government-admin.html"
+          sshpass -e scp -P "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            deploy/majestic-government/majestic-ai.js \
+            "root@$VPS_HOST:/tmp/majestic-government-ai.js"
+          sshpass -e scp -P "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            deploy/majestic-government/api.py \
+            "root@$VPS_HOST:/tmp/majestic-government-api.py"
+          sshpass -e scp -P "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            deploy/majestic-government/verify-ai-provider.py \
+            "root@$VPS_HOST:/tmp/majestic-government-verify-ai-provider.py"
+          sshpass -e scp -P "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            docs/majestic-legal-corpus.json \
+            "root@$VPS_HOST:/tmp/majestic-government-legal-corpus.json"
+          sshpass -e scp -P "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            deploy/majestic-government/recognition-lexicon.json \
+            "root@$VPS_HOST:/tmp/majestic-government-recognition-lexicon.json"
+          sshpass -e scp -P "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            deploy/majestic-government/install-nginx.sh \
+            "root@$VPS_HOST:/tmp/install-nginx.sh"
+
+      - name: Publish the isolated Nginx location
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e ssh -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            "root@$VPS_HOST" 'set -Eeuo pipefail; install -d -o root -g root -m 0700 /etc/majestic-government; install -o root -g root -m 0600 /tmp/majestic-groq.env /etc/majestic-government/groq.env; rm -f /tmp/majestic-groq.env; chmod 700 /tmp/install-nginx.sh && /tmp/install-nginx.sh'
+
+      - name: Verify Gemini and Groq through saved SOCKS5 settings from the VDS
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e ssh -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            "root@$VPS_HOST" 'set -Eeuo pipefail; trap "rm -f /tmp/majestic-government-verify-ai-provider.py" EXIT; test -r /etc/majestic-government/groq.env; test -r /tmp/majestic-government-verify-ai-provider.py; /opt/majestic-government/venv/bin/python /tmp/majestic-government-verify-ai-provider.py'
+
+      - name: Verify retirement on the VDS and the gov site
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e ssh -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+             "root@$VPS_HOST" 'set -Eeuo pipefail; test -s /var/www/majestic-government/index.html; test -s /var/www/majestic-government/admin.html; test -s /var/www/majestic-government/majestic-ai.js; test -s /opt/majestic-government/api.py; test -s /opt/majestic-government/recognition-lexicon.json; test -s /var/lib/majestic-government/models/vosk-model-small-ru-0.22/am/final.mdl; test -x /opt/majestic-government/venv/bin/python; /opt/majestic-government/venv/bin/python -c "import vosk"; systemctl is-active --quiet majestic-government.service; if systemctl is-active --quiet majestic-government-model.service; then systemctl is-active --quiet majestic-government-llm.service; test -x /var/lib/majestic-government/.local/bin/llama; curl --fail --silent --max-time 10 http://127.0.0.1:9931/health >/dev/null; curl --fail --silent --max-time 10 http://127.0.0.1:9931/v1/models | grep -Eq "\"id\"[[:space:]]*:[[:space:]]*\"majestic-gov\""; echo "MAJESTIC_LOCAL_LLM_HEALTH=ok MODEL=majestic-gov"; else echo "MAJESTIC_LOCAL_LLM_HEALTH=rules-fallback"; fi; nginx -t >/dev/null; OLD_STATUS="$(curl -k -sS --max-time 15 --resolve avito.cobaltinc.ru:443:127.0.0.1 -o /tmp/majestic-retired-local.html -w "%{http_code}" https://avito.cobaltinc.ru/Majestic)"; test "$OLD_STATUS" = "410"; if grep -q "MAJESTIC GOVERNMENT" /tmp/majestic-retired-local.html; then echo "Former MAJESTIC page is still served on Avito domain." >&2; exit 1; fi; curl -kfsSL --max-time 15 --resolve gov.cobaltinc.ru:443:127.0.0.1 https://gov.cobaltinc.ru/ -o /tmp/majestic-gov-local.html; grep -q "MAJESTIC GOVERNMENT" /tmp/majestic-gov-local.html; grep -q view-constitution /tmp/majestic-gov-local.html; grep -q view-procedural /tmp/majestic-gov-local.html; grep -q view-ethics /tmp/majestic-gov-local.html; if grep -q data-view.*laws /tmp/majestic-gov-local.html; then echo "Empty Laws tab is still published." >&2; exit 1; fi; grep -q def._article_candidate_is_applicable /opt/majestic-government/api.py; curl -kfsSL --max-time 15 --resolve gov.cobaltinc.ru:443:127.0.0.1 https://gov.cobaltinc.ru/admin -o /tmp/majestic-admin-local.html; grep -q "Панель администратора" /tmp/majestic-admin-local.html; curl -kfsSL --max-time 15 --resolve gov.cobaltinc.ru:443:127.0.0.1 https://gov.cobaltinc.ru/majestic-ai.js -o /tmp/majestic-gov-local.js; grep -q "parseCourtDocuments" /tmp/majestic-gov-local.js; echo "AVITO_MAJESTIC_RETIRED=410"; echo "GOV_SITE_AND_PARSER_CHECK=ok"'
+      - name: Verify the old Avito URL is gone
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          OLD_STATUS="$(curl --noproxy '*' -k -sS --max-time 20 -o "$RUNNER_TEMP/majestic-retired-public.html" -w "%{http_code}" https://avito.cobaltinc.ru/Majestic)"
+          test "$OLD_STATUS" = "410"
+          if grep -q "MAJESTIC GOVERNMENT" "$RUNNER_TEMP/majestic-retired-public.html"; then
+            echo "::error::The old MAJESTIC page is still publicly served on avito.cobaltinc.ru."
+            exit 1
+          fi
+          echo "AVITO_MAJESTIC_PUBLIC_STATUS=410_GONE"
+
+      - name: Verify gov.cobaltinc.ru HTTPS and parser
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          curl --noproxy '*' -4 -fsSL --max-time 25 https://gov.cobaltinc.ru/ -o "$RUNNER_TEMP/majestic-gov-public.html"
+          grep -q "MAJESTIC GOVERNMENT" "$RUNNER_TEMP/majestic-gov-public.html"
+          grep -q view-constitution "$RUNNER_TEMP/majestic-gov-public.html"
+          grep -q view-procedural "$RUNNER_TEMP/majestic-gov-public.html"
+          grep -q view-ethics "$RUNNER_TEMP/majestic-gov-public.html"
+          if grep -q 'data-view.*laws' "$RUNNER_TEMP/majestic-gov-public.html"; then
+            echo "::error::The empty Laws tab is still published."
+            exit 1
+          fi
+          curl --noproxy '*' -4 -fsSL --max-time 25 https://gov.cobaltinc.ru/admin -o "$RUNNER_TEMP/majestic-admin-public.html"
+          grep -q "Панель администратора" "$RUNNER_TEMP/majestic-admin-public.html"
+          curl --noproxy '*' -4 -fsSL --max-time 25 https://gov.cobaltinc.ru/majestic-ai.js | grep -q "parseCourtDocuments"
+           HEALTH_JSON="$(curl --noproxy '*' -4 -fsS --max-time 15 https://gov.cobaltinc.ru/api/health)"
+           grep -q '"ok":true' <<<"$HEALTH_JSON"
+           grep -q '"local_llm_enabled":' <<<"$HEALTH_JSON"
+           grep -q '"local_llm_ready":' <<<"$HEALTH_JSON"
+           python3 -c 'import json,sys; p=json.load(sys.stdin); assert p.get("ok") is True and p.get("groq_enabled") is True and p.get("language_model_provider") in ("gemini","sambanova","groq")' <<<"$HEALTH_JSON"
+           echo "MAJESTIC_GROQ_CONFIGURED=ok"
+           echo "$HEALTH_JSON"
+          AUTH_STATUS="$(curl --noproxy '*' -4 -sS --max-time 15 -o "$RUNNER_TEMP/majestic-auth-unauth.json" -w "%{http_code}" https://gov.cobaltinc.ru/api/auth/me)"
+          test "$AUTH_STATUS" = "401"
+          LIBRARY_STATUS="$(curl --noproxy '*' -4 -sS --max-time 15 -o "$RUNNER_TEMP/majestic-library-unauth.json" -w "%{http_code}" https://gov.cobaltinc.ru/api/library/criminal)"
+          test "$LIBRARY_STATUS" = "401"
+          grep -q 'registerForm' "$RUNNER_TEMP/majestic-gov-public.html"
+          echo "GOV_HTTPS_AND_PARSER_CHECK=ok"
+          echo "PRIVATE_API_HEALTH=ok"
+          echo "UNAUTHENTICATED_SESSION_STATUS=$AUTH_STATUS"
+          echo "UNAUTHENTICATED_LIBRARY_STATUS=$LIBRARY_STATUS"

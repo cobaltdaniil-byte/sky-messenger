@@ -1,0 +1,303 @@
+name: MAJESTIC GOVERNMENT checks
+
+on:
+  push:
+    branches: [main, majestic-government-auth-ai]
+    paths:
+      - "deploy/majestic-government/**"
+      - "docs/majestic-legal-corpus.json"
+      - "docs/administrative-code.md"
+      - "tests/test_majestic_government_api.py"
+      - "test/majestic-ai-parser.test.mjs"
+      - ".github/workflows/majestic-government-ci.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/majestic-government-ci.yml"
+      - "deploy/majestic-government/**"
+      - "docs/majestic-legal-corpus.json"
+      - "docs/administrative-code.md"
+      - "tests/test_majestic_government_api.py"
+      - "test/majestic-ai-parser.test.mjs"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Check existing document parser
+        run: |
+          node --check deploy/majestic-government/majestic-ai.js
+          node --test test/majestic-ai-parser.test.mjs
+          python3 -m pip install --disable-pip-version-check --no-cache-dir "cryptography==51.0.0" "urllib3[socks]==2.8.1"
+      - name: Check authenticated API and access boundaries
+        run: |
+          python3 -m py_compile deploy/majestic-government/api.py
+          python3 -m unittest discover -s tests -p "test_majestic_government_api.py" -v
+      - name: Diagnose Groq API access and GPT-OSS model
+        # External provider availability is diagnostic; rate limits and regional network blocks
+        # must not suppress the local API, access-boundary, or deployment checks.
+        continue-on-error: true
+        env:
+          MAJESTIC_GROQ_API_KEY: ${{ secrets.MAJESTIC_GROQ_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys, urllib.error, urllib.request
+          key = os.environ.get("MAJESTIC_GROQ_API_KEY", "").strip()
+          if not key:
+              print("::error::MAJESTIC_GROQ_API_KEY is missing or empty in GitHub Actions.")
+              sys.exit(1)
+
+          def safe_error(exc, stage):
+              raw = ""
+              try:
+                  raw = exc.read().decode("utf-8", errors="replace")
+              except Exception:
+                  pass
+              raw = raw.replace(key, "[redacted]")[:900]
+              try:
+                  data = json.loads(raw)
+              except Exception:
+                  data = None
+              if isinstance(data, dict):
+                  err = data.get("error", data)
+                  if isinstance(err, dict):
+                      code = str(err.get("code") or err.get("type") or "not-provided")
+                      message = str(err.get("message") or "")[:700]
+                      print("::error::Groq " + stage + " rejected: HTTP " + str(exc.code) + ", code=" + code)
+                      if message:
+                          print("Groq detail: " + message.replace(key, "[redacted]"))
+                      elif raw:
+                          print("Groq response: " + raw)
+                      return
+              print("::error::Groq " + stage + " rejected: HTTP " + str(exc.code))
+              if raw:
+                  print("Groq response: " + raw)
+
+          def request(url, method="GET", payload=None):
+              data = json.dumps(payload).encode("utf-8") if payload is not None else None
+              req = urllib.request.Request(
+                  url, data=data,
+                  headers={"Authorization": "Bearer " + key, "Content-Type": "application/json", "Accept": "application/json", "User-Agent": "MAJESTIC-GOVERNMENT/1.0 (+https://gov.cobaltinc.ru; server-to-server API client)"},
+                  method=method,
+              )
+              return urllib.request.urlopen(req, timeout=45)
+
+          try:
+              with request("https://api.groq.com/openai/v1/models") as response:
+                  catalog = json.loads(response.read(2_000_000).decode("utf-8"))
+              names = sorted(item.get("id", "") for item in catalog.get("data", []) if isinstance(item, dict))
+              selected = "openai/gpt-oss-120b"
+              print("GROQ_MODEL_CATALOG=ok COUNT=" + str(len(names)))
+              print("GPT_OSS_120B_LISTED=" + ("yes" if selected in names else "no"))
+          except urllib.error.HTTPError as exc:
+              safe_error(exc, "model catalog")
+              sys.exit(1)
+          except Exception as exc:
+              print("::error::Groq model catalog check failed: " + type(exc).__name__)
+              sys.exit(1)
+
+          payload = {
+              "model": selected,
+              "messages": [{"role": "user", "content": 'Return exactly this JSON object: {"ready": true}'}],
+              "response_format": {"type": "json_object"},
+              "max_completion_tokens": 256,
+              "reasoning_effort": "low",
+              "reasoning_format": "hidden",
+              "temperature": 0.2,
+          }
+          try:
+              with request("https://api.groq.com/openai/v1/chat/completions", "POST", payload) as response:
+                  result = json.loads(response.read(1_000_000).decode("utf-8"))
+              answer = json.loads(result["choices"][0]["message"]["content"])
+              if answer.get("ready") is not True:
+                  raise RuntimeError("GPT-OSS returned an unexpected response.")
+          except urllib.error.HTTPError as exc:
+              safe_error(exc, "GPT-OSS inference")
+              sys.exit(1)
+          except Exception as exc:
+              print("::error::Groq inference test failed: " + type(exc).__name__)
+              sys.exit(1)
+
+          print("GROQ_API_KEY_VALID=1")
+          print("GROQ_MODEL_ACCESS=ok MODEL=" + selected)
+          print("GROQ_INFERENCE_SMOKE_TEST=ok")
+          PY
+
+      - name: Check staff portal, separate admin page, and scripts
+        run: |
+          bash -n deploy/majestic-government/install-nginx.sh
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          import json
+          import subprocess
+          import tempfile
+          page = Path("deploy/majestic-government/index.html").read_text(encoding="utf-8")
+          admin = Path("deploy/majestic-government/admin.html").read_text(encoding="utf-8")
+          module_scripts = re.findall(r"""<script\s+type=["']module["']>([\s\S]*?)</script>""", page, re.IGNORECASE)
+          if len(module_scripts) != 1:
+              raise SystemExit("Expected exactly one staff-page JavaScript module.")
+          with tempfile.NamedTemporaryFile("w", suffix=".mjs", encoding="utf-8") as script_file:
+              script_file.write(module_scripts[0])
+              script_file.flush()
+              subprocess.run(["node", "--check", script_file.name], check=True)
+          api_source = Path("deploy/majestic-government/api.py").read_text(encoding="utf-8")
+          parser_source = Path("deploy/majestic-government/majestic-ai.js").read_text(encoding="utf-8")
+          installer = Path("deploy/majestic-government/install-nginx.sh").read_text(encoding="utf-8")
+          corpus = json.loads(Path("docs/majestic-legal-corpus.json").read_text(encoding="utf-8"))
+          lexicon = json.loads(Path("deploy/majestic-government/recognition-lexicon.json").read_text(encoding="utf-8"))
+          required_concepts = {"government_building", "refusal_to_leave", "lawful_demand", "actual_obstruction", "explicit_non_interference", "department_lspd", "department_pd", "department_fib", "department_fbi", "department_lscsd", "department_usss", "shift_leadership", "officer_roles", "physical_assault", "injury", "noncompliance", "obstruction", "public_disorder", "property_damage", "weapon_threat", "search_and_seizure", "detention", "controlled_substances", "official_documents", "vehicle_incident"}
+          if lexicon.get("schema_version") != 1 or not required_concepts.issubset(lexicon.get("concepts", {})):
+              raise SystemExit("Recognition lexicon is missing required concepts or has an unsupported schema.")
+          phrase_count = sum(len(item.get("phrases", [])) for item in lexicon["concepts"].values())
+          if phrase_count < 800:
+              raise SystemExit("Recognition lexicon is unexpectedly small: " + str(phrase_count))
+          counts = {}
+          for item in corpus:
+              counts[item["category"]] = counts.get(item["category"], 0) + 1
+              if not item.get("title") or not item.get("body") or not item.get("source"):
+                  raise SystemExit("Legal corpus contains an incomplete article: " + repr(item.get("article")))
+          if counts != {"usss": 16, "criminal": 160, "administrative": 65, "constitution": 136, "procedural": 76, "ethics": 34}:
+              raise SystemExit("Legal corpus article counts mismatch: " + repr(counts))
+          refs = {(item["category"], item["article"]) for item in corpus}
+          required_refs = {
+              ("usss", "4"), ("usss", "6"), ("usss", "7"), ("usss", "8"),
+              ("usss", "9"), ("usss", "10"), ("usss", "13"), ("usss", "14"),
+              ("criminal", "17.6"), ("criminal", "16.10.1"),
+              ("criminal", "1"), ("criminal", "2"), ("criminal", "4"),
+              ("criminal", "5"), ("criminal", "5.9"), ("criminal", "5.13"),
+              ("criminal", "16.4"),
+              ("administrative", "1.4"), ("administrative", "1.5"),
+              ("administrative", "1.6"), ("administrative", "1.7"),
+              ("administrative", "1.13"), ("administrative", "1.14"),
+              ("administrative", "2.1"), ("administrative", "2.2"),
+              ("administrative", "2.5"), ("administrative", "3.6"),
+              ("administrative", "5.2"), ("administrative", "6.4"),
+              ("administrative", "8.1"),
+          }
+          if not required_refs.issubset(refs):
+              raise SystemExit("Legal corpus is missing detention-related legal articles: " + repr(required_refs - refs))
+          required_home = [
+              'id="authScreen"', 'id="registerForm"', 'id="loginForm"',
+              'id="registerFirstName"', 'id="registerLastName"',
+              'id="registerRpName"', 'id="registerStaticId"',
+              'id="registerUsername"', 'id="registerPasswordConfirm"',
+              'data-view="constitution"', 'data-view="procedural"', 'data-view="ethics"',
+              'data-view="usss"', 'data-view="criminal"',
+              'data-view="administrative"', 'data-view="assistant"', 'id="assistantLegalValidation"', 'id="assistantLegalRelationships"',
+              'Опишите ситуацию обычными словами', 'готовую фразу, последовательность действий', 'правовые основания каждого шага',
+              'Во втором объяснит применимые статьи', 'проверки на месте',
+              'одновременно включать задержание', 'Не превращает отрицание события',
+              'id="assistantStop"', 'id="assistantAudioPlayer"', 'id="assistantSendAudio"',
+              'id="assistantQuickReply"', 'id="assistantQuickReplyText"', 'id="assistantQuickCopy"',
+              'id="assistantActionWindow"', 'id="assistantLegalWindow"', 'КОНКРЕТНЫЕ ДЕЙСТВИЯ', 'ПРАВОВОЕ ОСНОВАНИЕ', 'Только ключевые статьи, без перечня смежных норм', 'правовые основания каждого шага',
+              'id="assistantActionPlan"', 'id="assistantActionSteps"', 'ПОРЯДОК ДЕЙСТВИЙ СОТРУДНИКА USSS', 'id="assistantChecks"', 'id="assistantCheckList"', 'БЕЗ ДОПОЛНИТЕЛЬНЫХ ВОПРОСОВ',
+              'СНАЧАЛА СКАЖИ ЭТО', 'Готово: сначала показан порядок действий USSS',
+              'data.scenario?.incidents', 'Одновременно: ',
+              'MediaRecorder', '/api/assistant/transcribe',
+              'Запись обрабатывается сервером через Gemini', 'api("/api/auth/me")', 'api("/api/assistant"',
+              'button.addEventListener("click", () => mode(button.dataset.authMode))',
+          ]
+          forbidden_home = [
+              'data-view="laws"', 'data-view-panel="laws"', 'id="view-laws"',
+              'bootstrapForm',
+              'adminSetupLink', 'adminNavButton', 'data-view="admin"',
+              '/api/assistant/audio', 'MAJESTIC_AI_API_KEY', 'SpeechRecognition',
+          ]
+          required_admin = [
+              'Панель администратора', 'id="loginForm"', 'id="bootstrapForm"',
+              'id="setupLink"', '/api/admin/auth/login', '/api/admin/auth/me',
+              '/api/admin/auth/logout', '/api/admin/requests', '/api/admin/users',
+              '/api/admin/users/create', 'id="createStaffForm"',
+              'Создать сотрудника', '/api/admin/review', '/api/admin/bootstrap',
+          ]
+          missing = [item for item in required_home if item not in page]
+          missing += [item for item in required_admin if item not in admin]
+          forbidden = [item for item in forbidden_home if item in page]
+          required_api = [
+              "def local_legal_analysis", "ADMIN_ARTICLE_HINTS", "CRIMINAL_ARTICLE_HINTS",
+              "is_usss_interference_case", "USSS_INTERFERENCE_LEGAL_REFERENCES",
+              "is_prosecutor_escort_interference_case", "PROSECUTOR_ESCORT_LEGAL_REFERENCES",
+              "def interpret_situation_context", "def primary_spoken_reply", "def employee_action_plan", "def local_court_order_execution_analysis",
+              "def recognize_rp_entities", "def _call_local_language_model", "def _validate_local_model_result", "def _model_grounded_answer", "engine = str(model_result.get(",
+              "MAJESTIC_LLM_ENABLED", "LOCAL_LLM_URL", "def _local_model_ready",
+              "def _load_recognition_lexicon", "def _lexicon_contains", "def is_usss_lobby_refusal_case", "def local_usss_lobby_refusal_analysis",
+              "def _has_positive_action", "def _semantic_retrieval_scores", "def _article_candidate_is_applicable", "LEGAL_RELATIONSHIP_GROUPS", "def _article_specific_review", "def build_legal_relationship_groups",
+              "incident_action_map", '"incidents": incident_types', "immediate_risk = _has_positive_action",
+              "Отдельно проверь процедуру задержания", "Отдельно проверь основание для обыска или досмотра",
+              "SEMANTIC_CONCEPT_GROUPS", "def _model_candidates", "def recognize_rp_entities",
+              '"action_window": action_window', '"legal_window": legal_window', '"quick_reply": quick_reply', '"employee_plan": action_steps', '"checks_to_verify": action_plan["checks_to_verify"]', '"engine": engine', '"ai_mode": (str(model_result.get("_provider") or "local") + "-language-model") if model_result else "local-rules-fallback"',
+              "MAJESTIC_GROQ_API_KEY", "https://api.groq.com/openai/v1/chat/completions", "openai/gpt-oss-120b", "reasoning_format",
+              '"local-legal-rules-v4-lexicon-context"', '"local-relationship-and-element-gate-v2"', '"legal_validation": legal_validation',
+              "def transcribe_recording", "def transcribe_assistant_audio", "def _gemini_transcribe_audio", '"audio/flac"',
+              "from vosk import Model, SetLogLevel",
+              'ADMIN_LAW_TITLE = "Административный кодекс штата Сан-Андреас"',
+              'CONSTITUTION_LAW_TITLE = "Конституция штата Сан-Андреас"',
+              'PROCEDURAL_LAW_TITLE = "Процессуальный кодекс штата Сан-Андреас"',
+              'ETHICS_LAW_TITLE = "Этический кодекс штата Сан-Андреас"',
+          ]
+          forbidden_api = [
+              "MAJESTIC_AI_API_KEY", "MAJESTIC_AI_MODEL",
+              "https://api.openai.com", "/api/assistant/audio", "def transcribe_audio",
+          ]
+          missing += [item for item in required_api if item not in api_source]
+          forbidden += [item for item in forbidden_api if item in api_source]
+          if missing or forbidden:
+              raise SystemExit("Missing: " + ", ".join(missing) + "; forbidden in staff page/API: " + ", ".join(forbidden))
+          if 'location = /admin' not in installer or 'admin.html' not in installer:
+              raise SystemExit("Nginx installer does not publish /admin.")
+          if 'client_max_body_size 60m' not in installer or 'proxy_read_timeout 120s' not in installer:
+              raise SystemExit("Nginx API route upload limits are missing.")
+          required_task_attachments = [
+              "MAX_TASK_FILES = 10", "MAX_TASK_TOTAL_BYTES = 40 * 1024 * 1024",
+              "CREATE TABLE IF NOT EXISTS staff_task_documents",
+              'files: preparedFiles', 'multiple required', 'id="taskBellButton"',
+              'id="taskFileSelection"', 'Отметить выполненным',
+              'task.documents', '/documents/',
+              'От: Директор USSS', 'task-notice-panel',
+              'window.__majesticAnalyzeTaskCard', 'parseCourtDocuments(sourceText)',
+              'Копировать все уведомления', 'taskAnalysisQueue',
+              'def edit_staff_task', 'admin-task-edit:', 'removeDocumentIds',
+              'openTaskEditor', 'Сохранить изменения', 'instructionRecipients',
+              'A named person mentioned in an operative USSS assignment',
+              'CREATE TABLE IF NOT EXISTS staff_task_notice_analyses',
+              'def save_task_notice_analysis', 'def get_task_notice_analysis',
+              'INSERT OR IGNORE INTO staff_task_notice_analyses',
+              'DELETE FROM staff_task_notice_analyses WHERE task_id = ?',
+              'taskNoticeApi(task.id, "GET")', 'taskNoticeApi(task.id, "POST", generated)',
+              'result.persisted ? "Сохранено в базе · "',
+          ]
+          missing_task_attachments = [
+              marker for marker in required_task_attachments
+              if marker not in api_source + admin + page + parser_source
+          ]
+          if missing_task_attachments:
+              raise SystemExit("Task attachment workflow is incomplete: " + ", ".join(missing_task_attachments))
+          if 'EnvironmentFile=-/etc/majestic-government/groq.env' not in installer:
+              raise SystemExit("The protected Groq API key file is not connected to the MAJESTIC systemd service.")
+          if 'vosk-model-small-ru-0.22' not in installer or 'vosk==0.3.45' not in installer or 'ffmpeg' not in installer or '/venv/bin/python' not in installer:
+              raise SystemExit("VDS-local Russian speech recognition runtime is not installed by the deployment script.")
+          for marker in ("MAJESTIC_LOCAL_LLM_TIER", "majestic-government-llm.service", "majestic-government-model.service", "service run --host 127.0.0.1", "127.0.0.1:9931", "/v1/models", "rules-fallback", "GigaChat3.1-10B-A1.8B-GGUF", "ggml-org/Qwen3-4B-GGUF", "ggml-org/Qwen3-1.7B-GGUF"):
+              if marker not in installer:
+                  raise SystemExit("VDS local LLM deployment is missing: " + marker)
+          auth = re.search(r'<script>\s*(.*?)</script>', page, re.S)
+          module = re.search(r'<script type="module">\s*(.*?)</script>', page, re.S)
+          admin_script = re.search(r'<script>\s*(.*?)</script>', admin, re.S)
+          if not auth or not module or not admin_script:
+              raise SystemExit("Expected auth, document and admin scripts.")
+          Path("/tmp/majestic-auth.js").write_text(auth.group(1), encoding="utf-8")
+          Path("/tmp/majestic-main.mjs").write_text(module.group(1), encoding="utf-8")
+          Path("/tmp/majestic-admin.js").write_text(admin_script.group(1), encoding="utf-8")
+          print("Staff portal and /admin markup checks passed.")
+          PY
+          node --check /tmp/majestic-auth.js
+          node --check /tmp/majestic-main.mjs
+          node --check /tmp/majestic-admin.js

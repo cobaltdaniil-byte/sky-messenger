@@ -304,10 +304,33 @@ export function parseCourtDocuments(sourceText) {
     ? dateMatch[3] + "-" + dateMatch[2].padStart(2, "0") + "-" + dateMatch[1].padStart(2, "0")
     : "";
 
-  let court = "";
-  if (/апелляционн[а-яё]*\s+суд/i.test(text)) court = "Апелляционный";
-  else if (/верховн[а-яё]*\s+суд/i.test(text)) court = "Верховный";
-  else if (/окружн[а-яё]*\s+суд/i.test(text)) court = "Окружной";
+  // Determine the court from the document heading first. A different court may
+  // be mentioned later in the case history or appeal explanation; that mention
+  // must never overwrite the institution named at the top of this document.
+  const courtTypePatterns = [
+    [/(?:окружн[а-яё]*\s+суд[а-яё]*|district\s+court)/iu, "Окружной"],
+    [/(?:апелляционн[а-яё]*\s+суд[а-яё]*|appellate\s+court)/iu, "Апелляционный"],
+    [/(?:верховн[а-яё]*\s+суд[а-яё]*|supreme\s+court)/iu, "Верховный"]
+  ];
+  const headingLines = partyCaptionSource.split("\\n")
+    .map(line => line.trim())
+    .filter(Boolean)
+    .slice(0, 12);
+  const documentHeadingIndex = headingLines.findIndex(line =>
+    /^(?:ОПРЕДЕЛЕНИЕ|РЕШЕНИЕ|ПОСТАНОВЛЕНИЕ|ПОСТАНОВА|ПРИГОВОР|JUDGMENT|ORDER)\\b/i.test(line)
+  );
+  const courtHeadingText = (documentHeadingIndex >= 0
+    ? headingLines.slice(0, documentHeadingIndex + 1)
+    : headingLines.slice(0, 6)
+  ).join(" ");
+  const findCourtType = value => courtTypePatterns
+    .map(([pattern, label]) => {
+      const match = pattern.exec(value);
+      return match ? { label, index: match.index } : null;
+    })
+    .filter(Boolean)
+    .sort((left, right) => left.index - right.index)[0]?.label || "";
+  const court = findCourtType(courtHeadingText) || findCourtType(text);
 
   // The notice describes the underlying case, not the type of the published judicial act.
   let caseType = "";
