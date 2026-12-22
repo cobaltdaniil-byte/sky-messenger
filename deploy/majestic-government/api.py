@@ -620,7 +620,7 @@ def _active_legal_relationship_groups(situation: str) -> list[tuple[str, dict]]:
         add("lobby_refusal")
     if context["key"] == "detention" or context["mission"] == "court_order_execution":
         add("detention")
-    if context["key"] == "search" or _positive_concept_present(situation, "search_and_seizure"):
+    if context["key"] == "search" or _positive_concept_present(situation, "search_and_seizure") or bool(re.search(r"(автомобил\\w*|машин\\w*|транспортн\\w*\\s+средств\\w*|багажник\\w*|бардачок\\w*)", text)):
         add("search")
     if context["key"] == "violence_or_threat" or any(
         _positive_concept_present(situation, concept)
