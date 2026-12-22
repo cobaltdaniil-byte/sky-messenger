@@ -296,10 +296,6 @@
         <button class="auth-submit" type="submit">Войти в кабинет</button>
       </form>
       <form class="auth-form" id="registerForm" hidden>
-        <div class="two-fields">
-          <div class="field"><label for="registerFirstName">Имя</label><input id="registerFirstName" autocomplete="given-name" required maxlength="50" placeholder="Имя"></div>
-          <div class="field"><label for="registerLastName">Фамилия</label><input id="registerLastName" autocomplete="family-name" required maxlength="50" placeholder="Фамилия"></div>
-        </div>
         <div class="field"><label for="registerRpName">Игровое имя</label><input id="registerRpName" required maxlength="70" placeholder="Например, John Smith"></div>
         <div class="field"><label for="registerStaticId">Игровой статик</label><input id="registerStaticId" required maxlength="24" placeholder="Ваш игровой статик"></div>
         <div class="field"><label for="registerUsername">Логин для входа</label><input id="registerUsername" autocomplete="username" required minlength="3" maxlength="32" pattern="[A-Za-z0-9._-]{3,32}" placeholder="От 3 символов, латиница"></div>
@@ -307,31 +303,8 @@
         <div class="field"><label for="registerPasswordConfirm">Повторите пароль</label><input id="registerPasswordConfirm" type="password" autocomplete="new-password" required minlength="10" maxlength="128" placeholder="Повторите пароль"></div>
         <button class="auth-submit" type="submit">Отправить заявку</button>
       </form>
-/form>
       <p class="auth-feedback" id="authFeedback" role="status" aria-live="polite"></p>
       <p class="auth-footnote">Кабинет предназначен для сотрудников USSS на Majestic RP. Электронная почта не требуется. Не используйте пароли от других сервисов.</p>
-    </div>
-  </section>
-  <main class="shell" aria-label="Вход в MAJESTIC GOVERNMENT">
-    <div class="auth-card">
-      <div class="auth-brand"><div class="brand-mark">M</div><div><div class="brand-name">MAJESTIC GOVERNMENT</div><div class="brand-sub">ЗАКРЫТЫЙ РАБОЧИЙ КАБИНЕТ</div></div></div>
-      <h1 class="auth-heading" id="authHeading">Вход в систему</h1>
-      <p class="auth-lead">Зарегистрируйтесь или войдите, чтобы открыть законодательную базу, разделы USSS и ИИ-помощника.</p>
-      <div class="auth-tabs" role="tablist"><button type="button" class="active" data-auth-mode="login" aria-selected="true">Вход</button><button type="button" data-auth-mode="register" aria-selected="false">Регистрация</button></div>
-      <form class="auth-form" id="loginForm">
-        <div class="field"><label for="loginUsername">Логин</label><input id="loginUsername" autocomplete="username" required maxlength="32" placeholder="Ваш логин"></div>
-        <div class="field"><label for="loginPassword">Пароль</label><input id="loginPassword" type="password" autocomplete="current-password" required maxlength="128" placeholder="Ваш пароль"></div>
-        <button class="auth-submit" type="submit">Войти в кабинет</button>
-      </form>
-      <form class="auth-form" id="registerForm" hidden>
-        <div class="field"><label for="registerDisplayName">Имя сотрудника</label><input id="registerDisplayName" autocomplete="name" required maxlength="50" placeholder="Имя Фамилия"></div>
-        <div class="field"><label for="registerUsername">Логин</label><input id="registerUsername" autocomplete="username" required minlength="3" maxlength="32" pattern="[A-Za-z0-9._-]{3,32}" placeholder="От 3 символов, латиница"></div>
-        <div class="field"><label for="registerPassword">Пароль</label><input id="registerPassword" type="password" autocomplete="new-password" required minlength="10" maxlength="128" placeholder="Минимум 10 символов"></div>
-        <div class="field"><label for="registerPasswordConfirm">Повторите пароль</label><input id="registerPasswordConfirm" type="password" autocomplete="new-password" required minlength="10" maxlength="128" placeholder="Повторите пароль"></div>
-        <button class="auth-submit" type="submit">Создать аккаунт</button>
-      </form>
-      <p class="auth-feedback" id="authFeedback" role="status" aria-live="polite"></p>
-      <p class="auth-footnote">Кабинет предназначен для участников ролевой организации USSS на Majestic RP. Не используйте пароли от других сервисов.</p>
     </div>
   </section>
   <main class="shell">
@@ -567,7 +540,7 @@
         catch(err){message(err.message);}finally{b.disabled=false;}
       });
       $("registerForm").addEventListener("submit",async e=>{
-        e.preventDefault();const payload={firstName:$("registerFirstName").value.trim(),lastName:$("registerLastName").value.trim(),rpName:$("registerRpName").value.trim(),staticId:$("registerStaticId").value.trim(),username:$("registerUsername").value.trim(),password:$("registerPassword").value,passwordConfirm:$("registerPasswordConfirm").value};
+        e.preventDefault();const payload={rpName:$("registerRpName").value.trim(),staticId:$("registerStaticId").value.trim(),username:$("registerUsername").value.trim(),password:$("registerPassword").value,passwordConfirm:$("registerPasswordConfirm").value};
         if(payload.password!==payload.passwordConfirm){message("Пароли не совпадают.");return;}
         const b=$("registerForm").querySelector("button[type=submit]");b.disabled=true;message("Отправляем заявку…");
         try{const data=await api("/api/auth/register",{method:"POST",body:JSON.stringify(payload)});$("registerForm").reset();mode("login");message(data.message||"Заявка отправлена. Дождитесь подтверждения администратора.");}
