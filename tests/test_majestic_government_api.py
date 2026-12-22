@@ -172,7 +172,8 @@ class Tests(unittest.TestCase):
         self.assertIn("5.000$", answer)
         self.assertIn("статья 1.5 ч. 1", answer.lower())
         self.assertIn("Процессуальным кодексом", answer)
-        self.assertIn("внешний AI API не используется", answer)
+        self.assertIn("ПРОВЕРЬ НА МЕСТЕ", answer)
+        self.assertNotIn("РЕЖИМ РАБОТЫ", answer)
 
 
     def test_staff_audio_is_transcribed_by_the_private_vds_runtime(self):
@@ -525,7 +526,8 @@ class Tests(unittest.TestCase):
         answer = service.local_legal_analysis(situation, rows)
         self.assertIn("статья 2.5", answer)
         self.assertIn("5.000$", answer)
-        self.assertIn("автономный правовой модуль", answer.lower())
+        self.assertIn("ПРОВЕРЬ НА МЕСТЕ", answer)
+        self.assertNotIn("автономный правовой модуль", answer.lower())
         verbal_situation = "Гражданин публично ругался матом и оскорблял сотрудника."
         verbal_answer = service.local_legal_analysis(
             verbal_situation, service.legal_matches(verbal_situation)
@@ -555,7 +557,9 @@ class Tests(unittest.TestCase):
         detention_reply = service.primary_spoken_reply(
             detention, service.local_legal_analysis(detention, service.legal_matches(detention))
         )
-        self.assertIn("кто принимает решение о задержании", detention_reply)
+        self.assertIn("Я сотрудник USSS", detention_reply)
+        self.assertIn("безопасность участников", detention_reply.lower())
+        self.assertNotIn("кто принимает решение", detention_reply.lower())
 
         search = "Сотрудник требует провести досмотр личных вещей гражданина."
         self.assertEqual(service.interpret_situation_context(search)["key"], "search")
@@ -1009,7 +1013,8 @@ class Tests(unittest.TestCase):
         self.assertIn("checks_to_verify", answer)
         self.assertNotIn("follow_up_question", answer)
         self.assertIn("локальный правовой модуль не нашёл достаточно точного совпадения", answer["answer"].lower())
-        self.assertIn("внешний AI API не используется", answer["answer"])
+        self.assertIn("ПРОВЕРЬ НА МЕСТЕ", answer["answer"])
+        self.assertNotIn("РЕЖИМ РАБОТЫ", answer["answer"])
 
     def test_admin_and_staff_sessions_are_independent_across_tabs(self):
         staff, registration = self.register()
