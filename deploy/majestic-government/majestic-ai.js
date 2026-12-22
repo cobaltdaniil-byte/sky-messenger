@@ -99,7 +99,9 @@ function validPersonName(value) {
     "офис", "генеральный", "генерального", "генеральной", "генеральному",
     "прокуратура", "прокуратуры", "прокуратуре", "прокуратурой",
     "office", "general", "prosecutor", "prosecution", "attorney",
-    "bureau", "administration", "governor"
+    "bureau", "administration", "governor", "usss", "fib",
+    "обязать", "поручить", "уведомить", "направить", "обеспечить",
+    "дополнительно", "дополнительное", "задание", "инструкция"
   ]);
   if (words.some(word => institutionalWords.has(word.toLocaleLowerCase("ru-RU")))) return null;
   return name;
