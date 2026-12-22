@@ -905,32 +905,16 @@ def _model_candidates(matches: list[sqlite3.Row], situation: str) -> list[dict]:
 
 def _call_local_language_model(situation: str, context: dict, matches: list[sqlite3.Row]) -> dict | None:
     """Use the VDS-reachable remote model first; legal citations remain corpus-grounded."""
-    provider = ""
-    request_api_key = ""
+    providers = []
     if GEMINI_API_KEY:
-        provider = "gemini"
-        request_url = GEMINI_API_URL
-        request_model = GEMINI_MODEL
-        request_timeout = GEMINI_TIMEOUT
-        request_api_key = GEMINI_API_KEY
-    elif SAMBANOVA_API_KEY:
-        provider = "sambanova"
-        request_url = SAMBANOVA_API_URL
-        request_model = SAMBANOVA_MODEL
-        request_timeout = SAMBANOVA_TIMEOUT
-        request_api_key = SAMBANOVA_API_KEY
-    elif GROQ_API_KEY:
-        provider = "groq"
-        request_url = GROQ_API_URL
-        request_model = GROQ_MODEL
-        request_timeout = GROQ_TIMEOUT
-        request_api_key = GROQ_API_KEY
-    elif LOCAL_LLM_ENABLED and _local_model_ready():
-        provider = "local"
-        request_url = LOCAL_LLM_URL
-        request_model = LOCAL_LLM_MODEL
-        request_timeout = LOCAL_LLM_TIMEOUT
-    else:
+        providers.append(("gemini", GEMINI_API_URL, GEMINI_MODEL, GEMINI_TIMEOUT, GEMINI_API_KEY))
+    if SAMBANOVA_API_KEY:
+        providers.append(("sambanova", SAMBANOVA_API_URL, SAMBANOVA_MODEL, SAMBANOVA_TIMEOUT, SAMBANOVA_API_KEY))
+    if GROQ_API_KEY:
+        providers.append(("groq", GROQ_API_URL, GROQ_MODEL, GROQ_TIMEOUT, GROQ_API_KEY))
+    if LOCAL_LLM_ENABLED and _local_model_ready():
+        providers.append(("local", LOCAL_LLM_URL, LOCAL_LLM_MODEL, LOCAL_LLM_TIMEOUT, ""))
+    if not providers:
         return None
     candidates = _model_candidates(matches, situation)
     entities = recognize_rp_entities(situation)
@@ -997,52 +981,56 @@ def _call_local_language_model(situation: str, context: dict, matches: list[sqli
             "Если фраза содержит PD, не заменяй её на LSPD. Если содержит FIB, не заменяй на FBI."
         ]
     }
-    request_payload = {
-        "model": request_model,
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
-        ],
-        "temperature": 0.15,
-        "top_p": 0.85,
-        "response_format": {"type": "json_object"},
-    }
-    if provider in {"groq", "sambanova"}:
-        request_payload.update({
-            "max_completion_tokens": 1800,
-            "reasoning_effort": "medium",
-        })
-        if provider == "groq":
-            request_payload["reasoning_format"] = "hidden"
-    else:
-        request_payload["max_tokens"] = 1100
-    try:
-        request = urllib.request.Request(
-            request_url,
-            data=json.dumps(request_payload, ensure_ascii=False).encode("utf-8"),
-            headers={
-                "Content-Type": "application/json",
-                "Accept": "application/json",
-                "User-Agent": "MAJESTIC-GOVERNMENT/1.0 (+https://gov.cobaltinc.ru; server-to-server API client)",
-                **({"Authorization": "Bearer " + request_api_key} if request_api_key else {}),
-            },
-            method="POST",
-        )
-        with LOCAL_LLM_LOCK:
-            with urllib.request.urlopen(request, timeout=request_timeout) as response:
-                envelope = json.loads(response.read(2_000_000).decode("utf-8"))
-        content = envelope["choices"][0]["message"]["content"]
-        parsed = _safe_model_json(content)
-        if not parsed:
-            return None
-        validated = _validate_local_model_result(parsed, matches, entities, situation=situation)
-        if validated:
-            validated["_provider"] = provider
-        return validated
-    except Exception as exc:
-        detail = "HTTP_" + str(exc.code) if isinstance(exc, urllib.error.HTTPError) else type(exc).__name__
-        print("MAJESTIC_" + provider.upper() + "_LLM_ERROR=" + detail, flush=True)
-        return None
+    for provider, request_url, request_model, request_timeout, request_api_key in providers:
+        request_payload = {
+            "model": request_model,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
+            ],
+            "temperature": 0.15,
+            "top_p": 0.85,
+            "response_format": {"type": "json_object"},
+        }
+        if provider in {"groq", "sambanova"}:
+            request_payload.update({
+                "max_completion_tokens": 1800,
+                "reasoning_effort": "medium",
+            })
+            if provider == "groq":
+                request_payload["reasoning_format"] = "hidden"
+        else:
+            request_payload["max_tokens"] = 1100
+        try:
+            request = urllib.request.Request(
+                request_url,
+                data=json.dumps(request_payload, ensure_ascii=False).encode("utf-8"),
+                headers={
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                    "User-Agent": "MAJESTIC-GOVERNMENT/1.0 (+https://gov.cobaltinc.ru; server-to-server API client)",
+                    **({"Authorization": "Bearer " + request_api_key} if request_api_key else {}),
+                },
+                method="POST",
+            )
+            with LOCAL_LLM_LOCK:
+                with urllib.request.urlopen(request, timeout=request_timeout) as response:
+                    envelope = json.loads(response.read(2_000_000).decode("utf-8"))
+            content = envelope["choices"][0]["message"]["content"]
+            parsed = _safe_model_json(content)
+            if not parsed:
+                print("MAJESTIC_" + provider.upper() + "_LLM_ERROR=INVALID_JSON", flush=True)
+                continue
+            validated = _validate_local_model_result(parsed, matches, entities, situation=situation)
+            if validated:
+                validated["_provider"] = provider
+                return validated
+            print("MAJESTIC_" + provider.upper() + "_LLM_ERROR=INVALID_RESPONSE", flush=True)
+        except Exception as exc:
+            detail = "HTTP_" + str(exc.code) if isinstance(exc, urllib.error.HTTPError) else type(exc).__name__
+            print("MAJESTIC_" + provider.upper() + "_LLM_ERROR=" + detail, flush=True)
+            continue
+    return None
 
 
 def _validate_local_model_result(result: dict, matches: list[sqlite3.Row], recognized_entities: dict | None = None, situation: str = "") -> dict | None:
