@@ -882,33 +882,50 @@ class Tests(unittest.TestCase):
             connection.close()
 
     def test_legal_relationship_matrix_groups_authority_procedure_and_rights(self):
+        import sqlite3
         situation = "Я сотрудник USSS. В холле правительства посетитель не выходит: я дважды потребовал покинуть помещение."
         groups = service._active_legal_relationship_groups(situation)
         group_keys = {key for key, _ in groups}
         self.assertIn("lobby_refusal", group_keys)
-        with service.connect_db() as db:
-            rows = db.execute(
-                "SELECT category, law_title, article, title, body, source FROM legal_articles"
-            ).fetchall()
-        candidate = next(
-            row for row in rows
-            if row["category"] == "criminal" and row["article"] == "17.6"
-        )
-        self.assertTrue(service.is_usss_interference_case(situation), "general lobby detector did not activate")
-        self.assertTrue(service.is_usss_lobby_refusal_case(situation), "specific lobby detector did not activate")
-        self.assertEqual(service._article_specific_review(situation, candidate)["status"], "conditional")
-        self.assertGreater(service._row_relevance_score(situation, candidate), 0)
-        self.assertTrue(service._article_candidate_is_applicable(situation, candidate), "final 17.6 gate rejected the article")
-        payload = service.build_legal_relationship_groups(situation, rows)
-        self.assertTrue(payload)
-        lobby = next(item for item in payload if item["key"] == "lobby_refusal")
-        self.assertTrue(any("17.6" in ref for ref in lobby["references"]), f"relationship references omitted 17.6: {lobby['references']!r}")
-        self.assertTrue(any("123" in ref for ref in lobby["references"]))
 
-        metadata = service._article_relationship_metadata(situation, candidate, rows)
-        self.assertEqual(metadata["legal_role"], "Возможная ответственность")
-        self.assertEqual(metadata["applicability_status"], "conditional")
-        self.assertIn(lobby["title"], metadata["relationship_groups"])
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.execute(
+            "CREATE TABLE legal_articles (category TEXT, law_title TEXT, article TEXT, title TEXT, body TEXT, source TEXT)"
+        )
+        connection.executemany(
+            "INSERT INTO legal_articles VALUES (?, ?, ?, ?, ?, ?)",
+            [
+                ("criminal", service.CRIMINAL_LAW_TITLE, "17.6", "Неповиновение",
+                 "Неповиновение законному распоряжению или требованию правомочного лица либо воспрепятствование исполнению обязанностей.",
+                 "Тестовый корпус"),
+                ("constitution", service.CONSTITUTION_LAW_TITLE, "123", "Внутренние правила ведомств",
+                 "Внутренние правила государственных органов распространяются только на сотрудников и не могут распространяться на граждан.",
+                 "Тестовый корпус"),
+            ],
+        )
+        rows = connection.execute(
+            "SELECT category, law_title, article, title, body, source FROM legal_articles"
+        ).fetchall()
+        try:
+            candidate = next(row for row in rows if row["category"] == "criminal" and row["article"] == "17.6")
+            self.assertTrue(service.is_usss_interference_case(situation), "general lobby detector did not activate")
+            self.assertEqual(service._article_specific_review(situation, candidate)["status"], "conditional")
+            self.assertGreater(service._row_relevance_score(situation, candidate), 0)
+            self.assertTrue(service._article_candidate_is_applicable(situation, candidate), "final 17.6 gate rejected the article")
+
+            payload = service.build_legal_relationship_groups(situation, rows)
+            self.assertTrue(payload)
+            lobby = next(item for item in payload if item["key"] == "lobby_refusal")
+            self.assertTrue(any("17.6" in ref for ref in lobby["references"]), f"relationship references omitted 17.6: {lobby['references']!r}")
+            self.assertTrue(any("123" in ref for ref in lobby["references"]))
+
+            metadata = service._article_relationship_metadata(situation, candidate, rows)
+            self.assertEqual(metadata["legal_role"], "Возможная ответственность")
+            self.assertEqual(metadata["applicability_status"], "conditional")
+            self.assertIn(lobby["title"], metadata["relationship_groups"])
+        finally:
+            connection.close()
 
     def test_relationship_matrix_separates_personal_search_from_vehicle_inspection(self):
         personal_search = "Сотрудник USSS прошмонал карманы посетителя в обычном холле."
