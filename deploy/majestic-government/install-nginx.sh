@@ -411,7 +411,7 @@ source_path, target_path = sys.argv[1:]
 with open(source_path, "r", encoding="utf-8") as source:
     payload = json.load(source)
 concepts = payload.get("concepts") if isinstance(payload, dict) else None
-required = {"government_building", "refusal_to_leave", "lawful_demand", "actual_obstruction", "explicit_non_interference"}
+required = {"government_building", "refusal_to_leave", "lawful_demand", "actual_obstruction", "explicit_non_interference", "department_lspd", "department_pd", "department_fib", "department_fbi", "department_lscsd", "department_usss", "shift_leadership", "officer_roles"}
 if payload.get("schema_version") != 1 or not isinstance(concepts, dict) or not required.issubset(concepts):
     raise SystemExit("Deployment stopped: recognition lexicon schema or required concepts are missing.")
 for name in required:
@@ -547,6 +547,125 @@ if [[ ! -e "$API_ENV_FILE" ]]; then
 fi
 chown root:root "$API_ENV_FILE"
 chmod 0600 "$API_ENV_FILE"
+
+# Install a local Russian-capable generative model only when the VDS has enough RAM and disk.
+# No external AI API or third-party inference service is used; llama.cpp binds to loopback only.
+LLM_HOME="$API_DATA"
+LLAMA_BIN="$LLM_HOME/.local/bin/llama"
+MEM_TOTAL_KB="$(awk '/MemTotal:/ {print $2}' /proc/meminfo)"
+MEM_AVAILABLE_KB="$(awk '/MemAvailable:/ {print $2}' /proc/meminfo)"
+MEM_TOTAL_GIB="$((MEM_TOTAL_KB / 1024 / 1024))"
+MEM_AVAILABLE_GIB="$((MEM_AVAILABLE_KB / 1024 / 1024))"
+DISK_FREE_KIB="$(df -Pk "$API_DATA" | awk 'NR==2 {print $4}')"
+DISK_FREE_GIB="$((DISK_FREE_KIB / 1024 / 1024))"
+ARCH="$(uname -m)"
+MODEL_REPO=""
+MODEL_QUANT="Q4_K_M"
+MODEL_TIER=""
+MODEL_CONTEXT=8192
+
+if [[ "$ARCH" == "x86_64" || "$ARCH" == "aarch64" ]]; then
+  if (( MEM_TOTAL_GIB >= 12 && MEM_AVAILABLE_GIB >= 8 && DISK_FREE_GIB >= 9 )); then
+    MODEL_REPO="ai-sage/GigaChat3.1-10B-A1.8B-GGUF"
+    MODEL_TIER="gigachat3.1-10b-russian"
+    MODEL_CONTEXT=8192
+  elif (( MEM_TOTAL_GIB >= 8 && MEM_AVAILABLE_GIB >= 5 && DISK_FREE_GIB >= 4 )); then
+    MODEL_REPO="Qwen/Qwen3-4B-GGUF"
+    MODEL_TIER="qwen3-4b"
+    MODEL_CONTEXT=8192
+  elif (( MEM_TOTAL_GIB >= 6 && MEM_AVAILABLE_GIB >= 3 && DISK_FREE_GIB >= 2 )); then
+    MODEL_REPO="ggml-org/Qwen3-1.7B-GGUF"
+    MODEL_TIER="qwen3-1.7b"
+    MODEL_CONTEXT=6144
+  fi
+fi
+
+LLM_ENABLED=0
+if [[ -n "$MODEL_REPO" ]]; then
+  echo "MAJESTIC_LOCAL_LLM_TIER=$MODEL_TIER"
+  install -d -m 0750 -o majestic-government -g majestic-government "$LLM_HOME"
+  if [[ ! -x "$LLAMA_BIN" ]]; then
+    curl --fail --location --retry 3 --connect-timeout 15 --max-time 180 \
+      "https://llama.app/install.sh" -o /tmp/majestic-llama-install.sh
+    chmod 0644 /tmp/majestic-llama-install.sh
+    if ! runuser -u majestic-government -- env \
+      HOME="$LLM_HOME" SKIP_CUDA=1 SKIP_ROCM=1 SKIP_VULKAN=1 \
+      bash /tmp/majestic-llama-install.sh; then
+      echo "llama.cpp CPU runtime installation failed; rules fallback remains enabled." >&2
+    fi
+    rm -f /tmp/majestic-llama-install.sh
+  fi
+
+  if [[ -x "$LLAMA_BIN" ]]; then
+    chown -R majestic-government:majestic-government "$LLM_HOME/.local" 2>/dev/null || true
+    LLM_UNIT="/etc/systemd/system/majestic-government-llm.service"
+    cat > "$LLM_UNIT.new" <<UNIT
+[Unit]
+Description=MAJESTIC GOVERNMENT private local language model
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=majestic-government
+Group=majestic-government
+WorkingDirectory=$LLM_HOME
+Environment=HOME=$LLM_HOME
+Environment=PATH=$LLM_HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=HF_HOME=$LLM_HOME/.cache/huggingface
+Environment=LLAMA_CACHE=$LLM_HOME/.cache/llama.cpp
+ExecStart=$LLAMA_BIN serve -hf $MODEL_REPO:$MODEL_QUANT --alias majestic-gov --host 127.0.0.1 --port 9931 --ctx-size $MODEL_CONTEXT --n-predict 1350
+Restart=on-failure
+RestartSec=10
+TimeoutStartSec=0
+KillMode=mixed
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=$LLM_HOME
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+    chmod 0644 "$LLM_UNIT.new"
+    mv -f "$LLM_UNIT.new" "$LLM_UNIT"
+    systemctl daemon-reload
+
+    if systemctl enable --now majestic-government-llm.service; then
+      LLM_READY=0
+      for attempt in $(seq 1 240); do
+        if curl --fail --silent --max-time 3 http://127.0.0.1:9931/health >/dev/null 2>&1; then
+          LLM_READY=1
+          break
+        fi
+        if ! systemctl is-active --quiet majestic-government-llm.service; then
+          break
+        fi
+        sleep 2
+      done
+      if [[ "$LLM_READY" == "1" ]]; then
+        LLM_ENABLED=1
+        echo "MAJESTIC_LOCAL_LLM_READY=1"
+      else
+        echo "Local language model did not become ready; rules fallback remains enabled." >&2
+        systemctl disable --now majestic-government-llm.service 2>/dev/null || true
+        systemctl status majestic-government-llm.service --no-pager -l || true
+      fi
+    else
+      echo "Local language model service failed to start; rules fallback remains enabled." >&2
+      systemctl disable --now majestic-government-llm.service 2>/dev/null || true
+    fi
+  else
+    echo "llama.cpp runtime binary is unavailable; rules fallback remains enabled." >&2
+  fi
+else
+  echo "MAJESTIC_LOCAL_LLM_TIER=rules-fallback"
+  echo "VDS resource check: RAM=$MEM_TOTAL_GIB GiB available=$MEM_AVAILABLE_GIB GiB disk_free=$DISK_FREE_GIB GiB arch=$ARCH"
+  systemctl disable --now majestic-government-llm.service 2>/dev/null || true
+fi
 cat > "$API_UNIT.new" <<'UNIT'
 [Unit]
 Description=MAJESTIC GOVERNMENT private staff API
@@ -564,6 +683,10 @@ Environment=MAJESTIC_PORT=8765
 Environment=MAJESTIC_DB_PATH=/var/lib/majestic-government/app.sqlite3
 Environment=MAJESTIC_KNOWLEDGE_PATH=/var/lib/majestic-government/legal-corpus.json
 Environment=MAJESTIC_VOSK_MODEL_PATH=/var/lib/majestic-government/models/vosk-model-small-ru-0.22
+Environment=MAJESTIC_LLM_URL=http://127.0.0.1:9931/v1/chat/completions
+Environment=MAJESTIC_LLM_MODEL=majestic-gov
+Environment=MAJESTIC_LLM_TIMEOUT=100
+Environment=MAJESTIC_LLM_ENABLED=${LLM_ENABLED}
 EnvironmentFile=-/etc/majestic-government/environment
 # These two paths are owned by this deployment; ignore stale overrides from the private env file.
 UnsetEnvironment=MAJESTIC_DB_PATH MAJESTIC_KNOWLEDGE_PATH
@@ -621,6 +744,13 @@ print("MAJESTIC_LEGAL_DATABASE_VERIFIED=usss:16,criminal:160,administrative:65")
 PY
 test -s "$API_DATA/models/vosk-model-small-ru-0.22/am/final.mdl"
 runuser -u majestic-government -- "$API_DIR/venv/bin/python" -c 'import vosk; print("MAJESTIC_ASR_RUNTIME=vosk-local-ru")'
+if [[ "$LLM_ENABLED" == "1" ]]; then
+  systemctl is-active --quiet majestic-government-llm.service
+  curl --fail --silent --max-time 5 http://127.0.0.1:9931/health >/dev/null
+  echo "MAJESTIC_LOCAL_LLM_HEALTH=ok"
+else
+  echo "MAJESTIC_LOCAL_LLM_HEALTH=rules-fallback"
+fi
 
 GOV_CERT="/etc/letsencrypt/live/$GOV_DOMAIN/fullchain.pem"
 GOV_KEY="/etc/letsencrypt/live/$GOV_DOMAIN/privkey.pem"
