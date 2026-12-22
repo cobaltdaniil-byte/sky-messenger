@@ -596,17 +596,21 @@ test("includes a one-word participant name such as Walis in court notices", () =
 });
 
 
-test("takes the court only from the first document line and ignores later mentions", () => {
+test("finds the issuing court anywhere in the first ten non-empty OCR lines, but never in the body", () => {
   const variants = [
     ["ОКРУЖНОЙ СУД ШТАТА САН-АНДРЕАС", "Окружной"],
     ["ВЕРХОВНЫЙ СУД ШТАТА САН-АНДРЕАС", "Верховный"],
     ["АПЕЛЛЯЦИОННЫЙ СУД ШТАТА САН-АНДРЕАС", "Апелляционный"]
   ];
   for (const [heading, expected] of variants) {
-    const source = heading + "\nОПРЕДЕЛЕНИЕ\n" +
-      "Позже документ ссылается на Апелляционный суд и Верховный суд.";
+    const source = "ОПРЕДЕЛЕНИЕ\\nот 22.12.2026\\nНомер документа\\nСтрока 4\\nСтрока 5\\nСтрока 6\\n" +
+      heading + "\\nСтрока 8\\nСтрока 9\\nСтрока 10\\n" +
+      "В тексте далее упоминается другой суд.";
     assert.equal(parseCourtDocuments(source).court, expected, heading);
   }
+  const outsideHeader = Array.from({length: 10}, (_, i) => "Служебная строка " + (i + 1)).join("\\n") +
+    "\\nОкружной суд штата Сан-Андреас";
+  assert.equal(parseCourtDocuments(outsideHeader).court, "");
 });
 
 test("ignores a combined-file separator but still reads the first line of the document", () => {
