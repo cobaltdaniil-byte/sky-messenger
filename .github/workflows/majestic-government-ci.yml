@@ -53,7 +53,7 @@ jobs:
               counts[item["category"]] = counts.get(item["category"], 0) + 1
               if not item.get("title") or not item.get("body") or not item.get("source"):
                   raise SystemExit("Legal corpus contains an incomplete article: " + repr(item.get("article")))
-          if counts != {"usss": 16, "criminal": 160}:
+          if counts != {"usss": 16, "criminal": 160, "administrative": 65}:
               raise SystemExit("Legal corpus article counts mismatch: " + repr(counts))
           refs = {(item["category"], item["article"]) for item in corpus}
           required_refs = {
@@ -62,6 +62,13 @@ jobs:
               ("criminal", "1"), ("criminal", "2"), ("criminal", "4"),
               ("criminal", "5"), ("criminal", "5.9"), ("criminal", "5.13"),
               ("criminal", "16.4"),
+              ("administrative", "1.4"), ("administrative", "1.5"),
+              ("administrative", "1.6"), ("administrative", "1.7"),
+              ("administrative", "1.13"), ("administrative", "1.14"),
+              ("administrative", "2.1"), ("administrative", "2.2"),
+              ("administrative", "2.5"), ("administrative", "3.6"),
+              ("administrative", "5.2"), ("administrative", "6.4"),
+              ("administrative", "8.1"),
           }
           if not required_refs.issubset(refs):
               raise SystemExit("Legal corpus is missing detention-related legal articles: " + repr(required_refs - refs))
@@ -71,16 +78,16 @@ jobs:
               'id="registerUsername"', 'id="registerPasswordConfirm"',
               'data-view="usss"', 'data-view="criminal"',
               'data-view="administrative"', 'data-view="assistant"',
-              'Экспертный помощник USSS', 'Законом о USSS и Уголовным кодексом',
+              'Автономный правовой модуль USSS', 'Уголовным и Административным кодексами',
               'id="assistantStop"', 'id="assistantAudioPlayer"', 'id="assistantSendAudio"',
-              'MediaRecorder', '/api/assistant/audio',
+              'MediaRecorder', 'window.SpeechRecognition', 'local-legal-rules-v1',
               'api("/api/auth/me")', 'api("/api/assistant"',
               'button.addEventListener("click", () => mode(button.dataset.authMode))',
           ]
           forbidden_home = [
               'registerFirstName', 'registerLastName', 'bootstrapForm',
               'adminSetupLink', 'adminNavButton', 'data-view="admin"',
-              'SpeechRecognition', 'webkitSpeechRecognition',
+              '/api/assistant/audio', 'MAJESTIC_AI_API_KEY',
           ]
           required_admin = [
               'Панель администратора', 'id="loginForm"', 'id="bootstrapForm"',
@@ -96,8 +103,8 @@ jobs:
               raise SystemExit("Missing: " + ", ".join(missing) + "; forbidden in staff page: " + ", ".join(forbidden))
           if 'location = /admin' not in installer or 'admin.html' not in installer:
               raise SystemExit("Nginx installer does not publish /admin.")
-          if 'client_max_body_size 20m' not in installer or 'proxy_read_timeout 120s' not in installer:
-              raise SystemExit("Nginx API route does not allow voice recording uploads.")
+          if 'client_max_body_size 96k' not in installer:
+              raise SystemExit("Nginx JSON API body limit was unexpectedly changed.")
           auth = re.search(r'<script>\s*(.*?)</script>', page, re.S)
           module = re.search(r'<script type="module">\s*(.*?)</script>', page, re.S)
           admin_script = re.search(r'<script>\s*(.*?)</script>', admin, re.S)
