@@ -914,7 +914,7 @@
       const personNumberSaved = new Set();
       const personNumberLookupDone = new Set();
       const personNumberLookupPending = new Set();
-      const normalizePersonKey = name => String(name || '').normalize('NFKC').replace(/\\s+/g, ' ').trim().toLocaleLowerCase('ru').replace(/ё/g, 'е');
+      const normalizePersonKey = name => String(name || '').normalize('NFKC').replace(/\s+/g, ' ').trim().toLocaleLowerCase('ru').replace(/ё/g, 'е');
 
       async function personDirectoryRequest(path, payload) {
         const response = await fetch(path, {
