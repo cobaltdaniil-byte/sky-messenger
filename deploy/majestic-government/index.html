@@ -255,6 +255,28 @@
     .assistant-send{color:#fff;background:linear-gradient(110deg,#ff2a73,#d9004b)}
     .assistant-mic{border:1px solid #f1b6c8;background:#fff;color:#c90048}
     .assistant-mic.listening{color:#fff;border-color:#d9004b;background:#d9004b}
+    .assistant-recorder{margin-top:14px;padding:14px;border:1px solid #f0d7e0;border-radius:15px;background:#fff}
+    .assistant-recorder-top{display:flex;align-items:center;justify-content:space-between;gap:12px;color:#68616a;font-size:11px;font-weight:700}
+    .assistant-recorder-state{display:flex;align-items:center;gap:8px}
+    .assistant-record-dot{width:8px;height:8px;border-radius:50%;background:#c9c4c9}
+    .assistant-recorder.recording .assistant-record-dot{background:#e0004d;box-shadow:0 0 0 4px rgba(224,0,77,.12);animation:assistantBlink 1s infinite}
+    .assistant-record-time{font-variant-numeric:tabular-nums;color:#9a3459;font-size:12px}
+    .assistant-wave{height:36px;margin:9px 0 11px;display:flex;align-items:center;justify-content:center;gap:4px;overflow:hidden}
+    .assistant-wave span{width:4px;height:7px;border-radius:8px;background:#edc2d0;transform:scaleY(.65)}
+    .assistant-recorder.recording .assistant-wave span{background:#e23d75;animation:assistantWave .55s ease-in-out infinite alternate}
+    .assistant-recorder.recording .assistant-wave span:nth-child(3n){animation-delay:.12s}
+    .assistant-recorder.recording .assistant-wave span:nth-child(3n + 1){animation-delay:.24s}
+    @keyframes assistantBlink{50%{opacity:.35}}
+    @keyframes assistantWave{to{transform:scaleY(3.2)}}
+    .assistant-recorder-actions,.assistant-preview-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+    .assistant-recorder-actions button,.assistant-preview-actions button{min-height:39px;padding:0 13px;border-radius:10px;font-size:11px;font-weight:750}
+    .assistant-stop{background:#cf0045;color:#fff}
+    .assistant-cancel,.assistant-retake,.assistant-discard{border:1px solid #e8e2e6;background:#faf8f9;color:#716974}
+    .assistant-preview{margin-top:12px;padding-top:12px;border-top:1px solid #f0e5e9}
+    .assistant-preview audio{display:block;width:100%;height:42px}
+    .assistant-preview-actions{margin-top:10px}
+    .assistant-audio-send{background:#d9004b;color:#fff}
+    .assistant-controls{margin-top:12px}
     .assistant-status{min-height:17px;margin-top:12px;color:#858894;font-size:10px;line-height:1.5}
     .assistant-answer{margin-top:17px;padding:18px;border:1px solid #e2dce0;border-radius:15px;background:#fff;color:#44414a;font-size:12px;line-height:1.75;white-space:pre-wrap}
     .assistant-references{margin-top:11px;color:#838691;font-size:10px;line-height:1.6}
@@ -484,8 +506,25 @@
     <section class="view-panel" id="view-assistant" data-view-panel="assistant" hidden>
       <div class="library-head"><div class="library-kicker">AI LEGAL ASSISTANT</div><h2 class="library-title">ИИ-помощник USSS</h2><p class="library-description">Экспертный помощник USSS. Опишите происшествие голосом или текстом: он сопоставит факты с Законом о USSS и Уголовным кодексом, назовёт точные статьи и распишет дальнейшие действия сотрудника, включая проверку оснований задержания, доставление и передачу дела по юрисдикции.</p></div>
       <div class="assistant-panel"><label for="assistantSituation">Что произошло?</label><textarea id="assistantSituation" rows="7" maxlength="12000" placeholder="Например: во время сопровождения гражданин дважды ударил сопровождаемое лицо. Опишите участников, действия, место, обстоятельства и доказательства…"></textarea>
-        <div class="assistant-controls"><button type="button" class="assistant-mic" id="assistantMic">🎙 Надиктовать</button><button type="button" class="assistant-send" id="assistantSend">✦ Разобрать ситуацию</button></div>
-        <div class="assistant-status" id="assistantStatus" role="status" aria-live="polite">Голосовой ввод зависит от поддержки браузера. Текст доступен всегда.</div><div class="assistant-answer" id="assistantAnswer" hidden></div><div class="assistant-references" id="assistantReferences" hidden></div>
+        <div class="assistant-recorder" id="assistantRecorder">
+          <div class="assistant-recorder-top"><div class="assistant-recorder-state"><span class="assistant-record-dot"></span><span id="assistantRecordLabel">Голосовая запись не начата</span></div><span class="assistant-record-time" id="assistantRecordTime">00:00</span></div>
+          <div class="assistant-wave" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+          <div class="assistant-recorder-actions">
+            <button type="button" class="assistant-mic" id="assistantMic">🎙 Начать запись</button>
+            <button type="button" class="assistant-stop" id="assistantStop" hidden>■ Остановить</button>
+            <button type="button" class="assistant-cancel" id="assistantCancelRecording" hidden>Отменить</button>
+          </div>
+          <div class="assistant-preview" id="assistantRecordingPreview" hidden>
+            <audio id="assistantAudioPlayer" controls preload="metadata"></audio>
+            <div class="assistant-preview-actions">
+              <button type="button" class="assistant-retake" id="assistantRetake">↻ Записать заново</button>
+              <button type="button" class="assistant-discard" id="assistantDiscard">Удалить</button>
+              <button type="button" class="assistant-audio-send" id="assistantSendAudio">Отправить в AI</button>
+            </div>
+          </div>
+        </div>
+        <div class="assistant-controls"><button type="button" class="assistant-send" id="assistantSend">✦ Разобрать текст</button></div>
+        <div class="assistant-status" id="assistantStatus" role="status" aria-live="polite">Нажмите «Начать запись», затем остановите её, прослушайте и отправьте в AI-помощник.</div><div class="assistant-answer" id="assistantAnswer" hidden></div><div class="assistant-references" id="assistantReferences" hidden></div>
       </div>
     </section>
 
@@ -496,7 +535,10 @@
   <script>
     (() => {
       const $ = id => document.getElementById(id);
-      let loaded = new Set(), recognition = null;
+      let loaded = new Set();
+      let mediaRecorder = null, mediaStream = null, audioChunks = [];
+      let audioBlob = null, audioObjectUrl = null, recordingTimer = null;
+      let recordingStartedAt = 0, discardRecording = false;
       const feedback = $("authFeedback");
       const message = text => feedback.textContent = text || "";
       async function api(url, options = {}) {
@@ -551,22 +593,142 @@
       });
       $("logoutButton").addEventListener("click",async()=>{try{await api("/api/auth/logout",{method:"POST",body:"{}"});}catch(e){}loaded.clear();$("loginPassword").value="";loginView();});
       document.querySelectorAll("[data-view]").forEach(b=>b.addEventListener("click",()=>setView(b.dataset.view)));
-      $("assistantMic").addEventListener("click",()=>{
-        const Speech=window.SpeechRecognition||window.webkitSpeechRecognition;
-        if(!Speech){$("assistantStatus").textContent="Браузер не поддерживает встроенный голосовой ввод. Введите ситуацию текстом.";return;}
-        if(recognition){recognition.stop();return;}
-        recognition=new Speech();recognition.lang="ru-RU";recognition.interimResults=true;recognition.continuous=false;
-        $("assistantMic").classList.add("listening");$("assistantMic").textContent="● Слушаю…";$("assistantStatus").textContent="Говорите. После окончания текст появится в поле.";
-        recognition.onresult=e=>{let finalText="",interim="";for(let i=e.resultIndex;i<e.results.length;i++){if(e.results[i].isFinal)finalText+=e.results[i][0].transcript+" ";else interim+=e.results[i][0].transcript;}if(finalText){const input=$("assistantSituation");input.value=(input.value.trim()?input.value.trim()+" ":"")+finalText.trim();}if(interim)$("assistantStatus").textContent="Распознано: "+interim;};
-        recognition.onerror=()=>{$("assistantStatus").textContent="Не удалось распознать речь. Проверьте доступ к микрофону или введите текст.";};
-        recognition.onend=()=>{recognition=null;$("assistantMic").classList.remove("listening");$("assistantMic").textContent="🎙 Надиктовать";if(!$("assistantStatus").textContent.startsWith("Не удалось"))$("assistantStatus").textContent="Голосовой ввод завершён. Проверьте текст.";};
-        recognition.start();
+      function releaseMicrophone(){
+        if(mediaStream){mediaStream.getTracks().forEach(track=>track.stop());mediaStream=null;}
+        if(recordingTimer){clearInterval(recordingTimer);recordingTimer=null;}
+      }
+      function clearAudioPreview(){
+        if(audioObjectUrl){URL.revokeObjectURL(audioObjectUrl);audioObjectUrl=null;}
+        audioBlob=null;audioChunks=[];
+        const player=$("assistantAudioPlayer");player.pause();player.removeAttribute("src");player.load();
+        $("assistantRecordingPreview").hidden=true;
+        $("assistantRecordLabel").textContent="Голосовая запись не начата";
+        $("assistantRecordTime").textContent="00:00";
+        $("assistantRecorder").classList.remove("recording");
+        $("assistantMic").hidden=false;$("assistantMic").textContent="🎙 Начать запись";
+        $("assistantStop").hidden=true;$("assistantCancelRecording").hidden=true;
+        $("assistantSendAudio").disabled=false;
+      }
+      function updateRecordingClock(){
+        const seconds=Math.max(0,Math.floor((Date.now()-recordingStartedAt)/1000));
+        $("assistantRecordTime").textContent=String(Math.floor(seconds/60)).padStart(2,"0")+":"+String(seconds%60).padStart(2,"0");
+        if(seconds>=600 && mediaRecorder && mediaRecorder.state==="recording"){
+          $("assistantStatus").textContent="Достигнут лимит записи 10 минут. Останавливаем запись.";
+          mediaRecorder.stop();
+        }
+      }
+      async function startAudioRecording(){
+        if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder){
+          $("assistantStatus").textContent="Браузер не поддерживает запись аудио. Введите ситуацию текстом.";
+          return;
+        }
+        clearAudioPreview();
+        $("assistantMic").disabled=true;
+        $("assistantStatus").textContent="Запрашиваем доступ к микрофону…";
+        try{
+          mediaStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+          const supported=["audio/webm;codecs=opus","audio/mp4","audio/webm","audio/ogg;codecs=opus"];
+          const mimeType=supported.find(type=>MediaRecorder.isTypeSupported(type))||"";
+          const options=mimeType?{mimeType,audioBitsPerSecond:64000}:{audioBitsPerSecond:64000};
+          mediaRecorder=new MediaRecorder(mediaStream,options);
+          audioChunks=[];discardRecording=false;
+          mediaRecorder.ondataavailable=event=>{if(event.data&&event.data.size)audioChunks.push(event.data);};
+          mediaRecorder.onerror=()=>{
+            releaseMicrophone();mediaRecorder=null;clearAudioPreview();
+            $("assistantStatus").textContent="Не удалось записать аудио. Проверьте разрешение на микрофон.";
+          };
+          mediaRecorder.onstop=()=>{
+            const recorder=mediaRecorder;
+            const type=(recorder&&recorder.mimeType)||"audio/webm";
+            mediaRecorder=null;releaseMicrophone();
+            $("assistantRecorder").classList.remove("recording");
+            $("assistantStop").hidden=true;$("assistantCancelRecording").hidden=true;
+            $("assistantMic").hidden=false;$("assistantMic").disabled=false;$("assistantMic").textContent="🎙 Записать ещё";
+            if(discardRecording){discardRecording=false;clearAudioPreview();$("assistantStatus").textContent="Запись отменена.";return;}
+            audioBlob=new Blob(audioChunks,{type});
+            if(audioBlob.size<256){clearAudioPreview();$("assistantStatus").textContent="Запись получилась пустой. Попробуйте ещё раз.";return;}
+            if(audioObjectUrl)URL.revokeObjectURL(audioObjectUrl);
+            audioObjectUrl=URL.createObjectURL(audioBlob);
+            $("assistantAudioPlayer").src=audioObjectUrl;
+            $("assistantRecordingPreview").hidden=false;
+            $("assistantRecordLabel").textContent="Запись готова к прослушиванию";
+            $("assistantStatus").textContent="Прослушайте запись. Когда будете готовы, нажмите «Отправить в AI».";
+            audioChunks=[];
+          };
+          mediaRecorder.start(250);
+          recordingStartedAt=Date.now();
+          $("assistantRecorder").classList.add("recording");
+          $("assistantRecordLabel").textContent="Идёт запись голоса";
+          $("assistantMic").hidden=true;$("assistantMic").disabled=false;
+          $("assistantStop").hidden=false;$("assistantCancelRecording").hidden=false;
+          $("assistantStatus").textContent="Запись идёт. Говорите спокойно и подробно. Для завершения нажмите «Остановить».";
+          updateRecordingClock();recordingTimer=setInterval(updateRecordingClock,500);
+        }catch(error){
+          releaseMicrophone();mediaRecorder=null;$("assistantMic").disabled=false;
+          $("assistantRecordLabel").textContent="Микрофон недоступен";
+          $("assistantStatus").textContent=error&&error.name==="NotAllowedError"?"Разрешите сайту доступ к микрофону в настройках браузера.":"Не удалось включить микрофон. Проверьте его подключение и разрешения.";
+        }
+      }
+      $("assistantMic").addEventListener("click",startAudioRecording);
+      $("assistantStop").addEventListener("click",()=>{
+        if(mediaRecorder&&mediaRecorder.state==="recording"){
+          $("assistantStatus").textContent="Останавливаем запись и готовим прослушивание…";
+          mediaRecorder.stop();
+        }
       });
-      $("assistantSend").addEventListener("click",async()=>{
-        const situation=$("assistantSituation").value.trim();if(situation.length<8){$("assistantStatus").textContent="Опишите ситуацию подробнее.";return;}
-        const b=$("assistantSend");b.disabled=true;$("assistantAnswer").hidden=true;$("assistantReferences").hidden=true;$("assistantStatus").textContent="Сопоставляем обстоятельства с законодательной базой…";
-        try{const data=await api("/api/assistant",{method:"POST",body:JSON.stringify({situation})});$("assistantAnswer").textContent=data.answer||"Помощник не вернул ответ.";$("assistantAnswer").hidden=false;if(data.references?.length){$("assistantReferences").textContent="Проверенные положения: "+data.references.join("; ");$("assistantReferences").hidden=false;}$("assistantStatus").textContent="Разбор готов. Проверьте факты и ссылки на статьи перед использованием.";}
-        catch(err){$("assistantStatus").textContent=err.message;}finally{b.disabled=false;}
+      $("assistantCancelRecording").addEventListener("click",()=>{
+        if(mediaRecorder&&mediaRecorder.state==="recording"){
+          discardRecording=true;$("assistantStatus").textContent="Отменяем запись…";mediaRecorder.stop();
+        }
+      });
+      $("assistantRetake").addEventListener("click",()=>{clearAudioPreview();startAudioRecording();});
+      $("assistantDiscard").addEventListener("click",()=>{
+        clearAudioPreview();$("assistantStatus").textContent="Запись удалена. Можно начать новую.";
+      });
+      async function analyzeSituation(situation){
+        if(situation.length<8){$("assistantStatus").textContent="Опишите ситуацию подробнее.";return;}
+        const button=$("assistantSend");button.disabled=true;
+        $("assistantAnswer").hidden=true;$("assistantReferences").hidden=true;
+        $("assistantStatus").textContent="Сопоставляем обстоятельства с законодательной базой…";
+        try{
+          const data=await api("/api/assistant",{method:"POST",body:JSON.stringify({situation})});
+          $("assistantAnswer").textContent=data.answer||"Помощник не вернул ответ.";
+          $("assistantAnswer").hidden=false;
+          if(data.references?.length){$("assistantReferences").textContent="Проверенные положения: "+data.references.join("; ");$("assistantReferences").hidden=false;}
+          $("assistantStatus").textContent="Разбор готов. Проверьте факты и ссылки на статьи перед использованием.";
+        }catch(err){$("assistantStatus").textContent=err.message;}
+        finally{button.disabled=false;}
+      }
+      $("assistantSend").addEventListener("click",()=>analyzeSituation($("assistantSituation").value.trim()));
+      $("assistantSendAudio").addEventListener("click",async()=>{
+        if(!audioBlob){$("assistantStatus").textContent="Сначала запишите и остановите голосовое сообщение.";return;}
+        const button=$("assistantSendAudio");button.disabled=true;
+        $("assistantMic").disabled=true;$("assistantRetake").disabled=true;$("assistantDiscard").disabled=true;
+        $("assistantAnswer").hidden=true;$("assistantReferences").hidden=true;
+        $("assistantStatus").textContent="Отправляем запись на расшифровку…";
+        try{
+          const mimeType=(audioBlob.type||"audio/webm").split(";")[0];
+          const extension=mimeType==="audio/mp4"? "mp4" : mimeType==="audio/ogg" ? "ogg" : mimeType==="audio/wav" ? "wav" : "webm";
+          const response=await fetch("/api/assistant/audio",{
+            method:"POST",credentials:"same-origin",cache:"no-store",
+            headers:{"Content-Type":mimeType,"X-Audio-Filename":"usss-voice."+extension},
+            body:audioBlob
+          });
+          const data=await response.json().catch(()=>({}));
+          if(!response.ok)throw new Error(data.error||"Не удалось отправить голосовую запись.");
+          const transcript=String(data.transcript||"").trim();
+          if(transcript.length<8)throw new Error("Не удалось распознать речь. Попробуйте перезаписать сообщение.");
+          const existing=$("assistantSituation").value.trim();
+          const situation=(existing?existing+"\n\n":"")+"Текст голосового сообщения:\n"+transcript;
+          if(situation.length>12000)throw new Error("Распознанный текст слишком длинный. Сократите описание перед отправкой.");
+          $("assistantSituation").value=situation;
+          $("assistantStatus").textContent="Голос распознан. Передаём ситуацию на правовой анализ…";
+          await analyzeSituation(situation);
+        }catch(err){$("assistantStatus").textContent=err.message;}
+        finally{
+          button.disabled=false;$("assistantMic").disabled=false;
+          $("assistantRetake").disabled=false;$("assistantDiscard").disabled=false;
+        }
       });
       (async()=>{try{const data=await api("/api/auth/me");if(data.user.status!=="approved")throw new Error("Аккаунт ещё ожидает подтверждения администратора.");show(data.user);}
       catch(e){loginView();const errorMessage=String(e.message);if(errorMessage.includes("страницу /admin"))message(errorMessage);else if(!errorMessage.includes("войти в аккаунт")&&!errorMessage.includes("подтверждён"))message("Сервис авторизации пока недоступен. Обновите страницу позднее.");}})();
