@@ -916,6 +916,55 @@
       const personNumberLookupPending = new Set();
       const normalizePersonKey = name => String(name || '').normalize('NFKC').replace(/\s+/g, ' ').trim().toLocaleLowerCase('ru').replace(/ё/g, 'е');
 
+      // COURT_NOTICE_CONTACTS_BEGIN
+      // Keep these locally saved RP contacts in sync with api.py's NOTIFICATION_CONTACTS.
+      const courtNoticeContacts = [
+        {
+          role: 'Генеральный прокурор',
+          name: 'Kez Orlov',
+          number: '27913542',
+          pattern: /(?:генеральн[а-яё]*\s+прокурор[а-яё]*|генпрокурор[а-яё]*)/iu
+        },
+        {
+          role: 'Руководство FIB',
+          name: 'Nik Morn',
+          number: '12221222',
+          pattern: /(?:\bFIB\b|\bFBI\b|Ф[ИI]Б[А-ЯЁ]*|федеральн[а-яё]*\s+бюр[а-яё]*(?:\s+расследован[а-яё]*)?)/iu
+        },
+        {
+          role: 'Администрация губернатора',
+          name: 'Leon Cardero',
+          number: '55668603',
+          pattern: /(?:администрац[а-яё]*\s+(?:губернатор[а-яё]*|губернаторск[а-яё]*)|губернаторск[а-яё]*\s+администрац[а-яё]*|администрац[а-яё]*\s+при\s+губернатор[а-яё]*)/iu
+        }
+      ];
+
+      function extractCourtNoticeContacts(sourceText) {
+        const sentences = String(sourceText || '')
+          .normalize('NFKC')
+          .replace(/\u00a0/g, ' ')
+          .replace(/\s+/g, ' ')
+          .split(/[.!?;]+/u);
+        const requestedAction = /(?:обяз[а-яё]*|поруч[а-яё]*|предпис[а-яё]*|возлож[а-яё]*|обеспеч[а-яё]*|уведом[а-яё]*|оповещ[а-яё]*|извест[а-яё]*|сообщ[а-яё]*|долож[а-яё]*|информир[а-яё]*|направ[а-яё]*|перед[а-яё]*|связ[а-яё]*|довест[а-яё]*\s+до\s+сведен[а-яё]*)/iu;
+        const negativeBefore = /(?:^|[^а-яё])не\s+(?:(?:нужно|следует|требуется|надо|стоит|должно|должен)\s+)?(?:обяз[а-яё]*|поруч[а-яё]*|предпис[а-яё]*|возлож[а-яё]*|уведом[а-яё]*|оповещ[а-яё]*|извест[а-яё]*|сообщ[а-яё]*|долож[а-яё]*|информир[а-яё]*|направ[а-яё]*|перед[а-яё]*)|без\s+(?:уведомлен[а-яё]*|оповещен[а-яё]*|информирован[а-яё]*)/iu;
+        const negativeAfter = /(?:уведом[а-яё]*|оповещ[а-яё]*|извест[а-яё]*|сообщ[а-яё]*|долож[а-яё]*|информир[а-яё]*)\s+не\s+(?:нужно|следует|требуется|надо|стоит|должно|должен)/iu;
+
+        return courtNoticeContacts
+          .map(contact => {
+            const matchIndex = sentences.findIndex(sentence =>
+              contact.pattern.test(sentence) &&
+              requestedAction.test(sentence) &&
+              !negativeBefore.test(sentence) &&
+              !negativeAfter.test(sentence)
+            );
+            return matchIndex < 0 ? null : { ...contact, matchIndex };
+          })
+          .filter(Boolean)
+          .sort((left, right) => left.matchIndex - right.matchIndex)
+          .map(({ role, name, number }) => ({ role, name, number }));
+      }
+      // COURT_NOTICE_CONTACTS_END
+
       async function personDirectoryRequest(path, payload) {
         const response = await fetch(path, {
           method: 'POST',
@@ -1446,9 +1495,21 @@
             if (text.trim()) texts.push(text);
           }
           if (!texts.length) throw new Error('В файлах не удалось распознать текст.');
-          const parsed = parseCourtDocuments(texts.join('\\n'));
-          const uniqueRecipients = splitRecipientInput(parsed.recipients.join('\\n'));
-          if (uniqueRecipients.length) $('recipient').value = uniqueRecipients.join('\\n');
+          const sourceText = texts.join("\n");
+          const parsed = parseCourtDocuments(sourceText);
+          const officeContacts = extractCourtNoticeContacts(sourceText);
+          officeContacts.forEach(contact => {
+            const key = normalizePersonKey(contact.name);
+            personNumberCache.set(key, contact.number);
+            // These are pre-approved saved RP contacts, so the asynchronous directory
+            // lookup must not overwrite their known numbers.
+            personNumberLookupDone.add(key);
+          });
+          const uniqueRecipients = splitRecipientInput([
+            ...parsed.recipients,
+            ...officeContacts.map(contact => contact.name)
+          ].join("\n"));
+          if (uniqueRecipients.length) $('recipient').value = uniqueRecipients.join("\n");
           if (parsed.caseType) $('caseType').value = parsed.caseType;
           if (parsed.documentType) $('documentType').value = parsed.documentType;
           if (parsed.usssInstructions) $('usssInstructions').value = parsed.usssInstructions;
@@ -1467,7 +1528,11 @@
           if (!parsed.actDate) missing.push('дату');
           $('aiStatus').textContent = missing.length
             ? 'Распознавание завершено. Не удалось уверенно определить: ' + missing.join(', ') + '. Проверьте и заполните эти поля вручную.'
-            : 'Готово: найдено уникальных получателей — ' + uniqueRecipients.length + '. Проверьте тексты перед отправкой.';
+            : 'Готово: найдено уникальных получателей — ' + uniqueRecipients.length + '.' +
+              (officeContacts.length
+                ? ' Добавлены уведомления ведомствам: ' + officeContacts.map(contact => contact.role + ' — ' + contact.name).join('; ') + '.'
+                : '') +
+              ' Проверьте тексты перед отправкой.';
         } catch (error) {
           $('aiStatus').textContent = error?.message || 'Не удалось обработать документы.';
         } finally {
