@@ -131,3 +131,6 @@ works while anonymous /api/auth/me and /api/library/criminal requests return HTT
 ## VDS test deployment
 
 The protected staff portal is being deployed from the dedicated `majestic-government-auth-ai` validation branch to `gov.cobaltinc.ru`. The feature remains separate from `main`; merging is not part of this test deployment. The existing Avito host continues to return HTTP 410 for the retired `/Majestic` path and is not modified by the site root.
+
+
+Validation deployment trigger: this update publishes the current authenticated staff portal from this branch to the VDS.
