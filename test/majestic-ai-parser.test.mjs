@@ -47,6 +47,31 @@ test("does not copy unrelated case deadlines into USSS instructions", () => {
   assert.equal(result.usssInstructions, "Обязать сотрудников USSS предоставить копии материалов дела.");
 });
 
+test("recognizes court bailiffs as the USSS assignee in an operative notification order", () => {
+  const source = "ОПРЕДЕЛИЛ: 1. Обязать судебных приставов уведомить всех участников процесса " +
+    "и направить им копию настоящего определения.";
+  const result = parseCourtDocuments(source);
+  assert.match(result.usssInstructions, /судебных приставов уведомить всех участников процесса/i);
+});
+
+test("recognizes Secret Service agents and inflected instruction verbs as USSS tasks", () => {
+  const source = "ПОСТАНОВИЛ: 1. Поручить агентам Секретной службы осуществлять уведомление " +
+    "прокурора Lin Fox о принятом постановлении. " +
+    "2. Сотрудникам Секретной службы предписывается направлять гражданину Nero Cardero копию акта.";
+  const result = parseCourtDocuments(source);
+  assert.match(result.usssInstructions, /агентам Секретной службы осуществлять уведомление/i);
+  assert.match(result.usssInstructions, /Сотрудникам Секретной службы предписывается направлять/i);
+  assert.ok(result.recipients.includes("Lin Fox"));
+  assert.ok(result.recipients.includes("Nero Cardero"));
+});
+
+test("does not turn a negated court-bailiff instruction into a USSS task", () => {
+  const result = parseCourtDocuments(
+    "ОПРЕДЕЛИЛ: 1. Судебные приставы не обязаны уведомлять участников процесса."
+  );
+  assert.equal(result.usssInstructions, "");
+});
+
 test("removes seal watermark and judge signature OCR noise from the last operative point", () => {
   const noisyDocument = pageOne +
     " E OF 5 AON A удк, Rt с Cg БОДЕ 2 НЫ “ME Dobrynya Hatred zE| г WW 8 М ) № 5 Окружной Судья AE И ef ND 4 ИДИ A TES";
