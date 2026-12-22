@@ -190,3 +190,46 @@ jobs:
             -o PubkeyAuthentication=no \
             -o ConnectTimeout=10 -o LogLevel=ERROR \
             "root@$VPS_HOST" 'set -Eeuo pipefail; trap "rm -f /tmp/majestic-groq-vds-smoke.py" EXIT; test -r /etc/majestic-government/groq.env; set -a; . /etc/majestic-government/groq.env; set +a; python3 /tmp/majestic-groq-vds-smoke.py'
+      - name: Probe alternative inference API connectivity from the VDS
+        if: always()
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          cat > "$RUNNER_TEMP/majestic-ai-endpoints.py" <<'PY'
+          import urllib.error
+          import urllib.request
+
+          targets = {
+              "OPENROUTER": "https://openrouter.ai/api/v1/models",
+              "CEREBRAS": "https://api.cerebras.ai/v1/models",
+              "MISTRAL": "https://api.mistral.ai/v1/models",
+              "GOOGLE_GEMINI": "https://generativelanguage.googleapis.com/v1beta/models",
+              "HUGGINGFACE": "https://router.huggingface.co/v1/models",
+          }
+          opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+          for name, url in targets.items():
+              request = urllib.request.Request(
+                  url,
+                  headers={
+                      "Accept": "application/json",
+                      "User-Agent": "MAJESTIC-GOVERNMENT/1.0 (+https://gov.cobaltinc.ru; API connectivity check)",
+                  },
+              )
+              try:
+                  with opener.open(request, timeout=15) as response:
+                      data = response.read(256)
+                      print(name + "_HTTP=" + str(response.status))
+                      print(name + "_REACHABLE=1")
+              except urllib.error.HTTPError as exc:
+                  print(name + "_HTTP=" + str(exc.code))
+                  print(name + "_SERVER=" + str(exc.headers.get("server", ""))[:100])
+                  print(name + "_REACHABLE=1")
+              except Exception as exc:
+                  print(name + "_REACHABLE=0 ERROR=" + type(exc).__name__)
+          PY
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$RUNNER_TEMP/vps_probe_known_hosts"
+          ACTUAL_FP="$(ssh-keygen -lf "$RUNNER_TEMP/vps_probe_known_hosts" -E sha256 | awk '{print $2}' | sort -u)"
+          test "$ACTUAL_FP" = "SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8"
+          sshpass -e scp -P "$VPS_SSH_PORT" -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/vps_probe_known_hosts" -o PreferredAuthentications=password -o PubkeyAuthentication=no -o ConnectTimeout=10 -o LogLevel=ERROR "$RUNNER_TEMP/majestic-ai-endpoints.py" "root@$VPS_HOST:/tmp/majestic-ai-endpoints.py"
+          sshpass -e ssh -p "$VPS_SSH_PORT" -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/vps_probe_known_hosts" -o PreferredAuthentications=password -o PubkeyAuthentication=no -o ConnectTimeout=10 -o LogLevel=ERROR "root@$VPS_HOST" 'python3 /tmp/majestic-ai-endpoints.py; rm -f /tmp/majestic-ai-endpoints.py'
