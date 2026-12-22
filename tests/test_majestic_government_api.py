@@ -1,4 +1,4 @@
-import hashlib, io, json, os, pathlib, sys, tempfile, threading, unittest, urllib.error, urllib.request, uuid
+import base64, hashlib, io, json, os, pathlib, sys, tempfile, threading, unittest, urllib.error, urllib.request, uuid
 from unittest import mock
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "deploy" / "majestic-government"))
 import api as service
@@ -30,6 +30,7 @@ class Tests(unittest.TestCase):
 
     def setUp(self):
         service.DB_PATH = self.root / (uuid.uuid4().hex + ".sqlite3")
+        service.TASK_DOCUMENTS_PATH = self.root / ("task-documents-" + uuid.uuid4().hex)
         service.ADMIN_BOOTSTRAP_TOKEN_SHA256 = hashlib.sha256(TEST_CODE.encode()).hexdigest()
         service.RATE_LIMITS.clear()
         service.init_db()
@@ -70,6 +71,26 @@ class Tests(unittest.TestCase):
             res = err
         raw = res.read()
         return res.status, json.loads(raw.decode()) if raw else {}
+
+    def call_binary(self, path):
+        headers = {}
+        if self.cookies:
+            headers["Cookie"] = "; ".join(f"{name}={value}" for name, value in self.cookies.items())
+        req = urllib.request.Request(self.base + path, headers=headers, method="GET")
+        try:
+            res = urllib.request.urlopen(req, timeout=5)
+        except urllib.error.HTTPError as err:
+            res = err
+        return res.status, res.headers, res.read()
+
+    def approve_registered_user(self, credentials):
+        with service.connect_db() as db:
+            user_id = db.execute(
+                "SELECT id FROM users WHERE username = ?", (credentials["username"],)
+            ).fetchone()["id"]
+        status, result = self.call("/api/admin/review", {"userId": user_id, "action": "approve"})
+        self.assertEqual(status, 200, result)
+        return user_id
 
     def payload(self, suffix=None):
         suffix = suffix or uuid.uuid4().hex[:8]
@@ -1840,3 +1861,149 @@ class Tests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_admin_task_upload_assigns_to_staff_and_completion_moves_to_history(self):
+        employee_one, _ = self.register()
+        employee_two, _ = self.register()
+        admin_status, admin = self.bootstrap()
+        self.assertEqual(admin_status, 201, admin)
+        admin_cookie = self.cookies.get("mg_admin_session")
+        self.assertTrue(admin_cookie)
+
+        one_id = self.approve_registered_user(employee_one)
+        two_id = self.approve_registered_user(employee_two)
+        source = b"%PDF-1.4\n% Majestic task test document\n%%EOF"
+        status, created = self.call("/api/admin/tasks", {
+            "title": "Ознакомиться с определением SC 811/01",
+            "description": "Изучить приложенный документ и выполнить поручение.",
+            "documentName": "SC-811-01.pdf",
+            "fileBase64": base64.b64encode(source).decode("ascii"),
+            "assignToAll": True,
+            "userIds": [],
+        })
+        self.assertEqual(status, 201, created)
+        self.assertEqual(created["task"]["assigned_count"], 2)
+
+        self.cookies = {"mg_admin_session": admin_cookie}
+        status, admin_tasks = self.call("/api/admin/tasks")
+        self.assertEqual(status, 200, admin_tasks)
+        self.assertEqual(len(admin_tasks["tasks"]), 1)
+        self.assertEqual(admin_tasks["tasks"][0]["assigned_count"], 2)
+        self.assertEqual(admin_tasks["tasks"][0]["completed_count"], 0)
+
+        self.cookies.clear()
+        status, login = self.call("/api/auth/login", {
+            "username": employee_one["username"], "password": employee_one["password"]
+        })
+        self.assertEqual(status, 200, login)
+        status, inbox = self.call("/api/tasks")
+        self.assertEqual(status, 200, inbox)
+        self.assertEqual(inbox["pending_count"], 1)
+        self.assertEqual(inbox["tasks"][0]["title"], "Ознакомиться с определением SC 811/01")
+        self.assertIsNone(inbox["tasks"][0]["completed_at"])
+
+        file_status, headers, downloaded = self.call_binary(
+            f"/api/tasks/{created['task']['id']}/document"
+        )
+        self.assertEqual(file_status, 200)
+        self.assertEqual(headers.get_content_type(), "application/pdf")
+        self.assertEqual(downloaded, source)
+
+        status, completed = self.call(f"/api/tasks/{created['task']['id']}/complete", {})
+        self.assertEqual(status, 200, completed)
+        status, inbox_after = self.call("/api/tasks")
+        self.assertEqual(status, 200, inbox_after)
+        self.assertEqual(inbox_after["pending_count"], 0)
+        self.assertIsNotNone(inbox_after["tasks"][0]["completed_at"])
+
+        # The task stays in history and is not removed after it is marked complete.
+        self.cookies = {"mg_admin_session": admin_cookie}
+        status, admin_after = self.call("/api/admin/tasks")
+        self.assertEqual(status, 200, admin_after)
+        self.assertEqual(admin_after["tasks"][0]["assigned_count"], 2)
+        self.assertEqual(admin_after["tasks"][0]["completed_count"], 1)
+
+        self.cookies.clear()
+        status, login_two = self.call("/api/auth/login", {
+            "username": employee_two["username"], "password": employee_two["password"]
+        })
+        self.assertEqual(status, 200, login_two)
+        status, second_inbox = self.call("/api/tasks")
+        self.assertEqual(status, 200, second_inbox)
+        self.assertEqual(second_inbox["pending_count"], 1)
+        self.assertIsNone(second_inbox["tasks"][0]["completed_at"])
+
+    def test_admin_can_assign_task_to_selected_staff_only(self):
+        employee_one, _ = self.register()
+        employee_two, _ = self.register()
+        admin_status, admin = self.bootstrap()
+        self.assertEqual(admin_status, 201, admin)
+        admin_cookie = self.cookies.get("mg_admin_session")
+        one_id = self.approve_registered_user(employee_one)
+        two_id = self.approve_registered_user(employee_two)
+
+        status, created = self.call("/api/admin/tasks", {
+            "title": "Только выбранному сотруднику",
+            "description": "Индивидуальное поручение.",
+            "documentName": "task.txt",
+            "fileBase64": base64.b64encode("Прочитать документ".encode()).decode("ascii"),
+            "assignToAll": False,
+            "userIds": [one_id],
+        })
+        self.assertEqual(status, 201, created)
+        self.assertEqual(created["task"]["assigned_count"], 1)
+
+        self.cookies.clear()
+        self.assertEqual(self.call("/api/auth/login", {
+            "username": employee_two["username"], "password": employee_two["password"]
+        })[0], 200)
+        status, inbox_two = self.call("/api/tasks")
+        self.assertEqual(status, 200, inbox_two)
+        self.assertEqual(inbox_two["tasks"], [])
+        self.assertEqual(inbox_two["pending_count"], 0)
+        file_status, _, _ = self.call_binary(
+            f"/api/tasks/{created['task']['id']}/document"
+        )
+        self.assertEqual(file_status, 404)
+        status, denied_complete = self.call(f"/api/tasks/{created['task']['id']}/complete", {})
+        self.assertEqual(status, 404, denied_complete)
+
+        self.cookies.clear()
+        self.assertEqual(self.call("/api/auth/login", {
+            "username": employee_one["username"], "password": employee_one["password"]
+        })[0], 200)
+        status, inbox_one = self.call("/api/tasks")
+        self.assertEqual(status, 200, inbox_one)
+        self.assertEqual(inbox_one["pending_count"], 1)
+
+        self.cookies = {"mg_admin_session": admin_cookie}
+        status, history = self.call("/api/admin/tasks")
+        self.assertEqual(status, 200, history)
+        self.assertEqual(history["tasks"][0]["assigned_count"], 1)
+
+    def test_task_routes_require_the_correct_authenticated_role(self):
+        self.assertEqual(self.call("/api/tasks")[0], 401)
+        self.assertEqual(self.call("/api/admin/tasks")[0], 401)
+        self.assertEqual(self.call("/api/admin/tasks", {
+            "title": "Denied", "description": "", "documentName": "x.txt",
+            "fileBase64": base64.b64encode(b"x").decode(), "assignToAll": True, "userIds": []
+        })[0], 401)
+        employee, _ = self.register()
+        self.assertEqual(self.call("/api/auth/login", {
+            "username": employee["username"], "password": employee["password"]
+        })[0], 200)
+        self.assertEqual(self.call("/api/admin/tasks")[0], 401)
+        self.assertEqual(self.call("/api/admin/tasks", {
+            "title": "Denied", "description": "", "documentName": "x.txt",
+            "fileBase64": base64.b64encode(b"x").decode(), "assignToAll": True, "userIds": []
+        })[0], 401)
+
+    def test_task_upload_rejects_unsupported_extensions_and_oversized_files(self):
+        self.assertEqual(self.bootstrap()[0], 201)
+        status, rejected = self.call("/api/admin/tasks", {
+            "title": "Не разрешённый формат", "description": "", "documentName": "payload.exe",
+            "fileBase64": base64.b64encode(b"x").decode(), "assignToAll": True, "userIds": []
+        })
+        self.assertEqual(status, 400, rejected)
+        self.assertIn("Поддерживаются только PDF", rejected["error"])
