@@ -528,22 +528,33 @@ systemctl is-active --quiet majestic-government.service || {
   systemctl status majestic-government.service --no-pager -l || true
   exit 30
 }
-# The legal assistant uses its local rules engine; no external AI credentials are required.
-python3 - "$API_DATA/app.sqlite3" <<'PY'
-import sqlite3
-import sys
-db = sqlite3.connect(sys.argv[1])
-counts = dict(db.execute(
-    "SELECT category, COUNT(*) FROM legal_articles GROUP BY category"
-).fetchall())
-expected = {"usss": 16, "criminal": 160, "administrative": 65}
+# The local engine imports the verified corpus explicitly as the same service account.
+# This avoids depending on stale systemd environment overrides or an old startup import.
+runuser -u majestic-government -- env \
+  MAJESTIC_DB_PATH="$API_DATA/app.sqlite3" \
+  MAJESTIC_KNOWLEDGE_PATH="$API_DATA/legal-corpus.json" \
+  PYTHONPATH="$API_DIR" \
+  /usr/bin/python3 - <<'PY'
+import api
+from collections import Counter
+
+required_categories = {"usss": 16, "criminal": 160, "administrative": 65}
+if not required_categories.items() <= api.CATEGORIES:
+    raise SystemExit("Deployment stopped: the installed API does not support all legal categories.")
+print("MAJESTIC_API_RUNTIME_CATEGORIES=" + ",".join(sorted(api.CATEGORIES)))
+
+api.import_knowledge_file()
+with api.connect_db() as db:
+    counts = dict(db.execute(
+        "SELECT category, COUNT(*) FROM legal_articles GROUP BY category"
+    ).fetchall())
 missing = {
-    key: (counts.get(key, 0), count)
-    for key, count in expected.items()
-    if counts.get(key, 0) < count
+    category: (counts.get(category, 0), expected)
+    for category, expected in required_categories.items()
+    if counts.get(category, 0) < expected
 }
 if missing:
-    raise SystemExit("Deployment stopped: private legal database failed verification: " + repr(missing))
+    raise SystemExit("Deployment stopped: private legal database failed verification after direct import: " + repr(missing))
 print("MAJESTIC_LEGAL_DATABASE_VERIFIED=usss:16,criminal:160,administrative:65")
 PY
 
