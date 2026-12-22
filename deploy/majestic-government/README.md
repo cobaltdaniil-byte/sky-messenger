@@ -86,7 +86,7 @@ The first administrator is provisioned only on `/admin` through a one-time boots
 
 The API migrates the existing SQLite user table in place. Accounts created by the earlier registration flow are not promoted to administrator; migrated accounts receive the pending status until reviewed. Existing hashes and account records are preserved.
 
-The administrator workspace is a standalone page at `https://gov.cobaltinc.ru/admin`, separate from the staff homepage. It supports pending requests and user status review. All admin endpoints check both an approved session and the `admin` role.
+The administrator workspace is a standalone page at `https://gov.cobaltinc.ru/admin`, separate from the staff homepage. It supports pending requests and user status review, lists only accounts with the `user` role, and excludes administrator accounts from staff totals. An administrator can create a staff account directly with RP name, static ID, login, and password; manually created staff accounts are immediately approved and can sign in. All admin endpoints check both an approved session and the `admin` role.
 
 The staff workspace contains the existing document constructor plus four private reference sections: general laws, the USSS law, the Criminal Code, and the Administrative Code. The separate AI assistant accepts text and browser-supported Russian speech input. Every library endpoint and assistant request is checked server-side against an approved user session.
 

@@ -61,7 +61,8 @@ jobs:
               'Панель администратора', 'id="loginForm"', 'id="bootstrapForm"',
               'id="setupLink"', '/api/admin/auth/login', '/api/admin/auth/me',
               '/api/admin/auth/logout', '/api/admin/requests', '/api/admin/users',
-              '/api/admin/review', '/api/admin/bootstrap',
+              '/api/admin/users/create', 'id="createStaffForm"',
+              'Создать сотрудника', '/api/admin/review', '/api/admin/bootstrap',
           ]
           missing = [item for item in required_home if item not in page]
           missing += [item for item in required_admin if item not in admin]

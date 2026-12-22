@@ -187,6 +187,56 @@ class Tests(unittest.TestCase):
         self.assertIn("mg_admin_session", self.cookies)
         self.assertEqual(self.call("/api/admin/auth/me")[1]["user"]["role"], "admin")
 
+    def test_admin_can_create_staff_and_admin_is_not_listed_as_employee(self):
+        status, admin = self.bootstrap()
+        self.assertEqual(status, 201, admin)
+        admin_id = admin["user"]["id"]
+        self.assertEqual(admin["user"]["role"], "admin")
+        self.assertEqual(self.call("/api/admin/requests")[1]["users"], [])
+        self.assertEqual(self.call("/api/admin/users")[1]["users"], [])
+
+        employee = self.payload("created" + uuid.uuid4().hex[:4])
+        status, created = self.call("/api/admin/users/create", employee)
+        self.assertEqual(status, 201, created)
+        self.assertEqual(created["user"]["role"], "user")
+        self.assertEqual(created["user"]["status"], "approved")
+        self.assertEqual(created["message"], "Сотрудник создан. Он уже может войти в кабинет.")
+        rows = self.call("/api/admin/users")[1]["users"]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["id"], created["user"]["id"])
+        self.assertEqual(rows[0]["role"], "user")
+        self.assertNotEqual(rows[0]["id"], admin_id)
+        self.assertEqual(self.call("/api/admin/requests")[1]["users"], [])
+        with service.connect_db() as db:
+            row = db.execute("SELECT reviewed_by, status, role FROM users WHERE id = ?", (created["user"]["id"],)).fetchone()
+        self.assertEqual(row["reviewed_by"], admin_id)
+        self.assertEqual(row["status"], "approved")
+        self.assertEqual(row["role"], "user")
+
+        # A created employee can sign in through the staff-only auth route.
+        status, signed_in = self.call("/api/auth/login", {
+            "username": employee["username"], "password": employee["password"]
+        })
+        self.assertEqual(status, 200, signed_in)
+        self.assertEqual(signed_in["user"]["role"], "user")
+        self.assertEqual(self.call("/api/auth/me")[1]["user"]["role"], "user")
+        self.assertEqual(self.call("/api/admin/auth/me")[1]["user"]["role"], "admin")
+
+        # Duplicate login/static IDs are still rejected.
+        self.assertEqual(self.call("/api/admin/users/create", employee)[0], 409)
+
+    def test_non_admin_cannot_create_staff(self):
+        employee, registration = self.register()
+        status, admin = self.bootstrap()
+        self.assertEqual(status, 201)
+        with service.connect_db() as db:
+            uid = db.execute("SELECT id FROM users WHERE username = ?", (employee["username"],)).fetchone()["id"]
+        self.assertEqual(self.call("/api/admin/review", {"userId": uid, "action": "approve"})[0], 200)
+        # Simulate the employee session in the user cookie only.
+        self.cookies = {"mg_session": self.cookies["mg_admin_session"]}
+        status, result = self.call("/api/admin/users/create", self.payload())
+        self.assertEqual(status, 401, result)
+
     def test_legacy_admin_cookie_cannot_enter_staff_portal(self):
         admin_status, admin = self.bootstrap()
         self.assertEqual(admin_status, 201, admin)

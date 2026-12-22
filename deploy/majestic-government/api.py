@@ -360,11 +360,11 @@ class Handler(BaseHTTPRequestHandler):
     def admin_user_rows(self, status: str | None = None):
         query = (
             "SELECT id, username, display_name, first_name, last_name, rp_name, static_id, "
-            "status, role, created_at FROM users"
+            "status, role, created_at FROM users WHERE role = 'user'"
         )
         params = ()
         if status:
-            query += " WHERE status = ?"
+            query += " AND status = ?"
             params = (status,)
         query += " ORDER BY created_at DESC, id DESC"
         with connect_db() as db:
@@ -444,6 +444,15 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(429, {"error": "Слишком много попыток первичной настройки. Повторите позже."})
                 return
             self.bootstrap_admin()
+            return
+        if path == "/api/admin/users/create":
+            admin = self.require_admin()
+            if not admin:
+                return
+            if not limited(self.client_key("admin-create-user"), 10):
+                self.send_json(429, {"error": "Слишком много попыток создания сотрудников. Повторите позже."})
+                return
+            self.create_staff(admin)
             return
         if path == "/api/admin/review":
             admin = self.require_admin()
@@ -554,6 +563,23 @@ class Handler(BaseHTTPRequestHandler):
             "status": "pending",
             "message": "Заявка отправлена администратору. Доступ откроется после подтверждения.",
             "user": clean_user(row),
+        })
+
+    def create_staff(self, admin):
+        try:
+            data = self.read_json()
+            row = self.insert_user(
+                data, role="user", status="approved", reviewer_id=admin["id"]
+            )
+        except ValueError as exc:
+            self.send_json(400, {"error": str(exc)})
+            return
+        except sqlite3.IntegrityError:
+            self.send_json(409, {"error": "Этот логин или игровой статик уже зарегистрирован."})
+            return
+        self.send_json(201, {
+            "user": clean_user(row),
+            "message": "Сотрудник создан. Он уже может войти в кабинет.",
         })
 
     def bootstrap_admin(self):
