@@ -625,7 +625,7 @@ def _active_legal_relationship_groups(situation: str) -> list[tuple[str, dict]]:
     if context["key"] == "violence_or_threat" or any(
         _positive_concept_present(situation, concept)
         for concept in ("physical_assault", "weapon_threat")
-    ) or bool(re.search(r"(применил\\w*\\s+(?:сил|спецсредств|оруж)|заламыва\\w*\\s+рук)", text)):
+    ) or bool(re.search(r"(применил\w*\s+(?:сил|спецсредств|оруж)|заламыва\w*\s+рук)", text)):
         add("force")
     if context["mission"] == "protective_escort":
         add("escort")
@@ -1302,15 +1302,15 @@ def _article_specific_review(situation: str, row: sqlite3.Row) -> dict | None:
     if category == "criminal" and article == "16.10.1":
         non_execution = _has_positive_action(
             situation,
-            r"(отказ\\w*|не\\s+исполн\\w*|уклон\\w*|воспрепятств\\w*|злостн\\w*|игнорир\\w*)",
+            r"(отказ\w*|не\s+исполн\w*|уклон\w*|воспрепятств\w*|злостн\w*|игнорир\w*)",
         )
         final_act = _has_positive_action(
             situation,
-            r"(вступил\\w*\\s+в\\s+законн\\w*\\s+силу|вступивш\\w*\\s+в\\s+законн\\w*\\s+силу|действующ\\w*\\s+(?:судебн\\w*\\s+)?(?:акт|решени|ордер))",
+            r"(вступил\w*\s+в\s+законн\w*\s+силу|вступивш\w*\s+в\s+законн\w*\s+силу|действующ\w*\s+(?:судебн\w*\s+)?(?:акт|решени|ордер))",
         )
         malicious = _has_positive_action(
             situation,
-            r"(злостн\\w*|умышленн\\w*\\s+неисполн|сознательн\\w*\\s+игнорир|повторн\\w*\\s+отказ)",
+            r"(злостн\w*|умышленн\w*\s+неисполн|сознательн\w*\s+игнорир|повторн\w*\s+отказ)",
         )
         if context["mission"] != "court_order_execution" or not non_execution:
             return result("excluded", "Статья относится к злостному неисполнению или воспрепятствованию исполнению конкретного акта, а не к обычному исполнению ордера.")
@@ -1324,48 +1324,48 @@ def _article_specific_review(situation: str, row: sqlite3.Row) -> dict | None:
     if category == "administrative" and article == "2.5":
         if not _positive_concept_present(situation, "physical_assault"):
             return result("excluded", "Нужны побои или иное насильственное действие; словесный конфликт сам по себе не подходит.")
-        if _has_positive_action(situation, r"(вред\\w*\\s+здоров\\w*|тяжк\\w*\\s+травм|перелом\\w*|кровотеч\\w*|госпитализир\\w*)"):
+        if _has_positive_action(situation, r"(вред\w*\s+здоров\w*|тяжк\w*\s+травм|перелом\w*|кровотеч\w*|госпитализир\w*)"):
             return result("excluded", "Статья 2.5 ограничена физической болью без вреда здоровью; при признаках вреда нужна отдельная проверка иной нормы.")
         pain = _has_positive_action(
             situation,
-            r"(физическ\\w*\\s+бол\\w*|причинил\\w*\\s+бол\\w*|жаловал\\w*\\s+на\\s+бол\\w*|бол\\w*\\s+после\\s+(?:удара|побо))",
+            r"(физическ\w*\s+бол\w*|причинил\w*\s+бол\w*|жаловал\w*\s+на\s+бол\w*|бол\w*\s+после\s+(?:удара|побо))",
         )
         return result("applicable" if pain else "conditional",
                       "Проверь физическую боль и отсутствие вреда здоровью; эти признаки разграничивают статью 2.5 и более тяжёлые составы.")
 
     if category == "administrative" and article == "2.1":
         conduct = _positive_concept_present(situation, "public_disorder") or _has_positive_action(
-            situation, r"(нецензурн\\w*\\s+бран\\w*|курил\\w*|курени\\w*|драк\\w*|оскорбительн\\w*\\s+приставал\\w*|размахивал\\w*\\s+(?:рукам|кулак)|громк\\w*\\s+музык)"
+            situation, r"(нецензурн\w*\s+бран\w*|курил\w*|курени\w*|драк\w*|оскорбительн\w*\s+приставал\w*|размахивал\w*\s+(?:рукам|кулак)|громк\w*\s+музык)"
         )
         if not conduct:
             return result("excluded", "Не описано конкретное действие из перечня мелкого хулиганства.")
         public_place = bool(re.search(
-            r"(общественн\\w*\\s+мест|публичн\\w*\\s+мест|улиц\\w*|площад\\w*|парк\\w*|холл|вестибюл\\w*|государственн\\w*\\s+(?:здани|учрежден)|правительственн\\w*\\s+(?:здани|учрежден))",
+            r"(общественн\w*\s+мест|публичн\w*\s+мест|улиц\w*|площад\w*|парк\w*|холл|вестибюл\w*|государственн\w*\s+(?:здани|учрежден)|правительственн\w*\s+(?:здани|учрежден))",
             text,
         ))
         return result("applicable" if public_place else "conditional",
                       "Проверь, относится ли место к общественным и подтверждено ли конкретное действие из перечня статьи.")
 
     if category == "administrative" and article == "2.2":
-        intoxication = _has_positive_action(situation, r"(опьян\\w*|пьян\\w*|распивал\\w*|распит\\w*|употреблял\\w*\\s+алкогол\\w*|наркотическ\\w*\\s+состояни)")
-        appearance = _has_positive_action(situation, r"(без\\s+(?:верхн\\w*\\s+)?одежд\\w*|раздет\\w*|без\\s+футболк\\w*|без\\s+рубашк\\w*)")
+        intoxication = _has_positive_action(situation, r"(опьян\w*|пьян\w*|распивал\w*|распит\w*|употреблял\w*\s+алкогол\w*|наркотическ\w*\s+состояни)")
+        appearance = _has_positive_action(situation, r"(без\s+(?:верхн\w*\s+)?одежд\w*|раздет\w*|без\s+футболк\w*|без\s+рубашк\w*)")
         if not (intoxication or appearance):
             return result("excluded", "Нет положительно описанного опьянения, распития или неприемлемого вида.")
-        if re.search(r"(пляж\\w*|водоем\\w*|водоём\\w*|развлекательн\\w*\\s+учрежден|увеселительн\\w*\\s+учрежден|дресс\\s*-?код|регламент\\w*\\s+посещени)", text):
+        if re.search(r"(пляж\w*|водоем\w*|водоём\w*|развлекательн\w*\s+учрежден|увеселительн\w*\s+учрежден|дресс\s*-?код|регламент\w*\s+посещени)", text):
             return result("excluded", "В описании может действовать прямо предусмотренное статьёй исключение для пляжа, развлекательного учреждения или установленного дресс-кода.")
-        public_place = bool(re.search(r"(общественн\\w*\\s+мест|публичн\\w*\\s+мест|улиц\\w*|площад\\w*|холл|вестибюл\\w*|государственн\\w*\\s+(?:здани|учрежден))", text))
+        public_place = bool(re.search(r"(общественн\w*\s+мест|публичн\w*\s+мест|улиц\w*|площад\w*|холл|вестибюл\w*|государственн\w*\s+(?:здани|учрежден))", text))
         return result("applicable" if public_place else "conditional",
                       "Проверь публичный характер места и исключения, прямо перечисленные в примечании к статье.")
 
     if category == "administrative" and article == "2.3":
-        gathering = bool(re.search(r"(митинг\\w*|собрани\\w*|публичн\\w*\\s+мероприят\\w*|пикет\\w*|демонстрац\\w*)", text))
-        breach = _has_positive_action(situation, r"(нарушил\\w*\\s+(?:установленн\\w*\\s+)?порядок|без\\s+согласовани\\w*|не\\s+согласовал\\w*|нарушени\\w*\\s+порядк\\w*\\s+проведен)")
+        gathering = bool(re.search(r"(митинг\w*|собрани\w*|публичн\w*\s+мероприят\w*|пикет\w*|демонстрац\w*)", text))
+        breach = _has_positive_action(situation, r"(нарушил\w*\s+(?:установленн\w*\s+)?порядок|без\s+согласовани\w*|не\s+согласовал\w*|нарушени\w*\s+порядк\w*\s+проведен)")
         if not gathering or not breach:
             return result("excluded", "Само мирное собрание или присутствие на митинге не образует нарушение порядка его организации или проведения.")
         return result("conditional", "Проверь конкретное нарушенное требование порядка проведения мероприятия и полномочия по его контролю.")
 
     if category == "administrative" and article == "3.4":
-        stalking_or_privacy = _has_positive_action(situation, r"(преследу\\w*|сталкин\\w*|телефонн\\w*\\s+террор\\w*|нарушил\\w*\\s+неприкосновенн\\w*\\s+частн\\w*\\s+жизн\\w*|распространил\\w*\\s+сведени\\w*\\s+о\\s+частн\\w*\\s+жизн\\w*)")
+        stalking_or_privacy = _has_positive_action(situation, r"(преследу\w*|сталкин\w*|телефонн\w*\s+террор\w*|нарушил\w*\s+неприкосновенн\w*\s+частн\w*\s+жизн\w*|распространил\w*\s+сведени\w*\s+о\s+частн\w*\s+жизн\w*)")
         return result("conditional" if stalking_or_privacy else "excluded",
                       "Проверь содержание, повторяемость и направленность преследования либо конкретное вмешательство в частную жизнь.")
 
@@ -1373,64 +1373,64 @@ def _article_specific_review(situation: str, row: sqlite3.Row) -> dict | None:
         damage = _positive_concept_present(situation, "property_damage")
         if not damage:
             return result("excluded", "Не описано повреждение чужого имущества.")
-        if _has_positive_action(situation, r"(случайн\\w*|неумышленн\\w*|не\\s+специальн\\w*)"):
+        if _has_positive_action(situation, r"(случайн\w*|неумышленн\w*|не\s+специальн\w*)"):
             return result("excluded", "Статья требует умышленного повреждения; описание указывает на случайность.")
-        intent = _has_positive_action(situation, r"(умышленн\\w*|специальн\\w*\\s+сломал\\w*|намеренн\\w*)")
+        intent = _has_positive_action(situation, r"(умышленн\w*|специальн\w*\s+сломал\w*|намеренн\w*)")
         return result("applicable" if intent else "conditional",
                       "Проверь чужую принадлежность имущества, умысел и отсутствие значительного ущерба.")
 
     if category == "administrative" and article == "3.11":
-        dwelling = bool(re.search(r"(жилищ\\w*|квартир\\w*|жил\\w*\\s+дом|частн\\w*\\s+дом|дом\\w*)", text))
-        entry = _has_positive_action(situation, r"(проник\\w*|вошел\\w*|вошёл\\w*|зашел\\w*|зашёл\\w*|вломил\\w*)")
-        against_will = _has_positive_action(situation, r"(против\\s+вол\\w*|без\\s+соглас\\w*|не\\s+разрешал\\w*|запретил\\w*\\s+вход)")
+        dwelling = bool(re.search(r"(жилищ\w*|квартир\w*|жил\w*\s+дом|частн\w*\s+дом|дом\w*)", text))
+        entry = _has_positive_action(situation, r"(проник\w*|вошел\w*|вошёл\w*|зашел\w*|зашёл\w*|вломил\w*)")
+        against_will = _has_positive_action(situation, r"(против\s+вол\w*|без\s+соглас\w*|не\s+разрешал\w*|запретил\w*\s+вход)")
         if not (dwelling and entry and against_will):
             return result("excluded", "Норма относится к жилищу и проникновению против воли проживающего; холл или офис сами по себе не являются жилищем.")
         return result("conditional", "Установи статус помещения как жилища, волю проживающего и отсутствие законного основания входа.")
 
     if category == "administrative" and article == "3.12":
-        journalist = bool(re.search(r"(журналист\\w*|репортер\\w*|корреспондент\\w*|weazel\\s*news|сотрудник\\w*\\s+сми)", text))
-        obstruction = _has_positive_action(situation, r"(запретил\\w*\\s+снимать|не\\s+дал\\w*\\s+снимать|препятств\\w*\\s+(?:съемк|съёмк|работ|получени|распространени)|отобрал\\w*\\s+камер|удалил\\w*\\s+запис|незаконн\\w*\\s+огранич\\w*\\s+прав\\w*\\s+журналист)")
+        journalist = bool(re.search(r"(журналист\w*|репортер\w*|корреспондент\w*|weazel\s*news|сотрудник\w*\s+сми)", text))
+        obstruction = _has_positive_action(situation, r"(запретил\w*\s+снимать|не\s+дал\w*\s+снимать|препятств\w*\s+(?:съемк|съёмк|работ|получени|распространени)|отобрал\w*\s+камер|удалил\w*\s+запис|незаконн\w*\s+огранич\w*\s+прав\w*\s+журналист)")
         if not (journalist and obstruction):
             return result("excluded", "Журналистская съёмка сама по себе не является воспрепятствованием; нужны конкретное незаконное ограничение и профессиональный контекст.")
         return result("conditional", "Проверь законность журналистской деятельности, конкретное ограничение и необходимость/соразмерность вмешательства.")
 
     if category == "administrative" and article == "5.2":
-        proceeding = bool(re.search(r"(задерж\\w*|арест\\w*|допрос\\w*|разбирательств\\w*|процессуальн\\w*\\s+действ\\w*)", text))
-        obstruction = _has_positive_action(situation, r"(мешал\\w*|препятств\\w*|вмешал\\w*|сорвал\\w*|блокировал\\w*)")
+        proceeding = bool(re.search(r"(задерж\w*|арест\w*|допрос\w*|разбирательств\w*|процессуальн\w*\s+действ\w*)", text))
+        obstruction = _has_positive_action(situation, r"(мешал\w*|препятств\w*|вмешал\w*|сорвал\w*|блокировал\w*)")
         if not (proceeding and obstruction):
             return result("excluded", "Статья относится к вмешательству именно в процесс задержания, ареста или разбирательства; обычный спор или присутствие недостаточны.")
         return result("conditional", "Проверь, что вмешательство совершено гражданским лицом или госслужащим и не содержит признаков уголовно наказуемого деяния.")
 
     if category == "administrative" and article == "6.4":
-        insult = _has_positive_action(situation, r"(оскорб\\w*|обматерил\\w*|обозвал\\w*|унижал\\w*|унижение\\s+чест\\w*|унижение\\s+достоинств\\w*)")
+        insult = _has_positive_action(situation, r"(оскорб\w*|обматерил\w*|обозвал\w*|унижал\w*|унижение\s+чест\w*|унижение\s+достоинств\w*)")
         if not insult:
             return result("excluded", "Несогласие, критика решения или спор без унижения чести и достоинства не равны оскорблению.")
         return result("conditional", "Проверь адресность, форму и содержание высказывания; не приравнивай критику или несогласие к оскорблению.")
 
     if category == "procedural" and article == "28":
-        personal_action = bool(re.search(r"(личн\\w*\\s+(?:обыск|досмотр)|прошмонал\\w*|обыскал\\w*\\s+(?:карман|человек)|досмотрел\\w*\\s+(?:человек|граждан|посетител))", text))
+        personal_action = bool(re.search(r"(личн\w*\s+(?:обыск|досмотр)|прошмонал\w*|обыскал\w*\s+(?:карман|человек)|досмотрел\w*\s+(?:человек|граждан|посетител))", text))
         if not personal_action:
             return None
-        detained = context["key"] == "detention" or _has_positive_action(situation, r"(задержал\\w*|арестовал\\w*|фактическ\\w*\\s+задержан)")
-        listed_place = bool(re.search(r"(капитол\\w*|зал\\w*\\s+суд\\w*|контрольно\\s*-?\\s*пропускн\\w*\\s+пункт|\\bкпп\\b|форт\\s+занкудо|непосредственн\\w*\\s+близост\\w*\\s+к\\s+охраняем\\w*\\s+лиц\\w*)", text))
+        detained = context["key"] == "detention" or _has_positive_action(situation, r"(задержал\w*|арестовал\w*|фактическ\w*\s+задержан)")
+        listed_place = bool(re.search(r"(капитол\w*|зал\w*\s+суд\w*|контрольно\s*-?\s*пропускн\w*\s+пункт|\bкпп\b|форт\s+занкудо|непосредственн\w*\s+близост\w*\s+к\s+охраняем\w*\s+лиц\w*)", text))
         if not (detained or listed_place):
             return result("excluded", "Часть 5 статьи 28 запрещает требовать личный досмотр вне прямо перечисленных случаев; обычный холл правительства в этом перечне не указан.")
         return result("conditional", "Установи точное основание: задержание/арест для личного обыска либо одно из специальных мест или условий для личного досмотра. Проверь исключение для госслужащих при исполнении и неприкосновенных лиц.")
 
     if category == "procedural" and article == "29":
-        vehicle = bool(re.search(r"(автомобил\\w*|машин\\w*|транспортн\\w*\\s+средств\\w*|багажник\\w*|бардач\\w*|капот\\w*)", text))
+        vehicle = bool(re.search(r"(автомобил\w*|машин\w*|транспортн\w*\s+средств\w*|багажник\w*|бардач\w*|капот\w*)", text))
         if not vehicle:
             return result("excluded", "Статья 29 относится к транспорту; к личному досмотру или обыску человека она не применяется.")
-        closed_compartment = _has_positive_action(situation, r"(открыл\\w*\\s+(?:багажник|бардачок|капот|закрыт\\w*\\s+отсек)|вскрыл\\w*\\s+(?:багажник|бардачок|закрыт\\w*\\s+отсек)|искал\\w*\\s+в\\s+закрыт\\w*)")
-        if closed_compartment and not _has_positive_action(situation, r"(ордер\\w*\\s+(?:car\\s*search|cs)|ордер\\w*\\s+на\\s+обыск\\s+транспорт)"):
+        closed_compartment = _has_positive_action(situation, r"(открыл\w*\s+(?:багажник|бардачок|капот|закрыт\w*\s+отсек)|вскрыл\w*\s+(?:багажник|бардачок|закрыт\w*\s+отсек)|искал\w*\s+в\s+закрыт\w*)")
+        if closed_compartment and not _has_positive_action(situation, r"(ордер\w*\s+(?:car\s*search|cs)|ордер\w*\s+на\s+обыск\s+транспорт)"):
             return result("conditional", "Визуальный осмотр не позволяет вскрывать закрытые отсеки. Проверь наличие ордера Car Search или иного прямо предусмотренного законом основания.")
         return result("conditional", "Раздели визуальный осмотр и обыск транспорта; проверь ориентировку/информацию для осмотра либо ордер Car Search для обыска.")
 
     if category == "procedural" and article == "36":
-        force_action = bool(re.search(r"(применил\\w*\\s+(?:физическ\\w*\\s+сил|спецсредств|оруж)|ударил\\w*|заломил\\w*\\s+рук|надел\\w*\\s+наручник|выстрел\\w*)", text))
+        force_action = bool(re.search(r"(применил\w*\s+(?:физическ\w*\s+сил|спецсредств|оруж)|ударил\w*|заломил\w*\s+рук|надел\w*\s+наручник|выстрел\w*)", text))
         if not force_action:
             return None
-        exceptional = _has_positive_action(situation, r"(стал\\w*\\s+свидетел\\w*\\s+преступлен|непосредственн\\w*\\s+угроз\\w*\\s+жизн|вооруженн\\w*\\s+толп|вооружен\\w*\\s+групп)")
+        exceptional = _has_positive_action(situation, r"(стал\w*\s+свидетел\w*\s+преступлен|непосредственн\w*\s+угроз\w*\s+жизн|вооруженн\w*\s+толп|вооружен\w*\s+групп)")
         return result("conditional", "Проверь последовательность стадий 1→5. Переход через стадии допустим только при прямо описанных в статье исключениях (свидетельство преступления либо указанная опасность); каждое применение силы должно быть объяснимо.")
 
     return None
