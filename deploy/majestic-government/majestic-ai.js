@@ -95,21 +95,19 @@ function validPersonName(value) {
 function extractedPersonName(value) {
   const words = clean(value).split(" ").filter(Boolean);
 
-  // RP names are written in English. OCR may attach the next Russian word
-  // "по" directly to the English surname: "Nero Carderoпо делу".
-  // Strip only those exact Cyrillic letters from an English final name token;
-  // do not fuzzy-match similar-looking surnames such as Cardero/Carderono.
-  if (words.length >= 2) {
-    const last = words[words.length - 1];
-    const attachedRussianPreposition = last.match(/^([A-Z][A-Za-z'-]{2,})по$/u);
-    if (attachedRussianPreposition) words[words.length - 1] = attachedRussianPreposition[1];
-  }
-
-  // A case-insensitive role regex can accidentally include short following
-  // prose tokens ("по", "на") as an extra name part. Prefer the longest valid
-  // two- or three-part English name and discard trailing prose.
+  // Role patterns can capture a following Russian word such as "делу".
+  // Check each possible two/three-part name ending, not only the end of the
+  // whole capture: OCR may glue the preposition "по" to an English surname.
   for (let count = Math.min(3, words.length); count >= 2; count -= 1) {
-    const candidate = validPersonName(words.slice(0, count).join(" "));
+    const candidateWords = words.slice(0, count);
+    const lastIndex = candidateWords.length - 1;
+    const attachedRussianPreposition = candidateWords[lastIndex].match(/^([A-Z][A-Za-z'-]{2,})по$/u);
+    if (attachedRussianPreposition) {
+      // RP first and last names are English; Cyrillic "по" is never part of
+      // the surname. Latin "po" is deliberately left untouched.
+      candidateWords[lastIndex] = attachedRussianPreposition[1];
+    }
+    const candidate = validPersonName(candidateWords.join(" "));
     if (candidate) return candidate;
   }
   return null;
