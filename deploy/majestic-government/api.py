@@ -528,7 +528,7 @@ def _lexicon_contains(value: str, concept: str) -> bool:
 def _has_refusal_to_leave(value: str) -> bool:
     text = _normalized_text(value)
     # "Не отказывается" is not a refusal; preserve this distinction before broad stem matching.
-    if re.search(r"\bне\s+отказ\w*\s+(?:выход\w*|уйти|уход\w*|покид\w*|освобожд\w*)", text):
+    if re.search(r"\bне\s+отказ\w*\s+(?:выход\w*|уйти|уход\w*|покин\w*|покид\w*|освобожд\w*)", text):
         return False
     return _lexicon_contains(value, "refusal_to_leave") or bool(re.search(
         r"(?:не\s+(?:выход\w*|уход\w*|покида\w*|собира\w*\s+(?:уходить|выходить))|"

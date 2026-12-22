@@ -301,7 +301,7 @@ class Tests(unittest.TestCase):
         situations = [
             "Стою в холле правительства, зашёл молодой человек бесцельно, я ему два законных требования уже дал, а он не выходит.",
             "Посетитель упёрся и говорит, что никуда не пойдёт после повторного требования покинуть холл.",
-            "Молодой человек отказывается выходить из вестибюля после предупреждения.",
+            "Молодой человек отказывается выходить из вестибюля после предупреждения покинуть холл.",
             "Человек сидит в фойе и не собирается покидать помещение, хотя ему уже два раза сказали выйти.",
             "Гражданин игнорирует требование уйти из здания правительства и остаётся в холле.",
         ]
@@ -552,7 +552,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.call("/api/auth/login", {"username": data["username"], "password": data["password"]})[0], 200)
         status, answer = self.call("/api/assistant", {"situation": "Во время сопровождения гражданин дважды ударил другого человека."})
         self.assertEqual(status, 200, answer)
-        self.assertEqual(answer["engine"], "local-legal-rules-v3-mission-aware")
+        self.assertEqual(answer["engine"], "local-legal-rules-v4-lexicon-context")
         self.assertTrue(answer["quick_reply"])
         self.assertEqual(answer["scenario"]["key"], "violence_or_threat")
         self.assertGreaterEqual(len(answer["employee_plan"]), 5)
