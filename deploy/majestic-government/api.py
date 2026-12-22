@@ -1202,7 +1202,7 @@ def _call_local_language_model(situation: str, context: dict, matches: list[sqli
             "Никаких встречных вопросов пользователю."
         ]
     }
-    for provider, request_url    for provider, request_url, request_model, request_timeout, request_api_key in providers:
+    for provider, request_url, request_model, request_timeout, request_api_key in providers:
         request_payload = {
             "model": request_model,
             "messages": [
