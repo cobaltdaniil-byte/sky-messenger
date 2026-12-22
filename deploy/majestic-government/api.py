@@ -543,6 +543,9 @@ def interpret_situation_context(value: str) -> dict:
     elif has(r"(напал\w*|нападени\w*|удар\w*|избил\w*|оружи\w*|выстрел\w*|угрожа\w*)"):
         scenario = "violence_or_threat"
         label = "Насилие, угроза или оружие"
+    elif has(r"(материл\w*|ругал\w* матом|нецензурн\w* бран\w*|дебош|хулиган\w*|нарушал\w* общественн\w* поряд\w*)"):
+        scenario = "public_disorder"
+        label = "Нарушение общественного порядка"
     elif has(r"(ордер\w*|постановлен\w*|решени\w* суда|приказ\w*|распоряж\w*|предписан\w*)"):
         scenario = "official_document"
         label = "Исполнение официального документа или распоряжения"
@@ -565,13 +568,26 @@ def interpret_situation_context(value: str) -> dict:
 def primary_spoken_reply(situation: str, answer: str) -> str:
     """Pick a phrase the employee can say immediately; keep it separate from the memo."""
     context = interpret_situation_context(situation)
+    agency = "ESS" if re.search(r"\bess\b", _normalized_text(situation)) else "USSS"
     if context["key"] == "prosecutor_escort_stop":
         return (
-            "Я сотрудник USSS, нахожусь при исполнении и сопровождаю прокурора. "
+            f"Я сотрудник {agency}, нахожусь при исполнении и сопровождаю прокурора. "
             "Уточните, пожалуйста: вы требуете остановиться мне, сопровождаемому прокурору "
             "или всей группе? На каком правовом основании и по какому документу "
-            "вы требуете остановиться. "
-            "Я готов взаимодействовать в рамках закона и сообщу руководству USSS."
+            "вы требуете остановиться? Я готов взаимодействовать в рамках закона "
+            f"и сообщу руководству {agency}."
+        )
+
+    if context["key"] == "violence_or_threat":
+        return (
+            f"Я сотрудник {agency}. Прекратите физическое воздействие и отойдите от другого участника. "
+            "Я фиксирую обстоятельства, устанавливаю участников и проверяю основания для дальнейших мер. "
+            "Не предпринимайте действий, которые могут усугубить ситуацию."
+        )
+    if context["key"] == "public_disorder":
+        return (
+            f"Я сотрудник {agency}. Прошу прекратить действия, нарушающие общественный порядок. "
+            "Я фиксирую происходящее и разъясню дальнейшие законные требования после проверки обстоятельств."
         )
 
     phrase_section = answer
