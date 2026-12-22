@@ -712,6 +712,55 @@ def is_usss_interference_case(value: str) -> bool:
     return any(re.search(pattern, text) for pattern in patterns)
 
 
+SEMANTIC_CONCEPT_GROUPS = {
+    # Everyday wording -> legal language used in statute titles and article text.
+    "physical_assault": (
+        "ударил", "удар", "бил", "избил", "побил", "дрался", "напал",
+        "причинил физическую боль", "нанес боль", "нанёс боль", "побои",
+        "физическое насилие",
+    ),
+    "injury": (
+        "травма", "перелом", "кровотечение", "ранение", "вред здоровью",
+        "повредил здоровье", "телесное повреждение", "увечье",
+    ),
+    "noncompliance": (
+        "не подчинился", "не подчиняется", "ослушался", "отказался выполнить",
+        "игнорировал требование", "игнорирует требование", "не исполнил приказ",
+        "не выполнил распоряжение", "неповиновение",
+    ),
+    "obstruction": (
+        "мешал работе", "мешал работать", "не давал работать", "блокировал проход",
+        "не пропускал", "сорвал работу", "вмешался в исполнение обязанностей",
+        "препятствовал исполнению", "воспрепятствование",
+    ),
+    "public_disorder": (
+        "матерился", "ругался матом", "нецензурная брань", "орал", "кричал",
+        "приставал", "нарушал порядок", "дебош", "хулиганил",
+    ),
+    "property_damage": (
+        "сломал", "разбил", "испортил", "повредил имущество", "уничтожил имущество",
+        "разрушил", "царапал автомобиль", "повреждение имущества",
+    ),
+    "weapon_threat": (
+        "пистолет", "огнестрельное оружие", "холодное оружие", "стрелял",
+        "выстрелил", "угрожал оружием", "направил оружие", "вооруженное нападение",
+        "вооружённое нападение",
+    ),
+    "search_and_seizure": (
+        "обыск", "досмотр", "проверить сумку", "проверить вещи", "личные вещи",
+        "изъять", "изъятие имущества", "изъял предмет",
+    ),
+    "detention": (
+        "задержать", "задержание", "арестовать", "наручники", "доставить в участок",
+        "ограничить свободу", "не отпускать",
+    ),
+    "controlled_substances": (
+        "наркотики", "наркотическое вещество", "психотропное вещество",
+        "запрещенные вещества", "запрещённые вещества", "хранение наркотиков",
+    ),
+}
+
+
 def _row_relevance_score(situation: str, row) -> int:
     text = _normalized_text(situation)
     category = row["category"]
@@ -733,6 +782,19 @@ def _row_relevance_score(situation: str, row) -> int:
         if score:
             return score
 
+    searchable = _normalized_text(
+        row["law_title"] + " " + row["article"] + " " + row["title"] + " " + row["body"]
+    )
+    title = _normalized_text(row["title"])
+    for concept_terms in SEMANTIC_CONCEPT_GROUPS.values():
+        situation_has_concept = any(_normalized_text(term) in text for term in concept_terms)
+        if not situation_has_concept:
+            continue
+        article_has_concept = any(_normalized_text(term) in searchable for term in concept_terms)
+        if article_has_concept:
+            title_has_concept = any(_normalized_text(term) in title for term in concept_terms)
+            score += 7 if title_has_concept else 3
+
     tokens = set(re.findall(r"[a-zа-яё0-9]{3,}", text))
     stop = {
         "когда", "если", "который", "которая", "которые", "чтобы", "после",
@@ -742,10 +804,6 @@ def _row_relevance_score(situation: str, row) -> int:
         "the", "and", "that", "with", "from",
     }
     tokens -= stop
-    searchable = _normalized_text(
-        row["law_title"] + " " + row["article"] + " " + row["title"] + " " + row["body"]
-    )
-    title = _normalized_text(row["title"])
     for token in tokens:
         if token in searchable:
             score += 4 if token in title else 1
