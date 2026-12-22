@@ -584,7 +584,7 @@ class Tests(unittest.TestCase):
         self.assertIn("сопровождение / охрана", context["actions"])
         escort_answer = service.local_legal_analysis(escort, service.legal_matches(escort))
         spoken = service.primary_spoken_reply(escort, escort_answer)
-        self.assertIn("Я сотрудник USSS", spoken)
+        self.assertIn("Я сотрудник ЕСС", spoken)
         self.assertNotIn("Я сотрудник ESS", spoken)
         self.assertIn("на каком правовом основании", spoken.lower())
 
@@ -595,7 +595,7 @@ class Tests(unittest.TestCase):
         detention_reply = service.primary_spoken_reply(
             detention, service.local_legal_analysis(detention, service.legal_matches(detention))
         )
-        self.assertIn("Я сотрудник USSS", detention_reply)
+        self.assertIn("Я сотрудник ЕСС", detention_reply)
         self.assertIn("безопасность участников", detention_reply.lower())
         self.assertNotIn("кто принимает решение", detention_reply.lower())
 
@@ -1231,10 +1231,10 @@ class Tests(unittest.TestCase):
         search = service.primary_spoken_reply(
             "Я сотрудник USSS. Необходимо провести досмотр личных вещей посетителя.", ""
         )
-        self.assertIn("Я сотрудник USSS", detention)
+        self.assertIn("Я сотрудник ЕСС", detention)
         self.assertIn("основание", detention.lower())
         self.assertNotIn("Уточните, пожалуйста", detention)
-        self.assertIn("Я сотрудник USSS", search)
+        self.assertIn("Я сотрудник ЕСС", search)
         self.assertIn("досмотр", search.lower())
         self.assertNotIn("Уточните, пожалуйста", search)
 
