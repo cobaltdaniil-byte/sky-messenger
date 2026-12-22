@@ -130,6 +130,22 @@ function extractListedPersonNames(value) {
     .filter(Boolean);
 }
 
+function repairAttachedOcrPreposition(name, sourceText) {
+  const words = clean(name).split(" ").filter(Boolean);
+  if (words.length < 2 || !/(?:no|по)$/iu.test(words.at(-1))) return name;
+  const escapedName = words.map(word => word.replace(/[.*+?^${}()|[\]\\]/g, "\\function extractListedPersonNames(value) {
+  return String(value ?? "")
+    .split(/\s*(?:,|;|&|\/)\s*|\s+и\s+/u)
+    .map(extractedPersonName)
+    .filter(Boolean);
+}")).join("\\s+");
+  const continuation = "(?:делу|дела|делом|вопросу|настоящему|этому|иску|определению|решению|постановлению|ходатайству|заявлению|суду)";
+  const pattern = new RegExp("(?:^|[^\\p{L}])" + escapedName + "(?=\\s+" + continuation + "\\b)", "iu");
+  if (!pattern.test(String(sourceText ?? ""))) return name;
+  words[words.length - 1] = words.at(-1).replace(/(?:no|по)$/iu, "");
+  return words.join(" ");
+}
+
 // Keep OCR-derived judicial instructions clean of pale seal and judge-signature overlays.
 function removeSignatureAndOcrNoise(point) {
   let result = String(point ?? "").trim();
@@ -326,7 +342,9 @@ export function parseCourtDocuments(sourceText) {
     actDate,
     actNumber,
     // Keep document order so the first clean occurrence is the displayed name.
-    recipients: deduplicateRecipients([...recipients, ...prosecutors]),
+    recipients: deduplicateRecipients(
+      [...recipients, ...prosecutors].map(name => repairAttachedOcrPreposition(name, text))
+    ),
     sourceLength: text.length
   };
 }
