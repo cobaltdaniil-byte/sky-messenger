@@ -122,6 +122,7 @@ jobs:
               "def recognize_rp_entities", "def _call_local_language_model", "def _validate_local_model_result", "def _model_grounded_answer", "local-language-model-grounded-v1",
               "MAJESTIC_LLM_ENABLED", "LOCAL_LLM_URL", "def _local_model_ready",
               "def _load_recognition_lexicon", "def _lexicon_contains", "def is_usss_lobby_refusal_case", "def local_usss_lobby_refusal_analysis",
+              "SEMANTIC_CONCEPT_GROUPS", "def _model_candidates", "def recognize_rp_entities",
               '"quick_reply": quick_reply', '"employee_plan": action_plan["steps"]', '"checks_to_verify": action_plan["checks_to_verify"]', '"engine": engine', '"ai_mode": "local-language-model" if model_result else "local-rules-fallback"',
               '"local-legal-rules-v4-lexicon-context"', '"local-language-model-grounded-v1"',
               "def transcribe_recording", "def transcribe_assistant_audio",
@@ -142,7 +143,7 @@ jobs:
               raise SystemExit("Nginx API route upload limits are missing.")
           if 'vosk-model-small-ru-0.22' not in installer or 'vosk==0.3.45' not in installer or 'ffmpeg' not in installer or '/venv/bin/python' not in installer:
               raise SystemExit("VDS-local Russian speech recognition runtime is not installed by the deployment script.")
-          for marker in ("MAJESTIC_LOCAL_LLM_TIER", "majestic-government-llm.service", "127.0.0.1:9931", "rules-fallback", "GigaChat3.1-10B-A1.8B-GGUF", "Qwen3-4B-GGUF", "Qwen3-1.7B-GGUF"):
+          for marker in ("MAJESTIC_LOCAL_LLM_TIER", "majestic-government-llm.service", "majestic-government-model.service", "llama service run", "127.0.0.1:9931", "/v1/models", "rules-fallback", "GigaChat3.1-10B-A1.8B-GGUF", "ggml-org/Qwen3-4B-GGUF", "ggml-org/Qwen3-1.7B-GGUF"):
               if marker not in installer:
                   raise SystemExit("VDS local LLM deployment is missing: " + marker)
           auth = re.search(r'<script>\s*(.*?)</script>', page, re.S)
