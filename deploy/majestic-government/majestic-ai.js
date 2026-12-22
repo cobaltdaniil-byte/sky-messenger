@@ -30,6 +30,16 @@ const samePersonName = (left, right) => {
   // Compare compact normalized forms before applying the stricter middle-name rules.
   if (a.join("") === b.join("")) return true;
 
+  // OCR may append one or two stray trailing characters to a long surname
+  // (for example, "Cardero" -> "Carderono"). Require an exact first name.
+  if (a.length === 2 && b.length === 2 && a[0] === b[0]) {
+    const shorter = a[1].length <= b[1].length ? a[1] : b[1];
+    const longer = a[1].length > b[1].length ? a[1] : b[1];
+    if (shorter.length >= 6 && longer.startsWith(shorter) && longer.length - shorter.length <= 2) {
+      return true;
+    }
+  }
+
   // A role-specific extraction may omit the middle name. Treat "First Last"
   // and "First Middle Last" as the same person, but do not merge two different
   // three-part names that happen to share the same first and last names.
@@ -42,6 +52,15 @@ const samePersonName = (left, right) => {
   return false;
 };
 
+export const splitRecipientInput = input => {
+  const normalized = String(input ?? "")
+    .replace(/\\r\\n|\\n|\\r/g, "\n")
+    .replace(/\r\n?/g, "\n");
+  return deduplicateRecipients(
+    normalized.split(/[\n\u2028\u2029;]+/).map(name => name.trim()).filter(Boolean)
+  );
+};
+
 export const deduplicateRecipients = values => {
   const result = [];
   for (const value of values) {
@@ -51,7 +70,21 @@ export const deduplicateRecipients = values => {
       continue;
     }
 
-    // Keep the most complete display name if one occurrence includes a middle name.
+    // Prefer the shorter form when OCR merely appended 1-2 trailing surname characters.
+    const existingParts = normalizePersonNameKey(result[existingIndex]).split(" ").filter(Boolean);
+    const candidateParts = normalizePersonNameKey(value).split(" ").filter(Boolean);
+    if (existingParts.length === 2 && candidateParts.length === 2 && existingParts[0] === candidateParts[0]) {
+      const existingSurname = existingParts[1];
+      const candidateSurname = candidateParts[1];
+      const shorter = existingSurname.length <= candidateSurname.length ? existingSurname : candidateSurname;
+      const longer = existingSurname.length > candidateSurname.length ? existingSurname : candidateSurname;
+      if (shorter.length >= 6 && longer.startsWith(shorter) && longer.length - shorter.length <= 2) {
+        if (candidateSurname.length < existingSurname.length) result[existingIndex] = value;
+        continue;
+      }
+    }
+
+    // Otherwise keep the most complete display name if one occurrence includes a middle name.
     const existingWords = clean(result[existingIndex]).split(" ").length;
     const candidateWords = clean(value).split(" ").length;
     if (candidateWords > existingWords) result[existingIndex] = value;
