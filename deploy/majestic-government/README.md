@@ -78,15 +78,15 @@ asset or additional Nginx route is required.
 
 ## Staff registration, approval and administrator workspace
 
-Registration requires: first name, last name, in-game name, in-game static ID, a separate login, password, and repeated password. Email is not requested. The login remains the credential used at sign-in. Passwords are stored as salted scrypt hashes.
+Staff registration requires only an in-game name, in-game static ID, a separate login, password, and repeated password. There are no separate first-name/last-name fields and no email field. The login remains the credential used at sign-in. Passwords are stored as salted scrypt hashes.
 
-New registrations are created with status `pending`; no session is issued until an administrator approves the request. A pending or rejected user cannot read the legal library or call the assistant. The in-app administrator panel lists pending registrations and lets the administrator approve or reject them. Static IDs and logins must be unique.
+New registrations are created with status `pending`; no session is issued until an administrator approves the request. A pending or rejected user cannot read the legal library or call the assistant. The separate administrator page at `/admin` lists pending registrations and lets the administrator approve or reject them. Static IDs and logins must be unique.
 
-The first administrator is provisioned through a one-time bootstrap form protected by a high-entropy code. The verifier is stored as a SHA-256 hash in the private API source; the plaintext code is never stored in the repository or deployment logs. Once the first approved administrator exists, the bootstrap endpoint permanently refuses further administrator creation. The owner receives the bootstrap code separately and must use it once to create the administrator's personal name, RP name, static ID, login and password.
+The first administrator is provisioned only on `/admin` through a one-time bootstrap form protected by a high-entropy code. The verifier is stored as a SHA-256 hash in the private API source; the plaintext code is never stored in the repository or deployment logs. Once the first approved administrator exists, the bootstrap endpoint permanently refuses further administrator creation. The owner receives the bootstrap code separately and must use it once to create the administrator's personal name, RP name, static ID, login and password.
 
 The API migrates the existing SQLite user table in place. Accounts created by the earlier registration flow are not promoted to administrator; migrated accounts receive the pending status until reviewed. Existing hashes and account records are preserved.
 
-The administrator workspace is server-protected and supports pending requests and user status review. All admin endpoints check both an approved session and the `admin` role. It is not sufficient to hide the admin navigation button in the browser.
+The administrator workspace is a standalone page at `https://gov.cobaltinc.ru/admin`, separate from the staff homepage. It supports pending requests and user status review. All admin endpoints check both an approved session and the `admin` role.
 
 The staff workspace contains the existing document constructor plus four private reference sections: general laws, the USSS law, the Criminal Code, and the Administrative Code. The separate AI assistant accepts text and browser-supported Russian speech input. Every library endpoint and assistant request is checked server-side against an approved user session.
 
