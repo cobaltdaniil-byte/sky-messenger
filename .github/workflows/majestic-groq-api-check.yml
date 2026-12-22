@@ -131,27 +131,48 @@ jobs:
               },
               method="POST",
           )
-          try:
-              with urllib.request.urlopen(request, timeout=45) as response:
-                  result = json.loads(response.read(1_000_000).decode("utf-8"))
-              answer = json.loads(result["choices"][0]["message"]["content"])
+          import urllib.request
+
+          def verify_result(raw_result):
+              answer = json.loads(raw_result["choices"][0]["message"]["content"])
               if answer.get("vds_ready") is not True:
                   raise RuntimeError("The deployed VDS received an unexpected model response.")
-          except urllib.error.HTTPError as exc:
-              raw = ""
+
+          def report_http_error(label, exc):
+              print("VDS_GROQ_" + label + "_HTTP=" + str(exc.code))
+              for header in ("server", "cf-ray", "via", "content-type"):
+                  value = str(exc.headers.get(header, ""))[:180]
+                  if value:
+                      print("VDS_GROQ_" + label + "_" + header.upper().replace("-", "_") + "=" + value)
               try:
                   raw = exc.read().decode("utf-8", errors="replace")
               except Exception:
-                  pass
-              raw = raw.replace(key, "[redacted]")[:700]
-              print("::error::VDS Groq inference failed: HTTP " + str(exc.code))
+                  raw = ""
+              raw = raw.replace(key, "[redacted]")[:400]
               if raw:
-                  print("Provider response: " + raw)
-              sys.exit(1)
-          except Exception as exc:
-              print("::error::VDS Groq inference failed: " + type(exc).__name__)
-              sys.exit(1)
-          print("GROQ_VDS_INFERENCE_SMOKE_TEST=ok MODEL=openai/gpt-oss-120b")
+                  print("VDS_GROQ_" + label + "_BODY=" + raw)
+
+          proxy_present = any(os.environ.get(name) for name in (
+              "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"
+          ))
+          print("VDS_PROXY_ENV_PRESENT=" + ("1" if proxy_present else "0"))
+
+          default_opener = urllib.request.build_opener()
+          direct_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+          for label, opener in (("DEFAULT", default_opener), ("DIRECT", direct_opener)):
+              try:
+                  with opener.open(request, timeout=45) as response:
+                      result = json.loads(response.read(1_000_000).decode("utf-8"))
+                  verify_result(result)
+                  print("GROQ_VDS_INFERENCE_SMOKE_TEST=ok MODEL=openai/gpt-oss-120b TRANSPORT=" + label.lower())
+                  sys.exit(0)
+              except urllib.error.HTTPError as exc:
+                  report_http_error(label, exc)
+              except Exception as exc:
+                  print("VDS_GROQ_" + label + "_ERROR=" + type(exc).__name__)
+
+          print("::error::Groq rejected or could not reach the VDS through both default and direct transports.")
+          sys.exit(1)
           PY
           trap 'rm -f "$RUNNER_TEMP/majestic-groq-vds-smoke.py"' EXIT
           sshpass -e scp -P "$VPS_SSH_PORT" \
