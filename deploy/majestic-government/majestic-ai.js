@@ -9,9 +9,10 @@ const normalizePersonNameKey = value => clean(value)
   .replace(/[\u0300-\u036f]/g, "")
   .toLocaleLowerCase("ru-RU")
   // OCR can mix visually identical Latin and Cyrillic characters in one name.
-  .replace(/[авекмнорстхуё]/g, char => ({
+  .replace(/[авекмнорстхуёіјѕӏ]/g, char => ({
     "а": "a", "в": "b", "е": "e", "к": "k", "м": "m", "н": "h",
-    "о": "o", "р": "p", "с": "c", "т": "t", "х": "x", "у": "y", "ё": "e"
+    "о": "o", "р": "p", "с": "c", "т": "t", "х": "x", "у": "y", "ё": "e",
+    "і": "i", "ј": "j", "ѕ": "s", "ӏ": "l"
   })[char] ?? char)
   .replace(/[‐‑‒–—-]/g, " ")
   .replace(/[’`´]/g, "'")
@@ -24,6 +25,10 @@ const samePersonName = (left, right) => {
   const b = normalizePersonNameKey(right).split(" ").filter(Boolean);
   if (!a.length || !b.length) return false;
   if (a.join(" ") === b.join(" ")) return true;
+
+  // OCR sometimes joins a first/last name into one token in one occurrence.
+  // Compare compact normalized forms before applying the stricter middle-name rules.
+  if (a.join("") === b.join("")) return true;
 
   // A role-specific extraction may omit the middle name. Treat "First Last"
   // and "First Middle Last" as the same person, but do not merge two different
