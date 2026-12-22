@@ -304,8 +304,8 @@ export function parseCourtDocuments(sourceText) {
     ? dateMatch[3] + "-" + dateMatch[2].padStart(2, "0") + "-" + dateMatch[1].padStart(2, "0")
     : "";
 
-  // The first non-empty line of the actual document is authoritative for
-  // the court. Ignore only the filename separators added when files are combined.
+  // Only the first non-empty line of the primary source document is authoritative.
+  // If that line does not identify a court, leave the field blank; do not infer it from later text. Ignore only the filename separators added when files are combined.
   // Never search the full body: later mentions of an appellate/supreme court are
   // history or references and must not relabel the court issuing this document.
   const courtTypePatterns = [
