@@ -279,6 +279,17 @@
     .assistant-controls{margin-top:12px}
     .assistant-status{min-height:17px;margin-top:12px;color:#858894;font-size:10px;line-height:1.5}
     .assistant-answer{margin-top:17px;padding:18px;border:1px solid #e2dce0;border-radius:15px;background:#fff;color:#44414a;font-size:12px;line-height:1.75;white-space:pre-wrap}
+    .assistant-quick-reply{margin-top:15px;padding:18px;border:1px solid #f1a9c0;border-radius:16px;background:linear-gradient(140deg,#fff1f6 0%,#fff 78%);box-shadow:0 10px 24px rgba(217,0,75,.09)}
+    .assistant-quick-reply[hidden]{display:none}
+    .assistant-quick-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:11px}
+    .assistant-quick-kicker{display:flex;align-items:center;gap:8px;color:#b80042;font-size:10px;font-weight:950;letter-spacing:.11em}
+    .assistant-quick-kicker:before{content:"";width:8px;height:8px;border-radius:50%;background:#df0050;box-shadow:0 0 0 4px #ffdce8}
+    .assistant-quick-copy{flex:0 0 auto;min-height:34px;padding:0 11px;border-radius:9px;background:#d9004b;color:#fff;font-size:10px;font-weight:850}
+    .assistant-quick-copy.done{background:#397b5a}
+    .assistant-quick-text{color:#352631;font-size:14px;font-weight:650;line-height:1.7;white-space:pre-wrap}
+    .assistant-quick-scenario{margin-top:10px;color:#9a526d;font-size:9px;font-weight:750;line-height:1.5;letter-spacing:.04em}
+    .assistant-answer{margin-top:12px;padding:18px;border:1px solid #e2dce0;border-radius:15px;background:#fff;color:#44414a;font-size:12px;line-height:1.75;white-space:pre-wrap}
+    @media(max-width:520px){.assistant-quick-reply{padding:14px}.assistant-quick-head{align-items:flex-start}.assistant-quick-text{font-size:13px}.assistant-quick-copy{min-height:32px;padding:0 9px}}
     .assistant-references{margin-top:11px;color:#838691;font-size:10px;line-height:1.6}
     @media(max-width:620px){.auth-card{padding:21px}.member-nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}.member-nav button{padding:0 7px;font-size:9px}.topbar{align-items:flex-start;flex-direction:column}.topbar-right{width:100%;justify-content:space-between}.account-box{margin-left:auto}.library-head,.assistant-panel{padding:17px}.assistant-controls{align-items:stretch}.assistant-controls button{flex:1}}
 
@@ -524,7 +535,16 @@
           </div>
         </div>
         <div class="assistant-controls"><button type="button" class="assistant-send" id="assistantSend">✦ Разобрать текст</button></div>
-        <div class="assistant-status" id="assistantStatus" role="status" aria-live="polite">Нажмите «Начать запись», затем остановите её, прослушайте и передайте распознанный текст локальному правовому модулю.</div><div class="assistant-answer" id="assistantAnswer" hidden></div><div class="assistant-references" id="assistantReferences" hidden></div>
+        <div class="assistant-status" id="assistantStatus" role="status" aria-live="polite">Нажмите «Начать запись», затем остановите её, прослушайте и передайте распознанный текст локальному правовому модулю.</div>
+        <section class="assistant-quick-reply" id="assistantQuickReply" hidden aria-live="polite" aria-label="Первая реплика для ситуации">
+          <div class="assistant-quick-head">
+            <div class="assistant-quick-kicker">ПЕРВЫМ ДЕЛОМ — ЧТО ОТВЕТИТЬ</div>
+            <button type="button" class="assistant-quick-copy" id="assistantQuickCopy">Копировать фразу</button>
+          </div>
+          <div class="assistant-quick-text" id="assistantQuickReplyText"></div>
+          <div class="assistant-quick-scenario" id="assistantScenario"></div>
+        </section>
+        <div class="assistant-answer" id="assistantAnswer" hidden></div><div class="assistant-references" id="assistantReferences" hidden></div>
       </div>
     </section>
 
@@ -687,17 +707,38 @@
       $("assistantDiscard").addEventListener("click",()=>{
         clearAudioPreview();$("assistantStatus").textContent="Запись удалена. Можно начать новую.";
       });
+      $("assistantQuickCopy").addEventListener("click",async()=>{
+        const phrase=$("assistantQuickReplyText").textContent.trim();
+        if(!phrase)return;
+        const copyButton=$("assistantQuickCopy");
+        try{
+          await navigator.clipboard.writeText(phrase);
+        }catch(error){
+          const box=document.createElement("textarea");box.value=phrase;box.style.position="fixed";box.style.opacity="0";
+          document.body.appendChild(box);box.select();const ok=document.execCommand("copy");box.remove();
+          if(!ok){$("assistantStatus").textContent="Не удалось скопировать автоматически. Выделите реплику и скопируйте вручную.";return;}
+        }
+        copyButton.textContent="Скопировано";copyButton.classList.add("done");
+        setTimeout(()=>{copyButton.textContent="Копировать фразу";copyButton.classList.remove("done");},1500);
+      });
       async function analyzeSituation(situation){
         if(situation.length<8){$("assistantStatus").textContent="Опишите ситуацию подробнее.";return;}
         const button=$("assistantSend");button.disabled=true;
+        $("assistantQuickReply").hidden=true;$("assistantQuickReplyText").textContent="";$("assistantScenario").textContent="";
         $("assistantAnswer").hidden=true;$("assistantReferences").hidden=true;
-        $("assistantStatus").textContent="Сопоставляем обстоятельства с законодательной базой…";
+        $("assistantStatus").textContent="Определяем участников и действия, затем проверяем применимые нормы…";
         try{
           const data=await api("/api/assistant",{method:"POST",body:JSON.stringify({situation})});
-          $("assistantAnswer").textContent=data.answer||"Помощник не вернул ответ.";
+          const quickReply=String(data.quick_reply||"").trim();
+          if(quickReply){
+            $("assistantQuickReplyText").textContent=quickReply;
+            $("assistantScenario").textContent=data.scenario?.label?"Сценарий: "+data.scenario.label:"";
+            $("assistantQuickReply").hidden=false;
+          }
+          $("assistantAnswer").textContent=data.answer||"Помощник не вернул правовой разбор.";
           $("assistantAnswer").hidden=false;
           if(data.references?.length){$("assistantReferences").textContent="Проверенные положения: "+data.references.join("; ");$("assistantReferences").hidden=false;}
-          $("assistantStatus").textContent="Разбор готов. Проверьте факты и ссылки на статьи перед использованием.";
+          $("assistantStatus").textContent="Разбор готов. Сначала используйте реплику сверху, затем сверьте факты и правовые основания ниже.";
         }catch(err){$("assistantStatus").textContent=err.message;}
         finally{button.disabled=false;}
       }
