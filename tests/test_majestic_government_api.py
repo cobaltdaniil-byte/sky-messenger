@@ -250,8 +250,10 @@ class Tests(unittest.TestCase):
         self.cookies.clear()
         self.assertEqual(self.call("/api/auth/login", {"username": data["username"], "password": data["password"]})[0], 200)
         status, answer = self.call("/api/assistant", {"situation": "Во время сопровождения гражданин дважды ударил другого человека."})
-        self.assertEqual(status, 503)
-        self.assertIn("AI-сервис", answer["error"])
+        self.assertEqual(status, 200, answer)
+        self.assertEqual(answer["engine"], "local-legal-rules-v1")
+        self.assertIn("статья 2.5", answer["answer"])
+        self.assertIn("administrative", answer["sources"])
 
     def test_admin_and_staff_sessions_are_independent_across_tabs(self):
         staff, registration = self.register()
