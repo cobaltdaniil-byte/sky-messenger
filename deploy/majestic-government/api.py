@@ -4306,7 +4306,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.request_origin_valid():
             self.send_json(403, {"error": "Запрос отклонён проверкой источника."})
             return
-        edit_task_match = re.fullmatch(r"/api/admin/tasks/(\\d+)/edit", path)
+        edit_task_match = re.fullmatch(r"/api/admin/tasks/(\d+)/edit", path)
         if edit_task_match:
             admin = self.require_admin()
             if not admin:
