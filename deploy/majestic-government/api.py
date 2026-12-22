@@ -892,7 +892,7 @@ def interpret_situation_context(value: str) -> dict:
         actions.append("обыск / досмотр / изъятие")
     if _has_refusal_to_leave(value):
         actions.append("отказ покинуть помещение после требования")
-    if has(r"(меша\w*|препятств\w*|вмешива\w*|блокиру\w*|не исполня\w*|не подчиня\w*)"):
+    if has(r"(меша\w*|препятств\w*|вмешива\w*|блокиру\w*|не исполня\w*|не подчиня\w*)") or _lexicon_contains(value, "obstruction") or _lexicon_contains(value, "noncompliance"):
         actions.append("возможное воспрепятствование / неповиновение")
     if has(r"(напал\w*|нападени\w*|удар\w*|избил\w*|оружи\w*|выстрел\w*|угрожа\w*)") or _lexicon_contains(value, "physical_assault") or _lexicon_contains(value, "weapon_threat") or _lexicon_contains(value, "injury"):
         actions.append("насилие / угроза / оружие")
@@ -1197,7 +1197,7 @@ def is_usss_interference_case(value: str) -> bool:
         r"(законн\w*\s+требован\w*|устн\w*\s+требован\w*|предупрежд\w*|требован\w*)",
         text,
     ))
-    actual_obstruction = _lexicon_contains(value, "actual_obstruction") or bool(re.search(
+    actual_obstruction = (_lexicon_contains(value, "actual_obstruction") or _lexicon_contains(value, "obstruction")) or bool(re.search(
         r"(меша\w*|препятств\w*|вмешива\w*|блокиру\w*|перекрыл\w*\s+проход|не\s+пропуска\w*|не\s+да\w*\s+пройти).{0,100}(работ\w*|служеб\w*|исполн\w*|проход\w*)",
         text,
     ))
@@ -1414,7 +1414,7 @@ def employee_action_plan(situation: str) -> dict:
         r"(оружи\w*|выстрел\w*|стрел\w*|напал\w*|нападени\w*|драка|избил\w*|ударил\w*|"
         r"угрожа\w*|кровотеч\w*|без сознани\w*|ранен\w*)",
         text,
-    ))
+    )) or any(_lexicon_contains(situation, concept) for concept in ("physical_assault", "weapon_threat", "injury"))
 
     if is_usss_lobby_refusal_case(situation):
         repeated = bool(re.search(r"(\bдва\b|\bдве\b|дважды|втор\w*\s+требован|повторн\w*\s+требован)", text))
@@ -1514,6 +1514,21 @@ def employee_action_plan(situation: str) -> dict:
         plan.append({
             "title": "Сформулируй конкретное законное требование",
             "detail": "Назови конкретное действие, которое мешает службе, объясни, что именно нужно прекратить или выполнить, и проверь полномочие USSS предъявить такое требование в данных обстоятельствах. Зафиксируй ответ и фактическое поведение. Само присутствие человека или спор не доказывают состав статьи 17.6 УК.",
+        })
+    elif scenario == "property_damage":
+        plan.append({
+            "title": "Пресекать дальнейшее повреждение имущества",
+            "detail": "Сначала оцени угрозу людям и обеспечь безопасную дистанцию. Зафиксируй, какое имущество повреждено, кому оно принадлежит, что именно сделал человек и продолжается ли повреждение. Сохрани фото/видео, установи свидетелей и не приписывай умысел без фактов.",
+        })
+    elif scenario == "controlled_substances":
+        plan.append({
+            "title": "Сохрани обстановку и зафиксируй обнаружение",
+            "detail": "Не делай вывод о составе вещества только по внешнему виду и не трогай неизвестное вещество без необходимости. Зафиксируй место, упаковку, обстоятельства обнаружения и участников, обеспечь безопасность и доложи руководителю. Изъятие и оформление проводи только при отдельном законном основании и по процедуре сервера.",
+        })
+    elif scenario == "vehicle_incident":
+        plan.append({
+            "title": "Обеспечь безопасность на месте происшествия",
+            "detail": "Оцени дорожную опасность, пострадавших и необходимость медицинской или дополнительной помощи. Зафиксируй место, транспорт, участников, повреждения, следы и свидетелей. Отдельно установи, было ли столкновение, наезд, опасное вождение, угон или оставление места происшествия; не объединяй разные действия в один состав.",
         })
     elif scenario == "public_disorder":
         plan.append({
