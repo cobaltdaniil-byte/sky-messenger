@@ -401,8 +401,11 @@ API_UNIT="/etc/systemd/system/majestic-government.service"
 install -d -m 0755 "$API_DIR"
 install -d -m 0750 "$API_DATA"
 install -d -m 0750 "$API_ENV_DIR"
+if ! getent group majestic-government >/dev/null 2>&1; then
+  groupadd --system majestic-government
+fi
 if ! id majestic-government >/dev/null 2>&1; then
-  useradd --system --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin majestic-government
+  useradd --system --gid majestic-government --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin majestic-government
 fi
 install -o root -g root -m 0644 "$API_SOURCE" "$API_DIR/api.py"
 python3 - "$LEXICON_SOURCE" "$API_DIR/recognition-lexicon.json" <<'PY'
@@ -434,7 +437,17 @@ chown majestic-government:majestic-government "$API_DATA"
 
 # Speech recognition runs on this VDS with the open-source Vosk runtime and Russian model.
 python3 -m venv "$API_DIR/venv"
-"$API_DIR/venv/bin/python" -m pip install --disable-pip-version-check --no-cache-dir "vosk==0.3.45"
+"$API_DIR/venv/bin/python" -m pip install --disable-pip-version-check --no-cache-dir "vosk==0.3.45" "cryptography==51.0.0" "urllib3[socks]==2.8.1"
+PROXY_KEY_FILE="$API_ENV_DIR/proxy-credentials.key"
+if [[ ! -s "$PROXY_KEY_FILE" ]]; then
+  PROXY_KEY_TEMP="$PROXY_KEY_FILE.new"
+  "$API_DIR/venv/bin/python" -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode("ascii"))' > "$PROXY_KEY_TEMP"
+  chown root:majestic-government "$PROXY_KEY_TEMP"
+  chmod 0640 "$PROXY_KEY_TEMP"
+  mv -f "$PROXY_KEY_TEMP" "$PROXY_KEY_FILE"
+fi
+chown root:majestic-government "$PROXY_KEY_FILE"
+chmod 0640 "$PROXY_KEY_FILE"
 VOSK_MODEL_PARENT="$API_DATA/models"
 VOSK_MODEL_DIR="$VOSK_MODEL_PARENT/vosk-model-small-ru-0.22"
 install -d -m 0750 -o root -g majestic-government "$VOSK_MODEL_PARENT"
@@ -731,6 +744,7 @@ Environment=PYTHONUNBUFFERED=1
 Environment=MAJESTIC_BIND=127.0.0.1
 Environment=MAJESTIC_PORT=8765
 Environment=MAJESTIC_DB_PATH=/var/lib/majestic-government/app.sqlite3
+Environment=MAJESTIC_PROXY_KEY_PATH=/etc/majestic-government/proxy-credentials.key
 Environment=MAJESTIC_KNOWLEDGE_PATH=/var/lib/majestic-government/legal-corpus.json
 EnvironmentFile=-/etc/majestic-government/environment
 EnvironmentFile=-/etc/majestic-government/groq.env

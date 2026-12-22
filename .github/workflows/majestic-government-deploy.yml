@@ -34,6 +34,7 @@ jobs:
           set -Eeuo pipefail
           node --check deploy/majestic-government/majestic-ai.js
           node --test test/majestic-ai-parser.test.mjs
+          python3 -m pip install --disable-pip-version-check --no-cache-dir "cryptography==51.0.0" "urllib3[socks]==2.8.1"
           bash -n deploy/majestic-government/install-nginx.sh
           python3 -m py_compile deploy/majestic-government/api.py deploy/majestic-government/verify-ai-provider.py
           python3 -m unittest discover -s tests -p "test_majestic_government_api.py" -v

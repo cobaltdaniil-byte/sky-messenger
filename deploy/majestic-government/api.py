@@ -4,6 +4,9 @@
 from __future__ import annotations
 
 import hashlib
+import io
+import ipaddress
+import stat
 from functools import lru_cache
 import hmac
 import http.cookies
@@ -64,6 +67,8 @@ CATEGORIES = {"laws", "usss", "criminal", "administrative", "constitution", "pro
 # The private legal corpus also contains the supplied Constitution, Processual Code and Ethics Code.
 RATE_LIMITS: dict[str, list[float]] = {}
 RATE_LOCK = threading.Lock()
+PROXY_SETTINGS_LOCK = threading.RLock()
+PROXY_KEY_PATH = os.environ.get("MAJESTIC_PROXY_KEY_PATH", "").strip()
 ADMIN_BOOTSTRAP_TOKEN_SHA256 = "19890d33761bd80f90d48d733fa5a487abae411741988a9dbd5f211f2da85c02"
 
 
@@ -156,6 +161,199 @@ def connect_db() -> sqlite3.Connection:
     return conn
 
 
+def _proxy_key_file() -> Path:
+    return Path(PROXY_KEY_PATH) if PROXY_KEY_PATH else DB_PATH.parent / "proxy-credentials.key"
+
+
+def _proxy_fernet(create: bool = False):
+    """Read the root-managed Fernet key; create a private test/dev key only when needed."""
+    from cryptography.fernet import Fernet
+
+    key_path = _proxy_key_file()
+    key_path.parent.mkdir(parents=True, exist_ok=True)
+    with PROXY_SETTINGS_LOCK:
+        if key_path.is_symlink():
+            raise RuntimeError("Файл ключа шифрования прокси не может быть символической ссылкой.")
+        if not key_path.exists():
+            if not create:
+                raise RuntimeError("Ключ шифрования прокси отсутствует. Повторно сохраните пароль в админке.")
+            try:
+                descriptor = os.open(str(key_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            except FileExistsError:
+                pass
+            else:
+                with os.fdopen(descriptor, "wb") as stream:
+                    stream.write(Fernet.generate_key())
+                    stream.flush()
+                    os.fsync(stream.fileno())
+        if not key_path.is_file():
+            raise RuntimeError("Файл ключа шифрования прокси повреждён.")
+        if stat.S_IMODE(key_path.stat().st_mode) & 0o027:
+            raise RuntimeError("Права доступа к ключу шифрования прокси слишком широкие.")
+        return Fernet(key_path.read_bytes())
+
+
+def _read_proxy_row():
+    with connect_db() as db:
+        row = db.execute(
+            "SELECT enabled, host, port, username, password_encrypted FROM ai_proxy_settings WHERE id = 1"
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def admin_proxy_settings() -> dict:
+    """Return safe settings for the admin UI; never return the stored password."""
+    row = _read_proxy_row()
+    if not row:
+        return {
+            "enabled": False, "configured": False, "host": "", "port": 1080,
+            "username": "", "password_set": False, "protocol": "SOCKS5"
+        }
+    return {
+        "enabled": bool(row["enabled"]),
+        "configured": bool(row["host"]),
+        "host": row["host"],
+        "port": int(row["port"]),
+        "username": row["username"],
+        "password_set": bool(row["password_encrypted"]),
+        "protocol": "SOCKS5"
+    }
+
+
+def save_groq_proxy_settings(data: dict) -> dict:
+    enabled = data.get("enabled")
+    if not isinstance(enabled, bool):
+        raise ValueError("Укажите, нужно ли включить SOCKS5.")
+    host = str(data.get("host") or "").strip()
+    if host.startswith("[") and host.endswith("]"):
+        host = host[1:-1]
+    if host:
+        try:
+            ipaddress.ip_address(host)
+        except ValueError:
+            try:
+                ascii_host = host.encode("idna").decode("ascii")
+            except UnicodeError as exc:
+                raise ValueError("Укажите корректный IP-адрес или имя хоста прокси.") from exc
+            labels = ascii_host.rstrip(".").split(".")
+            if (
+                len(ascii_host) > 253
+                or not labels
+                or any(
+                    not label or len(label) > 63
+                    or label.startswith("-") or label.endswith("-")
+                    or not re.fullmatch(r"[A-Za-z0-9-]+", label)
+                    for label in labels
+                )
+            ):
+                raise ValueError("Укажите корректный IP-адрес или имя хоста прокси.")
+            host = ascii_host
+    if enabled and not host:
+        raise ValueError("Введите IP-адрес или хост SOCKS5-прокси.")
+    port_raw = data.get("port", 1080)
+    try:
+        if isinstance(port_raw, bool) or not re.fullmatch(r"[0-9]{1,5}", str(port_raw).strip()):
+            raise ValueError
+        port = int(port_raw)
+    except (TypeError, ValueError):
+        raise ValueError("Порт должен быть числом от 1 до 65535.")
+    if not 1 <= port <= 65535:
+        raise ValueError("Порт должен быть числом от 1 до 65535.")
+
+    username = str(data.get("username") or "").strip()
+    password = str(data.get("password") or "")
+    if len(username) > 128 or any(ch in username for ch in "\r\n\x00"):
+        raise ValueError("Логин прокси слишком длинный или содержит недопустимые символы.")
+    if len(password) > 256 or any(ch in password for ch in "\r\n\x00"):
+        raise ValueError("Пароль прокси слишком длинный или содержит недопустимые символы.")
+    if password and not username:
+        raise ValueError("Для пароля SOCKS5 укажите логин.")
+
+    with PROXY_SETTINGS_LOCK:
+        with connect_db() as db:
+            previous = db.execute(
+                "SELECT username, password_encrypted FROM ai_proxy_settings WHERE id = 1"
+            ).fetchone()
+            password_encrypted = ""
+            if username:
+                if password:
+                    password_encrypted = _proxy_fernet(create=True).encrypt(password.encode("utf-8")).decode("ascii")
+                elif previous and previous["username"] == username and previous["password_encrypted"]:
+                    password_encrypted = previous["password_encrypted"]
+                else:
+                    raise ValueError("Введите пароль прокси или очистите поле логина для прокси без авторизации.")
+            now = int(time.time())
+            db.execute(
+                """INSERT INTO ai_proxy_settings
+                   (id, enabled, host, port, username, password_encrypted, updated_at)
+                   VALUES (1, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(id) DO UPDATE SET
+                     enabled=excluded.enabled, host=excluded.host, port=excluded.port,
+                     username=excluded.username, password_encrypted=excluded.password_encrypted,
+                     updated_at=excluded.updated_at""",
+                (int(enabled), host, port, username, password_encrypted, now)
+            )
+    return admin_proxy_settings()
+
+
+def clear_groq_proxy_settings() -> None:
+    with PROXY_SETTINGS_LOCK:
+        with connect_db() as db:
+            db.execute("DELETE FROM ai_proxy_settings WHERE id = 1")
+
+
+def _groq_proxy_url() -> str:
+    row = _read_proxy_row()
+    if not row or not row["enabled"] or not row["host"]:
+        return ""
+    username = row["username"]
+    password = ""
+    if row["password_encrypted"]:
+        try:
+            password = _proxy_fernet().decrypt(row["password_encrypted"].encode("ascii")).decode("utf-8")
+        except Exception as exc:
+            raise RuntimeError("Не удалось расшифровать пароль SOCKS5. Повторно сохраните настройки в админке.") from exc
+    if username and not password:
+        raise RuntimeError("Пароль SOCKS5 не задан. Повторно сохраните настройки в админке.")
+    auth = ""
+    if username:
+        auth = urllib.parse.quote(username, safe="") + ":" + urllib.parse.quote(password, safe="") + "@"
+    proxy_host = "[" + row["host"] + "]" if ":" in row["host"] else row["host"]
+    return "socks5h://" + auth + proxy_host + ":" + str(int(row["port"]))
+
+
+def _open_provider_request(request, timeout: int, provider: str):
+    """Use SOCKS5 for Groq only. All other providers and VDS traffic stay direct."""
+    proxy_url = _groq_proxy_url() if provider == "groq" else ""
+    if not proxy_url:
+        return urllib.request.urlopen(request, timeout=timeout)
+    from urllib3.contrib.socks import SOCKSProxyManager
+
+    manager = SOCKSProxyManager(proxy_url=proxy_url, num_pools=1)
+    try:
+        response = manager.request(
+            request.get_method(),
+            request.full_url,
+            body=request.data,
+            headers=dict(request.header_items()),
+            timeout=timeout,
+            retries=False,
+            redirect=False,
+            preload_content=True,
+        )
+        if not 200 <= int(response.status) < 300:
+            raise urllib.error.HTTPError(
+                request.full_url,
+                int(response.status),
+                str(response.reason or "Proxy request failed"),
+                response.headers,
+                io.BytesIO(response.data or b""),
+            )
+        return io.BytesIO(response.data or b"")
+    finally:
+        manager.clear()
+
+
 def init_db() -> None:
     with connect_db() as db:
         db.execute("PRAGMA journal_mode = WAL")
@@ -195,6 +393,15 @@ def init_db() -> None:
                 UNIQUE(category, law_title, article)
             );
             CREATE INDEX IF NOT EXISTS legal_category ON legal_articles(category);
+            CREATE TABLE IF NOT EXISTS ai_proxy_settings (
+                id INTEGER PRIMARY KEY CHECK(id = 1),
+                enabled INTEGER NOT NULL DEFAULT 0,
+                host TEXT NOT NULL DEFAULT '',
+                port INTEGER NOT NULL DEFAULT 1080,
+                username TEXT NOT NULL DEFAULT '',
+                password_encrypted TEXT NOT NULL DEFAULT '',
+                updated_at INTEGER NOT NULL
+            );
             """
         )
         # Safe in-place migration for accounts created by the earlier login version.
@@ -1017,7 +1224,7 @@ def _call_local_language_model(situation: str, context: dict, matches: list[sqli
                 method="POST",
             )
             with LOCAL_LLM_LOCK:
-                with urllib.request.urlopen(request, timeout=request_timeout) as response:
+                with _open_provider_request(request, request_timeout, provider) as response:
                     envelope = json.loads(response.read(2_000_000).decode("utf-8"))
             content = envelope["choices"][0]["message"]["content"]
             parsed = _safe_model_json(content)
@@ -2977,6 +3184,55 @@ class Handler(BaseHTTPRequestHandler):
         with connect_db() as db:
             return [dict(row) for row in db.execute(query, params).fetchall()]
 
+
+    def admin_proxy_test(self):
+        if not GROQ_API_KEY:
+            self.send_json(409, {"error": "На сервере не настроен ключ Groq."})
+            return
+        settings = admin_proxy_settings()
+        if not settings["enabled"] or not settings["configured"]:
+            self.send_json(409, {"error": "Сначала заполните и включите SOCKS5, затем сохраните настройки."})
+            return
+        payload = {
+            "model": GROQ_MODEL,
+            "messages": [{"role": "user", "content": "Ответь одним словом: OK"}],
+            "max_completion_tokens": 128,
+            "reasoning_effort": "low",
+            "reasoning_format": "hidden",
+        }
+        request = urllib.request.Request(
+            GROQ_API_URL,
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+                "Authorization": "Bearer " + GROQ_API_KEY,
+                "User-Agent": "MAJESTIC-GOVERNMENT/1.0 proxy-check",
+            },
+            method="POST",
+        )
+        try:
+            with _open_provider_request(request, min(30, GROQ_TIMEOUT), "groq") as response:
+                envelope = json.loads(response.read(256_000).decode("utf-8"))
+            choices = envelope.get("choices", []) if isinstance(envelope, dict) else []
+            if not choices or not isinstance(choices[0], dict):
+                raise ValueError("Groq вернул пустой ответ.")
+        except urllib.error.HTTPError as exc:
+            self.send_json(502, {
+                "error": "Groq ответил HTTP " + str(int(exc.code)) + ". Проверьте выходной IP прокси и ключ Groq."
+            })
+            return
+        except Exception:
+            self.send_json(502, {
+                "error": "Не удалось выполнить запрос через SOCKS5. Проверьте IP, порт, логин и пароль прокси."
+            })
+            return
+        self.send_json(200, {
+            "ok": True,
+            "message": "SOCKS5 работает: Groq успешно ответил.",
+            "model": GROQ_MODEL
+        })
+
     def do_GET(self):
         path = urllib.parse.urlparse(self.path).path
         if path == "/api/health":
@@ -2999,6 +3255,11 @@ class Handler(BaseHTTPRequestHandler):
             user = self.require_admin()
             if user:
                 self.send_json(200, {"user": clean_user(user)})
+            return
+        if path == "/api/admin/settings/proxy":
+            if not self.require_admin():
+                return
+            self.send_json(200, {"settings": admin_proxy_settings()})
             return
         if path == "/api/admin/bootstrap-status":
             self.send_json(200, {"available": not self.admin_exists()})
@@ -3058,6 +3319,36 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(200, {"ok": True}, {
                 "Set-Cookie": "mg_admin_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict",
             })
+            return
+        if path == "/api/admin/settings/proxy":
+            if not self.require_admin():
+                return
+            if not limited(self.client_key("admin-proxy-settings"), 10):
+                self.send_json(429, {"error": "Слишком много изменений настроек прокси. Повторите позже."})
+                return
+            try:
+                settings = save_groq_proxy_settings(self.read_json())
+            except ValueError as exc:
+                self.send_json(400, {"error": str(exc)})
+                return
+            except Exception:
+                self.send_json(500, {"error": "Не удалось сохранить настройки SOCKS5."})
+                return
+            self.send_json(200, {"ok": True, "message": "Настройки SOCKS5 сохранены.", "settings": settings})
+            return
+        if path == "/api/admin/settings/proxy/clear":
+            if not self.require_admin():
+                return
+            clear_groq_proxy_settings()
+            self.send_json(200, {"ok": True})
+            return
+        if path == "/api/admin/settings/proxy/test":
+            if not self.require_admin():
+                return
+            if not limited(self.client_key("admin-proxy-test"), 4, 60):
+                self.send_json(429, {"error": "Слишком много проверок прокси. Повторите через минуту."})
+                return
+            self.admin_proxy_test()
             return
         if path == "/api/admin/bootstrap":
             if not limited(self.client_key("admin-bootstrap"), 5):

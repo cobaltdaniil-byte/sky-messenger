@@ -1,4 +1,4 @@
-import hashlib, json, os, pathlib, sys, tempfile, threading, unittest, urllib.error, urllib.request, uuid
+import hashlib, io, json, os, pathlib, sys, tempfile, threading, unittest, urllib.error, urllib.request, uuid
 from unittest import mock
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "deploy" / "majestic-government"))
 import api as service
@@ -960,7 +960,7 @@ class Tests(unittest.TestCase):
     def test_guest_routes_are_closed(self):
         for path in ("/api/auth/me", "/api/library/usss", "/api/library/criminal",
                      "/api/library/administrative", "/api/admin/auth/me",
-                     "/api/admin/requests", "/api/admin/users"):
+                     "/api/admin/requests", "/api/admin/users", "/api/admin/settings/proxy"):
             self.assertEqual(self.call(path)[0], 401)
         self.assertEqual(self.call("/api/assistant", {"situation": "Подробное описание ситуации."})[0], 401)
         self.assertEqual(self.call_raw("/api/assistant/transcribe", b"fake-audio-data", "audio/webm")[0], 401)
@@ -1409,6 +1409,126 @@ class Tests(unittest.TestCase):
         self.assertTrue(health["groq_enabled"])
         self.assertEqual(health["language_model_provider"], "groq")
         self.assertNotIn(secret, json.dumps(health))
+
+
+    def test_admin_socks5_settings_encrypt_password_and_never_return_it(self):
+        self.assertEqual(self.call("/api/admin/settings/proxy")[0], 401)
+        status, admin = self.bootstrap()
+        self.assertEqual(status, 201, admin)
+        secret = "proxy-password-test-6042"
+        payload = {
+            "enabled": True,
+            "host": "198.51.100.12",
+            "port": 1080,
+            "username": "proxy-user",
+            "password": secret,
+        }
+        status, saved = self.call("/api/admin/settings/proxy", payload)
+        self.assertEqual(status, 200, saved)
+        self.assertTrue(saved["settings"]["enabled"])
+        self.assertTrue(saved["settings"]["password_set"])
+        self.assertNotIn(secret, json.dumps(saved))
+
+        status, settings = self.call("/api/admin/settings/proxy")
+        self.assertEqual(status, 200, settings)
+        self.assertEqual(settings["settings"]["host"], "198.51.100.12")
+        self.assertEqual(settings["settings"]["port"], 1080)
+        self.assertEqual(settings["settings"]["username"], "proxy-user")
+        self.assertTrue(settings["settings"]["password_set"])
+        self.assertNotIn(secret, json.dumps(settings))
+
+        with service.connect_db() as db:
+            stored = db.execute(
+                "SELECT password_encrypted FROM ai_proxy_settings WHERE id = 1"
+            ).fetchone()["password_encrypted"]
+        self.assertNotEqual(stored, secret)
+        self.assertNotIn(secret, stored)
+        key_path = service._proxy_key_file()
+        self.assertTrue(key_path.is_file())
+        self.assertEqual(key_path.stat().st_mode & 0o777, 0o600)
+        proxy_url = service._groq_proxy_url()
+        self.assertTrue(proxy_url.startswith("socks5h://proxy-user:"))
+        self.assertIn(secret, proxy_url)
+
+        status, _ = self.call("/api/admin/settings/proxy", {
+            "enabled": True, "host": "198.51.100.13", "port": 1081,
+            "username": "proxy-user", "password": ""
+        })
+        self.assertEqual(status, 200)
+        with service.connect_db() as db:
+            retained = db.execute(
+                "SELECT password_encrypted FROM ai_proxy_settings WHERE id = 1"
+            ).fetchone()["password_encrypted"]
+        self.assertEqual(retained, stored)
+
+        self.assertEqual(self.call("/api/admin/settings/proxy/clear", {})[0], 200)
+        status, cleared = self.call("/api/admin/settings/proxy")
+        self.assertEqual(status, 200)
+        self.assertFalse(cleared["settings"]["enabled"])
+        self.assertFalse(cleared["settings"]["password_set"])
+
+    def test_groq_uses_socks5_transport_but_other_providers_stay_direct(self):
+        request = urllib.request.Request(
+            "https://api.groq.com/openai/v1/chat/completions",
+            data=b"{}",
+            headers={"Authorization": "Bearer fake-test-key"},
+            method="POST",
+        )
+        mocked_response = mock.Mock(status=200, data=b'{"ok":true}', reason="OK", headers={})
+        with (
+            mock.patch.object(service, "_groq_proxy_url", return_value="socks5h://proxy-user:proxy-pass@198.51.100.12:1080"),
+            mock.patch("urllib3.contrib.socks.SOCKSProxyManager") as manager_factory,
+        ):
+            manager = manager_factory.return_value
+            manager.request.return_value = mocked_response
+            with service._open_provider_request(request, 15, "groq") as response:
+                self.assertEqual(response.read(), b'{"ok":true}')
+            self.assertEqual(manager_factory.call_args.kwargs["proxy_url"],
+                             "socks5h://proxy-user:proxy-pass@198.51.100.12:1080")
+            self.assertEqual(manager.request.call_args.args[0], "POST")
+            self.assertEqual(manager.request.call_args.args[1], request.full_url)
+            manager.clear.assert_called_once()
+
+        direct_request = urllib.request.Request("https://api.sambanova.ai/v1/chat/completions")
+        direct_response = io.BytesIO(b"direct")
+        with (
+            mock.patch.object(service, "_groq_proxy_url") as proxy_config,
+            mock.patch.object(service.urllib.request, "urlopen", return_value=direct_response) as direct_open,
+        ):
+            with service._open_provider_request(direct_request, 10, "sambanova") as response:
+                self.assertEqual(response.read(), b"direct")
+            proxy_config.assert_not_called()
+            direct_open.assert_called_once_with(direct_request, timeout=10)
+
+    def test_admin_proxy_test_endpoint_returns_safe_status_only(self):
+        status, admin = self.bootstrap()
+        self.assertEqual(status, 201, admin)
+        self.assertEqual(self.call("/api/admin/settings/proxy", {
+            "enabled": True, "host": "198.51.100.20", "port": 1080,
+            "username": "", "password": ""
+        })[0], 200)
+        fake_result = io.BytesIO(json.dumps({
+            "choices": [{"message": {"content": "OK"}}]
+        }).encode())
+        with (
+            mock.patch.object(service, "GROQ_API_KEY", "gsk-test-only-not-a-real-key"),
+            mock.patch.object(service, "_open_provider_request", return_value=fake_result) as open_request,
+        ):
+            status, result = self.call("/api/admin/settings/proxy/test", {})
+        self.assertEqual(status, 200, result)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["model"], service.GROQ_MODEL)
+        self.assertNotIn("gsk-test-only-not-a-real-key", json.dumps(result))
+        self.assertEqual(open_request.call_args.args[2], "groq")
+
+    def test_admin_page_contains_private_socks5_settings_controls(self):
+        page = (pathlib.Path(__file__).resolve().parents[1] / "deploy" / "majestic-government" / "admin.html").read_text(encoding="utf-8")
+        self.assertIn('id="proxyHost"', page)
+        self.assertIn('id="proxyPort"', page)
+        self.assertIn('id="proxyUsername"', page)
+        self.assertIn('id="proxyPassword" type="password"', page)
+        self.assertIn("/api/admin/settings/proxy", page)
+        self.assertIn("только для запросов AI к Groq", page)
 
 
 if __name__ == "__main__":

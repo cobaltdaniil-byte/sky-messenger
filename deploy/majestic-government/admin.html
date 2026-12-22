@@ -69,8 +69,14 @@
     .reject{background:#fff0f3;color:#b50042}
     .empty{padding:22px 14px;border:1px dashed #dedfe4;border-radius:12px;color:#9296a0;text-align:center;font-size:11px;line-height:1.6}
     .section-note{margin-top:17px;color:#9296a0;font-size:10px;line-height:1.6}
+    .proxy-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+    .proxy-toggle{display:flex;align-items:center;gap:10px;padding:12px;border:1px solid #f1c3d1;border-radius:11px;background:#fff7fa;color:#8e3154}
+    .proxy-toggle input{width:18px;height:18px;margin:0;accent-color:var(--deep);flex:0 0 auto}
+    .proxy-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+    .proxy-status{margin:12px 0;padding:10px 12px;border-radius:10px;background:#f2f3f6;color:#656a74;font-size:10px;line-height:1.5}
+    .proxy-status.active{background:#e8f5ed;color:#267348}
     @media(max-width:720px){.grid{grid-template-columns:1fr}.dashboard-head{align-items:flex-start;flex-direction:column}.stats{gap:8px}.stat{padding:13px}.stat-value{font-size:24px}}
-    @media(max-width:520px){.shell{width:calc(100% - 22px);padding-top:19px}.topbar{align-items:flex-start}.top-link{font-size:9px;padding:8px 9px}.card{padding:19px}.two{grid-template-columns:1fr}.stats{grid-template-columns:1fr 1fr}.stat:last-child{grid-column:1/-1}}
+    @media(max-width:520px){.shell{width:calc(100% - 22px);padding-top:19px}.topbar{align-items:flex-start}.top-link{font-size:9px;padding:8px 9px}.card{padding:19px}.two,.proxy-grid{grid-template-columns:1fr}.stats{grid-template-columns:1fr 1fr}.stat:last-child{grid-column:1/-1}}
   </style>
 </head>
 <body>
@@ -138,6 +144,30 @@
         </form>
         <p class="feedback" id="createStaffFeedback" role="status" aria-live="polite"></p>
       </section>
+      <section class="panel" style="margin-bottom:15px">
+        <h2>Настройки SOCKS5-прокси для ИИ</h2>
+        <p class="lead" style="margin-bottom:14px">Введите параметры прокси. Пароль сохраняется зашифрованным на сервере и после сохранения скрывается.</p>
+        <form class="form" id="proxySettingsForm">
+          <label class="proxy-toggle" for="proxyEnabled">
+            <input id="proxyEnabled" type="checkbox">
+            <span>Использовать SOCKS5 только для запросов AI к Groq</span>
+          </label>
+          <div class="proxy-grid">
+            <div class="field"><label for="proxyHost">IP-адрес или хост прокси</label><input id="proxyHost" maxlength="253" autocomplete="off" placeholder="Например, 203.0.113.10"></div>
+            <div class="field"><label for="proxyPort">Порт SOCKS5</label><input id="proxyPort" type="number" min="1" max="65535" value="1080" required></div>
+            <div class="field"><label for="proxyUsername">Логин</label><input id="proxyUsername" maxlength="128" autocomplete="off" placeholder="Логин прокси"></div>
+            <div class="field"><label for="proxyPassword">Пароль</label><input id="proxyPassword" type="password" maxlength="256" autocomplete="new-password" placeholder="Пароль SOCKS5"></div>
+          </div>
+          <div class="proxy-actions">
+            <button class="primary" type="submit">Сохранить настройки</button>
+            <button class="secondary" type="button" id="testProxyButton">Проверить Groq через прокси</button>
+            <button class="secondary" type="button" id="clearProxyButton">Удалить настройки</button>
+          </div>
+        </form>
+        <div class="proxy-status" id="proxyStatus" role="status" aria-live="polite">Загрузка настроек…</div>
+        <p class="feedback" id="proxyFeedback" role="status" aria-live="polite"></p>
+        <p class="section-note">Прокси не меняет сетевые настройки VDS. Сайт, база данных, распознавание речи, Gemini и SambaNova продолжают работать напрямую.</p>
+      </section>
       <div class="grid">
         <section class="panel"><h2>Новые заявки</h2><div class="list" id="pendingList"><div class="empty">Загрузка…</div></div></section>
         <section class="panel"><h2>Все сотрудники</h2><div class="list" id="usersList"><div class="empty">Загрузка…</div></div></section>
@@ -197,6 +227,7 @@
         $("dashboard").hidden = false;
         $("welcomeText").textContent = "Вы вошли как " + (user.displayName || user.username) + ".";
         loadAdmin();
+        loadProxySettings();
       }
       function makePerson(user, pending) {
         const card = document.createElement("article");
@@ -260,6 +291,87 @@
           }
         }
       }
+
+      async function loadProxySettings() {
+        try {
+          const data = await api("/api/admin/settings/proxy");
+          const settings = data.settings || {};
+          $("proxyEnabled").checked = !!settings.enabled;
+          $("proxyHost").value = settings.host || "";
+          $("proxyPort").value = String(settings.port || 1080);
+          $("proxyUsername").value = settings.username || "";
+          $("proxyPassword").value = "";
+          $("proxyPassword").placeholder = settings.password_set
+            ? "Пароль сохранён — оставьте пустым, чтобы не менять"
+            : "Пароль SOCKS5";
+          const status = $("proxyStatus");
+          status.textContent = settings.enabled
+            ? "SOCKS5 включён для Groq."
+            : settings.configured ? "Адрес сохранён, прокси выключен." : "Прокси ещё не настроен.";
+          status.className = "proxy-status" + (settings.enabled ? " active" : "");
+        } catch (error) {
+          $("proxyStatus").textContent = error.message;
+        }
+      }
+
+      $("proxySettingsForm").addEventListener("submit", async event => {
+        event.preventDefault();
+        const button = $("proxySettingsForm").querySelector('button[type="submit"]');
+        const feedback = $("proxyFeedback");
+        button.disabled = true;
+        feedback.textContent = "Сохраняем настройки SOCKS5…";
+        try {
+          const result = await api("/api/admin/settings/proxy", {
+            method: "POST",
+            body: JSON.stringify({
+              enabled: $("proxyEnabled").checked,
+              host: $("proxyHost").value.trim(),
+              port: $("proxyPort").value,
+              username: $("proxyUsername").value.trim(),
+              password: $("proxyPassword").value
+            })
+          });
+          $("proxyPassword").value = "";
+          await loadProxySettings();
+          feedback.textContent = result.message || "Настройки сохранены.";
+        } catch (error) {
+          feedback.textContent = error.message;
+        } finally {
+          button.disabled = false;
+        }
+      });
+      $("testProxyButton").addEventListener("click", async () => {
+        const button = $("testProxyButton");
+        const feedback = $("proxyFeedback");
+        button.disabled = true;
+        feedback.textContent = "Проверяем соединение с Groq через SOCKS5…";
+        try {
+          const result = await api("/api/admin/settings/proxy/test", {
+            method: "POST",
+            body: "{}"
+          });
+          feedback.textContent = result.message || "Проверка завершена.";
+        } catch (error) {
+          feedback.textContent = error.message;
+        } finally {
+          button.disabled = false;
+        }
+      });
+      $("clearProxyButton").addEventListener("click", async () => {
+        if (!window.confirm("Удалить сохранённые настройки SOCKS5-прокси?")) return;
+        const button = $("clearProxyButton");
+        button.disabled = true;
+        try {
+          await api("/api/admin/settings/proxy/clear", {method:"POST", body:"{}"});
+          await loadProxySettings();
+          $("proxyFeedback").textContent = "Настройки прокси удалены.";
+        } catch (error) {
+          $("proxyFeedback").textContent = error.message;
+        } finally {
+          button.disabled = false;
+        }
+      });
+
       $("createStaffForm").addEventListener("submit", async event => {
         event.preventDefault();
         const feedback = $("createStaffFeedback");
