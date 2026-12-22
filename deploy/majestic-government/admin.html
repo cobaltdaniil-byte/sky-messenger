@@ -87,6 +87,8 @@
     .task-history-description{margin-top:8px;color:var(--ink);font-size:11px;line-height:1.55;white-space:pre-wrap}
     .task-history-card a{display:inline-flex;margin-top:9px;color:var(--accent);font-size:11px;font-weight:750;text-decoration:none}
     .task-history-card a:hover{text-decoration:underline}
+    .task-history-files{display:grid;gap:6px;margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+    .task-history-files a{margin:0}
   </style>
 </head>
 <body>
@@ -160,7 +162,7 @@
         <form class="form" id="taskForm">
           <div class="field"><label for="taskTitle">Название задания</label><input id="taskTitle" maxlength="160" required placeholder="Например, Ознакомиться с определением SC 811/01"></div>
           <div class="field"><label for="taskDescription">Что требуется выполнить</label><textarea id="taskDescription" rows="3" maxlength="10000" placeholder="Изучить приложенный документ, выполнить поручение и отметить задание выполненным."></textarea></div>
-          <div class="field"><label for="taskDocument">Документ для сотрудников</label><input id="taskDocument" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,application/pdf,image/png,image/jpeg,image/webp,text/plain" required><div class="section-note">PDF, PNG, JPG, WEBP или TXT · до 12 МБ. Файл хранится в закрытом хранилище сервера.</div></div>
+          <div class="field"><label for="taskDocument">Документ для сотрудников</label><input id="taskDocument" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,application/pdf,image/png,image/jpeg,image/webp,text/plain" multiple required><div class="section-note">До 10 файлов за одно задание. PDF, PNG, JPG, WEBP или TXT · до 12 МБ на файл и до 40 МБ суммарно. Все вложения хранятся в закрытом хранилище сервера.</div><div class="section-note" id="taskFileSelection" aria-live="polite">Файлы не выбраны.</div></div>
           <label class="proxy-toggle" for="taskAssignAll"><input id="taskAssignAll" type="checkbox" checked><span>Назначить всем активным сотрудникам</span></label>
           <div id="taskRecipientList" class="task-recipient-list" hidden aria-label="Выбор сотрудников"></div>
           <button class="primary" type="submit">Опубликовать задание</button>
@@ -333,19 +335,26 @@
           const title = document.createElement("div");
           title.className = "task-history-title";
           title.textContent = task.title;
+          const documents = task.documents || [];
           const meta = document.createElement("div");
           meta.className = "task-history-meta";
           meta.textContent = "Назначено: " + task.assigned_count + " · Выполнено: " +
-            task.completed_count + " · Документ: " + task.document_name;
+            task.completed_count + " · Файлов: " + documents.length;
           const description = document.createElement("div");
           description.className = "task-history-description";
           description.textContent = task.description || "Дополнительных инструкций нет.";
-          const file = document.createElement("a");
-          file.href = "/api/admin/tasks/" + encodeURIComponent(task.id) + "/document";
-          file.target = "_blank";
-          file.rel = "noopener";
-          file.textContent = "Открыть загруженный документ";
-          card.append(title,meta,description,file);
+          const attachments = document.createElement("div");
+          attachments.className = "task-history-files";
+          documents.forEach((documentInfo,index) => {
+            const file = document.createElement("a");
+            file.href = "/api/admin/tasks/" + encodeURIComponent(task.id) +
+              "/documents/" + encodeURIComponent(documentInfo.id);
+            file.target = "_blank";
+            file.rel = "noopener";
+            file.textContent = (index + 1) + ". " + documentInfo.document_name;
+            attachments.append(file);
+          });
+          card.append(title,meta,description,attachments);
           list.append(card);
         });
       }
@@ -479,14 +488,34 @@
           reader.readAsDataURL(file);
         });
       }
+      function formatTaskFileSize(size) {
+        return size < 1024 * 1024
+          ? Math.max(1,Math.round(size / 1024)) + " КБ"
+          : (size / (1024 * 1024)).toFixed(1) + " МБ";
+      }
+      $("taskDocument").addEventListener("change", () => {
+        const files = Array.from($("taskDocument").files || []);
+        const total = files.reduce((sum,file) => sum + file.size,0);
+        const info = $("taskFileSelection");
+        if (!files.length) { info.textContent = "Файлы не выбраны."; return; }
+        info.textContent = files.length + " из 10 файлов · " + formatTaskFileSize(total) +
+          " из 40 МБ: " + files.map(file => file.name).join(", ");
+      });
       $("taskForm").addEventListener("submit", async event => {
         event.preventDefault();
         const feedback = $("taskFeedback");
         const button = $("taskForm").querySelector('button[type="submit"]');
-        const file = $("taskDocument").files[0];
-        if (!file) { feedback.textContent = "Прикрепите документ к заданию."; return; }
-        if (file.size < 1 || file.size > 12 * 1024 * 1024) {
-          feedback.textContent = "Размер документа должен быть не больше 12 МБ.";
+        const files = Array.from($("taskDocument").files || []);
+        if (!files.length) { feedback.textContent = "Прикрепите хотя бы один документ."; return; }
+        if (files.length > 10) { feedback.textContent = "К одному заданию можно прикрепить не более 10 файлов."; return; }
+        const tooLarge = files.find(file => file.size < 1 || file.size > 12 * 1024 * 1024);
+        if (tooLarge) {
+          feedback.textContent = "Файл «" + tooLarge.name + "» пустой или превышает 12 МБ.";
+          return;
+        }
+        const totalSize = files.reduce((sum,file) => sum + file.size,0);
+        if (totalSize > 40 * 1024 * 1024) {
+          feedback.textContent = "Общий размер всех вложений не должен превышать 40 МБ.";
           return;
         }
         const assignToAll = $("taskAssignAll").checked;
@@ -498,21 +527,24 @@
           return;
         }
         button.disabled = true;
-        feedback.textContent = "Загружаем документ и создаём задания…";
+        feedback.textContent = "Подготавливаем " + files.length + " файлов и создаём задания…";
         try {
-          const fileBase64 = await fileToBase64(file);
+          const preparedFiles = await Promise.all(files.map(async file => ({
+            documentName: file.name,
+            fileBase64: await fileToBase64(file)
+          })));
           const result = await api("/api/admin/tasks", {
             method: "POST",
             body: JSON.stringify({
               title: $("taskTitle").value.trim(),
               description: $("taskDescription").value.trim(),
-              documentName: file.name,
-              fileBase64,
+              files: preparedFiles,
               assignToAll,
               userIds
             })
           });
           $("taskForm").reset();
+          $("taskFileSelection").textContent = "Файлы не выбраны.";
           $("taskAssignAll").checked = true;
           $("taskRecipientList").hidden = true;
           feedback.textContent = result.message || "Задание опубликовано.";
