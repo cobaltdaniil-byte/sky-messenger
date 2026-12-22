@@ -4,14 +4,54 @@ const clean = value => String(value ?? "")
   .replace(/\s+/g, " ")
   .trim();
 
+const normalizePersonNameKey = value => clean(value)
+  .normalize("NFKD")
+  .replace(/[\u0300-\u036f]/g, "")
+  .toLocaleLowerCase("ru-RU")
+  // OCR can mix visually identical Latin and Cyrillic characters in one name.
+  .replace(/[авекмнорстхуё]/g, char => ({
+    "а": "a", "в": "b", "е": "e", "к": "k", "м": "m", "н": "h",
+    "о": "o", "р": "p", "с": "c", "т": "t", "х": "x", "у": "y", "ё": "e"
+  })[char] ?? char)
+  .replace(/[‐‑‒–—-]/g, " ")
+  .replace(/[’`´]/g, "'")
+  .replace(/[^a-zа-яё']+/giu, " ")
+  .replace(/\s+/g, " ")
+  .trim();
+
+const samePersonName = (left, right) => {
+  const a = normalizePersonNameKey(left).split(" ").filter(Boolean);
+  const b = normalizePersonNameKey(right).split(" ").filter(Boolean);
+  if (!a.length || !b.length) return false;
+  if (a.join(" ") === b.join(" ")) return true;
+
+  // A role-specific extraction may omit the middle name. Treat "First Last"
+  // and "First Middle Last" as the same person, but do not merge two different
+  // three-part names that happen to share the same first and last names.
+  if (a.length === 2 && b.length === 3) {
+    return a[0] === b[0] && a[1] === b[2];
+  }
+  if (a.length === 3 && b.length === 2) {
+    return a[0] === b[0] && a[2] === b[1];
+  }
+  return false;
+};
+
 const unique = values => {
-  const seen = new Set();
-  return values.filter(value => {
-    const key = value.toLocaleLowerCase("ru-RU").replace(/\s+/g, " ").trim();
-    if (!key || seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+  const result = [];
+  for (const value of values) {
+    const existingIndex = result.findIndex(existing => samePersonName(existing, value));
+    if (existingIndex < 0) {
+      result.push(value);
+      continue;
+    }
+
+    // Keep the most complete display name if one occurrence includes a middle name.
+    const existingWords = clean(result[existingIndex]).split(" ").length;
+    const candidateWords = clean(value).split(" ").length;
+    if (candidateWords > existingWords) result[existingIndex] = value;
+  }
+  return result;
 };
 
 function normalizeOcrIdentifierDigits(value) {
