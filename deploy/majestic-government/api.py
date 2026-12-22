@@ -468,6 +468,16 @@ def _normalized_text(value: str) -> str:
 
 def is_usss_interference_case(value: str) -> bool:
     text = _normalized_text(value)
+    explicit_refusal = bool(re.search(
+        r"(не покида\w*|отказыва\w* покинуть|отказыва\w* уходить|не уходит|игнориру\w*|не исполня\w*|не подчиня\w*)",
+        text,
+    ))
+    explicit_non_interference = bool(re.search(
+        r"(?:никому\s+не\s+меша\w*|не\s+меша\w*|не\s+препятств\w*|не\s+вмешива\w*|не\s+блокиру\w*|не\s+созда\w*\s+помех)",
+        text,
+    ))
+    if explicit_non_interference and not explicit_refusal:
+        return False
     patterns = (
         r"(меша\w*|препятств\w*|вмешива\w*|блокиру\w*).{0,100}(работ\w*|служеб\w*|исполн\w*)",
         r"(не покида\w*|отказыва\w* покинуть|отказыва\w* уходить|не уходит|игнориру\w*).{0,100}(холл|лобби|вестибюл\w*|помещ\w*|здани\w*|требован\w*)",

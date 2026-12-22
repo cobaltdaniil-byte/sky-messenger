@@ -216,7 +216,10 @@ class Tests(unittest.TestCase):
             db.executemany(
                 """INSERT INTO legal_articles
                    (category, law_title, article, title, body, source, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                   VALUES (?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(category, law_title, article) DO UPDATE SET
+                     title=excluded.title, body=excluded.body,
+                     source=excluded.source, updated_at=excluded.updated_at""",
                 [(cat, law, number, title, body, source, 1)
                  for cat, law, number, title, body, source in rows],
             )
