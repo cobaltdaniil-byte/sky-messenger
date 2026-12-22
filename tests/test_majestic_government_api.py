@@ -1778,6 +1778,14 @@ class Tests(unittest.TestCase):
         self.assertEqual(contacts, [])
         self.assertNotIn("Leon Cardero", json.dumps(negative, ensure_ascii=False))
 
+        empty_plan, source_contacts = service.ensure_notification_contacts(
+            {"steps": [], "checks_to_verify": []},
+            "В постановлении указано: уведомить Администрацию губернатора.",
+        )
+        self.assertEqual(source_contacts[0]["name"], "Leon Cardero")
+        self.assertEqual(source_contacts[0]["number"], "55668603")
+        self.assertEqual(empty_plan["steps"][0]["title"], "Уведоми Администрацию губернатора")
+
     def test_person_number_directory_persists_and_finds_by_normalized_name(self):
         employee, registration = self.register()
         status, admin = self.bootstrap()
