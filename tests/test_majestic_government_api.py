@@ -1127,5 +1127,63 @@ class Tests(unittest.TestCase):
         self.assertNotIn("mg_session", self.cookies)
 
 
+    def test_negated_threats_do_not_trigger_immediate_safety_response(self):
+        safe_situations = [
+            "Я сотрудник USSS на выездной операции. Нападения не было, оружие не применялось, никто не угрожал и не пострадал.",
+            "Во время сопровождения никто не нападал на прокурора, стрельбы не было, угрозы оружием не было.",
+            "Гражданин не ударил сотрудника, не направлял пистолет и не причинил травм.",
+        ]
+        for situation in safe_situations:
+            with self.subTest(situation=situation):
+                context = service.interpret_situation_context(situation)
+                incident_keys = {item["key"] for item in context.get("incidents", [])}
+                self.assertNotIn("violence_or_threat", incident_keys)
+                plan = service.employee_action_plan(situation)
+                titles = [item["title"] for item in plan["steps"]]
+                self.assertNotIn("Сначала обеспечь безопасность", titles)
+
+        actual_threat = "Я сотрудник USSS. Во время выездной операции гражданин направил пистолет на агента."
+        context = service.interpret_situation_context(actual_threat)
+        incident_keys = {item["key"] for item in context.get("incidents", [])}
+        self.assertIn("violence_or_threat", incident_keys)
+        plan = service.employee_action_plan(actual_threat)
+        self.assertEqual(plan["steps"][0]["title"], "Сначала обеспечь безопасность")
+
+    def test_one_situation_can_contain_order_detention_search_and_weapon_threat(self):
+        situation = (
+            "Я сотрудник USSS. Провожу выездное оперативное мероприятие по действующему "
+            "судебному ордеру на задержание. Подозреваемый направил пистолет на агента, "
+            "а в его автомобиле нужно провести досмотр багажника."
+        )
+        context = service.interpret_situation_context(situation)
+        self.assertEqual(context["mission"], "court_order_execution")
+        incident_keys = {item["key"] for item in context.get("incidents", [])}
+        self.assertTrue({"detention", "search", "violence_or_threat"}.issubset(incident_keys))
+
+        plan = service.employee_action_plan(situation)
+        titles = [item["title"] for item in plan["steps"]]
+        self.assertIn("Подготовь исполнение судебного решения или ордера", titles)
+        self.assertIn("Отдельно проверь процедуру задержания", titles)
+        self.assertIn("Отдельно проверь основание для обыска или досмотра", titles)
+        self.assertIn("Отдельно оцени насилие или угрозу", titles)
+        self.assertEqual(titles[0], "Сначала обеспечь безопасность")
+
+        reply = service.primary_spoken_reply(situation, "")
+        self.assertIn("обеспечиваю безопасность", reply.lower())
+
+    def test_detention_and_search_spoken_replies_address_the_person_not_the_user(self):
+        detention = service.primary_spoken_reply(
+            "Я сотрудник USSS. Есть основание проверить возможность задержания гражданина.", ""
+        )
+        search = service.primary_spoken_reply(
+            "Я сотрудник USSS. Необходимо провести досмотр личных вещей посетителя.", ""
+        )
+        self.assertIn("Я сотрудник USSS", detention)
+        self.assertIn("основание", detention.lower())
+        self.assertNotIn("Уточните, пожалуйста", detention)
+        self.assertIn("Я сотрудник USSS", search)
+        self.assertIn("досмотр", search.lower())
+        self.assertNotIn("Уточните, пожалуйста", search)
+
 if __name__ == "__main__":
     unittest.main()
