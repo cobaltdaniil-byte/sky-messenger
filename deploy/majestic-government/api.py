@@ -622,23 +622,29 @@ def _safe_model_json(content: str) -> dict | None:
     return result if isinstance(result, dict) else None
 
 
-def _model_candidates(matches: list[sqlite3.Row]) -> list[dict]:
+def _model_candidates(matches: list[sqlite3.Row], situation: str) -> list[dict]:
+    """Prefer semantically relevant article candidates and keep the prompt within a small-model context."""
+    ranked = sorted(
+        matches,
+        key=lambda row: _row_relevance_score(situation, row),
+        reverse=True,
+    )
     candidates = []
     total_chars = 0
-    for row in matches:
+    for row in ranked:
         item = {
             "category": str(row["category"]),
             "law_title": str(row["law_title"]),
             "article": str(row["article"]),
             "title": str(row["title"]),
-            "body": str(row["body"] or "").strip()[:1250],
+            "body": str(row["body"] or "").strip()[:900],
         }
         size = len(json.dumps(item, ensure_ascii=False))
-        if total_chars + size > 26000:
+        if total_chars + size > 12000:
             break
         candidates.append(item)
         total_chars += size
-        if len(candidates) >= 24:
+        if len(candidates) >= 18:
             break
     return candidates
 
@@ -647,7 +653,7 @@ def _call_local_language_model(situation: str, context: dict, matches: list[sqli
     """Use the on-VDS Russian-capable model; its legal citations are restricted to supplied corpus rows."""
     if not LOCAL_LLM_ENABLED or not _local_model_ready():
         return None
-    candidates = _model_candidates(matches)
+    candidates = _model_candidates(matches, situation)
     entities = recognize_rp_entities(situation)
     system_prompt = (
         "Ты — русскоязычный интеллектуальный помощник сотрудников MAJESTIC GOVERNMENT в ролевом игровом мире. "
@@ -717,7 +723,7 @@ def _call_local_language_model(situation: str, context: dict, matches: list[sqli
         ],
         "temperature": 0.15,
         "top_p": 0.85,
-        "max_tokens": 1350,
+        "max_tokens": 1100,
         "response_format": {"type": "json_object"},
     }
     try:
