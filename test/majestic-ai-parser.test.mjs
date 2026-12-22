@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { parseCourtDocuments } from "../deploy/majestic-government/majestic-ai.js";
+import { parseCourtDocuments, deduplicateRecipients } from "../deploy/majestic-government/majestic-ai.js";
 
 const pageOne =
   "ОКРУЖНОЙ СУД ШТАТА САН-АНДРЕАС\n" +
@@ -174,17 +174,20 @@ test("does not invent a /06 suffix when the source contains only an SC case numb
   assert.equal(result.actNumber, "");
 });
 
-test("shows two quick-fill buttons for the USSS sender name and static ID", () => {
+test("uses the current user's RP name and static ID, without hard-coded employee buttons", () => {
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
-  const previewStart = page.indexOf('<div class="preview-label">');
-  const previewEnd = page.indexOf('<div id="messages"', previewStart);
-  const previewHeader = page.slice(previewStart, previewEnd);
-  assert.match(previewHeader, /data-agent="Cobalt Majestic"\s+data-static-id="59251"/);
-  assert.match(previewHeader, /data-agent="Alexa Majestic"\s+data-static-id="119061"/);
-  assert.doesNotMatch(page.slice(page.indexOf('Сотрудник USSS (RP)'), previewStart), /data-agent-preset/);
-  assert.ok(page.includes("document.querySelectorAll('.agent-preset[data-agent][data-static-id]')"));
-  assert.match(page, /\$\('agent'\)\.value = button\.dataset\.agent/);
-  assert.match(page, /\$\('staticId'\)\.value = button\.dataset\.staticId/);
+  assert.ok(page.includes('const rpName = String(user.rpName || "").trim();'));
+  assert.ok(page.includes('const senderName = rpName || fullName || displayName;'));
+  assert.ok(page.includes('user.staticId'));
+  assert.ok(page.includes('fetch("/api/auth/me"'));
+  assert.doesNotMatch(page, /Cobalt Majestic|Alexa Majestic|agent-preset|data-agent-preset/);
+});
+
+test("deduplicates repeated recipient names before generating messages", () => {
+  const source = "ОПРЕДЕЛИЛ: 1. Уведомить гражданина Nari Cardero. " +
+    "2. Уведомить Nari Cardero и прокурора Nari Cardero.";
+  const result = parseCourtDocuments(source);
+  assert.deepEqual(result.recipients, ["Nari Cardero"]);
 });
 
 test("derives DC-828 as the case number from published act DC-828-03 when OCR missed the case line", () => {
