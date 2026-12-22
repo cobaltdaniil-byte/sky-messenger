@@ -935,7 +935,8 @@ server {
         proxy_set_header X-Forwarded-Proto \$scheme;
         proxy_connect_timeout 5s;
         proxy_read_timeout 120s;
-        client_max_body_size 20m;
+        # Task uploads allow up to ten documents (40 MB total) encoded as base64 JSON.
+        client_max_body_size 60m;
     }
 
     location / {
