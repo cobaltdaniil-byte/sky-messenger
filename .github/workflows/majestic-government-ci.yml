@@ -13,6 +13,7 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - ".github/workflows/majestic-government-ci.yml"
       - "deploy/majestic-government/**"
       - "docs/majestic-legal-corpus.json"
       - "docs/administrative-code.md"
@@ -39,6 +40,58 @@ jobs:
         run: |
           python3 -m py_compile deploy/majestic-government/api.py
           python3 -m unittest discover -s tests -p "test_majestic_government_api.py" -v
+      - name: Validate Groq API key and GPT-OSS inference
+        env:
+          MAJESTIC_GROQ_API_KEY: ${{ secrets.MAJESTIC_GROQ_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys, urllib.error, urllib.request
+          key = os.environ.get("MAJESTIC_GROQ_API_KEY", "").strip()
+          if not key:
+              print("::error::MAJESTIC_GROQ_API_KEY is missing or empty in GitHub Actions.")
+              sys.exit(1)
+          payload = {
+              "model": "openai/gpt-oss-120b",
+              "messages": [{"role": "user", "content": 'Return exactly this JSON object: {"ready": true}'}],
+              "response_format": {"type": "json_object"},
+              "max_completion_tokens": 256,
+              "reasoning_effort": "low",
+              "reasoning_format": "hidden",
+              "temperature": 0.2,
+          }
+          request = urllib.request.Request(
+              "https://api.groq.com/openai/v1/chat/completions",
+              data=json.dumps(payload).encode("utf-8"),
+              headers={"Authorization": "Bearer " + key, "Content-Type": "application/json", "Accept": "application/json"},
+              method="POST",
+          )
+          try:
+              with urllib.request.urlopen(request, timeout=45) as response:
+                  result = json.loads(response.read(1_000_000).decode("utf-8"))
+              answer = json.loads(result["choices"][0]["message"]["content"])
+              if answer.get("ready") is not True:
+                  raise RuntimeError("GPT-OSS returned an unexpected response.")
+          except urllib.error.HTTPError as exc:
+              details = {}
+              try:
+                  details = json.loads(exc.read().decode("utf-8"))
+              except Exception:
+                  pass
+              error = details.get("error", {}) if isinstance(details, dict) else {}
+              code = str(error.get("code", "") or "not-provided")
+              message = str(error.get("message", "") or "").replace(key, "[redacted]")[:400]
+              print("::error::Groq inference request rejected: HTTP " + str(exc.code) + ", code=" + code)
+              if message:
+                  print("Provider detail: " + message)
+              sys.exit(1)
+          except Exception as exc:
+              print("::error::Groq inference test failed: " + type(exc).__name__)
+              sys.exit(1)
+          print("GROQ_API_KEY_VALID=1")
+          print("GROQ_MODEL_ACCESS=ok MODEL=openai/gpt-oss-120b")
+          print("GROQ_INFERENCE_SMOKE_TEST=ok")
+          PY
+
       - name: Check staff portal, separate admin page, and scripts
         run: |
           bash -n deploy/majestic-government/install-nginx.sh
