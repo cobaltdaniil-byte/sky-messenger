@@ -35,10 +35,12 @@ jobs:
         run: |
           python3 -m py_compile deploy/majestic-government/api.py
           python3 -m unittest discover -s tests -p "test_majestic_government_api.py" -v
-      - name: Check protected portal markup
+      - name: Check protected portal markup and scripts
         run: |
+          bash -n deploy/majestic-government/install-nginx.sh
           python3 - <<'PY'
           from pathlib import Path
+          import re
           page = Path("deploy/majestic-government/index.html").read_text(encoding="utf-8")
           required = [
               'id="authScreen"', 'id="registerForm"', 'id="loginForm"',
@@ -49,5 +51,13 @@ jobs:
           missing = [item for item in required if item not in page]
           if missing:
               raise SystemExit("Missing portal elements: " + ", ".join(missing))
+          auth = re.search(r'<script>\s*(.*?)</script>', page, re.S)
+          module = re.search(r'<script type="module">\s*(.*?)</script>', page, re.S)
+          if not auth or not module:
+              raise SystemExit("Expected both authentication and existing document scripts.")
+          Path("/tmp/majestic-auth.js").write_text(auth.group(1), encoding="utf-8")
+          Path("/tmp/majestic-main.mjs").write_text(module.group(1), encoding="utf-8")
           print("Protected portal markup checks passed.")
           PY
+          node --check /tmp/majestic-auth.js
+          node --check /tmp/majestic-main.mjs
