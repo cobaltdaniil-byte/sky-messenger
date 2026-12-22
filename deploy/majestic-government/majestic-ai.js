@@ -149,7 +149,8 @@ const nonPersonNameWords = new Set([
   "Уведомить", "Направить", "Обеспечить", "Поручить", "Обязать",
   "Постановил", "Определил", "Решение", "Определение", "Постановление",
   "Приложение", "Дополнительное", "Задание", "Инструкция",
-  "General", "Office", "State", "District", "Court", "Plaintiff", "Defendant"
+  "General", "Office", "State", "District", "Court", "Plaintiff", "Defendant",
+  "USSS", "US", "USA", "FIB", "AI", "RP", "DC"
 ]);
 
 // Find person names in free-form task descriptions and instructions, even
@@ -158,13 +159,28 @@ export function extractNamedRecipients(sourceText) {
   const text = String(sourceText ?? "")
     .replace(/[\u200B-\u200D\uFEFF]/g, "")
     .replace(/[–—]/g, "-");
-  const pattern = /[A-ZА-ЯЁ][\p{L}'-]{1,}(?:\s+[A-ZА-ЯЁ][\p{L}'-]{1,}){1,2}/gu;
+  const tokens = [...text.matchAll(/[A-ZА-ЯЁ][\p{L}'-]{1,}/gu)].map(match => match[0]);
   const names = [];
-  for (const match of text.matchAll(pattern)) {
-    const candidate = validPersonName(match[0]);
-    if (!candidate) continue;
-    if (candidate.split(" ").some(word => nonPersonNameWords.has(word))) continue;
-    names.push(candidate);
+  for (let index = 0; index < tokens.length;) {
+    let accepted = null;
+    let acceptedCount = 0;
+    for (const count of [3, 2]) {
+      if (index + count > tokens.length) continue;
+      const words = tokens.slice(index, index + count);
+      if (words.some(word => nonPersonNameWords.has(word))) continue;
+      const candidate = validPersonName(words.join(" "));
+      if (candidate) {
+        accepted = candidate;
+        acceptedCount = count;
+        break;
+      }
+    }
+    if (accepted) {
+      names.push(accepted);
+      index += acceptedCount;
+    } else {
+      index += 1;
+    }
   }
   return deduplicateRecipients(names);
 }
