@@ -59,6 +59,18 @@ class Tests(unittest.TestCase):
         raw = res.read()
         return res.status, json.loads(raw.decode()) if raw else {}
 
+    def call_raw(self, path, body, content_type):
+        headers = {"Content-Type": content_type}
+        if self.cookies:
+            headers["Cookie"] = "; ".join(f"{name}={value}" for name, value in self.cookies.items())
+        req = urllib.request.Request(self.base + path, data=body, headers=headers, method="POST")
+        try:
+            res = urllib.request.urlopen(req, timeout=5)
+        except urllib.error.HTTPError as err:
+            res = err
+        raw = res.read()
+        return res.status, json.loads(raw.decode()) if raw else {}
+
     def payload(self, suffix=None):
         suffix = suffix or uuid.uuid4().hex[:8]
         return {"rpName": "John Smith",
@@ -162,6 +174,29 @@ class Tests(unittest.TestCase):
         self.assertIn("Процессуальным кодексом", answer)
         self.assertIn("внешний AI API не используется", answer)
 
+
+    def test_staff_audio_is_transcribed_by_the_private_vds_runtime(self):
+        staff, _ = self.register()
+        admin_status, admin = self.bootstrap()
+        self.assertEqual(admin_status, 201, admin)
+        with service.connect_db() as db:
+            staff_id = db.execute("SELECT id FROM users WHERE username = ?", (staff["username"],)).fetchone()["id"]
+        self.assertEqual(self.call("/api/admin/review", {"userId": staff_id, "action": "approve"})[0], 200)
+        login_status, logged = self.call("/api/auth/login", {
+            "username": staff["username"], "password": staff["password"]
+        })
+        self.assertEqual(login_status, 200, logged)
+
+        expected = "Гражданин публично ругался матом и оскорблял сотрудника."
+        with mock.patch.object(service, "transcribe_recording", return_value=expected):
+            status, result = self.call_raw(
+                "/api/assistant/transcribe", b"mock-webm-recording" * 24, "audio/webm"
+            )
+        self.assertEqual(status, 200, result)
+        self.assertEqual(result["transcript"], expected)
+        self.assertEqual(result["engine"], "vosk-local-ru")
+        self.assertEqual(result["storage"], "temporary-server-processing-only")
+
     def test_local_legal_engine_does_not_need_external_ai_configuration(self):
         os.environ.pop("MAJESTIC_AI_API_KEY", None)
         os.environ.pop("MAJESTIC_AI_MODEL", None)
@@ -185,6 +220,12 @@ class Tests(unittest.TestCase):
                      "Срок давности 72 часа.", "Тестовый кодекс", 1),
                     ("administrative", service.ADMIN_LAW_TITLE, "1.14", "Задержание",
                      "Кратковременное административное задержание.", "Тестовый кодекс", 1),
+                    ("administrative", service.ADMIN_LAW_TITLE, "2.1", "Мелкое хулиганство",
+                     "Наказание: штраф от 5.000$ до 10.000$. Нецензурная брань в общественном месте.",
+                     "Тестовый кодекс", 1),
+                    ("administrative", service.ADMIN_LAW_TITLE, "6.4", "Оскорбление",
+                     "Наказание: штраф от 5.000$ до 15.000$. Оскорбление в неприличной форме.",
+                     "Тестовый кодекс", 1),
                     ("administrative", service.ADMIN_LAW_TITLE, "2.5", "Побои",
                      "Наказание: штраф в размере от 5.000$ до 20.000$. Побои, причинившие физическую боль, но не вред здоровью.",
                      "Тестовый кодекс", 1),
@@ -196,6 +237,12 @@ class Tests(unittest.TestCase):
         self.assertIn("статья 2.5", answer)
         self.assertIn("5.000$", answer)
         self.assertIn("автономный правовой модуль", answer.lower())
+        verbal_situation = "Гражданин публично ругался матом и оскорблял сотрудника."
+        verbal_answer = service.local_legal_analysis(
+            verbal_situation, service.legal_matches(verbal_situation)
+        )
+        self.assertIn("статья 2.1", verbal_answer)
+        self.assertIn("статья 6.4", verbal_answer)
         self.assertNotIn("настроенное защищённое подключение AI-сервиса", answer)
 
     def test_password_hash(self):
@@ -210,6 +257,7 @@ class Tests(unittest.TestCase):
                      "/api/admin/requests", "/api/admin/users"):
             self.assertEqual(self.call(path)[0], 401)
         self.assertEqual(self.call("/api/assistant", {"situation": "Подробное описание ситуации."})[0], 401)
+        self.assertEqual(self.call_raw("/api/assistant/transcribe", b"fake-audio-data", "audio/webm")[0], 401)
         self.assertEqual(self.call("/api/admin/auth/logout", {})[0], 401)
 
     def test_signup_waits_for_admin_then_login_works(self):

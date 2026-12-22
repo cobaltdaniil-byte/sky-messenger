@@ -83,14 +83,14 @@ jobs:
               'data-view="administrative"', 'data-view="assistant"',
               'Автономный правовой модуль USSS', 'Уголовным и Административным кодексами',
               'id="assistantStop"', 'id="assistantAudioPlayer"', 'id="assistantSendAudio"',
-              'MediaRecorder', 'window.SpeechRecognition',
-              'api("/api/auth/me")', 'api("/api/assistant"',
+              'MediaRecorder', '/api/assistant/transcribe',
+              'Распознавание выполняется на VDS', 'api("/api/auth/me")', 'api("/api/assistant"',
               'button.addEventListener("click", () => mode(button.dataset.authMode))',
           ]
           forbidden_home = [
               'registerFirstName', 'registerLastName', 'bootstrapForm',
               'adminSetupLink', 'adminNavButton', 'data-view="admin"',
-              '/api/assistant/audio', 'MAJESTIC_AI_API_KEY',
+              '/api/assistant/audio', 'MAJESTIC_AI_API_KEY', 'SpeechRecognition',
           ]
           required_admin = [
               'Панель администратора', 'id="loginForm"', 'id="bootstrapForm"',
@@ -104,6 +104,8 @@ jobs:
           forbidden = [item for item in forbidden_home if item in page]
           required_api = [
               "def local_legal_analysis", "ADMIN_ARTICLE_HINTS",
+              "def transcribe_recording", "def transcribe_assistant_audio",
+              "from vosk import Model, SetLogLevel",
               '"engine": "local-legal-rules-v1"',
               'ADMIN_LAW_TITLE = "Административный кодекс штата Сан-Андреас"',
           ]
@@ -119,6 +121,8 @@ jobs:
               raise SystemExit("Nginx installer does not publish /admin.")
           if 'client_max_body_size 20m' not in installer or 'proxy_read_timeout 120s' not in installer:
               raise SystemExit("Nginx API route upload limits are missing.")
+          if 'vosk-model-small-ru-0.22' not in installer or 'vosk==0.3.45' not in installer or 'ffmpeg' not in installer or '/venv/bin/python' not in installer:
+              raise SystemExit("VDS-local Russian speech recognition runtime is not installed by the deployment script.")
           auth = re.search(r'<script>\s*(.*?)</script>', page, re.S)
           module = re.search(r'<script type="module">\s*(.*?)</script>', page, re.S)
           admin_script = re.search(r'<script>\s*(.*?)</script>', admin, re.S)

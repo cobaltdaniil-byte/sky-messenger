@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Private API for MAJESTIC GOVERNMENT. Standard-library only."""
+"""Private MAJESTIC GOVERNMENT API with on-server, offline speech recognition."""
 from __future__ import annotations
 
 import hashlib
@@ -9,7 +9,10 @@ import json
 import os
 import re
 import secrets
+import shutil
 import sqlite3
+import subprocess
+import tempfile
 import threading
 import time
 import urllib.error
@@ -17,6 +20,7 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import wave
 
 HOST = os.environ.get("MAJESTIC_BIND", "127.0.0.1")
 PORT = int(os.environ.get("MAJESTIC_PORT", "8765"))
@@ -24,10 +28,95 @@ DB_PATH = Path(os.environ.get("MAJESTIC_DB_PATH", "/var/lib/majestic-government/
 KNOWLEDGE_PATH = Path(os.environ.get("MAJESTIC_KNOWLEDGE_PATH", "/var/lib/majestic-government/legal-corpus.json"))
 SESSION_TTL = 7 * 24 * 60 * 60
 MAX_BODY = 64 * 1024
+MAX_AUDIO_BODY = 20 * 1024 * 1024
+MAX_AUDIO_SECONDS = 600
+VOSK_MODEL_PATH = Path(os.environ.get("MAJESTIC_VOSK_MODEL_PATH", "/var/lib/majestic-government/models/vosk-model-small-ru-0.22"))
+VOSK_MODEL = None
+VOSK_MODEL_LOCK = threading.Lock()
 CATEGORIES = {"laws", "usss", "criminal", "administrative"}
 RATE_LIMITS: dict[str, list[float]] = {}
 RATE_LOCK = threading.Lock()
 ADMIN_BOOTSTRAP_TOKEN_SHA256 = "19890d33761bd80f90d48d733fa5a487abae411741988a9dbd5f211f2da85c02"
+
+
+
+class SpeechRecognitionUnavailable(RuntimeError):
+    """The local speech-to-text runtime or its Russian model is not installed."""
+
+
+def _load_vosk_model():
+    global VOSK_MODEL
+    if VOSK_MODEL is not None:
+        return VOSK_MODEL
+    with VOSK_MODEL_LOCK:
+        if VOSK_MODEL is not None:
+            return VOSK_MODEL
+        try:
+            from vosk import Model, SetLogLevel
+        except ImportError as exc:
+            raise SpeechRecognitionUnavailable("Локальный модуль распознавания речи не установлен на сервере.") from exc
+        if not VOSK_MODEL_PATH.is_dir():
+            raise SpeechRecognitionUnavailable("Русская модель распознавания речи ещё не установлена на сервере.")
+        SetLogLevel(-1)
+        try:
+            VOSK_MODEL = Model(str(VOSK_MODEL_PATH))
+        except Exception as exc:
+            raise SpeechRecognitionUnavailable("Не удалось загрузить локальную русскую модель распознавания речи.") from exc
+    return VOSK_MODEL
+
+
+def transcribe_recording(audio_path: Path) -> str:
+    """Convert a browser recording to 16 kHz mono PCM and transcribe it locally."""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise SpeechRecognitionUnavailable("На сервере не установлен ffmpeg для обработки аудиозаписи.")
+    with tempfile.TemporaryDirectory(prefix="majestic-asr-") as directory:
+        wav_path = Path(directory) / "recording.wav"
+        command = [
+            ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+            "-i", str(audio_path), "-t", str(MAX_AUDIO_SECONDS + 1),
+            "-vn", "-ac", "1", "-ar", "16000", "-acodec", "pcm_s16le",
+            "-f", "wav", str(wav_path),
+        ]
+        try:
+            converted = subprocess.run(command, capture_output=True, text=True, timeout=120, check=False)
+        except subprocess.TimeoutExpired as exc:
+            raise ValueError("Обработка аудиозаписи заняла слишком много времени. Запишите сообщение короче.") from exc
+        if converted.returncode != 0 or not wav_path.is_file() or wav_path.stat().st_size < 48:
+            raise ValueError("Сервер не смог прочитать аудиозапись. Попробуйте записать её ещё раз.")
+        try:
+            with wave.open(str(wav_path), "rb") as audio:
+                if audio.getnchannels() != 1 or audio.getsampwidth() != 2 or audio.getframerate() != 16000:
+                    raise ValueError("Не удалось подготовить аудио для распознавания.")
+                if audio.getnframes() > 16000 * MAX_AUDIO_SECONDS:
+                    raise ValueError("Максимальная длительность голосового сообщения — 10 минут.")
+                model = _load_vosk_model()
+                from vosk import KaldiRecognizer
+                recognizer = KaldiRecognizer(model, audio.getframerate())
+                phrases = []
+                while True:
+                    frames = audio.readframes(8000)
+                    if not frames:
+                        break
+                    if recognizer.AcceptWaveform(frames):
+                        phrase = json.loads(recognizer.Result()).get("text", "").strip()
+                        if phrase:
+                            phrases.append(phrase)
+                final_phrase = json.loads(recognizer.FinalResult()).get("text", "").strip()
+                if final_phrase:
+                    phrases.append(final_phrase)
+        except (wave.Error, EOFError) as exc:
+            raise ValueError("Аудиозапись повреждена или имеет неподдерживаемый формат.") from exc
+
+    transcript = re.sub(r"\s+", " ", " ".join(phrases)).strip()
+    if not transcript:
+        raise ValueError("Речь не распознана. Попробуйте говорить ближе к микрофону и без фонового шума.")
+    transcript = transcript[0].upper() + transcript[1:]
+    if transcript[-1] not in ".!?":
+        transcript += "."
+    if len(transcript) > 12000:
+        raise ValueError("Распознанный текст слишком длинный. Разделите сообщение на несколько частей.")
+    return transcript
 
 
 def connect_db() -> sqlite3.Connection:
@@ -771,6 +860,15 @@ class Handler(BaseHTTPRequestHandler):
                 "Set-Cookie": "mg_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict",
             })
             return
+        if path == "/api/assistant/transcribe":
+            user = self.require_user()
+            if not user:
+                return
+            if not limited("assistant-transcribe:" + str(user["id"]), 3, 300):
+                self.send_json(429, {"error": "Лимит распознавания: 3 голосовых сообщения за 5 минут."})
+                return
+            self.transcribe_assistant_audio()
+            return
         if path == "/api/assistant":
             user = self.require_user()
             if not user:
@@ -959,6 +1057,57 @@ class Handler(BaseHTTPRequestHandler):
         token = create_session(row["id"])
         self.send_json(200, {"user": clean_user(row)}, {
             "Set-Cookie": f"{cookie_name}={token}; Path=/; Max-Age={SESSION_TTL}; HttpOnly; Secure; SameSite=Strict",
+        })
+
+
+    def transcribe_assistant_audio(self):
+        content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+        suffixes = {
+            "audio/webm": ".webm",
+            "audio/mp4": ".mp4",
+            "audio/x-m4a": ".m4a",
+            "audio/ogg": ".ogg",
+            "audio/wav": ".wav",
+            "audio/mpeg": ".mp3",
+        }
+        suffix = suffixes.get(content_type)
+        if not suffix:
+            self.send_json(415, {"error": "Формат аудио не поддерживается. Запишите сообщение ещё раз."})
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            self.send_json(400, {"error": "Некорректный размер аудиозаписи."})
+            return
+        if length < 256:
+            self.send_json(400, {"error": "Аудиозапись пустая. Запишите сообщение ещё раз."})
+            return
+        if length > MAX_AUDIO_BODY:
+            self.send_json(413, {"error": "Аудиозапись слишком большая. Сократите запись и попробуйте снова."})
+            return
+        payload = self.rfile.read(length)
+        if len(payload) != length:
+            self.send_json(400, {"error": "Аудиозапись передана не полностью. Повторите отправку."})
+            return
+        try:
+            with tempfile.TemporaryDirectory(prefix="majestic-upload-") as directory:
+                audio_path = Path(directory) / ("recording" + suffix)
+                audio_path.write_bytes(payload)
+                transcript = transcribe_recording(audio_path)
+        except SpeechRecognitionUnavailable as exc:
+            self.send_json(503, {"error": str(exc)})
+            return
+        except ValueError as exc:
+            self.send_json(422, {"error": str(exc)})
+            return
+        except Exception as exc:
+            print("MAJESTIC_ASR_ERROR=" + type(exc).__name__, flush=True)
+            self.send_json(500, {"error": "Локальное распознавание речи завершилось с ошибкой. Попробуйте ещё раз."})
+            return
+        self.send_json(200, {
+            "transcript": transcript,
+            "engine": "vosk-local-ru",
+            "storage": "temporary-server-processing-only",
         })
 
     def ask_assistant(self):

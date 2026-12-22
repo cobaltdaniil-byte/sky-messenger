@@ -379,10 +379,11 @@ fi
 nginx -t
 systemctl reload nginx 2>/dev/null || service nginx reload
 
+command -v apt-get >/dev/null 2>&1 || { echo "Deployment stopped: required server packages are missing and apt-get is unavailable." >&2; exit 27; }
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq
+apt-get install -y -qq ca-certificates curl ffmpeg python3-venv
 if ! command -v certbot >/dev/null 2>&1; then
-  command -v apt-get >/dev/null 2>&1 || { echo "Deployment stopped: Certbot is unavailable and apt-get is missing." >&2; exit 27; }
-  export DEBIAN_FRONTEND=noninteractive
-  apt-get update -qq
   apt-get install -y -qq certbot
 fi
 certbot certonly --webroot -w "$GOV_ACME_ROOT" -d "$GOV_DOMAIN" \
@@ -404,6 +405,41 @@ if ! id majestic-government >/dev/null 2>&1; then
 fi
 install -o root -g root -m 0644 "$API_SOURCE" "$API_DIR/api.py"
 chown majestic-government:majestic-government "$API_DATA"
+
+# Speech recognition runs on this VDS with the open-source Vosk runtime and Russian model.
+python3 -m venv "$API_DIR/venv"
+"$API_DIR/venv/bin/python" -m pip install --disable-pip-version-check --no-cache-dir "vosk==0.3.45"
+VOSK_MODEL_PARENT="$API_DATA/models"
+VOSK_MODEL_DIR="$VOSK_MODEL_PARENT/vosk-model-small-ru-0.22"
+install -d -m 0750 -o root -g majestic-government "$VOSK_MODEL_PARENT"
+if [[ ! -s "$VOSK_MODEL_DIR/am/final.mdl" ]]; then
+  VOSK_ARCHIVE="/tmp/vosk-model-small-ru-0.22.zip"
+  curl --fail --location --retry 3 --connect-timeout 15 --max-time 300 \
+    "https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip" -o "$VOSK_ARCHIVE"
+  python3 - "$VOSK_ARCHIVE" "$VOSK_MODEL_PARENT" <<'PY'
+import pathlib
+import sys
+import zipfile
+
+archive, destination = sys.argv[1:]
+root = pathlib.Path(destination).resolve()
+with zipfile.ZipFile(archive) as source:
+    for item in source.infolist():
+        relative = pathlib.PurePosixPath(item.filename)
+        if relative.is_absolute() or ".." in relative.parts:
+            raise SystemExit("Deployment stopped: unsafe path in the speech model archive.")
+        source.extract(item, root)
+model = root / "vosk-model-small-ru-0.22" / "am" / "final.mdl"
+if not model.is_file() or model.stat().st_size < 1024:
+    raise SystemExit("Deployment stopped: the Russian Vosk model archive is incomplete.")
+PY
+  rm -f "$VOSK_ARCHIVE"
+fi
+chown -R root:majestic-government "$VOSK_MODEL_DIR"
+find "$VOSK_MODEL_DIR" -type d -exec chmod 0750 {} +
+find "$VOSK_MODEL_DIR" -type f -exec chmod 0640 {} +
+test -s "$VOSK_MODEL_DIR/am/final.mdl"
+"$API_DIR/venv/bin/python" -c 'import vosk; print("MAJESTIC_VOSK_PACKAGE=ready")'
 # Merge only the two supplied law documents into the private corpus.
 # Preserve any other legal documents already stored on this VDS.
 python3 - "$LEGAL_CORPUS_SOURCE" "$API_DATA/legal-corpus.json" <<'PY'
@@ -501,10 +537,11 @@ Environment=MAJESTIC_BIND=127.0.0.1
 Environment=MAJESTIC_PORT=8765
 Environment=MAJESTIC_DB_PATH=/var/lib/majestic-government/app.sqlite3
 Environment=MAJESTIC_KNOWLEDGE_PATH=/var/lib/majestic-government/legal-corpus.json
+Environment=MAJESTIC_VOSK_MODEL_PATH=/var/lib/majestic-government/models/vosk-model-small-ru-0.22
 EnvironmentFile=-/etc/majestic-government/environment
 # These two paths are owned by this deployment; ignore stale overrides from the private env file.
 UnsetEnvironment=MAJESTIC_DB_PATH MAJESTIC_KNOWLEDGE_PATH
-ExecStart=/usr/bin/python3 /opt/majestic-government/api.py
+ExecStart=/opt/majestic-government/venv/bin/python /opt/majestic-government/api.py
 Restart=on-failure
 RestartSec=3
 UMask=0077
@@ -556,6 +593,8 @@ if missing:
     raise SystemExit("Deployment stopped: private legal database failed verification after direct import: " + repr(missing))
 print("MAJESTIC_LEGAL_DATABASE_VERIFIED=usss:16,criminal:160,administrative:65")
 PY
+test -s "$API_DATA/models/vosk-model-small-ru-0.22/am/final.mdl"
+runuser -u majestic-government -- "$API_DIR/venv/bin/python" -c 'import vosk; print("MAJESTIC_ASR_RUNTIME=vosk-local-ru")'
 
 GOV_CERT="/etc/letsencrypt/live/$GOV_DOMAIN/fullchain.pem"
 GOV_KEY="/etc/letsencrypt/live/$GOV_DOMAIN/privkey.pem"
