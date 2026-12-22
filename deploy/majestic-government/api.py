@@ -33,12 +33,17 @@ LOCAL_LLM_ENABLED = os.environ.get("MAJESTIC_LLM_ENABLED", "0").strip().lower() 
 LOCAL_LLM_URL = os.environ.get("MAJESTIC_LLM_URL", "http://127.0.0.1:9931/v1/chat/completions")
 LOCAL_LLM_MODEL = os.environ.get("MAJESTIC_LLM_MODEL", "majestic-gov")
 LOCAL_LLM_TIMEOUT = min(150, max(20, int(os.environ.get("MAJESTIC_LLM_TIMEOUT", "100"))))
-# SambaNova is the preferred remote provider because its API is reachable from the VDS.
+# Gemini is primary: its API hostname is reachable from this VDS and Flash-Lite has a larger free-tier quota.
+GEMINI_API_KEY = os.environ.get("MAJESTIC_GEMINI_API_KEY", "").strip()
+GEMINI_API_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+GEMINI_MODEL = os.environ.get("MAJESTIC_GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
+GEMINI_TIMEOUT = min(90, max(15, int(os.environ.get("MAJESTIC_GEMINI_TIMEOUT", "75"))))
+# SambaNova is the secondary remote provider; its API is reachable from this VDS.
 SAMBANOVA_API_KEY = os.environ.get("MAJESTIC_SAMBANOVA_API_KEY", "").strip()
 SAMBANOVA_API_URL = "https://api.sambanova.ai/v1/chat/completions"
 SAMBANOVA_MODEL = os.environ.get("MAJESTIC_SAMBANOVA_MODEL", "gpt-oss-120b").strip()
 SAMBANOVA_TIMEOUT = min(90, max(15, int(os.environ.get("MAJESTIC_SAMBANOVA_TIMEOUT", "75"))))
-# Groq remains configured as a secondary provider, but its edge currently rejects this VDS IP.
+# Groq remains configured as a last remote fallback, but its edge currently rejects this VDS IP.
 GROQ_API_KEY = os.environ.get("MAJESTIC_GROQ_API_KEY", "").strip()
 GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
 GROQ_MODEL = os.environ.get("MAJESTIC_GROQ_MODEL", "openai/gpt-oss-120b").strip()
@@ -902,7 +907,13 @@ def _call_local_language_model(situation: str, context: dict, matches: list[sqli
     """Use the VDS-reachable remote model first; legal citations remain corpus-grounded."""
     provider = ""
     request_api_key = ""
-    if SAMBANOVA_API_KEY:
+    if GEMINI_API_KEY:
+        provider = "gemini"
+        request_url = GEMINI_API_URL
+        request_model = GEMINI_MODEL
+        request_timeout = GEMINI_TIMEOUT
+        request_api_key = GEMINI_API_KEY
+    elif SAMBANOVA_API_KEY:
         provider = "sambanova"
         request_url = SAMBANOVA_API_URL
         request_model = SAMBANOVA_MODEL
@@ -2982,9 +2993,11 @@ class Handler(BaseHTTPRequestHandler):
                 "ok": True,
                 "local_llm_enabled": LOCAL_LLM_ENABLED,
                 "local_llm_ready": _local_model_ready(),
+                "gemini_enabled": bool(GEMINI_API_KEY),
                 "sambanova_enabled": bool(SAMBANOVA_API_KEY),
                 "groq_enabled": bool(GROQ_API_KEY),
                 "language_model_provider": (
+                    "gemini" if GEMINI_API_KEY else
                     "sambanova" if SAMBANOVA_API_KEY else
                     "groq" if GROQ_API_KEY else
                     "local" if _local_model_ready() else "rules"
