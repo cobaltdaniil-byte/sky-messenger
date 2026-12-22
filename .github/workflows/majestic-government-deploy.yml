@@ -267,8 +267,16 @@ jobs:
           set -Eeuo pipefail
           cat > "$RUNNER_TEMP/majestic-sambanova-vds-smoke.py" <<'PY'
           import json, os, sys, urllib.error, urllib.request
+          from pathlib import Path
 
+          env_file = Path("/etc/majestic-government/groq.env")
           key = os.environ.get("MAJESTIC_SAMBANOVA_API_KEY", "").strip()
+          if not key and env_file.is_file():
+              for line in env_file.read_text(encoding="utf-8").splitlines():
+                  name, separator, value = line.partition("=")
+                  if separator and name == "MAJESTIC_SAMBANOVA_API_KEY":
+                      key = value.strip()
+                      break
           if not key:
               print("SAMBANOVA_VDS_INFERENCE_SMOKE=skipped_not_configured")
               raise SystemExit(0)
@@ -321,7 +329,7 @@ jobs:
             -o PreferredAuthentications=password \
             -o PubkeyAuthentication=no \
             -o ConnectTimeout=10 -o LogLevel=ERROR \
-            "root@$VPS_HOST" 'set -Eeuo pipefail; trap "rm -f /tmp/majestic-sambanova-vds-smoke.py" EXIT; test -r /etc/majestic-government/groq.env; set -a; . /etc/majestic-government/groq.env; set +a; python3 /tmp/majestic-sambanova-vds-smoke.py'
+            "root@$VPS_HOST" 'set -Eeuo pipefail; trap "rm -f /tmp/majestic-sambanova-vds-smoke.py" EXIT; python3 /tmp/majestic-sambanova-vds-smoke.py'
 
       - name: Verify retirement on the VDS and the gov site
         shell: bash
