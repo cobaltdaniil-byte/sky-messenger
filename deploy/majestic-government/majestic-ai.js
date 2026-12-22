@@ -181,6 +181,16 @@ function removeSignatureAndOcrNoise(point) {
 }
 
 export function parseCourtDocuments(sourceText) {
+  // Retain original line boundaries for bilingual party captions (name on one line,
+  // Plaintiff/Defendant label on the next); the normalized matching text below is
+  // intentionally single-line for the wider court-order rules.
+  const partyCaptionSource = String(sourceText ?? "")
+    .replace(/[\u200B-\u200D\uFEFF]/g, "")
+    .replace(/[–—]/g, "-")
+    .replace(/\r\n?/g, "\n")
+    .replace(/[ \t]+/g, " ")
+    .replace(/\n[ \t]+/g, "\n")
+    .replace(/\n{2,}/g, "\n");
   const text = normalizeOcrIdentifierDigits(clean(sourceText)
     .replace(/№\s*(\d)/g, "№ $1")
     .replace(/\s*\(\s*VS\s*\)\s*/gi, " ")
@@ -272,15 +282,15 @@ export function parseCourtDocuments(sourceText) {
     }
   }
 
-  // Bilingual court captions often label parties as "Itto Divine / Plaintiff"
-  // or put the label first. Extract the personal party independently of the
-  // numbered participant and notification clauses.
+  // Bilingual court captions often label parties as "Itto Divine" on one
+  // line and "Plaintiff" on the next. Use the source line breaks so the last
+  // words of "State of San Andreas" cannot be mistaken for part of the name.
   const labeledPartyPattern = new RegExp(
-    "(" + personNamePattern + ")\\s*(?:\\([^)]{0,48}\\)\\s*)?(?:plaintiff|истец[а-яё]*)" +
-    "|(?:plaintiff|истец[а-яё]*)\\s*[:—-]?\\s*(" + personNamePattern + ")",
-    "giu"
+    "(?:^|\\n)\\s*(" + personNamePattern + ")\\s*(?:\\([^)]{0,48}\\)\\s*)?(?:\\n\\s*)?(?:plaintiff|истец[а-яё]*)" +
+    "|(?:^|\\n)\\s*(?:plaintiff|истец[а-яё]*)\\s*[:—-]?\\s*(" + personNamePattern + ")",
+    "gimu"
   );
-  for (const match of text.matchAll(labeledPartyPattern)) {
+  for (const match of partyCaptionSource.matchAll(labeledPartyPattern)) {
     for (const candidate of [match[1], match[2]]) {
       const name = validPersonName(candidate);
       if (name) recipients.push(name);
