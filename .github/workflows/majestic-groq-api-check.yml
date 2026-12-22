@@ -13,9 +13,12 @@ jobs:
   validate-groq:
     name: Validate Groq key and GPT-OSS inference access
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 5
     env:
       MAJESTIC_GROQ_API_KEY: ${{ secrets.MAJESTIC_GROQ_API_KEY }}
+      VPS_HOST: "194.147.114.241"
+      VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT || '22' }}
+      VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
     steps:
       - name: Run a minimal inference smoke test
         shell: bash
@@ -81,3 +84,87 @@ jobs:
           print("GROQ_MODEL_ACCESS=ok MODEL=openai/gpt-oss-120b")
           print("GROQ_INFERENCE_SMOKE_TEST=ok")
           PY
+
+      - name: Verify the deployed MAJESTIC service can call Groq from the VDS
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test -n "${VPS_ROOT_PASSWORD:-}" || {
+            echo "::error::VPS_ROOT_PASSWORD is missing."
+            exit 1
+          }
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$RUNNER_TEMP/vps_known_hosts"
+          test -s "$RUNNER_TEMP/vps_known_hosts"
+          ACTUAL_FP="$(ssh-keygen -lf "$RUNNER_TEMP/vps_known_hosts" -E sha256 | awk '{print $2}' | sort -u)"
+          if [[ "$ACTUAL_FP" != "SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8" ]]; then
+            echo "::error::VDS SSH host fingerprint mismatch. No VDS login attempted."
+            exit 1
+          fi
+
+          cat > "$RUNNER_TEMP/majestic-groq-vds-smoke.py" <<'PY'
+          import json, os, sys, urllib.error, urllib.request
+          key = os.environ.get("MAJESTIC_GROQ_API_KEY", "").strip()
+          if not key:
+              print("::error::The deployed VDS Groq key is missing.")
+              sys.exit(1)
+          payload = {
+              "model": "openai/gpt-oss-120b",
+              "messages": [{"role": "user", "content": 'Return exactly this JSON object: {"vds_ready": true}'}],
+              "response_format": {"type": "json_object"},
+              "max_completion_tokens": 256,
+              "reasoning_effort": "low",
+              "reasoning_format": "hidden",
+              "temperature": 0.2,
+          }
+          request = urllib.request.Request(
+              "https://api.groq.com/openai/v1/chat/completions",
+              data=json.dumps(payload).encode("utf-8"),
+              headers={
+                  "Authorization": "Bearer " + key,
+                  "Content-Type": "application/json",
+                  "Accept": "application/json",
+                  "User-Agent": "MAJESTIC-GOVERNMENT/1.0 (+https://gov.cobaltinc.ru; server-to-server API client)",
+              },
+              method="POST",
+          )
+          try:
+              with urllib.request.urlopen(request, timeout=45) as response:
+                  result = json.loads(response.read(1_000_000).decode("utf-8"))
+              answer = json.loads(result["choices"][0]["message"]["content"])
+              if answer.get("vds_ready") is not True:
+                  raise RuntimeError("The deployed VDS received an unexpected model response.")
+          except urllib.error.HTTPError as exc:
+              raw = ""
+              try:
+                  raw = exc.read().decode("utf-8", errors="replace")
+              except Exception:
+                  pass
+              raw = raw.replace(key, "[redacted]")[:700]
+              print("::error::VDS Groq inference failed: HTTP " + str(exc.code))
+              if raw:
+                  print("Provider response: " + raw)
+              sys.exit(1)
+          except Exception as exc:
+              print("::error::VDS Groq inference failed: " + type(exc).__name__)
+              sys.exit(1)
+          print("GROQ_VDS_INFERENCE_SMOKE_TEST=ok MODEL=openai/gpt-oss-120b")
+          PY
+          trap 'rm -f "$RUNNER_TEMP/majestic-groq-vds-smoke.py"' EXIT
+          sshpass -e scp -P "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            "$RUNNER_TEMP/majestic-groq-vds-smoke.py" \
+            "root@$VPS_HOST:/tmp/majestic-groq-vds-smoke.py"
+          sshpass -e ssh -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            "root@$VPS_HOST" 'set -Eeuo pipefail; trap "rm -f /tmp/majestic-groq-vds-smoke.py" EXIT; test -r /etc/majestic-government/groq.env; set -a; . /etc/majestic-government/groq.env; set +a; python3 /tmp/majestic-groq-vds-smoke.py'
