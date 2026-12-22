@@ -933,10 +933,19 @@ def _has_positive_action(value: str, pattern: str) -> bool:
     return False
 
 
+def _phrase_pattern(value: str) -> str:
+    """Match complete Russian/English words while allowing inflectional endings."""
+    tokens = re.findall(r"[a-zа-яё0-9]+", _normalized_text(value))
+    if not tokens:
+        return r"(?!)"
+    parts = [re.escape(token) + r"[a-zа-яё0-9]*" for token in tokens]
+    return r"(?<![a-zа-яё0-9])" + r"\s+".join(parts) + r"(?![a-zа-яё0-9])"
+
+
 def _positive_concept_present(value: str, concept: str) -> bool:
     terms = SEMANTIC_CONCEPT_GROUPS.get(concept, ())
     return any(
-        _has_positive_action(value, re.escape(str(term)))
+        _has_positive_action(value, _phrase_pattern(str(term)))
         for term in terms if str(term).strip()
     )
 
@@ -1104,7 +1113,7 @@ def _article_candidate_is_applicable(
         return context["mission"] == "court_order_execution" and non_execution and score > 0
     if category == "administrative":
         explicit_hint = any(
-            _has_positive_action(situation, re.escape(hint))
+            _has_positive_action(situation, _phrase_pattern(hint))
             for hint in ADMIN_ARTICLE_HINTS.get(article, ())
         )
         if explicit_hint:
@@ -1597,7 +1606,7 @@ def _row_relevance_score(
         if not (is_usss_interference_case(situation) or is_prosecutor_escort_interference_case(situation)):
             return 0.0
         for hint in CRIMINAL_ARTICLE_HINTS["17.6"]:
-            if _has_positive_action(situation, re.escape(hint)):
+            if _has_positive_action(situation, _phrase_pattern(hint)):
                 score += 15.0
         return score
 
@@ -1614,7 +1623,7 @@ def _row_relevance_score(
 
     if category == "administrative":
         for hint in ADMIN_ARTICLE_HINTS.get(article, ()):
-            if _has_positive_action(situation, re.escape(hint)):
+            if _has_positive_action(situation, _phrase_pattern(hint)):
                 score += 12.0
         if score:
             return score
