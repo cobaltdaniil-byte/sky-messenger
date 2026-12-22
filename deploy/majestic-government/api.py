@@ -33,6 +33,10 @@ LOCAL_LLM_ENABLED = os.environ.get("MAJESTIC_LLM_ENABLED", "0").strip().lower() 
 LOCAL_LLM_URL = os.environ.get("MAJESTIC_LLM_URL", "http://127.0.0.1:9931/v1/chat/completions")
 LOCAL_LLM_MODEL = os.environ.get("MAJESTIC_LLM_MODEL", "majestic-gov")
 LOCAL_LLM_TIMEOUT = min(150, max(20, int(os.environ.get("MAJESTIC_LLM_TIMEOUT", "100"))))
+GROQ_API_KEY = os.environ.get("MAJESTIC_GROQ_API_KEY", "").strip()
+GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
+GROQ_MODEL = os.environ.get("MAJESTIC_GROQ_MODEL", "openai/gpt-oss-120b").strip()
+GROQ_TIMEOUT = min(90, max(15, int(os.environ.get("MAJESTIC_GROQ_TIMEOUT", "75"))))
 LOCAL_LLM_LOCK = threading.Lock()
 _RECOGNITION_LEXICON_CACHE: dict | None = None
 SESSION_TTL = 7 * 24 * 60 * 60
@@ -889,15 +893,26 @@ def _model_candidates(matches: list[sqlite3.Row], situation: str) -> list[dict]:
 
 
 def _call_local_language_model(situation: str, context: dict, matches: list[sqlite3.Row]) -> dict | None:
-    """Use the on-VDS Russian-capable model; its legal citations are restricted to supplied corpus rows."""
-    if not LOCAL_LLM_ENABLED or not _local_model_ready():
+    """Use Groq when configured, otherwise the on-VDS model; citations remain corpus-grounded."""
+    provider = ""
+    if GROQ_API_KEY:
+        provider = "groq"
+        request_url = GROQ_API_URL
+        request_model = GROQ_MODEL
+        request_timeout = GROQ_TIMEOUT
+    elif LOCAL_LLM_ENABLED and _local_model_ready():
+        provider = "local"
+        request_url = LOCAL_LLM_URL
+        request_model = LOCAL_LLM_MODEL
+        request_timeout = LOCAL_LLM_TIMEOUT
+    else:
         return None
     candidates = _model_candidates(matches, situation)
     entities = recognize_rp_entities(situation)
     system_prompt = (
         "Ты — русскоязычный интеллектуальный помощник сотрудников MAJESTIC GOVERNMENT в ролевом игровом мире. "
         "Это не реальная государственная служба; все нормы и подразделения относятся только к игровому миру сервера. "
-        "Ты работаешь на локальной модели внутри VDS. Все пользователи говорят по-русски, часто разговорно: "
+        "Ты работаешь как генеративная модель, подключённая к MAJESTIC GOVERNMENT. Все пользователи говорят по-русски, часто разговорно: "
         "сокращают слова, используют жаргон, сленг, английские аббревиатуры, произносят их русскими названиями букв, "
         "делают опечатки и ошибки голосовой диктовки. Понимай смысл фразы по контексту, а не только по точному совпадению слов. "
         "Различай LSPD и общее PD; FIB и FBI — разные аббревиатуры; произнесённые «эл-эс-пи-ди», «эф-ай-би», "
@@ -958,33 +973,47 @@ def _call_local_language_model(situation: str, context: dict, matches: list[sqli
         ]
     }
     request_payload = {
-        "model": LOCAL_LLM_MODEL,
+        "model": request_model,
         "messages": [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
         ],
         "temperature": 0.15,
         "top_p": 0.85,
-        "max_tokens": 1100,
         "response_format": {"type": "json_object"},
     }
+    if provider == "groq":
+        request_payload.update({
+            "max_completion_tokens": 1800,
+            "reasoning_effort": "medium",
+            "reasoning_format": "hidden",
+        })
+    else:
+        request_payload["max_tokens"] = 1100
     try:
         request = urllib.request.Request(
-            LOCAL_LLM_URL,
+            request_url,
             data=json.dumps(request_payload, ensure_ascii=False).encode("utf-8"),
-            headers={"Content-Type": "application/json", "Accept": "application/json"},
+            headers={
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+                **({"Authorization": "Bearer " + GROQ_API_KEY} if provider == "groq" else {}),
+            },
             method="POST",
         )
         with LOCAL_LLM_LOCK:
-            with urllib.request.urlopen(request, timeout=LOCAL_LLM_TIMEOUT) as response:
+            with urllib.request.urlopen(request, timeout=request_timeout) as response:
                 envelope = json.loads(response.read(2_000_000).decode("utf-8"))
         content = envelope["choices"][0]["message"]["content"]
         parsed = _safe_model_json(content)
         if not parsed:
             return None
-        return _validate_local_model_result(parsed, matches, entities, situation=situation)
+        validated = _validate_local_model_result(parsed, matches, entities, situation=situation)
+        if validated:
+            validated["_provider"] = provider
+        return validated
     except Exception as exc:
-        print("MAJESTIC_LOCAL_LLM_ERROR=" + type(exc).__name__, flush=True)
+        print("MAJESTIC_" + provider.upper() + "_LLM_ERROR=" + type(exc).__name__, flush=True)
         return None
 
 
@@ -2932,7 +2961,13 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urllib.parse.urlparse(self.path).path
         if path == "/api/health":
-            self.send_json(200, {"ok": True, "local_llm_enabled": LOCAL_LLM_ENABLED, "local_llm_ready": _local_model_ready()})
+            self.send_json(200, {
+                "ok": True,
+                "local_llm_enabled": LOCAL_LLM_ENABLED,
+                "local_llm_ready": _local_model_ready(),
+                "groq_enabled": bool(GROQ_API_KEY),
+                "language_model_provider": "groq" if GROQ_API_KEY else ("local" if _local_model_ready() else "rules"),
+            })
             return
         if path == "/api/admin/auth/me":
             user = self.require_admin()
@@ -3318,7 +3353,7 @@ class Handler(BaseHTTPRequestHandler):
                 context["label"] = model_result["incident_label"]
             context["roles"] = list(dict.fromkeys(context["roles"] + model_result["recognized_positions"]))
             context["recognized_departments"] = model_result["recognized_departments"]
-            engine = "local-language-model-grounded-v1"
+            engine = "groq-language-model-grounded-v1" if model_result.get("_provider") == "groq" else "local-language-model-grounded-v1"
         else:
             answer = local_legal_analysis(situation, matches)
             quick_reply = primary_spoken_reply(situation, answer)
