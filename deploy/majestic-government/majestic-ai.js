@@ -101,11 +101,18 @@ function extractedPersonName(value) {
   for (let count = Math.min(3, words.length); count >= 2; count -= 1) {
     const candidateWords = words.slice(0, count);
     const lastIndex = candidateWords.length - 1;
-    const attachedRussianPreposition = candidateWords[lastIndex].match(/^([A-Z][A-Za-z'-]{2,})по$/u);
+    const attachedRussianPreposition = candidateWords[lastIndex].match(/^([A-Z][A-Za-z'-]{2,})(по|no)$/u);
     if (attachedRussianPreposition) {
-      // RP first and last names are English; Cyrillic "по" is never part of
-      // the surname. Latin "po" is deliberately left untouched.
-      candidateWords[lastIndex] = attachedRussianPreposition[1];
+      const suffix = attachedRussianPreposition[2];
+      const nextWord = words[count] || "";
+      const russianContinuation = /^(?:делу|дела|делом|вопросу|настоящему|этому|иску|определению|решению|постановлению|ходатайству|заявлению|суду)[.,;:]?$/iu.test(nextWord);
+
+      // Cyrillic "по" is never part of an English RP surname. OCR may also
+      // render those two Cyrillic letters as Latin "no"; strip that variant
+      // only when the next captured token confirms a Russian phrase ("делу").
+      if (suffix === "по" || (suffix === "no" && russianContinuation)) {
+        candidateWords[lastIndex] = attachedRussianPreposition[1];
+      }
     }
     const candidate = validPersonName(candidateWords.join(" "));
     if (candidate) return candidate;
