@@ -388,7 +388,7 @@ class Tests(unittest.TestCase):
         )
         connection.execute(
             "INSERT INTO legal_articles VALUES (?, ?, ?, ?, ?)",
-            (service.CRIMINAL_LAW_TITLE and "criminal", service.CRIMINAL_LAW_TITLE,
+            ("criminal", service.CRIMINAL_LAW_TITLE,
              "17.6", "Неповиновение", "Неповиновение законному требованию правомочного лица."),
         )
         rows = connection.execute("SELECT * FROM legal_articles").fetchall()
@@ -410,7 +410,8 @@ class Tests(unittest.TestCase):
             "recognized_positions": ["старший смены"],
         }
         try:
-            validated = service._validate_local_model_result(model_output, rows)
+            trusted_entities = {"departments": [{"code": "LSPD"}], "positions": ["старший смены"]}
+            validated = service._validate_local_model_result(model_output, rows, trusted_entities)
             self.assertEqual(len(validated["selected_references"]), 1)
             self.assertEqual(validated["selected_references"][0]["row"]["article"], "17.6")
             self.assertEqual(validated["recognized_departments"], ["LSPD"])
