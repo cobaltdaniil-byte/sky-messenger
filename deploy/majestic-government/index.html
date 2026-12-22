@@ -326,6 +326,7 @@
     .assistant-result-heading b { display:block; color:#302833; font-size:11px; letter-spacing:.12em; }
     .assistant-result-heading small { display:block; margin-top:4px; color:#83808a; font-size:10px; }
     .assistant-step-legal { margin-top:8px; color:#8d244c; font-size:10px; line-height:1.55; }
+    .assistant-legal-validation { margin:0 0 12px; color:#77717d; font-size:10px; line-height:1.55; }
     .assistant-legal-articles { display:grid; gap:10px; margin-top:14px; }
     .assistant-legal-article { padding:12px 13px; border:1px solid #ece8ed; border-radius:12px; background:#fcfbfc; }
     .assistant-legal-article h4 { margin:0 0 7px; color:#3e3540; font-size:11px; line-height:1.5; }
@@ -574,6 +575,7 @@
         </section>
         <section class="assistant-result-window assistant-legal-window" id="assistantLegalWindow" hidden aria-label="Второе окно: разбор законодательства">
           <div class="assistant-result-heading"><span>02</span><div><b>РАЗБОР ЗАКОНОДАТЕЛЬСТВА</b><small>Точные нормы, их смысл и применение к ситуации</small></div></div>
+          <div class="assistant-legal-validation" id="assistantLegalValidation" hidden role="status"></div>
           <div class="assistant-answer" id="assistantAnswer" hidden></div>
           <div class="assistant-references" id="assistantReferences" hidden></div>
           <div class="assistant-legal-articles" id="assistantLegalArticles"></div>
@@ -760,7 +762,7 @@
         $("assistantQuickReply").hidden=true;$("assistantQuickReplyText").textContent="";$("assistantScenario").textContent="";
         $("assistantActionPlan").hidden=true;$("assistantActionSteps").replaceChildren();$("assistantChecks").hidden=true;$("assistantCheckList").replaceChildren();
         $("assistantActionWindow").hidden=true;$("assistantLegalWindow").hidden=true;
-        $("assistantAnswer").hidden=true;$("assistantReferences").hidden=true;$("assistantLegalArticles").replaceChildren();
+        $("assistantAnswer").hidden=true;$("assistantReferences").hidden=true;$("assistantLegalArticles").replaceChildren();$("assistantLegalValidation").hidden=true;$("assistantLegalValidation").textContent="";
         $("assistantStatus").textContent="Определяем участников и действия, затем проверяем применимые нормы…";
         try{
           const data=await api("/api/assistant",{method:"POST",body:JSON.stringify({situation})});
@@ -797,6 +799,11 @@
           }
           $("assistantAnswer").textContent=data.legal_window?.explanation||data.answer||"Помощник не вернул правовой разбор.";
           $("assistantAnswer").hidden=false;$("assistantLegalWindow").hidden=false;
+          const validation=data.legal_validation||{};
+          if(Number.isFinite(Number(validation.checked_candidates))){
+            $("assistantLegalValidation").textContent="Проверено источников: "+Number(validation.checked_candidates)+". Признано применимыми: "+Number(validation.applicable_candidates||0)+". Отсеяно как нерелевантные: "+Number(validation.rejected_irrelevant_candidates||0)+".";
+            $("assistantLegalValidation").hidden=false;
+          }
           const legalCards=$("assistantLegalArticles");legalCards.replaceChildren();
           (Array.isArray(data.legal_window?.articles)?data.legal_window.articles:[]).forEach(article=>{
             const card=document.createElement("article");card.className="assistant-legal-article";
