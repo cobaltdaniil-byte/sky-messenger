@@ -78,7 +78,7 @@ asset or additional Nginx route is required.
 
 ## Staff registration, approval and administrator workspace
 
-Staff registration requires only an in-game name, in-game static ID, a separate login, password, and repeated password. There are no separate first-name/last-name fields and no email field. The login remains the credential used at sign-in. Passwords are stored as salted scrypt hashes.
+Staff registration collects first name, last name, in-game name, in-game static ID, a separate login, password, and repeated password. No email is required. The login remains the credential used at sign-in. Passwords are stored as salted scrypt hashes. The notification builder loads the authenticated approved staff profile from `/api/auth/me` and fills the sender name (first + last) and static ID automatically; those sender fields are locked against accidental edits. Recipient names continue to come from document recognition and are kept separate from the sender profile.
 
 New registrations are created with status `pending`; no session is issued until an administrator approves the request. A pending or rejected user cannot read the legal library or call the assistant. The separate administrator page at `/admin` lists pending registrations and lets the administrator approve or reject them. Static IDs and logins must be unique.
 
@@ -111,3 +111,16 @@ The protected staff portal is being deployed from the dedicated `majestic-govern
 
 
 Validation deployment trigger: this update publishes the current authenticated staff portal from this branch to the VDS.
+
+
+## MAJESTIC AI improvement plan
+
+The legal assistant is being evolved in layers while retaining the existing local-only VDS deployment and approved-staff access gate:
+
+1. Strengthen deterministic scenario extraction and legal-article ranking, with explicit negative/exception handling and regression tests.
+2. Add semantic retrieval over the supplied legal corpus. Retrieved passages must retain exact article identifiers and source text; no law or authority may be invented.
+3. Add a locally hosted language model only after measuring the VDS CPU, RAM, storage and (if available) GPU. No external AI API or third-party transmission of staff case descriptions is permitted. The model drafts explanations; the local legal corpus remains authoritative.
+4. Ask a single targeted follow-up when a fact changes the legal qualification, rather than filling gaps with assumptions.
+5. Run a separate validation stage over every proposed article: check source existence, required elements, exceptions, relevance to the described person/action, and remove unrelated articles. If validation fails, show uncertainty instead of a confident legal conclusion.
+
+The existing browser-based court-document OCR and notification generator are preserved. Sender identity is taken from the authenticated user profile, not OCR text.
