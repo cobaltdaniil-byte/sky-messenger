@@ -434,7 +434,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(status, 200, answer)
         self.assertEqual(answer["engine"], "local-legal-rules-v2")
         self.assertTrue(answer["quick_reply"])
-        self.assertEqual(answer["scenario"]["key"], "general")
+        self.assertEqual(answer["scenario"]["key"], "violence_or_threat")
         self.assertIn("локальный правовой модуль не нашёл достаточно точного совпадения", answer["answer"].lower())
         self.assertIn("внешний AI API не используется", answer["answer"])
 
