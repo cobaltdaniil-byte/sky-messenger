@@ -176,8 +176,8 @@ class Tests(unittest.TestCase):
         self.assertEqual(captured["timeout"], 90)
         self.assertEqual(captured["headers"]["Authorization"], "Bearer test-transcription-key")
         body = captured["body"]
-        self.assertIn(b'name="model"\\r\\n\\r\\nwhisper-test', body)
-        self.assertIn(b'name="language"\\r\\n\\r\\nru', body)
+        self.assertIn(b'name="model"\r\n\r\nwhisper-test', body)
+        self.assertIn(b'name="language"\r\n\r\nru', body)
         self.assertIn(b'filename="voice_note.webm"', body)
         self.assertIn(b"fake-webm-audio-bytes", body)
 
