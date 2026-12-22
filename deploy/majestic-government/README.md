@@ -95,7 +95,13 @@ The standard-library Python API runs as the dedicated `majestic-government` syst
 - Legal corpus: `/var/lib/majestic-government/legal-corpus.json`
 - Private service environment: `/etc/majestic-government/environment` (root-owned, mode 0600)
 
-The legal corpus is deliberately empty until the owner supplies the exact in-game laws. Each entry uses the JSON structure documented above. Allowed categories are `laws`, `usss`, `criminal`, and `administrative`. The service loads the corpus into its private database at startup; the assistant does not infer a legal article when the supplied corpus does not support one.
+The source corpus is stored in `docs/majestic-legal-corpus.json` and contains the exact documents supplied by the owner: **16 articles of the USSS Law** and **160 articles of the Criminal Code of San Andreas**. In the member portal, the USSS Law is shown under `Закон о USSS`, and the Criminal Code under `Уголовный кодекс`. Both categories are also available to the AI assistant as separate sources; article numbers, titles, and source text are preserved.
+
+During deployment, the installer merges only those two named documents into `/var/lib/majestic-government/legal-corpus.json`. Previously stored laws with other categories or titles are preserved. The API imports the private corpus into SQLite on service startup and verifies the USSS and Criminal Code article counts before deployment can pass.
+
+The assistant is configured as an expert USSS roleplay staff adviser. It gives a preliminary qualification, cites the exact document/article/part, checks USSS authority and jurisdiction, and provides a concise numbered next-action plan. For detention-related requests it includes the legal basis, evidence threshold, permitted force boundaries, limitations/release checks, priority rules, and hand-off for regional matters, using only the supplied texts.
+
+The Process Code has not yet been supplied. Any detailed procedure requiring that source—such as exact forms, deadlines, notices, or procedural rights—is explicitly marked as needing confirmation against the Process Code; the assistant must not invent those steps. Allowed categories remain `laws`, `usss`, `criminal`, and `administrative`.
 
 The AI endpoint is OpenAI-compatible and remains disabled until `MAJESTIC_AI_API_KEY` and `MAJESTIC_AI_MODEL` are configured in the private environment file. API credentials must never be put in HTML, JavaScript, or repository files.
 
