@@ -351,6 +351,39 @@
     .assistant-legal-relationship b { display:block; color:#403542; font-size:10px; }
     .assistant-legal-relationship p { margin:5px 0 0; color:#625965; font-size:10px; line-height:1.55; }
     .assistant-legal-relationship small { display:block; margin-top:6px; color:#857b88; font-size:9px; line-height:1.5; }
+    .task-bell{position:relative;display:grid;place-items:center;width:42px;height:42px;flex:0 0 42px;border:1px solid #f1c0cf;border-radius:13px;background:#fff7fa;color:#c90048;cursor:pointer}
+    .task-bell:hover{background:#ffe5ed;box-shadow:0 5px 16px rgba(217,0,75,.12)}
+    .task-bell svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+    .task-bell-badge{position:absolute;top:-6px;right:-6px;min-width:19px;height:19px;padding:0 5px;display:grid;place-items:center;border:2px solid #fff;border-radius:999px;background:#e00045;color:#fff;font-size:10px;font-weight:900;line-height:1;font-variant-numeric:tabular-nums;box-shadow:0 2px 6px rgba(100,0,30,.18)}
+    .task-page-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;margin:0 0 18px;padding:23px 25px;border:1px solid #f4c3d1;border-radius:20px;background:linear-gradient(135deg,#fff,#fff5f8)}
+    .task-page-title{margin:6px 0 5px;font-size:clamp(22px,3vw,30px);font-weight:850;letter-spacing:-.045em;color:#302833}
+    .task-page-description{max-width:760px;margin:0;color:#777b85;font-size:12px;line-height:1.65}
+    .task-refresh{min-height:36px;padding:0 12px;border:1px solid #f1c0cf;border-radius:10px;background:#fff;color:#c90048;font-size:10px;font-weight:800;white-space:nowrap}
+    .task-columns{display:grid;grid-template-columns:1fr;gap:17px}
+    .task-group{padding:18px;border:1px solid #e6e1e5;border-radius:17px;background:#fff;box-shadow:0 8px 26px rgba(35,38,48,.04)}
+    .task-group-title{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 13px;color:#332d35;font-size:13px;font-weight:850}
+    .task-group-count{padding:5px 8px;border-radius:999px;background:#fff0f4;color:#c90048;font-size:9px;font-weight:900}
+    .task-list{display:grid;gap:11px}
+    .task-card{padding:15px;border:1px solid #e8e4e8;border-radius:14px;background:#fff}
+    .task-card.pending{border-color:#f0bdcc;background:linear-gradient(145deg,#fff,#fff9fb)}
+    .task-card.completed{background:#fbfbfc}
+    .task-card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+    .task-card-title{color:#302833;font-size:13px;font-weight:850;line-height:1.45}
+    .task-status{flex:0 0 auto;padding:5px 8px;border-radius:999px;background:#fff0f4;color:#c90048;font-size:8px;font-weight:900;letter-spacing:.08em}
+    .task-card.completed .task-status{background:#e8f4ec;color:#39734c}
+    .task-card-description{margin:9px 0 0;color:#5f5962;font-size:11px;line-height:1.65;white-space:pre-wrap}
+    .task-card-meta{margin-top:8px;color:#9296a0;font-size:9px;line-height:1.5}
+    .task-card-actions{display:flex;align-items:center;flex-wrap:wrap;gap:9px;margin-top:12px}
+    .task-open-document{min-height:34px;padding:0 11px;border:1px solid #f1c0cf;border-radius:9px;background:#fff5f8;color:#c90048;font-size:10px;font-weight:800}
+    .task-complete-label{display:inline-flex;align-items:center;gap:8px;color:#3e654a;font-size:10px;font-weight:800;cursor:pointer}
+    .task-complete-label input{width:17px;height:17px;margin:0;accent-color:#24844a}
+    .task-complete-label input:disabled{opacity:.9}
+    .task-preview{margin-top:12px;padding:10px;border:1px solid #ebe7eb;border-radius:12px;background:#f8f7f9}
+    .task-preview iframe{display:block;width:100%;height:min(68vh,620px);border:0;border-radius:8px;background:#fff}
+    .task-preview img{display:block;max-width:100%;max-height:620px;margin:auto;border-radius:8px}
+    .task-download-link{display:inline-flex;margin-top:9px;color:#c90048;font-size:10px;font-weight:800;text-decoration:none}
+    .task-empty{padding:22px 14px;border:1px dashed #e2dce2;border-radius:12px;color:#9296a0;text-align:center;font-size:11px;line-height:1.6}
+    @media(max-width:600px){.task-page-head{align-items:flex-start;flex-direction:column;padding:18px}.task-refresh{width:100%}.task-group{padding:13px}.task-card-head{flex-direction:column}.task-status{align-self:flex-start}}
   </style>
 </head>
 <body>
@@ -384,12 +417,29 @@
         <div class="brand-mark">M</div>
         <div><div class="brand-name">MAJESTIC GOVERNMENT</div><div class="brand-sub">GOVERNMENT · SAN ANDREAS</div></div>
       </div>
-      <div class="topbar-right"><div class="rp-pill"><span class="rp-dot"></span> GOVERNMENT RP BUILDER</div><div class="account-box" id="accountBox" hidden><span class="account-name" id="accountName"></span><button class="logout-btn" id="logoutButton" type="button">Выйти</button></div></div>
+      <div class="topbar-right"><div class="rp-pill"><span class="rp-dot"></span> GOVERNMENT RP BUILDER</div><button class="task-bell" type="button" id="taskBellButton" data-view="tasks" aria-label="Открыть задания" title="Задания" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></svg><span class="task-bell-badge" id="taskBellBadge" hidden>0</span></button><div class="account-box" id="accountBox" hidden><span class="account-name" id="accountName"></span><button class="logout-btn" id="logoutButton" type="button">Выйти</button></div></div>
     </header>
 
       <nav class="member-nav" aria-label="Разделы кабинета">
-        <button type="button" class="active" data-view="builder">Конструктор</button><button type="button" data-view="constitution">Конституция</button><button type="button" data-view="procedural">Процессуальный кодекс</button><button type="button" data-view="ethics">Этический кодекс</button><button type="button" data-view="usss">Закон о USSS</button><button type="button" data-view="criminal">Уголовный кодекс</button><button type="button" data-view="administrative">Административный кодекс</button><button type="button" data-view="assistant">ИИ-помощник</button>
+        <button type="button" class="active" data-view="builder">Конструктор</button><button type="button" data-view="constitution">Конституция</button><button type="button" data-view="procedural">Процессуальный кодекс</button><button type="button" data-view="ethics">Этический кодекс</button><button type="button" data-view="usss">Закон о USSS</button><button type="button" data-view="criminal">Уголовный кодекс</button><button type="button" data-view="administrative">Административный кодекс</button><button type="button" data-view="assistant">ИИ-помощник</button><button type="button" data-view="tasks">Задания</button>
       </nav>
+
+    <div class="view-panel" id="view-tasks" data-view-panel="tasks" hidden>
+      <section class="task-page-head">
+        <div><div class="library-kicker">ЗАДАНИЯ СОТРУДНИКУ USSS</div><h1 class="task-page-title">Уведомления и задания</h1><p class="task-page-description">Здесь находятся документы и поручения, назначенные вам администратором. Открытие документа не закрывает уведомление: оно пропадёт из новых только после вашей отметки «Выполнено». Все завершённые задания сохраняются в истории.</p></div>
+        <button class="task-refresh" id="taskRefreshButton" type="button">Обновить задания</button>
+      </section>
+      <div class="task-columns">
+        <section class="task-group">
+          <h2 class="task-group-title">Требуют выполнения <span class="task-group-count" id="taskPendingCount">0</span></h2>
+          <div class="task-list" id="taskPendingList"><div class="task-empty">Загружаем задания…</div></div>
+        </section>
+        <section class="task-group">
+          <h2 class="task-group-title">История выполнения</h2>
+          <div class="task-list" id="taskHistoryList"><div class="task-empty">Загружаем историю…</div></div>
+        </section>
+      </div>
+    </div>
 
     <div class="view-panel" id="view-builder" data-view-panel="builder">
     <section class="intro">
@@ -634,22 +684,194 @@
       function show(user) {
         document.body.classList.add("has-session");
         $("accountName").textContent=user.displayName||user.username;
-        $("accountBox").hidden=false;$("authScreen").hidden=true;setView("builder");
+        $("accountBox").hidden=false;$("authScreen").hidden=true;
+        $("taskBellButton").hidden=false;
+        setView("builder");
+        loadTaskCenter();
         // Keep the separately loaded notice builder synchronized with the active staff account.
         window.__majesticCurrentStaffProfile = user || {};
         window.dispatchEvent(new CustomEvent("majestic:staff-session-ready", { detail: window.__majesticCurrentStaffProfile }));
       }
       function loginView() {
         document.body.classList.remove("has-session");
-        $("accountBox").hidden=true;$("authScreen").hidden=false;mode("login");
+        $("accountBox").hidden=true;$("authScreen").hidden=false;
+        $("taskBellButton").hidden=true;$("taskBellBadge").hidden=true;
+        $("taskBellBadge").textContent="0";
+        mode("login");
         window.__majesticCurrentStaffProfile = null;
         window.dispatchEvent(new CustomEvent("majestic:staff-session-cleared"));
       }
       function setView(view) {
         document.querySelectorAll("[data-view-panel]").forEach(p=>p.hidden=p.dataset.viewPanel!==view);
         document.querySelectorAll("[data-view]").forEach(b=>{const yes=b.dataset.view===view;b.classList.toggle("active",yes);b.setAttribute("aria-current",yes?"page":"false");});
-        if(view!=="builder"&&view!=="assistant")loadLibrary(view);
+        if(view==="tasks")loadTaskCenter();
+        else if(view!=="builder"&&view!=="assistant")loadLibrary(view);
       }
+      const taskDocumentUrls = new Map();
+      function taskDate(timestamp) {
+        if (!timestamp) return "";
+        return new Date(Number(timestamp) * 1000).toLocaleString("ru-RU", { dateStyle:"short", timeStyle:"short" });
+      }
+      function setTaskBadge(count) {
+        const amount = Math.max(0, Number(count) || 0);
+        const badge = $("taskBellBadge");
+        badge.textContent = amount > 99 ? "99+" : String(amount);
+        badge.hidden = amount === 0;
+      }
+      function revokeTaskDocumentUrls() {
+        for (const url of taskDocumentUrls.values()) URL.revokeObjectURL(url);
+        taskDocumentUrls.clear();
+      }
+      function makeTaskCard(task, completed) {
+        const card = document.createElement("article");
+        card.className = "task-card" + (completed ? " completed" : " pending");
+        const head = document.createElement("div");
+        head.className = "task-card-head";
+        const title = document.createElement("div");
+        title.className = "task-card-title";
+        title.textContent = task.title;
+        const status = document.createElement("span");
+        status.className = "task-status";
+        status.textContent = completed ? "ВЫПОЛНЕНО" : "НОВОЕ ЗАДАНИЕ";
+        head.append(title,status);
+
+        const description = document.createElement("div");
+        description.className = "task-card-description";
+        description.textContent = task.description || "Дополнительных инструкций нет. Ознакомьтесь с приложенным документом.";
+        const meta = document.createElement("div");
+        meta.className = "task-card-meta";
+        meta.textContent = "Документ: " + task.document_name + " · Получено: " + taskDate(task.assigned_at) +
+          (task.created_by_name ? " · От: " + task.created_by_name : "") +
+          (completed ? " · Выполнено: " + taskDate(task.completed_at) : "");
+
+        const actions = document.createElement("div");
+        actions.className = "task-card-actions";
+        const open = document.createElement("button");
+        open.type = "button";
+        open.className = "task-open-document";
+        open.textContent = "Открыть документ";
+        const preview = document.createElement("div");
+        preview.className = "task-preview";
+        preview.hidden = true;
+        open.addEventListener("click", async () => {
+          if (!preview.hidden) { preview.hidden = true; open.textContent = "Открыть документ"; return; }
+          open.disabled = true;
+          open.textContent = "Загружаем документ…";
+          try {
+            let objectUrl = taskDocumentUrls.get(String(task.id));
+            if (!objectUrl) {
+              const response = await fetch("/api/tasks/" + encodeURIComponent(task.id) + "/document", {
+                credentials:"same-origin",cache:"no-store"
+              });
+              if (!response.ok) {
+                const error = await response.json().catch(() => ({}));
+                throw new Error(error.error || "Не удалось открыть документ.");
+              }
+              objectUrl = URL.createObjectURL(await response.blob());
+              taskDocumentUrls.set(String(task.id), objectUrl);
+            }
+            preview.replaceChildren();
+            if (task.document_mime_type.startsWith("image/")) {
+              const image = document.createElement("img");
+              image.src = objectUrl;
+              image.alt = task.document_name;
+              preview.append(image);
+            } else if (task.document_mime_type.startsWith("application/pdf") || task.document_mime_type.startsWith("text/plain")) {
+              const frame = document.createElement("iframe");
+              frame.src = objectUrl;
+              frame.title = task.document_name;
+              preview.append(frame);
+            }
+            const download = document.createElement("a");
+            download.className = "task-download-link";
+            download.href = objectUrl;
+            download.download = task.document_name;
+            download.target = "_blank";
+            download.rel = "noopener";
+            download.textContent = "Скачать документ";
+            preview.append(download);
+            preview.hidden = false;
+            open.textContent = "Скрыть документ";
+          } catch (error) {
+            open.textContent = error.message || "Ошибка загрузки";
+          } finally {
+            open.disabled = false;
+          }
+        });
+        actions.append(open);
+
+        if (!completed) {
+          const label = document.createElement("label");
+          label.className = "task-complete-label";
+          const checkbox = document.createElement("input");
+          checkbox.type = "checkbox";
+          checkbox.addEventListener("change", async () => {
+            if (!checkbox.checked) return;
+            checkbox.disabled = true;
+            label.append(document.createTextNode(" Сохраняем…"));
+            try {
+              await api("/api/tasks/" + encodeURIComponent(task.id) + "/complete", {
+                method:"POST",body:"{}"
+              });
+              await loadTaskCenter();
+            } catch (error) {
+              checkbox.checked = false;
+              checkbox.disabled = false;
+              label.lastChild.textContent = " Отметить выполненным";
+              window.alert(error.message || "Не удалось сохранить выполнение.");
+            }
+          });
+          const text = document.createTextNode(" Отметить выполненным");
+          label.append(checkbox,text);
+          actions.append(label);
+        }
+        card.append(head,description,meta,actions,preview);
+        return card;
+      }
+      async function loadTaskCenter() {
+        const pendingList = $("taskPendingList");
+        const historyList = $("taskHistoryList");
+        if (!pendingList || !historyList || !document.body.classList.contains("has-session")) return;
+        try {
+          const data = await api("/api/tasks");
+          const tasks = data.tasks || [];
+          const pending = tasks.filter(task => !task.completed_at);
+          const completed = tasks.filter(task => !!task.completed_at);
+          setTaskBadge(data.pending_count ?? pending.length);
+          $("taskPendingCount").textContent = String(data.pending_count ?? pending.length);
+          revokeTaskDocumentUrls();
+          pendingList.replaceChildren();
+          historyList.replaceChildren();
+          if (!pending.length) {
+            const empty = document.createElement("div");
+            empty.className = "task-empty";
+            empty.textContent = "Новых заданий нет. Когда администратор назначит вам документ, он появится здесь.";
+            pendingList.append(empty);
+          } else pending.forEach(task => pendingList.append(makeTaskCard(task,false)));
+          if (!completed.length) {
+            const empty = document.createElement("div");
+            empty.className = "task-empty";
+            empty.textContent = "Выполненные задания будут сохраняться здесь.";
+            historyList.append(empty);
+          } else completed.forEach(task => historyList.append(makeTaskCard(task,true)));
+        } catch (error) {
+          pendingList.replaceChildren();
+          historyList.replaceChildren();
+          const failure = document.createElement("div");
+          failure.className = "task-empty";
+          failure.textContent = error.message || "Не удалось загрузить задания.";
+          pendingList.append(failure);
+          setTaskBadge(0);
+        }
+      }
+      async function refreshTaskBadge() {
+        if (!document.body.classList.contains("has-session")) return;
+        try {
+          const data = await api("/api/tasks");
+          setTaskBadge(data.pending_count || 0);
+        } catch (error) {}
+      }
+      $("taskRefreshButton").addEventListener("click",loadTaskCenter);
       async function loadLibrary(category) {
         if(loaded.has(category))return;
         const list=$("library-"+category);if(!list)return;
@@ -892,6 +1114,7 @@
           $("assistantRetake").disabled=false;$("assistantDiscard").disabled=false;
         }
       });
+      setInterval(refreshTaskBadge, 60000);
       (async()=>{try{const data=await api("/api/auth/me");if(data.user.status!=="approved")throw new Error("Аккаунт ещё ожидает подтверждения администратора.");show(data.user);}
       catch(e){loginView();const errorMessage=String(e.message);if(errorMessage.includes("страницу /admin"))message(errorMessage);else if(!errorMessage.includes("войти в аккаунт")&&!errorMessage.includes("подтверждён"))message("Сервис авторизации пока недоступен. Обновите страницу позднее.");}})();
     })();
