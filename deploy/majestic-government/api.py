@@ -643,7 +643,7 @@ def _model_candidates(matches: list[sqlite3.Row]) -> list[dict]:
 
 def _call_local_language_model(situation: str, context: dict, matches: list[sqlite3.Row]) -> dict | None:
     """Use the on-VDS Russian-capable model; its legal citations are restricted to supplied corpus rows."""
-    if not LOCAL_LLM_ENABLED:
+    if not LOCAL_LLM_ENABLED or not _local_model_ready():
         return None
     candidates = _model_candidates(matches)
     entities = recognize_rp_entities(situation)
