@@ -1298,7 +1298,8 @@
         const maxPages = Math.min(pdf.numPages, 8);
         let allText = '';
         const pagesWithTextLayer = [];
-        const workerPromise = getOcrWorker();
+        let workerPromise = null;
+        const getWorker = () => workerPromise || (workerPromise = getOcrWorker());
         for (let pageNumber = 1; pageNumber <= maxPages; pageNumber++) {
           $('aiStatus').textContent = file.name + ': страница ' + pageNumber + '/' + maxPages;
           const page = await pdf.getPage(pageNumber);
@@ -1308,7 +1309,7 @@
             allText += '\n' + pageText;
             pagesWithTextLayer.push({ page, pageNumber });
           } else {
-            const worker = await workerPromise;
+            const worker = await getWorker();
             const scale = 2.4;
             const viewport = page.getViewport({ scale });
             const canvas = document.createElement('canvas');
@@ -1330,7 +1331,7 @@
         // text-bearing pages with local OCR. This recovers names omitted by partial
         // or broken embedded text layers without sending the document to a provider.
         if (pagesWithTextLayer.length && parseCourtDocuments(allText).recipients.length < 3) {
-          const worker = await workerPromise;
+          const worker = await getWorker();
           for (const item of pagesWithTextLayer) {
             $('aiStatus').textContent = file.name + ': дополнительная локальная проверка страницы ' +
               item.pageNumber + '/' + maxPages;
