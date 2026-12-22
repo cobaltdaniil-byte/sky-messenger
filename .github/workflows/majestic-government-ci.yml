@@ -267,6 +267,12 @@ jobs:
               'def edit_staff_task', 'admin-task-edit:', 'removeDocumentIds',
               'openTaskEditor', 'Сохранить изменения', 'instructionRecipients',
               'named people from additional USSS assignments',
+              'CREATE TABLE IF NOT EXISTS staff_task_notice_analyses',
+              'def save_task_notice_analysis', 'def get_task_notice_analysis',
+              'INSERT OR IGNORE INTO staff_task_notice_analyses',
+              'DELETE FROM staff_task_notice_analyses WHERE task_id = ?',
+              'taskNoticeApi(task.id, "GET")', 'taskNoticeApi(task.id, "POST", generated)',
+              'result.persisted ? "Сохранено в базе · "',
           ]
           missing_task_attachments = [
               marker for marker in required_task_attachments
