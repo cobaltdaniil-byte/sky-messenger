@@ -291,7 +291,7 @@ export function parseCourtDocuments(sourceText) {
     const tail = text.slice(start);
     const list = tail.match(directNameListPattern);
     if (!list) continue;
-    const trailingWord = tail.slice(list[0].length).trim().match(/^[\p{L}]+/u)?.[0] ?? "";
+    const trailingWord = tail.slice(list[0].length).trim().match(/^(?:делу|дела|делом|вопросу|настоящему|этому|иску|определению|решению|постановлению|ходатайству|заявлению|суду)\b/iu)?.[0] ?? "";
     recipients.push(...extractListedPersonNames(list[1] + (trailingWord ? " " + trailingWord : "")));
   }
 
