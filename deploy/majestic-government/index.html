@@ -818,13 +818,9 @@
           }
           $("assistantAnswer").textContent=data.legal_window?.explanation||data.answer||"Помощник не вернул правовой разбор.";
           $("assistantAnswer").hidden=false;$("assistantLegalWindow").hidden=false;
-          const validation=data.legal_validation||{};
-          if(Number.isFinite(Number(validation.checked_candidates))){
-            const conditional=Number(validation.conditional_candidates||0);
-            const linked=Number(validation.relationship_groups||0);
-            $("assistantLegalValidation").textContent="Проверено источников: "+Number(validation.checked_candidates)+". Признано релевантными: "+Number(validation.applicable_candidates||0)+". Требуют проверки отдельных условий: "+conditional+". Отсеяно как нерелевантные: "+Number(validation.rejected_irrelevant_candidates||0)+". Связанных блоков: "+linked+".";
-            $("assistantLegalValidation").hidden=false;
-          }
+          // Keep the result focused on the officer's actions and the actual legal articles.
+          $("assistantLegalValidation").textContent="";
+          $("assistantLegalValidation").hidden=true;
           const relationshipHost=$("assistantLegalRelationships");relationshipHost.replaceChildren();
           (Array.isArray(data.legal_window?.relationships)?data.legal_window.relationships:[]).forEach(group=>{
             const block=document.createElement("section");block.className="assistant-legal-relationship";

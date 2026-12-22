@@ -1297,10 +1297,10 @@ def _validate_local_model_result(result: dict, matches: list[sqlite3.Row], recog
             break
     raw_checks = result.get("checks_to_verify", [])
     checks = [
-        str(item).strip()[:500]
+        str(item).strip()[:240]
         for item in (raw_checks if isinstance(raw_checks, list) else [])
         if str(item).strip()
-    ][:8]
+    ][:3]
     trusted_entities = recognized_entities if isinstance(recognized_entities, dict) else {}
     recognized_departments = [
         str(item.get("code", "")).strip()
@@ -1328,7 +1328,8 @@ def _validate_local_model_result(result: dict, matches: list[sqlite3.Row], recog
         "recognized_departments": recognized_departments,
         "recognized_positions": positions,
     }
-    validated["selected_references"] = selected[:4]\n    return validated if validated["quick_reply"] and steps else None
+    validated["selected_references"] = selected[:4]
+    return validated if validated["quick_reply"] and steps else None
 
 
 def _model_grounded_answer(result: dict) -> tuple[str, list[str]]:
@@ -1351,7 +1352,7 @@ def _model_grounded_answer(result: dict) -> tuple[str, list[str]]:
         lines.extend(["", "ПРАВОВАЯ ОСНОВА", "Среди найденных норм нет статьи, которую можно уверенно применить к установленным фактам. Необходимо проверить основание по локальной базе вручную."])
     if result["important_nuance"]:
         lines.extend(["", "ВАЖНО", result["important_nuance"]])
-    return "\\n".join(lines), refs
+    return "\n".join(lines), refs
 
 
 \n\n\nNEGATION_BEFORE_EVENT = re.compile(
