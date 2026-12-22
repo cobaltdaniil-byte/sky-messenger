@@ -1218,7 +1218,7 @@
   </script>
 
   <script type="module">
-    import { parseCourtDocuments, deduplicateRecipients, splitRecipientInput } from "./majestic-ai.js";
+    import { parseCourtDocuments, deduplicateRecipients, splitRecipientInput, extractNamedRecipients } from "./majestic-ai.js";
 
     (() => {
       const ids = ['recipient', 'caseType', 'caseNumber', 'court', 'documentType', 'actDate', 'actNumber', 'usssInstructions', 'participantClarifications', 'agent', 'staticId'];
@@ -1894,10 +1894,18 @@
           personNumberCache.set(key, contact.number);
           personNumberLookupDone.add(key);
         });
-        const recipients = splitRecipientInput([
-          ...(parsed.recipients || []),
-          ...officeContacts.map(contact => contact.name)
+        const descriptionNames = extractNamedRecipients([
+          task.description || "",
+          task.instructions || "",
+          parsed.usssInstructions || "",
+          parsed.participantClarifications || "",
+          ...(parsed.instructionRecipients || [])
         ].join("\n"));
+        const recipients = deduplicateRecipients([
+          ...(parsed.recipients || []),
+          ...descriptionNames,
+          ...officeContacts.map(contact => contact.name)
+        ]);
         if (recipients.length) await lookupPersonNumbers(recipients);
         return {
           documentsRead: extractedTexts.length,
