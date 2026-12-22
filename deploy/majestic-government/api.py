@@ -1277,7 +1277,7 @@ def _call_local_language_model(situation: str, context: dict, matches: list[sqli
     entities = recognize_rp_entities(situation)
     system_prompt = (
         "Ты — практический оперативный помощник сотрудника USSS в игровом мире MAJESTIC. "
-        "Пиши только по-русски, всегда называй подразделение USSS; не используй обозначение «ЕСС». "
+        "Пиши только по-русски; всегда используй точное название подразделения USSS, не переводи и не сокращай его. "
         "Понимай разговорную речь, жаргон, ошибки диктовки и аббревиатуры: USSS, ОСПД, PD, LSPD, FIB/ФИБ, FBI. "
         "Не путай ПД с LSPD, ФИБ с FBI, сотрудника USSS с задержанным, свидетелем, прокурором или сотрудником другого ведомства. "
         "Сначала восстанови факты и роли; явно учитывай отрицания («не сопротивлялся», «не было нападения»), "
@@ -2858,6 +2858,15 @@ def employee_action_plan(situation: str) -> dict:
     text = _normalized_text(situation)
     scenario = context["key"]
     mission = context["mission"]
+    immediate_risk = _has_positive_action(
+        situation,
+        r"(оружи\w*|выстрел\w*|стрел\w*|напал\w*|нападени\w*|драка|избил\w*|ударил\w*|"
+        r"угрожа\w*|кровотеч\w*|без сознани\w*|ранен\w*)",
+    ) or any(
+        _positive_concept_present(situation, concept)
+        for concept in ("physical_assault", "weapon_threat", "injury")
+    )
+
     if context["key"] == "escort_ospd_presence":
         return {
             "steps": [
@@ -2879,15 +2888,6 @@ def employee_action_plan(situation: str) -> dict:
                 "Вправе ли сопровождаемое лицо находиться в ОСПД: право сотрудников USSS следовать за ним по статье 4 ч. 3 п. «е» действует только на территории, где вправе находиться сам сопровождаемый."
             ]
         }
-
-    immediate_risk = _has_positive_action(
-        situation,
-        r"(оружи\w*|выстрел\w*|стрел\w*|напал\w*|нападени\w*|драка|избил\w*|ударил\w*|"
-        r"угрожа\w*|кровотеч\w*|без сознани\w*|ранен\w*)",
-    ) or any(
-        _positive_concept_present(situation, concept)
-        for concept in ("physical_assault", "weapon_threat", "injury")
-    )
 
     if context["key"] == "detention" and mission != "court_order_execution":
         return {
