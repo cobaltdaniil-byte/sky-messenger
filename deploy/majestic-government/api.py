@@ -3721,7 +3721,7 @@ class Handler(BaseHTTPRequestHandler):
             item for item in matches
             if _article_candidate_is_applicable(situation, item, semantic_scores)
         ]
-        legal_articles = build_legal_window_articles(situation, matches, selected_rows=selected_rows)
+        legal_articles = build_legal_window_articles(situation, matches, selected_rows=selected_rows, limit=4)
         conditional_candidates = sum(
             1 for item in applicable_candidates
             if (review := _article_specific_review(situation, item)) and review["status"] == "conditional"

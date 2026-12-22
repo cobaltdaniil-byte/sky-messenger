@@ -1365,7 +1365,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(payload["response_format"], {"type": "json_object"})
         self.assertIn("candidate_legal_articles", payload["messages"][1]["content"])
 
-    def test_sambanova_failure_falls_back_to_gemini_only_when_enabled(self):
+    def test_gemini_failure_falls_back_to_sambanova_when_configured(self):
         response = mock.MagicMock()
         response.__enter__.return_value.read.return_value = json.dumps({
             "choices": [{"message": {"content": json.dumps({"model_test": True})}}]
@@ -1375,9 +1375,9 @@ class Tests(unittest.TestCase):
             "steps": [],
             "checks_to_verify": [],
         }
-        sambanova_error = urllib.error.HTTPError(
-            "https://api.sambanova.ai/v1/chat/completions",
-            429, "quota exhausted", {}, None,
+        gemini_error = urllib.error.HTTPError(
+            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+            429, "temporary unavailable", {}, None,
         )
         with (
             mock.patch.object(service, "GEMINI_ENABLED", True),
@@ -1386,21 +1386,21 @@ class Tests(unittest.TestCase):
             mock.patch.object(service, "GROQ_API_KEY", ""),
             mock.patch.object(service, "LOCAL_LLM_ENABLED", False),
             mock.patch.object(service, "_validate_local_model_result", return_value=validated),
-            mock.patch.object(service.urllib.request, "urlopen", side_effect=[sambanova_error, response]) as urlopen,
+            mock.patch.object(service.urllib.request, "urlopen", side_effect=[gemini_error, response]) as urlopen,
         ):
             result = service._call_local_language_model(
                 "Я сотрудник USSS. Нужно проверить обстоятельства задержания.", {}, []
             )
         self.assertIsNotNone(result)
-        self.assertEqual(result["_provider"], "gemini")
+        self.assertEqual(result["_provider"], "sambanova")
         self.assertEqual(urlopen.call_count, 2)
         self.assertEqual(
             urlopen.call_args_list[0].args[0].full_url,
-            "https://api.sambanova.ai/v1/chat/completions",
+            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
         )
         self.assertEqual(
             urlopen.call_args_list[1].args[0].full_url,
-            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+            "https://api.sambanova.ai/v1/chat/completions",
         )
 
     def test_groq_provider_failure_falls_back_to_rule_engine(self):
