@@ -330,7 +330,7 @@ export function parseCourtDocuments(sourceText) {
     const fullDocument = partyCaptionSource;
     const candidates = [];
     const issuingAction = /(?:рассмотрев|рассмотрел[аои]?|рассматривал[аои]?|постановил[аои]?|определил[аои]?|решил[аои]?|установил[аои]?|вынес[а-яё]*|принял[а-яё]*|принимает|отменил[аои]?|изменил[аои]?|оставил[а-яё]*|удовлетворил[а-яё]*|отказал[а-яё]*|heard|considered|reviewed|issued|ruled|ordered|determined|decided|reversed|affirmed|denied|granted)\b/iu;
-    const historicalReference = /(?:ранее|прежн[а-яё]*|предыдущ[а-яё]*|нижестоящ[а-яё]*|вышестоящ[а-яё]*|обжалуем[а-яё]*|обжалован[а-яё]*|в\s+порядке\s+апелляц[а-яё]*|передан[а-яё]*\s+из|направлен[а-яё]*\s+из|решени[ея]\s+другого|судом\s+первой\s+инстанции)/iu;
+    const historicalReference = /(?:ранее|прежн[а-яё]*|предыдущ[а-яё]*|нижестоящ[а-яё]*|вышестоящ[а-яё]*|обжалуем[а-яё]*|обжалован[а-яё]*|в\s+порядке\s+апелляц[а-яё]*|передан[а-яё]*\s+из|направлен[а-яё]*\s+из|решени[ея]\s+другого|судом\s+первой\s+инстанции|(?:направил[а-яё]*|передал[а-яё]*|передан[а-яё]*|направлен[а-яё]*|поступил[а-яё]*|подан[а-яё]*|обратил[а-яё]*)\s+(?:(?:дело|его|материалы|заявление|жалоба)\s+)?(?:по\s+подсудности\s+)?(?:в|к)\s*$)/iu;
     const standaloneCourtLine = /^(?:(?:окружн[а-яё]*|апелляционн[а-яё]*|верховн[а-яё]*)\s+суд[а-яё]*|district\s+court|appellate\s+court|supreme\s+court)(?:\s+(?:(?:штата|state)\s+)?(?:сан[-\s]?андреас(?:а)?|san[-\s]?andreas))?[.!:;]?\s*$/iu;
     for (const [pattern, label] of courtTypePatterns) {
       const globalPattern = new RegExp(pattern.source, pattern.flags.includes("g") ? pattern.flags : pattern.flags + "g");
