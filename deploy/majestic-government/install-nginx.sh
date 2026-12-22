@@ -435,14 +435,22 @@ chmod 0755 /etc/letsencrypt/renewal-hooks/deploy/majestic-government-nginx-reloa
 
 echo "=== Certificate file selected by Nginx ==="
 openssl x509 -in "$GOV_CERT" -noout -subject -issuer -dates -ext subjectAltName -fingerprint -sha256
-echo "=== Certificate actually served for SNI $GOV_DOMAIN ==="
-timeout 10 openssl s_client -connect 127.0.0.1:443 -servername "$GOV_DOMAIN" -showcerts </dev/null 2>/dev/null | openssl x509 -noout -subject -issuer -dates -ext subjectAltName -fingerprint -sha256 || true
+echo "=== Certificate actually served on VDS public IPv4 for SNI $GOV_DOMAIN ==="
+timeout 10 openssl s_client -connect "$GOV_IPV4:443" -servername "$GOV_DOMAIN" -showcerts </dev/null 2>/dev/null | openssl x509 -noout -subject -issuer -dates -ext subjectAltName -fingerprint -sha256 || true
+echo "=== Certificates served by localhost and public IP ==="
+for endpoint in 127.0.0.1 "$GOV_IPV4"; do
+  echo "TLS_ENDPOINT=$endpoint"
+  timeout 10 openssl s_client -connect "$endpoint:443" -servername "$GOV_DOMAIN" -showcerts </dev/null 2>/dev/null | openssl x509 -noout -subject -issuer -ext subjectAltName -fingerprint -sha256 || true
+done
+echo "=== Listening sockets on 443 ==="
+ss -ltnp 2>/dev/null | grep -E '(:443[[:space:]]|:443$)' || true
 echo "=== Loaded Nginx server blocks referencing $GOV_DOMAIN ==="
 nginx -T 2>&1 | grep -n -B 5 -A 18 -F "$GOV_DOMAIN" || true
 
-curl --noproxy '*' -4 -fsS --resolve "$GOV_DOMAIN:443:127.0.0.1" "https://$GOV_DOMAIN/" -o /tmp/majestic-gov-public-smoke.html
+curl --noproxy '*' -4 -fsS --max-time 20 --resolve "$GOV_DOMAIN:443:$GOV_IPV4" "https://$GOV_DOMAIN/" -o /tmp/majestic-gov-public-smoke.html
 grep -q 'MAJESTIC GOVERNMENT' /tmp/majestic-gov-public-smoke.html
-curl --noproxy '*' -4 -fsS --resolve "$GOV_DOMAIN:443:127.0.0.1" "https://$GOV_DOMAIN/majestic-ai.js" | grep -q 'parseCourtDocuments'
+curl --noproxy '*' -4 -fsS --max-time 20 --resolve "$GOV_DOMAIN:443:$GOV_IPV4" "https://$GOV_DOMAIN/majestic-ai.js" -o /tmp/majestic-gov-parser-smoke.js
+grep -q 'parseCourtDocuments' /tmp/majestic-gov-parser-smoke.js
 printf "Published https://%s/ with a valid Let's Encrypt certificate.\n" "$GOV_DOMAIN"
 printf 'The existing /Majestic/ route was left untouched for rollback.\n'
 # Run the VDS deployment workflow for the gov hostname.
