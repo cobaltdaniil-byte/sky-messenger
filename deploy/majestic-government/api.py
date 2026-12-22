@@ -38,7 +38,7 @@ LOCAL_LLM_ENABLED = os.environ.get("MAJESTIC_LLM_ENABLED", "0").strip().lower() 
 LOCAL_LLM_URL = os.environ.get("MAJESTIC_LLM_URL", "http://127.0.0.1:9931/v1/chat/completions")
 LOCAL_LLM_MODEL = os.environ.get("MAJESTIC_LLM_MODEL", "majestic-gov")
 LOCAL_LLM_TIMEOUT = min(150, max(20, int(os.environ.get("MAJESTIC_LLM_TIMEOUT", "100"))))
-# Google currently rejects API requests from this VDS IP by location; keep Gemini opt-in until Google reclassifies the address.
+# Gemini is enabled when its API key and MAJESTIC_GEMINI_ENABLED are configured; Gemini and Groq inference use the saved SOCKS5 transport.
 GEMINI_API_KEY = os.environ.get("MAJESTIC_GEMINI_API_KEY", "").strip()
 GEMINI_ENABLED = os.environ.get("MAJESTIC_GEMINI_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
 GEMINI_API_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
