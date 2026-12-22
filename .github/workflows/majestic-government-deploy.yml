@@ -173,11 +173,11 @@ jobs:
           if not values["MAJESTIC_GROQ_API_KEY"]:
               raise SystemExit("Groq API key is empty.")
           for name, value in values.items():
-              if "\\n" in value or "\\r" in value:
+              if chr(10) in value or chr(13) in value:
                   raise SystemExit(name + " contains an invalid line break.")
           lines = [name + "=" + value for name, value in values.items() if value]
           target = Path(os.environ["RUNNER_TEMP"]) / "majestic-groq.env"
-          target.write_text("\\n".join(lines) + "\\n", encoding="utf-8")
+          target.write_text(chr(10).join(lines) + chr(10), encoding="utf-8")
           target.chmod(0o600)
           print("MAJESTIC_GROQ_CONFIGURED=1")
           print("MAJESTIC_SAMBANOVA_CONFIGURED=" + ("1" if values["MAJESTIC_SAMBANOVA_API_KEY"] else "0"))
@@ -307,20 +307,20 @@ jobs:
           print("SAMBANOVA_VDS_INFERENCE_SMOKE=ok MODEL=gpt-oss-120b")
           PY
           export SSHPASS="$VPS_ROOT_PASSWORD"
-          sshpass -e scp -P "$VPS_SSH_PORT" \\
-            -o StrictHostKeyChecking=yes \\
-            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \\
-            -o PreferredAuthentications=password \\
-            -o PubkeyAuthentication=no \\
-            -o ConnectTimeout=10 -o LogLevel=ERROR \\
-            "$RUNNER_TEMP/majestic-sambanova-vds-smoke.py" \\
+          sshpass -e scp -P "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            "$RUNNER_TEMP/majestic-sambanova-vds-smoke.py" \
             "root@$VPS_HOST:/tmp/majestic-sambanova-vds-smoke.py"
-          sshpass -e ssh -p "$VPS_SSH_PORT" \\
-            -o StrictHostKeyChecking=yes \\
-            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \\
-            -o PreferredAuthentications=password \\
-            -o PubkeyAuthentication=no \\
-            -o ConnectTimeout=10 -o LogLevel=ERROR \\
+          sshpass -e ssh -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
             "root@$VPS_HOST" 'set -Eeuo pipefail; trap "rm -f /tmp/majestic-sambanova-vds-smoke.py" EXIT; test -r /etc/majestic-government/groq.env; set -a; . /etc/majestic-government/groq.env; set +a; python3 /tmp/majestic-sambanova-vds-smoke.py'
 
       - name: Verify retirement on the VDS and the gov site
