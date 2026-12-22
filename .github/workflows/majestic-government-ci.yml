@@ -44,9 +44,13 @@ jobs:
           page = Path("deploy/majestic-government/index.html").read_text(encoding="utf-8")
           required = [
               'id="authScreen"', 'id="registerForm"', 'id="loginForm"',
+              'id="registerFirstName"', 'id="registerLastName"', 'id="registerRpName"',
+              'id="registerStaticId"', 'id="registerUsername"', 'id="registerPasswordConfirm"',
+              'id="bootstrapForm"', 'id="adminNavButton"', 'id="adminPendingList"',
               'data-view="usss"', 'data-view="criminal"',
               'data-view="administrative"', 'data-view="assistant"',
               'api("/api/auth/me")', 'api("/api/assistant"',
+              'api("/api/admin/review"', 'api("/api/admin/bootstrap"',
           ]
           missing = [item for item in required if item not in page]
           if missing:
