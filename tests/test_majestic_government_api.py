@@ -51,7 +51,7 @@ class Tests(unittest.TestCase):
 
     def payload(self, suffix=None):
         suffix = suffix or uuid.uuid4().hex[:8]
-        return {"firstName":"Иван","lastName":"Иванов","rpName":"John Smith",
+        return {"rpName":"John Smith",
                 "staticId":"71"+suffix,"username":"staff_"+suffix,
                 "password":"CorrectHorseBattery9!","passwordConfirm":"CorrectHorseBattery9!"}
 
