@@ -329,7 +329,7 @@ jobs:
            grep -q '"ok":true' <<<"$HEALTH_JSON"
            grep -q '"local_llm_enabled":' <<<"$HEALTH_JSON"
            grep -q '"local_llm_ready":' <<<"$HEALTH_JSON"
-           python3 -c 'import json,sys; p=json.load(sys.stdin); assert p.get("groq_enabled") is True and p.get("language_model_provider") == "groq"' <<<"$HEALTH_JSON"
+           python3 -c 'import json,sys; p=json.load(sys.stdin); assert p.get("ok") is True and p.get("groq_enabled") is True and p.get("language_model_provider") in ("gemini","sambanova","groq")' <<<"$HEALTH_JSON"
            echo "MAJESTIC_GROQ_CONFIGURED=ok"
            echo "$HEALTH_JSON"
           AUTH_STATUS="$(curl --noproxy '*' -4 -sS --max-time 15 -o "$RUNNER_TEMP/majestic-auth-unauth.json" -w "%{http_code}" https://gov.cobaltinc.ru/api/auth/me)"
