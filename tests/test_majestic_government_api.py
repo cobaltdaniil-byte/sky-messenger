@@ -355,7 +355,7 @@ class Tests(unittest.TestCase):
         self.assertIn("сопровождение / охрана", context["actions"])
         escort_answer = service.local_legal_analysis(escort, service.legal_matches(escort))
         spoken = service.primary_spoken_reply(escort, escort_answer)
-        self.assertIn("Я сотрудник USSS", spoken)
+        self.assertIn("Я сотрудник ESS", spoken)
         self.assertIn("на каком правовом основании", spoken)
 
         detention = "Я сотрудник USSS. Мне нужно задержать гражданина, который напал на посетителя."
@@ -369,6 +369,12 @@ class Tests(unittest.TestCase):
 
         search = "Сотрудник требует провести досмотр личных вещей гражданина."
         self.assertEqual(service.interpret_situation_context(search)["key"], "search")
+        disorder = "Гражданин матерился в холле и нарушал общественный порядок."
+        self.assertEqual(service.interpret_situation_context(disorder)["key"], "public_disorder")
+        disorder_reply = service.primary_spoken_reply(
+            disorder, service.local_legal_analysis(disorder, service.legal_matches(disorder))
+        )
+        self.assertIn("прекратить действия, нарушающие общественный порядок", disorder_reply)
         generic = "Мне нужно понять, как правильно действовать в этой ситуации с сотрудником."
         generic_context = service.interpret_situation_context(generic)
         self.assertEqual(generic_context["key"], "general")
