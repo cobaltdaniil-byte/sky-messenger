@@ -1302,7 +1302,11 @@ def _article_specific_review(situation: str, row: sqlite3.Row) -> dict | None:
     if category == "criminal" and article == "16.10.1":
         non_execution = _has_positive_action(
             situation,
-            r"(отказ\w*|не\s+исполн\w*|уклон\w*|воспрепятств\w*|злостн\w*|игнорир\w*)",
+            r"(отказ\w*|не\s+исполн\w*|уклон\w*|воспрепятств\w*|препятств\w*|злостн\w*|игнорир\w*)",
+        )
+        obstruction_of_execution = _has_positive_action(
+            situation,
+            r"((?:вос)?препятств\w*.{0,80}(?:исполн\w*|ордера|решени\w*|судебн\w*\\s+акт)|мешал\w*.{0,80}(?:исполн\w*|ордера|решени\w*|судебн\w*\\s+акт))",
         )
         final_act = _has_positive_action(
             situation,
@@ -1312,14 +1316,22 @@ def _article_specific_review(situation: str, row: sqlite3.Row) -> dict | None:
             situation,
             r"(злостн\w*|умышленн\w*\s+неисполн|сознательн\w*\s+игнорир|повторн\w*\s+отказ)",
         )
-        if context["mission"] != "court_order_execution" or not non_execution:
-            return result("excluded", "Статья относится к злостному неисполнению или воспрепятствованию исполнению конкретного акта, а не к обычному исполнению ордера.")
-        if not final_act or not malicious:
+        if context["mission"] != "court_order_execution" or not (non_execution or obstruction_of_execution):
+            return result("excluded", "Статья относится к злостному неисполнению либо отдельному воспрепятствованию исполнению конкретного акта, а не к обычному исполнению ордера.")
+        if not final_act:
             return result(
                 "conditional",
-                "Не хватает подтверждения вступления конкретного акта в законную силу и признака злостности. До проверки этих элементов не называй действия составом статьи 16.10.1.",
+                "Не подтверждено, что конкретный судебный или иной перечисленный документ вступил в законную силу и продолжает действовать. До проверки не квалифицируй ситуацию по статье 16.10.1.",
             )
-        return result("conditional", "Проверь точный вид документа, его законную силу, адресата, резолютивную часть и доказательства именно злостного неисполнения.")
+        if non_execution and not obstruction_of_execution and not malicious:
+            return result(
+                "conditional",
+                "Для ветви неисполнения необходимо подтвердить именно злостность. Отдельно проверь, не является ли ситуация спором о содержании документа, ошибкой адресата или объективной невозможностью исполнения.",
+            )
+        return result(
+            "conditional",
+            "Если речь о воспрепятствовании исполнению, установи конкретные действия, роль сотрудника госструктуры и связь с действующим актом. Если речь о неисполнении — дополнительно докажи злостность. Сверь адресата и резолютивную часть документа.",
+        )
 
     if category == "administrative" and article == "2.5":
         if not _positive_concept_present(situation, "physical_assault"):
@@ -1380,7 +1392,7 @@ def _article_specific_review(situation: str, row: sqlite3.Row) -> dict | None:
                       "Проверь чужую принадлежность имущества, умысел и отсутствие значительного ущерба.")
 
     if category == "administrative" and article == "3.11":
-        dwelling = bool(re.search(r"(жилищ\w*|квартир\w*|жил\w*\s+дом|частн\w*\s+дом|дом\w*)", text))
+        dwelling = bool(re.search(r"(жилищ\w*|квартир\w*|жил\w*\s+дом|частн\w*\s+дом|дом\w*\s+(?:проживани|в\s+котором\s+жив))", text))
         entry = _has_positive_action(situation, r"(проник\w*|вошел\w*|вошёл\w*|зашел\w*|зашёл\w*|вломил\w*)")
         against_will = _has_positive_action(situation, r"(против\s+вол\w*|без\s+соглас\w*|не\s+разрешал\w*|запретил\w*\s+вход)")
         if not (dwelling and entry and against_will):
@@ -1971,7 +1983,7 @@ def _row_relevance_score(
             return 0.0
         if not _has_positive_action(
             situation,
-            r"(отказ\w*|не\s+исполн\w*|уклон\w*|воспрепятств\w*|злостн\w*|игнорир\w*)",
+            r"(отказ\w*|не\s+исполн\w*|уклон\w*|воспрепятств\w*|препятств\w*|злостн\w*|игнорир\w*)",
         ):
             return 0.0
         score += 10.0
