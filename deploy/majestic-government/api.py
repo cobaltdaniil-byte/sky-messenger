@@ -664,9 +664,14 @@ def _safe_model_json(content: str) -> dict | None:
 
 def _model_candidates(matches: list[sqlite3.Row], situation: str) -> list[dict]:
     """Prefer semantically relevant article candidates and keep the prompt within a small-model context."""
+    semantic_scores = _semantic_retrieval_scores(situation, matches)
+    eligible = [
+        row for row in matches
+        if _article_candidate_is_applicable(situation, row, semantic_scores)
+    ]
     ranked = sorted(
-        matches,
-        key=lambda row: _row_relevance_score(situation, row),
+        eligible,
+        key=lambda row: _row_relevance_score(situation, row, semantic_scores),
         reverse=True,
     )
     candidates = []
@@ -711,7 +716,7 @@ def _call_local_language_model(situation: str, context: dict, matches: list[sqli
         "Не задавай пользователю уточняющих вопросов. Если данных не хватает, дай рабочий предварительный план и перечисли "
         "конкретные факты, которые сотрудник должен проверить на месте. "
         "Правовой корпус ниже — единственный источник права для ответа. Не используй реальные законы США, интернет-знания "
-        "или вымышленные нормы. Конституция имеет высшую юридическую силу; учитывай установленную ею иерархию актов, права граждан и то, что внутренние приказы ведомства сами по себе не распространяются на граждан. Используй Процессуальный кодекс для проверки оснований, порядка, сроков и прав участников, а Этический кодекс — для проверки поведения сотрудника. Выбирай ссылки только из переданных статей. Не придумывай сроки, процедуры, полномочия, "
+        "или вымышленные нормы. Конституция имеет высшую юридическую силу; учитывай установленную ею иерархию актов, права граждан и то, что внутренние приказы ведомства сами по себе не распространяются на граждан. Используй Процессуальный кодекс для проверки оснований, порядка, сроков и прав участников, а Этический кодекс — для проверки поведения сотрудника. Выбирай ссылки только из переданных статей. Перед цитированием проверь обязательные признаки нормы и её применимость к фактам; исключай статьи с неподтверждёнными элементами, отрицанием события или отсутствующей компетенцией. Не придумывай сроки, процедуры, полномочия, "
         "санкции или содержание нормативных документов, отсутствующих в корпусе. Если подходящей статьи среди источников нет, "
         "не выдавай общие слова за установленную норму; явно отделяй факт, версию, правовое условие и то, что ещё надо проверить. "
         "честно укажи это. Сам факт присутствия, странное поведение, отсутствие цели визита, спор или отказ без проверки "
@@ -747,7 +752,9 @@ def _call_local_language_model(situation: str, context: dict, matches: list[sqli
             "Если пользователь говорит «ФИБ» или «эф-ай-би», распознавай FIB, а не FBI.",
             "Не подменяй игровой закон реальными нормами полиции США.",
             "Выбранные selected_references должны дословно совпадать по category и article с candidate_legal_articles.",
-            "Если статья не подходит, не включай её только ради количества.",
+            "Если статья не подходит по элементам состава, исключениям, компетенции или фактам, не включай её только ради количества.",
+            "Статью 17.6 УК применяй только при конкретном неповиновении законному требованию или фактическом воспрепятствовании; спокойное присутствие и отрицание помехи исключают её.",
+            "Статью 16.10.1 УК не применяй к обычному исполнению ордера: нужен подтверждённый злостный отказ или воспрепятствование исполнению документа.",
             "Для неизвестных фактов используй checks_to_verify, а не вопросы.",
             "quick_reply должна быть готовой фразой от лица того сотрудника, чью роль можно уверенно установить; при неясности используй нейтральную реплику.",
             "Не пиши номера статей внутри quick_reply и legal_analysis: ссылки будут добавлены программно из проверенного корпуса.",
@@ -780,13 +787,13 @@ def _call_local_language_model(situation: str, context: dict, matches: list[sqli
         parsed = _safe_model_json(content)
         if not parsed:
             return None
-        return _validate_local_model_result(parsed, matches, entities)
+        return _validate_local_model_result(parsed, matches, entities, situation=situation)
     except Exception as exc:
         print("MAJESTIC_LOCAL_LLM_ERROR=" + type(exc).__name__, flush=True)
         return None
 
 
-def _validate_local_model_result(result: dict, matches: list[sqlite3.Row], recognized_entities: dict | None = None) -> dict | None:
+def _validate_local_model_result(result: dict, matches: list[sqlite3.Row], recognized_entities: dict | None = None, situation: str = "") -> dict | None:
     """Drop ungrounded law references and malformed fields before presenting model output."""
     allowed = {
         (str(row["category"]), str(row["article"])): row
@@ -794,16 +801,26 @@ def _validate_local_model_result(result: dict, matches: list[sqlite3.Row], recog
     }
     selected = []
     seen = set()
+    semantic_scores = _semantic_retrieval_scores(situation, matches) if situation else {}
+    rejected_references = []
     raw_references = result.get("selected_references", [])
     for item in raw_references if isinstance(raw_references, list) else []:
         if not isinstance(item, dict):
             continue
         key = (str(item.get("category", "")).strip(), str(item.get("article", "")).strip())
         if key not in allowed or key in seen:
+            rejected_references.append(key)
+            continue
+        row = allowed[key]
+        if situation and not _article_candidate_is_applicable(situation, row, semantic_scores):
+            rejected_references.append(key)
+            continue
+        if not str(row["title"] or "").strip() or not str(row["body"] or "").strip():
+            rejected_references.append(key)
             continue
         seen.add(key)
         selected.append({
-            "row": allowed[key],
+            "row": row,
             "reason": str(item.get("reason", "")).strip()[:500],
         })
     steps = []
@@ -846,6 +863,7 @@ def _validate_local_model_result(result: dict, matches: list[sqlite3.Row], recog
         "steps": steps,
         "checks_to_verify": checks,
         "selected_references": selected,
+        "rejected_references": rejected_references[:12],
         "recognized_departments": recognized_departments,
         "recognized_positions": positions,
     }
@@ -1729,10 +1747,12 @@ def _action_step_legal_basis(situation: str, step: dict, matches: list[sqlite3.R
     """Attach only exact references present in the retrieved legal corpus."""
     text = _normalized_text(str(step.get("title", "")) + " " + str(step.get("detail", "")))
     available = {(str(row["category"]), str(row["article"])): row for row in matches}
+    semantic_scores = _semantic_retrieval_scores(situation, matches)
     keys = []
     def add(category, article):
         key = (category, article)
-        if key in available and key not in keys:
+        row = available.get(key)
+        if row is not None and key not in keys and _article_candidate_is_applicable(situation, row, semantic_scores):
             keys.append(key)
 
     if re.search(r"удостовер|представ|личност|документ", text):
@@ -1793,6 +1813,7 @@ def attach_action_step_legal_basis(situation: str, steps: list[dict], matches: l
 
 def build_legal_window_articles(situation: str, matches: list[sqlite3.Row], selected_rows=None, limit: int = 12) -> list[dict]:
     """Return exact source text plus a bounded plain-language application note."""
+    semantic_scores = _semantic_retrieval_scores(situation, matches)
     ranked = []
     seen = set()
     preferred = []
@@ -1801,14 +1822,14 @@ def build_legal_window_articles(situation: str, matches: list[sqlite3.Row], sele
             preferred.append(row["row"])
     for row in preferred + list(matches):
         key = (str(row["category"]), str(row["law_title"]), str(row["article"]))
-        if key in seen:
+        if key in seen or not _article_candidate_is_applicable(situation, row, semantic_scores):
             continue
         seen.add(key)
         ranked.append(row)
     ranked.sort(
         key=lambda row: (
             0 if row in preferred else 1,
-            -_row_relevance_score(situation, row),
+            -_row_relevance_score(situation, row, semantic_scores),
             str(row["category"]), str(row["law_title"]), str(row["article"])
         )
     )
