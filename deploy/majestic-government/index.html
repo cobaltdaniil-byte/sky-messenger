@@ -625,8 +625,15 @@
         document.body.classList.add("has-session");
         $("accountName").textContent=user.displayName||user.username;
         $("accountBox").hidden=false;$("authScreen").hidden=true;setView("builder");
+        window.__majesticCurrentStaffProfile = user || {};
+        window.dispatchEvent(new CustomEvent("majestic:staff-session-ready", { detail: window.__majesticCurrentStaffProfile }));
       }
-      function loginView() { document.body.classList.remove("has-session");$("accountBox").hidden=true;$("authScreen").hidden=false;mode("login"); }
+      function loginView() {
+        document.body.classList.remove("has-session");
+        $("accountBox").hidden=true;$("authScreen").hidden=false;mode("login");
+        window.__majesticCurrentStaffProfile = null;
+        window.dispatchEvent(new CustomEvent("majestic:staff-session-cleared"));
+      }
       function setView(view) {
         document.querySelectorAll("[data-view-panel]").forEach(p=>p.hidden=p.dataset.viewPanel!==view);
         document.querySelectorAll("[data-view]").forEach(b=>{const yes=b.dataset.view===view;b.classList.toggle("active",yes);b.setAttribute("aria-current",yes?"page":"false");});
@@ -908,23 +915,46 @@
       function recipients() {
         return splitRecipientInput(value('recipient'));
       }
+      let activeStaffProfile = null;
+      function applyStaffProfile(user) {
+        activeStaffProfile = user || null;
+        const profile = activeStaffProfile || {};
+        const rpName = String(profile.rpName || "").trim();
+        const fullName = [profile.firstName, profile.lastName].filter(Boolean).join(" ").trim();
+        const displayName = String(profile.displayName || "").trim();
+        const senderName = rpName || fullName || displayName;
+        const staticId = String(profile.staticId || "").trim();
+        $("agent").value = senderName;
+        $("staticId").value = staticId;
+        $("agent").readOnly = Boolean(senderName);
+        $("staticId").readOnly = Boolean(staticId);
+        $("agent").title = "RP-имя автоматически загружено из профиля сотрудника";
+        $("staticId").title = "Статик автоматически загружен из профиля сотрудника";
+        render();
+      }
+      function clearStaffProfile() {
+        activeStaffProfile = null;
+        $("agent").value = "";
+        $("staticId").value = "";
+        $("agent").readOnly = false;
+        $("staticId").readOnly = false;
+        $("agent").title = "";
+        $("staticId").title = "";
+        render();
+      }
+      window.addEventListener("majestic:staff-session-ready", event => applyStaffProfile(event.detail));
+      window.addEventListener("majestic:staff-session-cleared", clearStaffProfile);
       async function hydrateStaffProfile() {
         try {
+          const existingProfile = window.__majesticCurrentStaffProfile;
+          if (existingProfile) {
+            applyStaffProfile(existingProfile);
+            return;
+          }
           const response = await fetch("/api/auth/me", { credentials: "same-origin", cache: "no-store" });
           if (!response.ok) return;
           const data = await response.json();
-          const user = data.user || {};
-          const rpName = String(user.rpName || "").trim();
-          const fullName = [user.firstName, user.lastName].filter(Boolean).join(" ").trim();
-          const displayName = String(user.displayName || "").trim();
-          const senderName = rpName || fullName || displayName;
-          if (senderName) $("agent").value = senderName;
-          if (user.staticId != null && String(user.staticId).trim()) $("staticId").value = String(user.staticId).trim();
-          $("agent").readOnly = Boolean(senderName);
-          $("staticId").readOnly = Boolean(user.staticId != null && String(user.staticId).trim());
-          $("agent").title = "RP-имя автоматически загружено из профиля сотрудника";
-          $("staticId").title = "Статик автоматически загружен из профиля сотрудника";
-          render();
+          applyStaffProfile(data.user || {});
         } catch (error) {
           // Keep manual fallback if profile lookup is unavailable.
         }
@@ -1293,11 +1323,13 @@
       });
       $('resetForm').addEventListener('click', () => {
         ids.forEach(id => {
+          if (id === 'agent' || id === 'staticId') return;
           if (id === 'caseType') $(id).value = 'иск';
           else if (id === 'court') $(id).value = 'Верховный';
           else if (id === 'actDate') $(id).value = localIso;
           else $(id).value = '';
         });
+        if (activeStaffProfile) applyStaffProfile(activeStaffProfile);
         $('documentFiles').value = '';
         selectedFiles = [];
         renderFiles();
