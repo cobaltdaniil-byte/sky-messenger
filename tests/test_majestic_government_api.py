@@ -439,7 +439,7 @@ class Tests(unittest.TestCase):
             service.legal_matches("Я сотрудник USSS, еду исполнять решение суда об аресте гражданина по ордеру.")
         )
         self.assertIn("Статья 16.10.1", court_answer)
-        self.assertIn("резолютивной части", court_answer)
+        self.assertIn("резолютивную часть", court_answer)
 
         detention = service.employee_action_plan(
             "Я сотрудник USSS. Нужно задержать гражданина, который напал на посетителя в холле."
