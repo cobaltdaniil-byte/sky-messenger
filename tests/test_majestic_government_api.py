@@ -1856,7 +1856,19 @@ class Tests(unittest.TestCase):
         self.assertIn("/api/people/numbers/save", page)
         self.assertIn("void lookupPersonNumbers(uniqueRecipients)", page)
         self.assertIn("addEventListener('blur', () => { void lookupPersonNumbers(recipients()); });", page)
+        self.assertIn("task-notice-phone-editor", page)
+        self.assertIn("void lookupPersonNumbers(result.recipients)", page)
+        self.assertIn('personDirectoryRequest("/api/people/numbers/save"', page)
 
+
+
+    def test_task_completion_uses_pink_button_and_refreshes_for_all_assignees(self):
+        page = (pathlib.Path(__file__).resolve().parents[1] / "deploy" / "majestic-government" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("task-complete-button", page)
+        self.assertNotIn("task-complete-label", page)
+        self.assertIn("setInterval(refreshTaskBadge, 5000);", page)
+        self.assertIn("taskBadgeRefreshInFlight", page)
+        self.assertIn('"/api/tasks/" + encodeURIComponent(task.id) + "/complete"', page)
 
     def test_one_assignee_completes_shared_task_for_all_assignees(self):
         employee_one, _ = self.register()

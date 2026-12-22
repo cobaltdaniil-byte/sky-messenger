@@ -403,6 +403,11 @@
     .task-notice-recipient-name{color:#342b39;font-size:10px;font-weight:900;overflow-wrap:anywhere}
     .task-notice-recipient-role{margin-top:3px;color:#817987;font-size:9px;line-height:1.4}
     .task-notice-number{flex:0 0 auto;color:#5a4567;font-size:9px;font-weight:850;text-align:right}
+    .task-notice-phone-box{display:flex;flex-direction:column;align-items:flex-end;gap:6px;min-width:0}
+    .task-notice-phone-editor{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:6px;max-width:100%}
+    .task-notice-phone-editor .person-number-input{width:132px;min-height:34px;font-size:11px}
+    .task-notice-phone-editor .person-number-save{min-height:34px;padding:0 10px;font-size:10px}
+    .task-notice-phone-editor .person-number-status{max-width:100%;text-align:right;white-space:normal}
     .task-notice-message{margin-top:8px;padding:9px;border-radius:8px;background:#f8f6fa;color:#4b4550;font-size:9px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}
     .task-notice-actions{display:flex;gap:7px;flex-wrap:wrap;margin-top:8px}
     .task-notice-copy{min-height:30px;padding:0 9px;border:1px solid #ded2e4;border-radius:8px;background:#fbf8fd;color:#5c4268;font-size:9px;font-weight:850}
@@ -419,9 +424,9 @@
     .task-card-meta{margin-top:8px;color:#9296a0;font-size:9px;line-height:1.5}
     .task-card-actions{display:flex;align-items:center;flex-wrap:wrap;gap:9px;margin-top:12px}
     .task-open-document{min-height:34px;padding:0 11px;border:1px solid #f1c0cf;border-radius:9px;background:#fff5f8;color:#c90048;font-size:10px;font-weight:800}
-    .task-complete-label{display:inline-flex;align-items:center;gap:8px;color:#3e654a;font-size:10px;font-weight:800;cursor:pointer}
-    .task-complete-label input{width:17px;height:17px;margin:0;accent-color:#24844a}
-    .task-complete-label input:disabled{opacity:.9}
+    .task-complete-button{display:inline-flex;align-items:center;justify-content:center;min-height:42px;padding:0 19px;border:0;border-radius:12px;background:linear-gradient(110deg,#ff4b92,#d90057);color:#fff;font-size:12px;font-weight:850;box-shadow:0 8px 18px rgba(217,0,87,.2)}
+    .task-complete-button:hover:not(:disabled){filter:brightness(.98);box-shadow:0 10px 24px rgba(217,0,87,.25)}
+    .task-complete-button:disabled{opacity:.68;cursor:wait}
     .task-preview{margin-top:12px;padding:10px;border:1px solid #ebe7eb;border-radius:12px;background:#f8f7f9}
     .task-attachment-list{display:grid;gap:9px;margin-top:12px}
     .task-attachment-item{padding:10px;border:1px solid #ebe7eb;border-radius:12px;background:#fbfafc}
@@ -999,29 +1004,27 @@
         const cardActions = document.createElement("div");
         cardActions.className = "task-card-actions";
         if (!completed) {
-          const label = document.createElement("label");
-          label.className = "task-complete-label";
-          const checkbox = document.createElement("input");
-          checkbox.type = "checkbox";
-          checkbox.addEventListener("change", async () => {
-            if (!checkbox.checked) return;
-            checkbox.disabled = true;
-            label.append(document.createTextNode(" Сохраняем…"));
+          const completeButton = document.createElement("button");
+          completeButton.type = "button";
+          completeButton.className = "task-complete-button";
+          completeButton.textContent = "Отметить выполненным";
+          completeButton.addEventListener("click", async () => {
+            completeButton.disabled = true;
+            completeButton.textContent = "Сохраняем…";
             try {
               await api("/api/tasks/" + encodeURIComponent(task.id) + "/complete", {
                 method:"POST",body:"{}"
               });
+              // The API closes this task for every assigned employee. Reload
+              // the current employee's pending list and move the task to history.
               await loadTaskCenter();
             } catch (error) {
-              checkbox.checked = false;
-              checkbox.disabled = false;
-              label.lastChild.textContent = " Отметить выполненным";
+              completeButton.disabled = false;
+              completeButton.textContent = "Отметить выполненным";
               window.alert(error.message || "Не удалось сохранить выполнение.");
             }
           });
-          const text = document.createTextNode(" Отметить выполненным");
-          label.append(checkbox,text);
-          cardActions.append(label);
+          cardActions.append(completeButton);
         }
         documentsColumn.append(attachmentList);
 
@@ -1102,8 +1105,10 @@
           setTaskBadge(0);
         }
       }
+      let taskBadgeRefreshInFlight = false;
       async function refreshTaskBadge() {
-        if (!document.body.classList.contains("has-session")) return;
+        if (!document.body.classList.contains("has-session") || taskBadgeRefreshInFlight) return;
+        taskBadgeRefreshInFlight = true;
         try {
           const data = await api("/api/tasks");
           const tasks = data.tasks || [];
@@ -1117,7 +1122,10 @@
           } else {
             taskListSignature = nextSignature;
           }
-        } catch (error) {}
+        } catch (error) {
+        } finally {
+          taskBadgeRefreshInFlight = false;
+        }
       }
       $("taskRefreshButton").addEventListener("click",loadTaskCenter);
       async function loadLibrary(category) {
@@ -1362,7 +1370,7 @@
           $("assistantRetake").disabled=false;$("assistantDiscard").disabled=false;
         }
       });
-      setInterval(refreshTaskBadge, 15000);
+      setInterval(refreshTaskBadge, 5000);
       (async()=>{try{const data=await api("/api/auth/me");if(data.user.status!=="approved")throw new Error("Аккаунт ещё ожидает подтверждения администратора.");show(data.user);}
       catch(e){loginView();const errorMessage=String(e.message);if(errorMessage.includes("страницу /admin"))message(errorMessage);else if(!errorMessage.includes("войти в аккаунт")&&!errorMessage.includes("подтверждён"))message("Сервис авторизации пока недоступен. Обновите страницу позднее.");}})();
     })();
@@ -1491,6 +1499,17 @@
               input.value = personNumberCache.get(key);
               const status = input.parentElement.querySelector('.person-number-status');
               if (status) status.textContent = 'Из базы';
+              const phoneDisplay = input.parentElement.parentElement?.querySelector('[data-phone-display]');
+              if (phoneDisplay) phoneDisplay.textContent = '№ ' + personNumberCache.get(key);
+            }
+          });
+          const requestedKeys = new Set(missing.map(normalizePersonKey));
+          document.querySelectorAll('.person-number-status[data-lookup-for]').forEach(status => {
+            const key = status.dataset.lookupFor;
+            if (!requestedKeys.has(key) || personNumberSaved.has(key)) return;
+            const input = status.parentElement.querySelector('.person-number-input');
+            if (input && input.dataset.edited !== 'true') {
+              status.textContent = input.value.trim() ? 'Номер можно сохранить в базу' : 'В базе номера нет';
             }
           });
         } catch (error) {
@@ -2181,7 +2200,8 @@
         result.recipients.forEach((name,index) => {
           const personKey = normalizePersonKey(name);
           const contact = result.officeContacts?.find(item => normalizePersonKey(item.name) === personKey);
-          const phone = personNumberCache.get(personKey) || contact?.number || "";
+          const savedPhone = personNumberSaved.has(personKey) ? (personNumberCache.get(personKey) || "") : "";
+          const phone = savedPhone || contact?.number || "";
           const message = taskNoticeMessage(name, parsed);
           allMessages.push(message);
           const recipient = document.createElement("article");
@@ -2196,10 +2216,76 @@
           role.className = "task-notice-recipient-role";
           role.textContent = contact?.role || "Участник судебного дела";
           identity.append(personName,role);
+
+          const phoneBox = document.createElement("div");
+          phoneBox.className = "task-notice-phone-box";
           const number = document.createElement("div");
           number.className = "task-notice-number";
+          number.dataset.phoneDisplay = "true";
           number.textContent = phone ? "№ " + phone : "Номер не найден";
-          recipientHead.append(identity,number);
+
+          const phoneEditor = document.createElement("div");
+          phoneEditor.className = "person-number-editor task-notice-phone-editor";
+          const phoneInput = document.createElement("input");
+          phoneInput.type = "text";
+          phoneInput.className = "person-number-input";
+          phoneInput.inputMode = "tel";
+          phoneInput.maxLength = 32;
+          phoneInput.placeholder = "Введите номер телефона";
+          phoneInput.autocomplete = "tel";
+          phoneInput.setAttribute("aria-label", "Номер телефона " + name);
+          phoneInput.dataset.personKey = personKey;
+          phoneInput.dataset.edited = "false";
+          phoneInput.value = phone;
+          const phoneStatus = document.createElement("span");
+          phoneStatus.className = "person-number-status";
+          phoneStatus.dataset.lookupFor = personKey;
+          phoneStatus.textContent = personNumberSaved.has(personKey)
+            ? "Из базы"
+            : (phone ? "Контакт — можно сохранить" : "Проверяем базу…");
+          phoneInput.addEventListener("input", () => {
+            personNumberCache.set(personKey, phoneInput.value);
+            personNumberSaved.delete(personKey);
+            phoneInput.dataset.edited = "true";
+            phoneStatus.textContent = phoneInput.value.trim() ? "Не сохранено" : "Введите номер";
+          });
+
+          const phoneSave = document.createElement("button");
+          phoneSave.type = "button";
+          phoneSave.className = "person-number-save";
+          phoneSave.textContent = "Сохранить";
+          phoneSave.addEventListener("click", async () => {
+            const personNumber = phoneInput.value.trim();
+            if (!personNumber) {
+              phoneStatus.textContent = "Введите номер";
+              phoneInput.focus();
+              return;
+            }
+            phoneSave.disabled = true;
+            phoneStatus.textContent = "Сохраняю…";
+            try {
+              const saved = await personDirectoryRequest("/api/people/numbers/save", {
+                name,
+                number: personNumber
+              });
+              const savedNumber = String(saved.person?.number || personNumber);
+              personNumberCache.set(personKey, savedNumber);
+              personNumberSaved.add(personKey);
+              personNumberLookupDone.add(personKey);
+              phoneInput.value = savedNumber;
+              phoneInput.dataset.edited = "false";
+              number.textContent = "№ " + savedNumber;
+              phoneStatus.textContent = "Сохранено в общей базе";
+            } catch (error) {
+              phoneStatus.textContent = error.message || "Не удалось сохранить номер";
+            } finally {
+              phoneSave.disabled = false;
+            }
+          });
+          phoneEditor.append(phoneInput,phoneSave,phoneStatus);
+          phoneBox.append(number,phoneEditor);
+          recipientHead.append(identity,phoneBox);
+
           const body = document.createElement("div");
           body.className = "task-notice-message";
           body.textContent = message;
@@ -2215,6 +2301,7 @@
           recipientGrid.append(recipient);
         });
         content.append(recipientGrid);
+        void lookupPersonNumbers(result.recipients);
         const copyAll = document.createElement("button");
         copyAll.type = "button";
         copyAll.className = "task-notice-copy";
