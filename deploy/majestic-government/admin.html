@@ -77,6 +77,16 @@
     .proxy-status.active{background:#e8f5ed;color:#267348}
     @media(max-width:720px){.grid{grid-template-columns:1fr}.dashboard-head{align-items:flex-start;flex-direction:column}.stats{gap:8px}.stat{padding:13px}.stat-value{font-size:24px}}
     @media(max-width:520px){.shell{width:calc(100% - 22px);padding-top:19px}.topbar{align-items:flex-start}.top-link{font-size:9px;padding:8px 9px}.card{padding:19px}.two,.proxy-grid{grid-template-columns:1fr}.stats{grid-template-columns:1fr 1fr}.stat:last-child{grid-column:1/-1}}
+    .task-recipient-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px;margin-top:8px;padding:12px;border:1px solid var(--line);border-radius:13px;background:#fbfafc;max-height:230px;overflow:auto}
+    .task-recipient-item{display:flex;align-items:center;gap:8px;padding:7px 8px;border-radius:9px;background:#fff;font-size:11px;color:var(--ink)}
+    .task-recipient-item input{width:16px;height:16px;accent-color:var(--accent)}
+    .task-history-list{display:grid;gap:10px}
+    .task-history-card{padding:14px;border:1px solid var(--line);border-radius:13px;background:#fff}
+    .task-history-title{font-size:13px;font-weight:800;color:var(--ink)}
+    .task-history-meta{margin-top:5px;color:var(--muted);font-size:10px;line-height:1.55}
+    .task-history-description{margin-top:8px;color:var(--ink);font-size:11px;line-height:1.55;white-space:pre-wrap}
+    .task-history-card a{display:inline-flex;margin-top:9px;color:var(--accent);font-size:11px;font-weight:750;text-decoration:none}
+    .task-history-card a:hover{text-decoration:underline}
   </style>
 </head>
 <body>
@@ -143,6 +153,24 @@
           <button class="primary" type="submit">Создать сотрудника</button>
         </form>
         <p class="feedback" id="createStaffFeedback" role="status" aria-live="polite"></p>
+      </section>
+      <section class="panel" style="margin-bottom:15px">
+        <h2>Опубликовать задание сотрудникам</h2>
+        <p class="lead" style="margin-bottom:14px">Загрузите судебный документ или служебный файл, напишите, что требуется выполнить, и назначьте задание всем активным сотрудникам либо выбранным людям. У каждого сотрудника появится отдельное уведомление с документом.</p>
+        <form class="form" id="taskForm">
+          <div class="field"><label for="taskTitle">Название задания</label><input id="taskTitle" maxlength="160" required placeholder="Например, Ознакомиться с определением SC 811/01"></div>
+          <div class="field"><label for="taskDescription">Что требуется выполнить</label><textarea id="taskDescription" rows="3" maxlength="10000" placeholder="Изучить приложенный документ, выполнить поручение и отметить задание выполненным."></textarea></div>
+          <div class="field"><label for="taskDocument">Документ для сотрудников</label><input id="taskDocument" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,application/pdf,image/png,image/jpeg,image/webp,text/plain" required><div class="section-note">PDF, PNG, JPG, WEBP или TXT · до 12 МБ. Файл хранится в закрытом хранилище сервера.</div></div>
+          <label class="proxy-toggle" for="taskAssignAll"><input id="taskAssignAll" type="checkbox" checked><span>Назначить всем активным сотрудникам</span></label>
+          <div id="taskRecipientList" class="task-recipient-list" hidden aria-label="Выбор сотрудников"></div>
+          <button class="primary" type="submit">Опубликовать задание</button>
+        </form>
+        <p class="feedback" id="taskFeedback" role="status" aria-live="polite"></p>
+      </section>
+      <section class="panel" style="margin-bottom:15px">
+        <h2>История заданий</h2>
+        <p class="lead" style="margin-bottom:14px">Опубликованные задания и отметки сотрудников сохраняются. Выполненные записи не удаляются.</p>
+        <div class="task-history-list" id="taskHistoryList"><div class="empty">Загрузка истории…</div></div>
       </section>
       <section class="panel" style="margin-bottom:15px">
         <h2>Настройки SOCKS5-прокси для ИИ</h2>
@@ -263,6 +291,65 @@
         }
         return card;
       }
+      function renderTaskRecipients(users) {
+        const list = $("taskRecipientList");
+        list.replaceChildren();
+        const approved = users.filter(user => user.role === "user" && user.status === "approved");
+        if (!approved.length) {
+          const empty = document.createElement("div");
+          empty.className = "empty";
+          empty.textContent = "Нет активных сотрудников.";
+          list.append(empty);
+          return;
+        }
+        approved.forEach(user => {
+          const label = document.createElement("label");
+          label.className = "task-recipient-item";
+          const checkbox = document.createElement("input");
+          checkbox.type = "checkbox";
+          checkbox.value = String(user.id);
+          checkbox.checked = true;
+          const name = document.createElement("span");
+          name.textContent = [user.first_name,user.last_name].filter(Boolean).join(" ") ||
+            user.rp_name || user.display_name || user.username;
+          label.append(checkbox,name);
+          list.append(label);
+        });
+      }
+
+      function renderAdminTasks(tasks) {
+        const list = $("taskHistoryList");
+        list.replaceChildren();
+        if (!tasks.length) {
+          const empty = document.createElement("div");
+          empty.className = "empty";
+          empty.textContent = "Заданий пока нет. Создайте первое задание выше.";
+          list.append(empty);
+          return;
+        }
+        tasks.forEach(task => {
+          const card = document.createElement("article");
+          card.className = "task-history-card";
+          const title = document.createElement("div");
+          title.className = "task-history-title";
+          title.textContent = task.title;
+          const meta = document.createElement("div");
+          meta.className = "task-history-meta";
+          meta.textContent = "Назначено: " + task.assigned_count + " · Выполнено: " +
+            task.completed_count + " · Документ: " + task.document_name;
+          const description = document.createElement("div");
+          description.className = "task-history-description";
+          description.textContent = task.description || "Дополнительных инструкций нет.";
+          const file = document.createElement("a");
+          file.href = "/api/admin/tasks/" + encodeURIComponent(task.id) + "/document";
+          file.target = "_blank";
+          file.rel = "noopener";
+          file.textContent = "Открыть загруженный документ";
+          card.append(title,meta,description,file);
+          list.append(card);
+        });
+      }
+
       async function loadAdmin() {
         for (const id of ["pendingList","usersList"]) {
           $(id).replaceChildren();
@@ -272,10 +359,14 @@
           $(id).append(loading);
         }
         try {
-          const [pending,all] = await Promise.all([api("/api/admin/requests"),api("/api/admin/users")]);
+          const [pending,all,tasks] = await Promise.all([
+            api("/api/admin/requests"), api("/api/admin/users"), api("/api/admin/tasks")
+          ]);
           $("pendingCount").textContent = pending.users.length;
           $("totalCount").textContent = all.users.length;
           $("approvedCount").textContent = all.users.filter(user => user.status === "approved").length;
+          renderTaskRecipients(all.users);
+          renderAdminTasks(tasks.tasks || []);
           $("pendingList").replaceChildren();
           $("usersList").replaceChildren();
           if (!pending.users.length) {
@@ -367,6 +458,67 @@
           $("proxyFeedback").textContent = "Настройки прокси удалены.";
         } catch (error) {
           $("proxyFeedback").textContent = error.message;
+        } finally {
+          button.disabled = false;
+        }
+      });
+
+      $("taskAssignAll").addEventListener("change", () => {
+        $("taskRecipientList").hidden = $("taskAssignAll").checked;
+      });
+      function fileToBase64(file) {
+        return new Promise((resolve,reject) => {
+          const reader = new FileReader();
+          reader.onload = () => {
+            const result = String(reader.result || "");
+            const comma = result.indexOf(",");
+            if (comma < 0) reject(new Error("Не удалось прочитать файл."));
+            else resolve(result.slice(comma + 1));
+          };
+          reader.onerror = () => reject(new Error("Не удалось прочитать файл."));
+          reader.readAsDataURL(file);
+        });
+      }
+      $("taskForm").addEventListener("submit", async event => {
+        event.preventDefault();
+        const feedback = $("taskFeedback");
+        const button = $("taskForm").querySelector('button[type="submit"]');
+        const file = $("taskDocument").files[0];
+        if (!file) { feedback.textContent = "Прикрепите документ к заданию."; return; }
+        if (file.size < 1 || file.size > 12 * 1024 * 1024) {
+          feedback.textContent = "Размер документа должен быть не больше 12 МБ.";
+          return;
+        }
+        const assignToAll = $("taskAssignAll").checked;
+        const userIds = assignToAll ? [] :
+          Array.from($("taskRecipientList").querySelectorAll('input[type="checkbox"]:checked'))
+            .map(input => Number(input.value));
+        if (!assignToAll && !userIds.length) {
+          feedback.textContent = "Выберите хотя бы одного сотрудника.";
+          return;
+        }
+        button.disabled = true;
+        feedback.textContent = "Загружаем документ и создаём задания…";
+        try {
+          const fileBase64 = await fileToBase64(file);
+          const result = await api("/api/admin/tasks", {
+            method: "POST",
+            body: JSON.stringify({
+              title: $("taskTitle").value.trim(),
+              description: $("taskDescription").value.trim(),
+              documentName: file.name,
+              fileBase64,
+              assignToAll,
+              userIds
+            })
+          });
+          $("taskForm").reset();
+          $("taskAssignAll").checked = true;
+          $("taskRecipientList").hidden = true;
+          feedback.textContent = result.message || "Задание опубликовано.";
+          await loadAdmin();
+        } catch (error) {
+          feedback.textContent = error.message || "Не удалось создать задание.";
         } finally {
           button.disabled = false;
         }
