@@ -6,6 +6,7 @@ on:
     paths:
       - "deploy/majestic-government/**"
       - "docs/majestic-legal-corpus.json"
+      - "docs/administrative-code.md"
       - "tests/test_majestic_government_api.py"
       - "test/majestic-ai-parser.test.mjs"
       - ".github/workflows/majestic-government-ci.yml"
@@ -14,6 +15,7 @@ on:
     paths:
       - "deploy/majestic-government/**"
       - "docs/majestic-legal-corpus.json"
+      - "docs/administrative-code.md"
       - "tests/test_majestic_government_api.py"
       - "test/majestic-ai-parser.test.mjs"
 
@@ -46,6 +48,7 @@ jobs:
           import json
           page = Path("deploy/majestic-government/index.html").read_text(encoding="utf-8")
           admin = Path("deploy/majestic-government/admin.html").read_text(encoding="utf-8")
+          api_source = Path("deploy/majestic-government/api.py").read_text(encoding="utf-8")
           installer = Path("deploy/majestic-government/install-nginx.sh").read_text(encoding="utf-8")
           corpus = json.loads(Path("docs/majestic-legal-corpus.json").read_text(encoding="utf-8"))
           counts = {}
@@ -99,8 +102,19 @@ jobs:
           missing = [item for item in required_home if item not in page]
           missing += [item for item in required_admin if item not in admin]
           forbidden = [item for item in forbidden_home if item in page]
+          required_api = [
+              "def local_legal_analysis", "ADMIN_ARTICLE_HINTS",
+              '"engine": "local-legal-rules-v1"',
+              '"administrative": "Административный кодекс штата Сан-Андреас"',
+          ]
+          forbidden_api = [
+              "MAJESTIC_AI_API_KEY", "MAJESTIC_AI_MODEL",
+              "https://api.openai.com", "/api/assistant/audio", "def transcribe_audio",
+          ]
+          missing += [item for item in required_api if item not in api_source]
+          forbidden += [item for item in forbidden_api if item in api_source]
           if missing or forbidden:
-              raise SystemExit("Missing: " + ", ".join(missing) + "; forbidden in staff page: " + ", ".join(forbidden))
+              raise SystemExit("Missing: " + ", ".join(missing) + "; forbidden in staff page/API: " + ", ".join(forbidden))
           if 'location = /admin' not in installer or 'admin.html' not in installer:
               raise SystemExit("Nginx installer does not publish /admin.")
           if 'client_max_body_size 96k' not in installer:
