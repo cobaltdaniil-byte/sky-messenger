@@ -264,6 +264,9 @@ jobs:
               'От: Директор USSS', 'task-notice-panel',
               'window.__majesticAnalyzeTaskCard', 'parseCourtDocuments(sourceText)',
               'Копировать все уведомления', 'taskAnalysisQueue',
+              'def edit_staff_task', 'admin-task-edit:', 'removeDocumentIds',
+              'openTaskEditor', 'Сохранить изменения', 'instructionRecipients',
+              'named people from additional USSS assignments',
           ]
           missing_task_attachments = [
               marker for marker in required_task_attachments
