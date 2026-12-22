@@ -24,6 +24,7 @@ jobs:
       VPS_HOST: "194.147.114.241"
       VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT || '22' }}
       VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+      MAJESTIC_GROQ_API_KEY: ${{ secrets.MAJESTIC_GROQ_API_KEY }}
     steps:
       - name: Checkout deployment files
         uses: actions/checkout@v4
@@ -46,6 +47,39 @@ jobs:
             exit 1
           }
           echo "Existing SKY VDS root credential is available; its value will not be printed."
+
+      - name: Validate Groq API key and GPT-OSS model access
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test -n "${MAJESTIC_GROQ_API_KEY:-}" || {
+            echo "::error::MAJESTIC_GROQ_API_KEY is missing from repository Actions secrets."
+            exit 1
+          }
+          python3 - <<'PY'
+          import json, os, sys, urllib.request
+          key = os.environ["MAJESTIC_GROQ_API_KEY"]
+          request = urllib.request.Request(
+              "https://api.groq.com/openai/v1/models",
+              headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"},
+              method="GET",
+          )
+          try:
+              with urllib.request.urlopen(request, timeout=20) as response:
+                  models = json.loads(response.read(2_000_000).decode("utf-8"))
+              available = {
+                  item.get("id") for item in models.get("data", [])
+                  if isinstance(item, dict)
+              }
+              model = "openai/gpt-oss-120b"
+              if model not in available:
+                  raise RuntimeError("Configured model is not available to this API key.")
+          except Exception as exc:
+              print("::error::Groq key/model validation failed (" + type(exc).__name__ + ").")
+              sys.exit(1)
+          print("GROQ_API_KEY_VALID=1")
+          print("GROQ_MODEL_AVAILABLE=openai/gpt-oss-120b")
+          PY
 
       - name: Install SSH password client
         shell: bash
@@ -94,6 +128,17 @@ jobs:
         run: |
           set -Eeuo pipefail
           export SSHPASS="$VPS_ROOT_PASSWORD"
+          umask 077
+          printf 'MAJESTIC_GROQ_API_KEY=%s\n' "$MAJESTIC_GROQ_API_KEY" > "$RUNNER_TEMP/majestic-groq.env"
+          trap 'rm -f "$RUNNER_TEMP/majestic-groq.env"' EXIT
+          sshpass -e scp -P "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            "$RUNNER_TEMP/majestic-groq.env" \
+            "root@$VPS_HOST:/tmp/majestic-groq.env"
           sshpass -e scp -P "$VPS_SSH_PORT" \
             -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
@@ -162,7 +207,7 @@ jobs:
             -o PreferredAuthentications=password \
             -o PubkeyAuthentication=no \
             -o ConnectTimeout=10 -o LogLevel=ERROR \
-            "root@$VPS_HOST" 'chmod 700 /tmp/install-nginx.sh && /tmp/install-nginx.sh'
+            "root@$VPS_HOST" 'set -Eeuo pipefail; install -d -o root -g root -m 0700 /etc/majestic-government; install -o root -g root -m 0600 /tmp/majestic-groq.env /etc/majestic-government/groq.env; rm -f /tmp/majestic-groq.env; chmod 700 /tmp/install-nginx.sh && /tmp/install-nginx.sh'
 
       - name: Verify retirement on the VDS and the gov site
         shell: bash
@@ -208,6 +253,8 @@ jobs:
            grep -q '"ok":true' <<<"$HEALTH_JSON"
            grep -q '"local_llm_enabled":' <<<"$HEALTH_JSON"
            grep -q '"local_llm_ready":' <<<"$HEALTH_JSON"
+           python3 -c 'import json,sys; p=json.load(sys.stdin); assert p.get("groq_enabled") is True and p.get("language_model_provider") == "groq"' <<<"$HEALTH_JSON"
+           echo "MAJESTIC_GROQ_CONFIGURED=ok"
            echo "$HEALTH_JSON"
           AUTH_STATUS="$(curl --noproxy '*' -4 -sS --max-time 15 -o "$RUNNER_TEMP/majestic-auth-unauth.json" -w "%{http_code}" https://gov.cobaltinc.ru/api/auth/me)"
           test "$AUTH_STATUS" = "401"
