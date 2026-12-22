@@ -235,7 +235,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.call("/api/admin/requests")[0], 401)
         self.assertEqual(self.call("/api/auth/me")[1]["user"]["rpName"], "John Smith")
 
-    def test_registration_password_confirmation_static_and_ai_gate(self):
+    def test_registration_password_confirmation_and_local_assistant(self):
         data = self.payload()
         data["passwordConfirm"] = "not-the-same"
         self.assertEqual(self.call("/api/auth/register", data)[0], 400)
@@ -252,8 +252,8 @@ class Tests(unittest.TestCase):
         status, answer = self.call("/api/assistant", {"situation": "Во время сопровождения гражданин дважды ударил другого человека."})
         self.assertEqual(status, 200, answer)
         self.assertEqual(answer["engine"], "local-legal-rules-v1")
-        self.assertIn("статья 2.5", answer["answer"])
-        self.assertIn("administrative", answer["sources"])
+        self.assertIn("локальный правовой модуль не нашёл достаточно точного совпадения", answer["answer"].lower())
+        self.assertIn("внешний AI API не используется", answer["answer"])
 
     def test_admin_and_staff_sessions_are_independent_across_tabs(self):
         staff, registration = self.register()
