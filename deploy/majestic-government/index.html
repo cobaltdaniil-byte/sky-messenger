@@ -1230,7 +1230,11 @@
         const width = Number(source.width || source.naturalWidth);
         const height = Number(source.height || source.naturalHeight);
         if (!width || !height) throw new Error('Не удалось определить размер изображения для распознавания.');
-        const scale = Math.min(3, Math.max(1, 2400 / Math.max(width, height)));
+        const narrowTallScan = height > width * 2.2 && width < 1000;
+        // Very narrow full-page scans need stronger enlargement before local OCR.
+        const scale = narrowTallScan
+          ? Math.min(3, 7200 / height)
+          : Math.min(3, Math.max(1, 2400 / Math.max(width, height)));
         const canvas = document.createElement('canvas');
         canvas.width = Math.round(width * scale);
         canvas.height = Math.round(height * scale);
@@ -1253,12 +1257,48 @@
         return canvas;
       }
 
+      // Tall, narrow scans are OCRed in overlapping strips so each line occupies
+      // more of the recognition viewport instead of shrinking into a full-page image.
+      async function recognizeCanvasInSections(worker, source) {
+        const sectionCount = Math.min(6, Math.max(1,
+          Math.ceil(source.height / Math.max(source.width * 1.7, 1100))
+        ));
+        if (sectionCount === 1) {
+          const result = await worker.recognize(source);
+          return result.data.text || "";
+        }
+
+        const sectionHeight = Math.min(source.height,
+          Math.ceil(source.height / sectionCount * 1.08)
+        );
+        const recognized = [];
+        for (let index = 0; index < sectionCount; index++) {
+          const top = Math.round((source.height - sectionHeight) * index / (sectionCount - 1));
+          const section = document.createElement('canvas');
+          section.width = source.width;
+          section.height = sectionHeight;
+          const context = section.getContext('2d', { willReadFrequently: true });
+          context.drawImage(source, 0, top, source.width, sectionHeight,
+            0, 0, source.width, sectionHeight);
+          try {
+            const result = await worker.recognize(section);
+            if (result.data.text) recognized.push(result.data.text);
+          } finally {
+            section.width = 1;
+            section.height = 1;
+          }
+        }
+        return recognized.join('\n');
+      }
+
       async function readPdf(file) {
         await loadScript('pdfJsScript', 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js', () => Boolean(window.pdfjsLib));
         window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
         const pdf = await window.pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
         const maxPages = Math.min(pdf.numPages, 8);
         let allText = '';
+        const pagesWithTextLayer = [];
+        const workerPromise = getOcrWorker();
         for (let pageNumber = 1; pageNumber <= maxPages; pageNumber++) {
           $('aiStatus').textContent = file.name + ': страница ' + pageNumber + '/' + maxPages;
           const page = await pdf.getPage(pageNumber);
@@ -1266,8 +1306,9 @@
           const pageText = content.items.map(item => item.str || '').join(' ').trim();
           if (pageText.length > 60) {
             allText += '\n' + pageText;
+            pagesWithTextLayer.push({ page, pageNumber });
           } else {
-            const worker = await getOcrWorker();
+            const worker = await workerPromise;
             const scale = 2.4;
             const viewport = page.getViewport({ scale });
             const canvas = document.createElement('canvas');
@@ -1276,14 +1317,39 @@
             canvas.height = Math.ceil(viewport.height);
             await page.render({ canvasContext: context, viewport }).promise;
             const ocrCanvas = prepareOcrCanvas(canvas);
-            const result = await worker.recognize(ocrCanvas);
-            allText += '\n' + (result.data.text || '');
+            const recognized = await recognizeCanvasInSections(worker, ocrCanvas);
+            allText += '\n' + recognized;
             ocrCanvas.width = 1;
             ocrCanvas.height = 1;
             canvas.width = 1;
             canvas.height = 1;
           }
         }
+
+        // If the PDF text layer yielded fewer than three participants, cross-check
+        // text-bearing pages with local OCR. This recovers names omitted by partial
+        // or broken embedded text layers without sending the document to a provider.
+        if (pagesWithTextLayer.length && parseCourtDocuments(allText).recipients.length < 3) {
+          const worker = await workerPromise;
+          for (const item of pagesWithTextLayer) {
+            $('aiStatus').textContent = file.name + ': дополнительная локальная проверка страницы ' +
+              item.pageNumber + '/' + maxPages;
+            const viewport = item.page.getViewport({ scale: 2.4 });
+            const canvas = document.createElement('canvas');
+            const context = canvas.getContext('2d', { willReadFrequently: true });
+            canvas.width = Math.ceil(viewport.width);
+            canvas.height = Math.ceil(viewport.height);
+            await item.page.render({ canvasContext: context, viewport }).promise;
+            const ocrCanvas = prepareOcrCanvas(canvas);
+            const recognized = await recognizeCanvasInSections(worker, ocrCanvas);
+            if (recognized.trim()) allText += '\n' + recognized;
+            ocrCanvas.width = 1;
+            ocrCanvas.height = 1;
+            canvas.width = 1;
+            canvas.height = 1;
+          }
+        }
+
         if (pdf.numPages > maxPages) {
           $('aiStatus').textContent = file.name + ': обработаны первые ' + maxPages + ' страниц из ' + pdf.numPages + '.';
         }
@@ -1301,8 +1367,7 @@
         const bitmap = await createImageBitmap(file);
         const canvas = prepareOcrCanvas(bitmap);
         try {
-          const result = await worker.recognize(canvas);
-          return result.data.text || '';
+          return await recognizeCanvasInSections(worker, canvas);
         } finally {
           canvas.width = 1;
           canvas.height = 1;
