@@ -3383,6 +3383,7 @@ class Handler(BaseHTTPRequestHandler):
                 "mission_label": context["mission_label"],
                 "roles": context["roles"],
                 "actions": context["actions"],
+                "incidents": context.get("incidents", []),
                 "locations": context["locations"],
                 "departments": context.get("departments", []),
                 "positions": context.get("positions", []),
