@@ -345,6 +345,39 @@ class Tests(unittest.TestCase):
         self.assertIn("статья 6.4", verbal_answer)
         self.assertNotIn("настроенное защищённое подключение AI-сервиса", answer)
 
+    def test_situation_interpreter_extracts_roles_actions_and_primary_reply(self):
+        escort = "Я сотрудник ESS, сопровождаю прокурора, сотрудник ОСПД пытается остановить меня."
+        context = service.interpret_situation_context(escort)
+        self.assertEqual(context["key"], "prosecutor_escort_stop")
+        self.assertIn("сотрудник USSS / ESS", context["roles"])
+        self.assertIn("сотрудник ОСПД", context["roles"])
+        self.assertIn("прокурор", context["roles"])
+        self.assertIn("сопровождение / охрана", context["actions"])
+        escort_answer = service.local_legal_analysis(escort, service.legal_matches(escort))
+        spoken = service.primary_spoken_reply(escort, escort_answer)
+        self.assertIn("Я сотрудник USSS", spoken)
+        self.assertIn("на каком правовом основании", spoken)
+
+        detention = "Я сотрудник USSS. Мне нужно задержать гражданина, который напал на посетителя."
+        detention_context = service.interpret_situation_context(detention)
+        self.assertEqual(detention_context["key"], "detention")
+        self.assertIn("задержание / ограничение свободы", detention_context["actions"])
+        detention_reply = service.primary_spoken_reply(
+            detention, service.local_legal_analysis(detention, service.legal_matches(detention))
+        )
+        self.assertIn("основании задержания", detention_reply)
+
+        search = "Сотрудник требует провести досмотр личных вещей гражданина."
+        self.assertEqual(service.interpret_situation_context(search)["key"], "search")
+        generic = "Мне нужно понять, как правильно действовать в этой ситуации с сотрудником."
+        generic_context = service.interpret_situation_context(generic)
+        self.assertEqual(generic_context["key"], "general")
+        self.assertTrue(service.primary_spoken_reply(generic, "Нет готовых реплик."))
+
+        no_stop = "Я сопровождаю прокурора, сотрудник ОСПД проверяет документы, но не останавливает проход."
+        self.assertFalse(service.is_prosecutor_escort_interference_case(no_stop))
+        self.assertEqual(service.interpret_situation_context(no_stop)["key"], "general")
+
     def test_password_hash(self):
         hashed = service.password_hash("CorrectHorseBattery9!")
         self.assertNotEqual(hashed, "CorrectHorseBattery9!")
@@ -399,7 +432,9 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.call("/api/auth/login", {"username": data["username"], "password": data["password"]})[0], 200)
         status, answer = self.call("/api/assistant", {"situation": "Во время сопровождения гражданин дважды ударил другого человека."})
         self.assertEqual(status, 200, answer)
-        self.assertEqual(answer["engine"], "local-legal-rules-v1")
+        self.assertEqual(answer["engine"], "local-legal-rules-v2")
+        self.assertTrue(answer["quick_reply"])
+        self.assertEqual(answer["scenario"]["key"], "general")
         self.assertIn("локальный правовой модуль не нашёл достаточно точного совпадения", answer["answer"].lower())
         self.assertIn("внешний AI API не используется", answer["answer"])
 
