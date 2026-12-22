@@ -2077,6 +2077,116 @@ if __name__ == "__main__":
         self.assertEqual(first_status, 200)
         self.assertEqual(first_payload, sources[0][1])
 
+    def test_admin_can_edit_task_and_preserve_staff_assignments_and_completion(self):
+        employee, _ = self.register()
+        self.assertEqual(self.bootstrap()[0], 201)
+        admin_cookie = self.cookies.get("mg_admin_session")
+        user_id = self.approve_registered_user(employee)
+
+        sources = [
+            ("keep.txt", b"Keep this original file."),
+            ("remove.txt", b"Remove this old file."),
+        ]
+        status, created = self.call("/api/admin/tasks", {
+            "title": "Первоначальное задание",
+            "description": "Старое описание",
+            "files": [
+                {"documentName": name, "fileBase64": base64.b64encode(raw).decode("ascii")}
+                for name, raw in sources
+            ],
+            "assignToAll": False,
+            "userIds": [user_id],
+        })
+        self.assertEqual(status, 201, created)
+        task_id = created["task"]["id"]
+
+        self.cookies = {}
+        status, login = self.call("/api/auth/login", {
+            "username": employee["username"], "password": employee["password"]
+        })
+        self.assertEqual(status, 200, login)
+        status, completed = self.call(f"/api/tasks/{task_id}/complete", {})
+        self.assertEqual(status, 200, completed)
+
+        status, forbidden = self.call(f"/api/admin/tasks/{task_id}/edit", {
+            "title": "Чужое изменение", "description": "", "files": [],
+            "removeDocumentIds": [],
+        })
+        self.assertEqual(status, 403, forbidden)
+
+        self.cookies = {"mg_admin_session": admin_cookie}
+        status, history = self.call("/api/admin/tasks")
+        self.assertEqual(status, 200, history)
+        original_docs = history["tasks"][0]["documents"]
+        removed_document_id = original_docs[1]["id"]
+        new_file = b"New task attachment."
+        status, edited = self.call(f"/api/admin/tasks/{task_id}/edit", {
+            "title": "Обновлённое задание",
+            "description": "Новое описание и уточнённые действия.",
+            "removeDocumentIds": [removed_document_id],
+            "files": [{
+                "documentName": "added.txt",
+                "fileBase64": base64.b64encode(new_file).decode("ascii"),
+            }],
+        })
+        self.assertEqual(status, 200, edited)
+        self.assertEqual(edited["task"]["title"], "Обновлённое задание")
+        self.assertEqual(edited["task"]["description"], "Новое описание и уточнённые действия.")
+        self.assertEqual([item["document_name"] for item in edited["task"]["documents"]],
+                         ["keep.txt", "added.txt"])
+        self.assertEqual(edited["task"]["assigned_count"], 1)
+        self.assertEqual(edited["task"]["completed_count"], 1)
+
+        self.cookies = {}
+        status, login = self.call("/api/auth/login", {
+            "username": employee["username"], "password": employee["password"]
+        })
+        self.assertEqual(status, 200, login)
+        status, inbox = self.call("/api/tasks")
+        self.assertEqual(status, 200, inbox)
+        employee_task = next(item for item in inbox["tasks"] if item["id"] == task_id)
+        self.assertEqual(employee_task["title"], "Обновлённое задание")
+        self.assertEqual(employee_task["description"], "Новое описание и уточнённые действия.")
+        self.assertIsNotNone(employee_task["completed_at"])
+        self.assertEqual([item["document_name"] for item in employee_task["documents"]],
+                         ["keep.txt", "added.txt"])
+        file_status, _, payload = self.call_binary(
+            f"/api/tasks/{task_id}/documents/{employee_task['documents'][1]['id']}"
+        )
+        self.assertEqual(file_status, 200)
+        self.assertEqual(payload, new_file)
+
+    def test_admin_task_edit_rejects_missing_or_foreign_document_ids(self):
+        self.assertEqual(self.bootstrap()[0], 201)
+        source = b"Edit me."
+        status, created = self.call("/api/admin/tasks", {
+            "title": "Задание",
+            "description": "",
+            "files": [{
+                "documentName": "task.txt",
+                "fileBase64": base64.b64encode(source).decode("ascii"),
+            }],
+            "assignToAll": True,
+            "userIds": [],
+        })
+        self.assertEqual(status, 201, created)
+        task_id = created["task"]["id"]
+
+        status, rejected = self.call(f"/api/admin/tasks/{task_id}/edit", {
+            "title": "Попытка", "description": "",
+            "removeDocumentIds": [999999], "files": [],
+        })
+        self.assertEqual(status, 400, rejected)
+        self.assertIn("не относится к этому заданию", rejected["error"])
+
+        status, rejected = self.call(f"/api/admin/tasks/{task_id}/edit", {
+            "title": "Попытка удалить всё", "description": "",
+            "removeDocumentIds": [created["task"]["documents"][0]["id"]],
+            "files": [],
+        })
+        self.assertEqual(status, 400, rejected)
+        self.assertIn("хотя бы один", rejected["error"])
+
     def test_staff_task_rejects_more_than_ten_attachments(self):
         self.assertEqual(self.bootstrap()[0], 201)
         files = [
