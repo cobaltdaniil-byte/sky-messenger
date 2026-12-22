@@ -351,3 +351,37 @@ test("does not merge different people who share first and last names but have di
   const result = parseCourtDocuments(source);
   assert.equal(result.recipients.length, 2);
 });
+
+test("extracts every person from a plural participant list with RP statics", () => {
+  const source = "ОПРЕДЕЛИЛ: 1. Обязать сотрудников USSS уведомить всех участников процесса: " +
+    "Walis Makleon (123456), Lin Fox (234567), Jared Orlov (345678) о настоящем определении.";
+  const result = parseCourtDocuments(source);
+  assert.deepEqual(result.recipients, ["Walis Makleon", "Lin Fox", "Jared Orlov"]);
+});
+
+test("recognizes participants listed after a plural role even without a notification verb", () => {
+  const source = "Участники дела: Walis Makleon (123456), Lin Fox (234567), Jared Orlov (345678).";
+  const result = parseCourtDocuments(source);
+  assert.deepEqual(result.recipients, ["Walis Makleon", "Lin Fox", "Jared Orlov"]);
+});
+
+test("does not treat an uppercase Russian OCR fragment as a person's name", () => {
+  const source = "ОПРЕДЕЛИЛ: 1. Уведомить гражданина ОЙ ПРОВЕРКИ о настоящем определении. " +
+    "2. Уведомить гражданина Walis Makleon о настоящем определении.";
+  const result = parseCourtDocuments(source);
+  assert.deepEqual(result.recipients, ["Walis Makleon"]);
+});
+
+test("extracts both parties when the case template omits the numbered case prefix", () => {
+  const source = "Дело SC 811. Walis Makleon (123456) против Lin Fox (234567).";
+  const result = parseCourtDocuments(source);
+  assert.deepEqual(result.recipients, ["Walis Makleon", "Lin Fox"]);
+});
+
+test("finds direct notification names in the full document outside numbered operative points", () => {
+  const source = "В тексте определения указано: уведомить Walis Makleon и Lin Fox о публикации акта. " +
+    "ОПРЕДЕЛИЛ: 1. Определение направить в архив.";
+  const result = parseCourtDocuments(source);
+  assert.deepEqual(result.recipients, ["Walis Makleon", "Lin Fox"]);
+});
+
