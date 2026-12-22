@@ -7,6 +7,7 @@ import hashlib
 import io
 import ipaddress
 import stat
+from contextlib import contextmanager
 from functools import lru_cache
 import hmac
 import http.cookies
@@ -193,8 +194,18 @@ def _proxy_fernet(create: bool = False):
         return Fernet(key_path.read_bytes())
 
 
+@contextmanager
+def _managed_proxy_connection():
+    db = connect_db()
+    try:
+        with db:
+            yield db
+    finally:
+        db.close()
+
+
 def _read_proxy_row():
-    with connect_db() as db:
+    with _managed_proxy_connection() as db:
         row = db.execute(
             "SELECT enabled, host, port, username, password_encrypted FROM ai_proxy_settings WHERE id = 1"
         ).fetchone()
@@ -270,7 +281,7 @@ def save_groq_proxy_settings(data: dict) -> dict:
         raise ValueError("Для пароля SOCKS5 укажите логин.")
 
     with PROXY_SETTINGS_LOCK:
-        with connect_db() as db:
+        with _managed_proxy_connection() as db:
             previous = db.execute(
                 "SELECT username, password_encrypted FROM ai_proxy_settings WHERE id = 1"
             ).fetchone()
@@ -298,7 +309,7 @@ def save_groq_proxy_settings(data: dict) -> dict:
 
 def clear_groq_proxy_settings() -> None:
     with PROXY_SETTINGS_LOCK:
-        with connect_db() as db:
+        with _managed_proxy_connection() as db:
             db.execute("DELETE FROM ai_proxy_settings WHERE id = 1")
 
 

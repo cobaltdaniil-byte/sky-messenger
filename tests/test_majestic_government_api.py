@@ -1531,7 +1531,7 @@ class Tests(unittest.TestCase):
         self.assertIn('id="proxyUsername"', page)
         self.assertIn('id="proxyPassword" type="password"', page)
         self.assertIn("/api/admin/settings/proxy", page)
-        self.assertIn("только для запросов AI к Groq", page)
+        self.assertIn("только для запросов ИИ к Groq", page)
 
 
 if __name__ == "__main__":
