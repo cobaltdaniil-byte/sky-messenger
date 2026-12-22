@@ -102,13 +102,20 @@ def _load_vosk_model():
     return VOSK_MODEL
 
 
-def _gemini_transcribe_wav(wav_path: Path) -> str:
+def _gemini_transcribe_audio(wav_path: Path) -> str:
     """Transcribe Russian staff audio with Gemini's dedicated ASR model via the saved SOCKS5 route."""
     if not (GEMINI_ENABLED and GEMINI_API_KEY):
         raise SpeechRecognitionUnavailable("Gemini speech recognition is not configured.")
     model = GEMINI_ASR_MODEL
     if not re.fullmatch(r"[A-Za-z0-9._-]{3,100}", model):
         raise SpeechRecognitionUnavailable("The configured Gemini transcription model name is invalid.")
+    mime_types = {
+        ".webm": "audio/webm", ".mp4": "audio/mp4", ".m4a": "audio/mp4",
+        ".ogg": "audio/ogg", ".wav": "audio/wav", ".mp3": "audio/mpeg",
+    }
+    mime_type = mime_types.get(audio_path.suffix.lower())
+    if not mime_type:
+        raise ValueError("Формат аудиозаписи не поддерживается моделью Gemini.")
     custom_vocabulary = [
         "ЕСС", "USSS", "ОСПД", "PD", "LSPD", "FIB", "ФИБ", "FBI", "LSCSD",
         "Сан-Андреас", "штат Сан-Андреас", "Миранда", "боло-розыск",
@@ -125,8 +132,8 @@ def _gemini_transcribe_wav(wav_path: Path) -> str:
             "role": "user",
             "parts": [{
                 "inlineData": {
-                    "mimeType": "audio/wav",
-                    "data": base64.b64encode(wav_path.read_bytes()).decode("ascii"),
+                    "mimeType": mime_type,
+                    "data": base64.b64encode(audio_path.read_bytes()).decode("ascii"),
                 }
             }]
         }],
@@ -205,37 +212,40 @@ def _transcribe_with_vosk(wav_path: Path) -> str:
 
 
 def transcribe_recording(audio_path: Path) -> tuple[str, str]:
-    """Convert audio once, then use Gemini ASR first and local Vosk only as a fallback."""
-    ffmpeg = shutil.which("ffmpeg")
-    if not ffmpeg:
-        raise SpeechRecognitionUnavailable("На сервере не установлен ffmpeg для обработки аудиозаписи.")
-    with tempfile.TemporaryDirectory(prefix="majestic-asr-") as directory:
-        wav_path = Path(directory) / "recording.wav"
-        command = [
-            ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
-            "-i", str(audio_path), "-t", str(MAX_AUDIO_SECONDS + 1),
-            "-vn", "-ac", "1", "-ar", "16000", "-acodec", "pcm_s16le",
-            "-f", "wav", str(wav_path),
-        ]
+    """Use Gemini on the compressed browser recording first; Vosk is a local fallback."""
+    if GEMINI_ENABLED and GEMINI_API_KEY:
         try:
-            converted = subprocess.run(command, capture_output=True, text=True, timeout=120, check=False)
-        except subprocess.TimeoutExpired as exc:
-            raise ValueError("Обработка аудиозаписи заняла слишком много времени. Запишите сообщение короче.") from exc
-        if converted.returncode != 0 or not wav_path.is_file() or wav_path.stat().st_size < 48:
-            raise ValueError("Сервер не смог прочитать аудиозапись. Попробуйте записать её ещё раз.")
-        if wav_path.stat().st_size > 24 * 1024 * 1024:
-            raise ValueError("Подготовленная аудиозапись слишком большая. Сократите запись и попробуйте снова.")
+            transcript = _gemini_transcribe_audio(audio_path)
+            engine = GEMINI_ASR_MODEL
+        except Exception as exc:
+            detail = "HTTP_" + str(exc.code) if isinstance(exc, urllib.error.HTTPError) else type(exc).__name__
+            print("MAJESTIC_GEMINI_ASR_FALLBACK=" + detail, flush=True)
+            transcript = ""
+            engine = "vosk-local-ru"
+    else:
         transcript = ""
         engine = "vosk-local-ru"
-        if GEMINI_ENABLED and GEMINI_API_KEY:
+
+    if not transcript:
+        ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            raise SpeechRecognitionUnavailable("Gemini не распознал запись, а на сервере не установлен ffmpeg для резервной обработки.")
+        with tempfile.TemporaryDirectory(prefix="majestic-asr-") as directory:
+            wav_path = Path(directory) / "recording.wav"
+            command = [
+                ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+                "-i", str(audio_path), "-t", str(MAX_AUDIO_SECONDS + 1),
+                "-vn", "-ac", "1", "-ar", "16000", "-acodec", "pcm_s16le",
+                "-f", "wav", str(wav_path),
+            ]
             try:
-                transcript = _gemini_transcribe_wav(wav_path)
-                engine = GEMINI_ASR_MODEL
-            except Exception as exc:
-                detail = "HTTP_" + str(exc.code) if isinstance(exc, urllib.error.HTTPError) else type(exc).__name__
-                print("MAJESTIC_GEMINI_ASR_FALLBACK=" + detail, flush=True)
-        if not transcript:
+                converted = subprocess.run(command, capture_output=True, text=True, timeout=120, check=False)
+            except subprocess.TimeoutExpired as exc:
+                raise ValueError("Обработка аудиозаписи заняла слишком много времени. Запишите сообщение короче.") from exc
+            if converted.returncode != 0 or not wav_path.is_file() or wav_path.stat().st_size < 48:
+                raise ValueError("Сервер не смог прочитать аудиозапись. Попробуйте записать её ещё раз.")
             transcript = _transcribe_with_vosk(wav_path)
+
     transcript = re.sub(r"\s+", " ", transcript).strip()
     if not transcript:
         raise ValueError("Речь не распознана. Попробуйте записать сообщение ещё раз.")
