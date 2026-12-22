@@ -433,6 +433,13 @@ systemctl reload nginx 2>/dev/null || service nginx reload
 HOOK
 chmod 0755 /etc/letsencrypt/renewal-hooks/deploy/majestic-government-nginx-reload.sh
 
+echo "=== Certificate file selected by Nginx ==="
+openssl x509 -in "$GOV_CERT" -noout -subject -issuer -dates -ext subjectAltName -fingerprint -sha256
+echo "=== Certificate actually served for SNI $GOV_DOMAIN ==="
+timeout 10 openssl s_client -connect 127.0.0.1:443 -servername "$GOV_DOMAIN" -showcerts </dev/null 2>/dev/null | openssl x509 -noout -subject -issuer -dates -ext subjectAltName -fingerprint -sha256 || true
+echo "=== Loaded Nginx server blocks referencing $GOV_DOMAIN ==="
+nginx -T 2>&1 | grep -n -B 5 -A 18 -F "$GOV_DOMAIN" || true
+
 curl --noproxy '*' -4 -fsS --resolve "$GOV_DOMAIN:443:127.0.0.1" "https://$GOV_DOMAIN/" -o /tmp/majestic-gov-public-smoke.html
 grep -q 'MAJESTIC GOVERNMENT' /tmp/majestic-gov-public-smoke.html
 curl --noproxy '*' -4 -fsS --resolve "$GOV_DOMAIN:443:127.0.0.1" "https://$GOV_DOMAIN/majestic-ai.js" | grep -q 'parseCourtDocuments'
