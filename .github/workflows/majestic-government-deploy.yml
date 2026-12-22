@@ -277,20 +277,13 @@ jobs:
         run: |
           set -Eeuo pipefail
           export SSHPASS="$VPS_ROOT_PASSWORD"
-          sshpass -e scp -P "$VPS_SSH_PORT" \
-            -o StrictHostKeyChecking=yes \
-            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
-            -o PreferredAuthentications=password \
-            -o PubkeyAuthentication=no \
-            -o ConnectTimeout=10 -o LogLevel=ERROR \
-            "$RUNNER_TEMP/does-not-exist" "root@$VPS_HOST:/tmp/unused" 2>/dev/null || true
           sshpass -e ssh -p "$VPS_SSH_PORT" \
             -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
             -o PreferredAuthentications=password \
             -o PubkeyAuthentication=no \
             -o ConnectTimeout=10 -o LogLevel=ERROR \
-            "root@$VPS_HOST" 'set -Eeuo pipefail; trap "rm -f /tmp/majestic-government-verify-ai-provider.py" EXIT; install -m 0700 /tmp/majestic-government-verify-ai-provider.py /tmp/majestic-government-verify-ai-provider.py; /opt/majestic-government/venv/bin/python /tmp/majestic-government-verify-ai-provider.py'
+            "root@$VPS_HOST" 'set -Eeuo pipefail; trap "rm -f /tmp/majestic-government-verify-ai-provider.py" EXIT; test -r /etc/majestic-government/groq.env; test -r /tmp/majestic-government-verify-ai-provider.py; /opt/majestic-government/venv/bin/python /tmp/majestic-government-verify-ai-provider.py'
 
       - name: Verify retirement on the VDS and the gov site
         shell: bash
