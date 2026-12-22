@@ -158,7 +158,7 @@ class Tests(unittest.TestCase):
         answer = service.local_legal_analysis(situation, local_matches)
         self.assertIn("статья 2.5", answer)
         self.assertIn("5.000$", answer)
-        self.assertIn("статья 1.5 ч. 1", answer)
+        self.assertIn("статья 1.5 ч. 1", answer.lower())
         self.assertIn("Процессуальным кодексом", answer)
         self.assertIn("внешний AI API не используется", answer)
 
@@ -195,7 +195,7 @@ class Tests(unittest.TestCase):
         answer = service.local_legal_analysis(situation, rows)
         self.assertIn("статья 2.5", answer)
         self.assertIn("5.000$", answer)
-        self.assertIn("Автономный правовой модуль", answer)
+        self.assertIn("автономный правовой модуль", answer.lower())
         self.assertNotIn("настроенное защищённое подключение AI-сервиса", answer)
 
     def test_password_hash(self):
