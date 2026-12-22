@@ -1355,7 +1355,10 @@ def _model_grounded_answer(result: dict) -> tuple[str, list[str]]:
     return "\n".join(lines), refs
 
 
-\n\n\nNEGATION_BEFORE_EVENT = re.compile(
+
+
+
+NEGATION_BEFORE_EVENT = re.compile(
     r"(?:\b(?:не|ни|без|нет|отсутств\w*|никто\s+не|никогда\s+не)\b"
     r"(?:\s+[\w-]+){0,3}\s*)$",
     re.I,
