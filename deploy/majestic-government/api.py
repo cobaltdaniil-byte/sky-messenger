@@ -568,7 +568,7 @@ def interpret_situation_context(value: str) -> dict:
 def primary_spoken_reply(situation: str, answer: str) -> str:
     """Pick a phrase the employee can say immediately; keep it separate from the memo."""
     context = interpret_situation_context(situation)
-    agency = "ESS" if re.search(r"\bess\b", _normalized_text(situation)) else "USSS"
+    agency = "USSS"
     if context["key"] == "prosecutor_escort_stop":
         return (
             f"Я сотрудник {agency}, нахожусь при исполнении и сопровождаю прокурора. "
