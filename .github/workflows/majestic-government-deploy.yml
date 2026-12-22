@@ -2,7 +2,7 @@ name: Deploy Majestic Government page
 
 on:
   push:
-    branches: [main]
+    branches: [main, majestic-government-auth-ai]
     paths:
       - "deploy/majestic-government/**"
 
