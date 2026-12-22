@@ -36,7 +36,7 @@ LOCAL_LLM_TIMEOUT = min(150, max(20, int(os.environ.get("MAJESTIC_LLM_TIMEOUT", 
 # The Groq secret is opt-in; its failures always return to the server-side legal rules.
 GROQ_API_KEY = os.environ.get("MAJESTIC_GROQ_API_KEY", "").strip()
 GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
-# GPT-OSS 120B is selected only after the deployment workflow verifies account access.
+# GPT-OSS 120B is selected only after the deployment workflow verifies chat-completions access.
 GROQ_MODEL = os.environ.get("MAJESTIC_GROQ_MODEL", "openai/gpt-oss-120b").strip()
 GROQ_TIMEOUT = min(90, max(15, int(os.environ.get("MAJESTIC_GROQ_TIMEOUT", "75"))))
 LOCAL_LLM_LOCK = threading.Lock()
