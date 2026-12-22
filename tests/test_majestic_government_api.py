@@ -1449,7 +1449,7 @@ class Tests(unittest.TestCase):
         key_path = service._proxy_key_file()
         self.assertTrue(key_path.is_file())
         self.assertEqual(key_path.stat().st_mode & 0o777, 0o600)
-        proxy_url = service._groq_proxy_url()
+        proxy_url = service._ai_proxy_url()
         self.assertTrue(proxy_url.startswith("socks5h://proxy-user:"))
         self.assertIn(secret, proxy_url)
 
