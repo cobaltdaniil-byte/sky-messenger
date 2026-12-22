@@ -554,7 +554,7 @@ def local_prosecutor_escort_analysis(situation: str) -> str:
         "",
         "РЕЖИМ РАБОТЫ: автономный правовой модуль на локальной базе законов; внешний AI API не используется.",
     ])
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 
 def is_usss_interference_case(value: str) -> bool:
