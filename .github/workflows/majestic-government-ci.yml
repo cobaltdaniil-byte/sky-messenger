@@ -71,7 +71,7 @@ jobs:
               'id="registerUsername"', 'id="registerPasswordConfirm"',
               'data-view="usss"', 'data-view="criminal"',
               'data-view="administrative"', 'data-view="assistant"',
-              'экспертный помощник USSS', 'Закон о USSS и Уголовный кодекс',
+              'Экспертный помощник USSS', 'Законом о USSS и Уголовным кодексом',
               'api("/api/auth/me")', 'api("/api/assistant"',
               'button.addEventListener("click", () => mode(button.dataset.authMode))',
           ]
