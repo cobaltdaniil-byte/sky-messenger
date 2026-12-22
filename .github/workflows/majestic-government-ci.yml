@@ -35,33 +35,49 @@ jobs:
         run: |
           python3 -m py_compile deploy/majestic-government/api.py
           python3 -m unittest discover -s tests -p "test_majestic_government_api.py" -v
-      - name: Check protected portal markup and scripts
+      - name: Check staff portal, separate admin page, and scripts
         run: |
           bash -n deploy/majestic-government/install-nginx.sh
           python3 - <<'PY'
           from pathlib import Path
           import re
           page = Path("deploy/majestic-government/index.html").read_text(encoding="utf-8")
-          required = [
+          admin = Path("deploy/majestic-government/admin.html").read_text(encoding="utf-8")
+          installer = Path("deploy/majestic-government/install-nginx.sh").read_text(encoding="utf-8")
+          required_home = [
               'id="authScreen"', 'id="registerForm"', 'id="loginForm"',
-              'id="registerFirstName"', 'id="registerLastName"', 'id="registerRpName"',
-              'id="registerStaticId"', 'id="registerUsername"', 'id="registerPasswordConfirm"',
-              'id="bootstrapForm"', 'id="adminNavButton"', 'id="adminPendingList"',
+              'id="registerRpName"', 'id="registerStaticId"',
+              'id="registerUsername"', 'id="registerPasswordConfirm"',
               'data-view="usss"', 'data-view="criminal"',
               'data-view="administrative"', 'data-view="assistant"',
               'api("/api/auth/me")', 'api("/api/assistant"',
-              'api("/api/admin/review"', '"/api/admin/bootstrap"',
           ]
-          missing = [item for item in required if item not in page]
-          if missing:
-              raise SystemExit("Missing portal elements: " + ", ".join(missing))
+          forbidden_home = [
+              'registerFirstName', 'registerLastName', 'bootstrapForm',
+              'adminSetupLink', 'adminNavButton', 'data-view="admin"',
+          ]
+          required_admin = [
+              'Панель администратора', 'id="loginForm"', 'id="bootstrapForm"',
+              'id="setupLink"', '/api/admin/requests', '/api/admin/users',
+              '/api/admin/review', '/api/admin/bootstrap',
+          ]
+          missing = [item for item in required_home if item not in page]
+          missing += [item for item in required_admin if item not in admin]
+          forbidden = [item for item in forbidden_home if item in page]
+          if missing or forbidden:
+              raise SystemExit("Missing: " + ", ".join(missing) + "; forbidden in staff page: " + ", ".join(forbidden))
+          if 'location = /admin' not in installer or 'admin.html' not in installer:
+              raise SystemExit("Nginx installer does not publish /admin.")
           auth = re.search(r'<script>\s*(.*?)</script>', page, re.S)
           module = re.search(r'<script type="module">\s*(.*?)</script>', page, re.S)
-          if not auth or not module:
-              raise SystemExit("Expected both authentication and existing document scripts.")
+          admin_script = re.search(r'<script>\s*(.*?)</script>', admin, re.S)
+          if not auth or not module or not admin_script:
+              raise SystemExit("Expected auth, document and admin scripts.")
           Path("/tmp/majestic-auth.js").write_text(auth.group(1), encoding="utf-8")
           Path("/tmp/majestic-main.mjs").write_text(module.group(1), encoding="utf-8")
-          print("Protected portal markup checks passed.")
+          Path("/tmp/majestic-admin.js").write_text(admin_script.group(1), encoding="utf-8")
+          print("Staff portal and /admin markup checks passed.")
           PY
           node --check /tmp/majestic-auth.js
           node --check /tmp/majestic-main.mjs
+          node --check /tmp/majestic-admin.js
