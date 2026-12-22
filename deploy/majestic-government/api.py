@@ -24,6 +24,11 @@ DB_PATH = Path(os.environ.get("MAJESTIC_DB_PATH", "/var/lib/majestic-government/
 KNOWLEDGE_PATH = Path(os.environ.get("MAJESTIC_KNOWLEDGE_PATH", "/var/lib/majestic-government/legal-corpus.json"))
 SESSION_TTL = 7 * 24 * 60 * 60
 MAX_BODY = 64 * 1024
+AUDIO_MAX_BODY = 18 * 1024 * 1024
+AUDIO_CONTENT_TYPES = {
+    "audio/webm", "audio/mp4", "audio/ogg", "audio/wav",
+    "audio/mpeg", "audio/aac", "audio/3gpp",
+}
 CATEGORIES = {"laws", "usss", "criminal", "administrative"}
 RATE_LIMITS: dict[str, list[float]] = {}
 RATE_LOCK = threading.Lock()
@@ -376,6 +381,75 @@ def assistant_system_prompt() -> str:
     )
 
 
+def transcribe_audio(audio: bytes, content_type: str, filename: str) -> str:
+    """Send an in-memory browser recording to an OpenAI-compatible transcription API."""
+    api_key = os.environ.get("MAJESTIC_AI_API_KEY", "").strip()
+    if not api_key:
+        raise PermissionError("Голосовая расшифровка AI не настроена на сервере.")
+
+    transcription_url = os.environ.get("MAJESTIC_AI_TRANSCRIPTION_URL", "").strip()
+    if not transcription_url:
+        chat_url = os.environ.get(
+            "MAJESTIC_AI_API_URL",
+            "https://api.openai.com/v1/chat/completions",
+        ).strip().rstrip("/")
+        suffix = "/chat/completions"
+        if not chat_url.endswith(suffix):
+            raise PermissionError(
+                "Для голосовой расшифровки задайте MAJESTIC_AI_TRANSCRIPTION_URL."
+            )
+        transcription_url = chat_url[:-len(suffix)] + "/audio/transcriptions"
+
+    model = os.environ.get("MAJESTIC_AI_TRANSCRIPTION_MODEL", "whisper-1").strip()
+    if not model:
+        model = "whisper-1"
+
+    safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", filename)[:100] or "recording.webm"
+    boundary = "----MajesticAudio" + secrets.token_hex(16)
+    delimiter = boundary.encode("ascii")
+    parts = [
+        b"--" + delimiter + b"\r\n"
+        b'Content-Disposition: form-data; name="model"\r\n\r\n'
+        + model.encode("utf-8") + b"\r\n",
+        b"--" + delimiter + b"\r\n"
+        b'Content-Disposition: form-data; name="language"\r\n\r\nru\r\n',
+        b"--" + delimiter + b"\r\n"
+        + (
+            'Content-Disposition: form-data; name="file"; filename="'
+            + safe_name + '"\r\n'
+        ).encode("ascii")
+        + ("Content-Type: " + content_type + "\r\n\r\n").encode("ascii")
+        + audio + b"\r\n",
+        b"--" + delimiter + b"--\r\n",
+    ]
+    request = urllib.request.Request(
+        transcription_url,
+        data=b"".join(parts),
+        headers={
+            "Authorization": "Bearer " + api_key,
+            "Content-Type": "multipart/form-data; boundary=" + boundary,
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=90) as response:
+            result = json.loads(response.read(2 * 1024 * 1024).decode("utf-8"))
+        transcript = result.get("text", "")
+        if not isinstance(transcript, str) or not transcript.strip():
+            raise ValueError("The transcription service returned no text.")
+        return transcript.strip()
+    except urllib.error.HTTPError as exc:
+        print("MAJESTIC_AUDIO_TRANSCRIPTION_HTTP_STATUS=" + str(exc.code), flush=True)
+        raise RuntimeError(
+            "Сервис распознавания не принял аудиозапись. Проверьте настройки голосовой модели."
+        ) from exc
+    except (urllib.error.URLError, TimeoutError, UnicodeError, json.JSONDecodeError, ValueError, KeyError) as exc:
+        print("MAJESTIC_AUDIO_TRANSCRIPTION_ERROR=" + type(exc).__name__, flush=True)
+        raise RuntimeError(
+            "Не удалось расшифровать запись. Попробуйте ещё раз или опишите ситуацию текстом."
+        ) from exc
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "MajesticGovernmentAPI/1.0"
     protocol_version = "HTTP/1.1"
@@ -415,6 +489,29 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(data, dict):
             raise ValueError("Ожидался объект JSON.")
         return data
+
+    def read_audio(self) -> tuple[bytes, str, str]:
+        raw_length = self.headers.get("Content-Length")
+        if raw_length is None:
+            raise ValueError("Аудиозапись не получена.")
+        try:
+            length = int(raw_length)
+        except ValueError as exc:
+            raise ValueError("Некорректный размер аудиозаписи.") from exc
+        if length < 1 or length > AUDIO_MAX_BODY:
+            raise ValueError("Запись пустая или превышает допустимый размер 18 МБ.")
+
+        content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+        if content_type not in AUDIO_CONTENT_TYPES:
+            raise ValueError("Формат записи браузера не поддерживается. Запишите аудио ещё раз.")
+        audio = self.rfile.read(length)
+        if len(audio) != length:
+            raise ValueError("Аудиозапись передана не полностью.")
+        if len(audio) < 256:
+            raise ValueError("Запись слишком короткая или пустая.")
+
+        filename = self.headers.get("X-Audio-Filename", "recording.webm")
+        return audio, content_type, filename
 
     def request_origin_valid(self) -> bool:
         origin = self.headers.get("Origin")
@@ -608,6 +705,15 @@ class Handler(BaseHTTPRequestHandler):
                 "Set-Cookie": "mg_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict",
             })
             return
+        if path == "/api/assistant/audio":
+            user = self.require_user()
+            if not user:
+                return
+            if not limited("assistant-audio-user:" + str(user["id"]), 6):
+                self.send_json(429, {"error": "Лимит голосовых записей: 6 в минуту."})
+                return
+            self.transcribe_assistant_audio()
+            return
         if path == "/api/assistant":
             user = self.require_user()
             if not user:
@@ -797,6 +903,22 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json(200, {"user": clean_user(row)}, {
             "Set-Cookie": f"{cookie_name}={token}; Path=/; Max-Age={SESSION_TTL}; HttpOnly; Secure; SameSite=Strict",
         })
+
+    def transcribe_assistant_audio(self):
+        try:
+            audio, content_type, filename = self.read_audio()
+        except ValueError as exc:
+            self.send_json(400, {"error": str(exc)})
+            return
+        try:
+            transcript = transcribe_audio(audio, content_type, filename)
+        except PermissionError as exc:
+            self.send_json(503, {"error": str(exc)})
+            return
+        except RuntimeError as exc:
+            self.send_json(502, {"error": str(exc)})
+            return
+        self.send_json(200, {"transcript": transcript})
 
     def ask_assistant(self):
         try:
