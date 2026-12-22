@@ -2061,8 +2061,9 @@
               };
             }
             status.textContent = "Задание поставлено в очередь на первое чтение документов…";
-            const generated = await taskAnalysisQueue.then(() => buildTaskAnalysis(task,status));
-            taskAnalysisQueue = Promise.resolve();
+            const queuedBuild = taskAnalysisQueue.then(() => buildTaskAnalysis(task,status));
+            taskAnalysisQueue = queuedBuild.then(() => undefined, () => undefined);
+            const generated = await queuedBuild;
             if (generated.documentsRead > 0) {
               try {
                 const stored = await taskNoticeApi(task.id, "POST", generated);
