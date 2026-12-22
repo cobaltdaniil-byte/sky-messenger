@@ -282,3 +282,157 @@ print("Page directory: " + page_dir)
 print("Nginx vhost: " + config_path)
 print("Config backup: " + config_backup)
 PY
+
+# Publish the same complete site at the new root domain with a trusted Let's Encrypt certificate.
+GOV_DOMAIN="gov.cobaltinc.ru"
+GOV_IPV4="194.147.114.241"
+GOV_PAGE_DIR="/var/www/majestic-government"
+GOV_ACME_ROOT="/var/www/letsencrypt"
+GOV_MARKER="# Managed by Majestic Government HTTPS deployment."
+
+mapfile -t GOV_DNS_IPV4S < <(getent ahostsv4 "$GOV_DOMAIN" 2>/dev/null | awk '{print $1}' | sort -u)
+printf 'DNS A answers for %s: %s\n' "$GOV_DOMAIN" "${GOV_DNS_IPV4S[*]:-(none)}"
+if ! printf '%s\n' "${GOV_DNS_IPV4S[@]}" | grep -Fxq "$GOV_IPV4"; then
+  echo "Deployment stopped safely: $GOV_DOMAIN must resolve to $GOV_IPV4 before a public TLS certificate can be issued." >&2
+  exit 20
+fi
+
+GOV_NGINX_DUMP="$(nginx -T 2>&1)" || {
+  echo "Deployment stopped: cannot inspect the active Nginx configuration." >&2
+  exit 21
+}
+if grep -Eq '^[[:space:]]*include[[:space:]]+/etc/nginx/sites-enabled/\*;' <<<"$GOV_NGINX_DUMP"; then
+  GOV_SITE_FILE="/etc/nginx/sites-available/$GOV_DOMAIN.conf"
+  GOV_SITE_LINK="/etc/nginx/sites-enabled/$GOV_DOMAIN.conf"
+elif grep -Eq '^[[:space:]]*include[[:space:]]+/etc/nginx/conf.d/\*\.conf;' <<<"$GOV_NGINX_DUMP"; then
+  GOV_SITE_FILE="/etc/nginx/conf.d/$GOV_DOMAIN.conf"
+  GOV_SITE_LINK=""
+else
+  echo "Deployment stopped safely: no supported Nginx vhost include directory was found." >&2
+  exit 22
+fi
+
+if [[ -e "$GOV_SITE_FILE" ]] && ! grep -Fq "$GOV_MARKER" "$GOV_SITE_FILE"; then
+  echo "Deployment stopped safely: $GOV_SITE_FILE already exists and is not managed by this deployment." >&2
+  exit 23
+fi
+if [[ -n "$GOV_SITE_LINK" && -e "$GOV_SITE_LINK" && ! -L "$GOV_SITE_LINK" ]]; then
+  echo "Deployment stopped safely: $GOV_SITE_LINK exists and is not a symlink." >&2
+  exit 24
+fi
+if [[ -n "$GOV_SITE_LINK" && -L "$GOV_SITE_LINK" && "$(readlink -f "$GOV_SITE_LINK")" != "$(readlink -m "$GOV_SITE_FILE")" ]]; then
+  echo "Deployment stopped safely: $GOV_SITE_LINK points to an unrelated configuration." >&2
+  exit 25
+fi
+if [[ ! -e "$GOV_SITE_FILE" ]] && grep -Fq "server_name $GOV_DOMAIN;" <<<"$GOV_NGINX_DUMP"; then
+  echo "Deployment stopped safely: another Nginx vhost already declares $GOV_DOMAIN." >&2
+  exit 26
+fi
+
+mkdir -p "$GOV_ACME_ROOT/.well-known/acme-challenge"
+cat > "$GOV_SITE_FILE.new" <<NGINX
+$GOV_MARKER
+server {
+    listen 80;
+    server_name $GOV_DOMAIN;
+    root $GOV_PAGE_DIR;
+    index index.html;
+
+    location ^~ /.well-known/acme-challenge/ {
+        root $GOV_ACME_ROOT;
+        default_type text/plain;
+        try_files \$uri =404;
+    }
+
+    location / {
+        try_files \$uri \$uri/ =404;
+        add_header Cache-Control "no-cache" always;
+    }
+}
+NGINX
+chmod 0644 "$GOV_SITE_FILE.new"
+mv -f "$GOV_SITE_FILE.new" "$GOV_SITE_FILE"
+if [[ -n "$GOV_SITE_LINK" && ! -L "$GOV_SITE_LINK" ]]; then
+  ln -s "$GOV_SITE_FILE" "$GOV_SITE_LINK"
+fi
+nginx -t
+systemctl reload nginx 2>/dev/null || service nginx reload
+
+if ! command -v certbot >/dev/null 2>&1; then
+  command -v apt-get >/dev/null 2>&1 || { echo "Deployment stopped: Certbot is unavailable and apt-get is missing." >&2; exit 27; }
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update -qq
+  apt-get install -y -qq certbot
+fi
+certbot certonly --webroot -w "$GOV_ACME_ROOT" -d "$GOV_DOMAIN" \
+  --non-interactive --agree-tos --register-unsafely-without-email --keep-until-expiring
+
+GOV_CERT="/etc/letsencrypt/live/$GOV_DOMAIN/fullchain.pem"
+GOV_KEY="/etc/letsencrypt/live/$GOV_DOMAIN/privkey.pem"
+if [[ ! -s "$GOV_CERT" || ! -s "$GOV_KEY" ]]; then
+  echo "Deployment stopped: the Let's Encrypt certificate/key were not created." >&2
+  exit 28
+fi
+openssl x509 -in "$GOV_CERT" -noout -ext subjectAltName | grep -Fq "$GOV_DOMAIN" || {
+  echo "Deployment stopped: the issued certificate does not cover $GOV_DOMAIN." >&2
+  exit 29
+}
+
+cat > "$GOV_SITE_FILE.new" <<NGINX
+$GOV_MARKER
+server {
+    listen 80;
+    server_name $GOV_DOMAIN;
+
+    location ^~ /.well-known/acme-challenge/ {
+        root $GOV_ACME_ROOT;
+        default_type text/plain;
+        try_files \$uri =404;
+    }
+
+    location / {
+        return 301 https://\$host\$request_uri;
+    }
+}
+
+server {
+    listen 443 ssl http2;
+    server_name $GOV_DOMAIN;
+    root $GOV_PAGE_DIR;
+    index index.html;
+
+    ssl_certificate $GOV_CERT;
+    ssl_certificate_key $GOV_KEY;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_timeout 1d;
+    ssl_session_cache shared:MajesticGovernmentSSL:10m;
+    ssl_session_tickets off;
+
+    add_header Strict-Transport-Security "max-age=31536000" always;
+
+    location / {
+        try_files \$uri \$uri/ =404;
+        add_header Cache-Control "no-cache" always;
+    }
+}
+NGINX
+chmod 0644 "$GOV_SITE_FILE.new"
+mv -f "$GOV_SITE_FILE.new" "$GOV_SITE_FILE"
+nginx -t
+systemctl reload nginx 2>/dev/null || service nginx reload
+
+if systemctl list-unit-files certbot.timer 2>/dev/null | grep -q 'certbot.timer'; then
+  systemctl enable --now certbot.timer >/dev/null 2>&1 || true
+fi
+mkdir -p /etc/letsencrypt/renewal-hooks/deploy
+cat > /etc/letsencrypt/renewal-hooks/deploy/majestic-government-nginx-reload.sh <<'HOOK'
+#!/usr/bin/env bash
+systemctl reload nginx 2>/dev/null || service nginx reload
+HOOK
+chmod 0755 /etc/letsencrypt/renewal-hooks/deploy/majestic-government-nginx-reload.sh
+
+curl -fsS --resolve "$GOV_DOMAIN:443:127.0.0.1" "https://$GOV_DOMAIN/" -o /tmp/majestic-gov-public-smoke.html
+grep -q 'MAJESTIC GOVERNMENT' /tmp/majestic-gov-public-smoke.html
+curl -fsS --resolve "$GOV_DOMAIN:443:127.0.0.1" "https://$GOV_DOMAIN/majestic-ai.js" | grep -q 'parseCourtDocuments'
+printf "Published https://%s/ with a valid Let's Encrypt certificate.\n" "$GOV_DOMAIN"
+printf 'The existing /Majestic/ route was left untouched for rollback.\n'

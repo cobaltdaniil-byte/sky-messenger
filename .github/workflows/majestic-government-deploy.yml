@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   deploy:
-    name: Publish only /Majestic/ on the existing VDS
+    name: Publish MAJESTIC GOVERNMENT and its new HTTPS domain on the existing VDS
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -127,3 +127,12 @@ jobs:
           curl --noproxy '*' -kfsSL --max-time 20 https://avito.cobaltinc.ru/Majestic/ -o "$RUNNER_TEMP/majestic-public.html"
           grep -q "MAJESTIC GOVERNMENT" "$RUNNER_TEMP/majestic-public.html"
           echo "PUBLIC_PAGE_CHECK=ok"
+
+      - name: Verify gov.cobaltinc.ru HTTPS and parser
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          curl --noproxy '*' -fsSL --max-time 25 https://gov.cobaltinc.ru/ -o "$RUNNER_TEMP/majestic-gov-public.html"
+          grep -q "MAJESTIC GOVERNMENT" "$RUNNER_TEMP/majestic-gov-public.html"
+          curl --noproxy '*' -fsSL --max-time 25 https://gov.cobaltinc.ru/majestic-ai.js | grep -q "parseCourtDocuments"
+          echo "GOV_HTTPS_AND_PARSER_CHECK=ok"
