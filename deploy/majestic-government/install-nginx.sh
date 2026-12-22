@@ -3,13 +3,14 @@ set -Eeuo pipefail
 
 DOMAIN="avito.cobaltinc.ru"
 PAGE_SOURCE="/tmp/majestic-government-index.html"
+ADMIN_SOURCE="/tmp/majestic-government-admin.html"
 AI_SOURCE="/tmp/majestic-government-ai.js"
 API_SOURCE="/tmp/majestic-government-api.py"
 PAGE_DIR="/var/www/majestic-government"
 SNIPPET="/etc/nginx/snippets/majestic-government-cobaltinc.conf"
 
-if [[ ! -s "$PAGE_SOURCE" || ! -s "$AI_SOURCE" || ! -s "$API_SOURCE" ]]; then
-  echo "Deployment stopped: uploaded HTML, parser, or private API file is missing." >&2
+if [[ ! -s "$PAGE_SOURCE" || ! -s "$ADMIN_SOURCE" || ! -s "$AI_SOURCE" || ! -s "$API_SOURCE" ]]; then
+  echo "Deployment stopped: uploaded staff/admin HTML, parser, or private API file is missing." >&2
   exit 2
 fi
 if [[ "$(id -u)" -ne 0 ]]; then
@@ -19,7 +20,7 @@ fi
 command -v nginx >/dev/null 2>&1 || { echo "Deployment stopped: Nginx is not installed." >&2; exit 4; }
 command -v python3 >/dev/null 2>&1 || { echo "Deployment stopped: Python 3 is required." >&2; exit 5; }
 
-python3 - "$DOMAIN" "$PAGE_SOURCE" "$AI_SOURCE" "$PAGE_DIR" "$SNIPPET" <<'PY'
+python3 - "$DOMAIN" "$PAGE_SOURCE" "$ADMIN_SOURCE" "$AI_SOURCE" "$PAGE_DIR" "$SNIPPET" <<'PY'
 import os
 import re
 import shutil
@@ -29,7 +30,7 @@ import sys
 import tempfile
 import time
 
-domain, page_source, ai_source, page_dir, snippet_path = sys.argv[1:]
+domain, page_source, admin_source, ai_source, page_dir, snippet_path = sys.argv[1:]
 marker = "# Managed by the Majestic Government VDS deployment."
 include_line = f"include {snippet_path};"
 snippet = f"""{marker}
@@ -184,8 +185,9 @@ if os.path.lexists(page_dir) and os.path.islink(page_dir):
     raise SystemExit("Deployment stopped safely: the target page directory is a symlink.")
 os.makedirs(page_dir, mode=0o755, exist_ok=True)
 page_path = os.path.join(page_dir, "index.html")
+admin_path = os.path.join(page_dir, "admin.html")
 ai_path = os.path.join(page_dir, "majestic-ai.js")
-for target, label in ((page_path, "index.html"), (ai_path, "majestic-ai.js")):
+for target, label in ((page_path, "index.html"), (admin_path, "admin.html"), (ai_path, "majestic-ai.js")):
     if os.path.lexists(target) and (os.path.islink(target) or not os.path.isfile(target)):
         raise SystemExit("Deployment stopped safely: the target " + label + " is not a regular file.")
 
@@ -200,6 +202,10 @@ page_backup = None
 if os.path.exists(page_path):
     page_backup = page_path + ".bak.majestic-" + stamp
     shutil.copy2(page_path, page_backup)
+admin_backup = None
+if os.path.exists(admin_path):
+    admin_backup = admin_path + ".bak.majestic-" + stamp
+    shutil.copy2(admin_path, admin_backup)
 ai_backup = None
 if os.path.exists(ai_path):
     ai_backup = ai_path + ".bak.majestic-" + stamp
@@ -238,6 +244,13 @@ def rollback():
             os.remove(page_path)
         except FileNotFoundError:
             pass
+    if admin_backup:
+        shutil.copy2(admin_backup, admin_path)
+    else:
+        try:
+            os.remove(admin_path)
+        except FileNotFoundError:
+            pass
     if ai_backup:
         shutil.copy2(ai_backup, ai_path)
     else:
@@ -251,13 +264,18 @@ def rollback():
 try:
     with open(page_source, "rb") as f:
         html = f.read()
+    with open(admin_source, "rb") as f:
+        admin_html = f.read()
     with open(ai_source, "rb") as f:
         ai_module = f.read()
     if b"MAJESTIC GOVERNMENT" not in html or b"majestic-ai.js" not in html:
-        raise RuntimeError("The uploaded HTML does not contain the expected title or AI parser reference.")
+        raise RuntimeError("The uploaded staff HTML does not contain the expected title or AI parser reference.")
+    if b"Панель администратора" not in admin_html or b"/api/admin/requests" not in admin_html:
+        raise RuntimeError("The standalone administrator page is missing required content.")
     if b"parseCourtDocuments" not in ai_module:
         raise RuntimeError("The uploaded AI parser module is invalid.")
     atomic_write(page_path, html)
+    atomic_write(admin_path, admin_html)
     atomic_write(ai_path, ai_module)
 
     os.makedirs(os.path.dirname(snippet_path), mode=0o755, exist_ok=True)
@@ -479,6 +497,21 @@ server {
     ssl_session_tickets off;
 
     add_header Strict-Transport-Security "max-age=31536000" always;
+
+    location = /admin/ {
+        return 301 /admin;
+    }
+
+    location = /admin {
+        alias /var/www/majestic-government/admin.html;
+        default_type text/html;
+        add_header Cache-Control "no-cache" always;
+        add_header X-Robots-Tag "noindex, nofollow" always;
+    }
+
+    location = /admin.html {
+        return 404;
+    }
 
     location ^~ /api/ {
         proxy_pass http://127.0.0.1:8765;
