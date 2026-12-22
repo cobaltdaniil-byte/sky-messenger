@@ -32,14 +32,13 @@ domain, page_source, ai_source, page_dir, snippet_path = sys.argv[1:]
 marker = "# Managed by the Majestic Government VDS deployment."
 include_line = f"include {snippet_path};"
 snippet = f"""{marker}
+# MAJESTIC GOVERNMENT has moved to gov.cobaltinc.ru.
+# Keep the former URL unavailable so it cannot collide with the Avito parser.
 location = /Majestic {{
-    return 301 /Majestic/;
+    return 410;
 }}
 location ^~ /Majestic/ {{
-    alias {page_dir}/;
-    index index.html;
-    autoindex off;
-    add_header Cache-Control "no-cache" always;
+    return 410;
 }}
 """
 
