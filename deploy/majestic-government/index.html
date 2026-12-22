@@ -541,7 +541,7 @@
      <section class="view-panel" id="view-procedural" data-view-panel="procedural" hidden><div class="library-head"><div class="library-kicker">ПРОЦЕССУАЛЬНЫЕ ПРАВИЛА</div><h2 class="library-title">Процессуальный кодекс</h2><p class="library-description">Основания и порядок задержания, права участников, доказательства, обыск, компетенция, фиксация и стадии применения силы.</p></div><div class="article-list" id="library-procedural"><div class="library-empty">Загружаем Процессуальный кодекс…</div></div></section>
      <section class="view-panel" id="view-ethics" data-view-panel="ethics" hidden><div class="library-head"><div class="library-kicker">ПРОФЕССИОНАЛЬНОЕ ПОВЕДЕНИЕ</div><h2 class="library-title">Этический кодекс</h2><p class="library-description">Объективность, уважительное общение, добросовестное исполнение обязанностей и запрет злоупотребления статусом.</p></div><div class="article-list" id="library-ethics"><div class="library-empty">Загружаем Этический кодекс…</div></div></section>
     <section class="view-panel" id="view-assistant" data-view-panel="assistant" hidden>
-      <div class="library-head"><div class="library-kicker">AI LEGAL ASSISTANT</div><h2 class="library-title">ИИ-помощник USSS</h2><p class="library-description">Локальный русскоязычный помощник на VDS без внешнего AI-сервиса. Языковая модель понимает свободную разговорную речь, жаргон, сокращения, произнесённые по-русски английские аббревиатуры и ошибки диктовки. Она определяет роли участников, служебную миссию и конкретный инцидент, а правовые ссылки сверяет с локальной базой законов. Сначала показывает готовую реплику для посетителя, затем короткий план действий, правовую основу и важные нюансы. Если ресурсы VDS не позволяют запустить языковую модель, включается резервный правовой модуль. Дополнительные вопросы пользователю не задаются.</p></div>
+      <div class="library-head"><div class="library-kicker">AI LEGAL ASSISTANT</div><h2 class="library-title">ИИ-помощник USSS</h2><p class="library-description">Опишите ситуацию обычными словами — помощник определит служебную задачу, участников и происшествие. В первом окне он сразу покажет готовую фразу для общения, конкретные действия по порядку и правовые основания каждого шага. Во втором окне объяснит применимые статьи, приведёт их текст и укажет условия и ограничения. Учитывает разговорную речь, жаргон, сокращения, названия подразделений и ошибки диктовки. Не задаёт дополнительных вопросов: недостающие обстоятельства выводит отдельным списком для проверки на месте.</p></div>
       <div class="assistant-panel"><label for="assistantSituation">Что произошло?</label><textarea id="assistantSituation" rows="7" maxlength="12000" placeholder="Например: во время сопровождения гражданин дважды ударил сопровождаемое лицо. Опишите участников, действия, место, обстоятельства и доказательства…"></textarea>
         <div class="assistant-recorder" id="assistantRecorder">
           <div class="assistant-recorder-top"><div class="assistant-recorder-state"><span class="assistant-record-dot"></span><span id="assistantRecordLabel">Голосовая запись не начата</span></div><span class="assistant-record-time" id="assistantRecordTime">00:00</span></div>
@@ -561,7 +561,7 @@
           </div>
         </div>
         <div class="assistant-controls"><button type="button" class="assistant-send" id="assistantSend">✦ Разобрать текст</button></div>
-        <div class="assistant-status" id="assistantStatus" role="status" aria-live="polite">Нажмите «Начать запись», затем остановите её, прослушайте и передайте распознанный текст локальному правовому модулю.</div>
+        <div class="assistant-status" id="assistantStatus" role="status" aria-live="polite">Нажмите «Начать запись», расскажите, что произошло, затем остановите запись, прослушайте её и отправьте на анализ.</div>
         <section class="assistant-result-window assistant-action-window" id="assistantActionWindow" hidden aria-label="Первое окно: конкретные действия">
           <div class="assistant-result-heading"><span>01</span><div><b>КОНКРЕТНЫЕ ДЕЙСТВИЯ</b><small>Сначала — что сказать и что сделать сейчас</small></div></div>
         <section class="assistant-quick-reply" id="assistantQuickReply" hidden aria-live="polite" aria-label="Первая реплика для ситуации">
@@ -842,7 +842,7 @@
             card.append(title,role,explanation,caution);if(related.textContent)card.append(related);card.append(quote,source);legalCards.append(card);
           });
           if(data.references?.length){$("assistantReferences").textContent="Проверенные положения: "+data.references.join("; ");$("assistantReferences").hidden=false;}
-          $("assistantStatus").textContent=data.ai_mode==="local-language-model"?"Разбор готов локальной языковой моделью с проверкой по базе законов.":"Разбор готов резервным правовым модулем; локальная языковая модель сейчас недоступна.";
+          $("assistantStatus").textContent="Разбор готов. Сначала показаны готовая реплика и конкретные действия, ниже — применимые статьи, их объяснение и условия."; локальная языковая модель сейчас недоступна.";
         }catch(err){$("assistantStatus").textContent=err.message;}
         finally{button.disabled=false;}
       }
