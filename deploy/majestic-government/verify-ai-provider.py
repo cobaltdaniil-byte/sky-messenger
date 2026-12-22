@@ -29,7 +29,6 @@ def smoke(provider: str, key: str, url: str, model: str, token_field: str) -> bo
                 "content": 'Return exactly this JSON object: {"vds_ready": true}',
             }
         ],
-        "response_format": {"type": "json_object"},
         "temperature": 0.1,
         token_field: 256,
     }
@@ -57,6 +56,16 @@ def smoke(provider: str, key: str, url: str, model: str, token_field: str) -> bo
         return True
     except urllib.error.HTTPError as exc:
         print("MAJESTIC_" + provider.upper() + "_VDS_INFERENCE=failed HTTP=" + str(exc.code))
+        try:
+            raw = exc.read(8000).decode("utf-8", errors="replace")
+            data = json.loads(raw)
+            error = data.get("error", data) if isinstance(data, dict) else {}
+            message = str(error.get("message", "") or error.get("status", "") or "")
+            message = message.replace(key, "[redacted]")[:500]
+            if message:
+                print("MAJESTIC_" + provider.upper() + "_VDS_DETAIL=" + message)
+        except Exception:
+            pass
     except Exception as exc:
         print("MAJESTIC_" + provider.upper() + "_VDS_INFERENCE=failed ERROR=" + type(exc).__name__)
     return False
