@@ -1825,7 +1825,8 @@ class Tests(unittest.TestCase):
         self.assertIn("person-number-save", page)
         self.assertIn("/api/people/numbers/lookup", page)
         self.assertIn("/api/people/numbers/save", page)
-        self.assertIn("void lookupPersonNumbers(names)", page)
+        self.assertIn("void lookupPersonNumbers(uniqueRecipients)", page)
+        self.assertIn("addEventListener('blur', () => { void lookupPersonNumbers(recipients()); });", page)
 
 
 
