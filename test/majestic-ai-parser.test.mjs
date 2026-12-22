@@ -488,6 +488,8 @@ test("parses slash-form DC act number, District Court caption, administrative cl
   assert.equal(result.documentType, "определение");
   assert.equal(result.caseType, "административный иск");
   assert.ok(result.recipients.includes("Itto Divine"));
+  assert.ok(!result.recipients.some(name => /офис|прокуратур|general|prosecutor/i.test(name)),
+    "the General Prosecutor's Office caption must not be added as a human recipient");
   assert.match(result.usssInstructions, /судебным приставам USSS незамедлительно уведомить стороны/i);
 });
 
@@ -530,4 +532,12 @@ test("keeps party-wide institutional contact matching subject to an affirmative 
 test("offers administrative claim as a selectable case type in the court notice form", () => {
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
   assert.ok(page.includes('<option value="административный иск">Административный иск</option>'));
+});
+
+
+test("does not turn a shortened General Prosecutor Office OCR caption into a person", () => {
+  const source = "ОПРЕДЕЛИЛ: 1. Уведомить стороны и вручить руководству ответчика копию определения. " +
+    "Офис Генеральной прокуратуры штата San-Andreas.";
+  const result = parseCourtDocuments(source);
+  assert.ok(!result.recipients.some(name => /офис|генеральной|прокуратур/i.test(name)));
 });
