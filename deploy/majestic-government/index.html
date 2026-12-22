@@ -379,6 +379,11 @@
     .task-complete-label input{width:17px;height:17px;margin:0;accent-color:#24844a}
     .task-complete-label input:disabled{opacity:.9}
     .task-preview{margin-top:12px;padding:10px;border:1px solid #ebe7eb;border-radius:12px;background:#f8f7f9}
+    .task-attachment-list{display:grid;gap:9px;margin-top:12px}
+    .task-attachment-item{padding:10px;border:1px solid #ebe7eb;border-radius:12px;background:#fbfafc}
+    .task-attachment-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+    .task-attachment-name{color:#4d4650;font-size:10px;font-weight:750;overflow-wrap:anywhere}
+    .task-attachment-head .task-card-actions{margin-top:0}
     .task-preview iframe{display:block;width:100%;height:min(68vh,620px);border:0;border-radius:8px;background:#fff}
     .task-preview img{display:block;max-width:100%;max-height:620px;margin:auto;border-radius:8px}
     .task-download-link{display:inline-flex;margin-top:9px;color:#c90048;font-size:10px;font-weight:800;text-decoration:none}
@@ -737,69 +742,94 @@
 
         const description = document.createElement("div");
         description.className = "task-card-description";
-        description.textContent = task.description || "Дополнительных инструкций нет. Ознакомьтесь с приложенным документом.";
+        description.textContent = task.description || "Дополнительных инструкций нет. Ознакомьтесь с приложенными документами.";
+        const documents = Array.isArray(task.documents) && task.documents.length
+          ? task.documents
+          : [{
+              id: null,
+              document_name: task.document_name || "Документ задания",
+              document_mime_type: task.document_mime_type || "application/octet-stream"
+            }];
         const meta = document.createElement("div");
         meta.className = "task-card-meta";
-        meta.textContent = "Документ: " + task.document_name + " · Получено: " + taskDate(task.assigned_at) +
+        meta.textContent = "Файлов: " + documents.length + " · Получено: " + taskDate(task.assigned_at) +
           (task.created_by_name ? " · От: " + task.created_by_name : "") +
           (completed ? " · Выполнено: " + taskDate(task.completed_at) : "");
 
-        const actions = document.createElement("div");
-        actions.className = "task-card-actions";
-        const open = document.createElement("button");
-        open.type = "button";
-        open.className = "task-open-document";
-        open.textContent = "Открыть документ";
-        const preview = document.createElement("div");
-        preview.className = "task-preview";
-        preview.hidden = true;
-        open.addEventListener("click", async () => {
-          if (!preview.hidden) { preview.hidden = true; open.textContent = "Открыть документ"; return; }
-          open.disabled = true;
-          open.textContent = "Загружаем документ…";
-          try {
-            let objectUrl = taskDocumentUrls.get(String(task.id));
-            if (!objectUrl) {
-              const response = await fetch("/api/tasks/" + encodeURIComponent(task.id) + "/document", {
-                credentials:"same-origin",cache:"no-store"
-              });
-              if (!response.ok) {
-                const error = await response.json().catch(() => ({}));
-                throw new Error(error.error || "Не удалось открыть документ.");
+        const attachmentList = document.createElement("div");
+        attachmentList.className = "task-attachment-list";
+        documents.forEach((documentInfo,index) => {
+          const item = document.createElement("div");
+          item.className = "task-attachment-item";
+          const attachmentHead = document.createElement("div");
+          attachmentHead.className = "task-attachment-head";
+          const name = document.createElement("div");
+          name.className = "task-attachment-name";
+          name.textContent = (index + 1) + ". " + documentInfo.document_name;
+          const actions = document.createElement("div");
+          actions.className = "task-card-actions";
+          const open = document.createElement("button");
+          open.type = "button";
+          open.className = "task-open-document";
+          open.textContent = "Открыть файл";
+          const preview = document.createElement("div");
+          preview.className = "task-preview";
+          preview.hidden = true;
+          open.addEventListener("click", async () => {
+            if (!preview.hidden) { preview.hidden = true; open.textContent = "Открыть файл"; return; }
+            open.disabled = true;
+            open.textContent = "Загружаем…";
+            try {
+              const cacheKey = String(task.id) + ":" + String(documentInfo.id ?? "legacy");
+              let objectUrl = taskDocumentUrls.get(cacheKey);
+              if (!objectUrl) {
+                const route = documentInfo.id
+                  ? "/api/tasks/" + encodeURIComponent(task.id) + "/documents/" + encodeURIComponent(documentInfo.id)
+                  : "/api/tasks/" + encodeURIComponent(task.id) + "/document";
+                const response = await fetch(route, {credentials:"same-origin",cache:"no-store"});
+                if (!response.ok) {
+                  const error = await response.json().catch(() => ({}));
+                  throw new Error(error.error || "Не удалось открыть документ.");
+                }
+                objectUrl = URL.createObjectURL(await response.blob());
+                taskDocumentUrls.set(cacheKey, objectUrl);
               }
-              objectUrl = URL.createObjectURL(await response.blob());
-              taskDocumentUrls.set(String(task.id), objectUrl);
+              preview.replaceChildren();
+              if (documentInfo.document_mime_type.startsWith("image/")) {
+                const image = document.createElement("img");
+                image.src = objectUrl;
+                image.alt = documentInfo.document_name;
+                preview.append(image);
+              } else if (documentInfo.document_mime_type.startsWith("application/pdf") || documentInfo.document_mime_type.startsWith("text/plain")) {
+                const frame = document.createElement("iframe");
+                frame.src = objectUrl;
+                frame.title = documentInfo.document_name;
+                preview.append(frame);
+              }
+              const download = document.createElement("a");
+              download.className = "task-download-link";
+              download.href = objectUrl;
+              download.download = documentInfo.document_name;
+              download.target = "_blank";
+              download.rel = "noopener";
+              download.textContent = "Скачать файл";
+              preview.append(download);
+              preview.hidden = false;
+              open.textContent = "Скрыть файл";
+            } catch (error) {
+              open.textContent = error.message || "Ошибка загрузки";
+            } finally {
+              open.disabled = false;
             }
-            preview.replaceChildren();
-            if (task.document_mime_type.startsWith("image/")) {
-              const image = document.createElement("img");
-              image.src = objectUrl;
-              image.alt = task.document_name;
-              preview.append(image);
-            } else if (task.document_mime_type.startsWith("application/pdf") || task.document_mime_type.startsWith("text/plain")) {
-              const frame = document.createElement("iframe");
-              frame.src = objectUrl;
-              frame.title = task.document_name;
-              preview.append(frame);
-            }
-            const download = document.createElement("a");
-            download.className = "task-download-link";
-            download.href = objectUrl;
-            download.download = task.document_name;
-            download.target = "_blank";
-            download.rel = "noopener";
-            download.textContent = "Скачать документ";
-            preview.append(download);
-            preview.hidden = false;
-            open.textContent = "Скрыть документ";
-          } catch (error) {
-            open.textContent = error.message || "Ошибка загрузки";
-          } finally {
-            open.disabled = false;
-          }
+          });
+          actions.append(open);
+          attachmentHead.append(name,actions);
+          item.append(attachmentHead,preview);
+          attachmentList.append(item);
         });
-        actions.append(open);
 
+        const cardActions = document.createElement("div");
+        cardActions.className = "task-card-actions";
         if (!completed) {
           const label = document.createElement("label");
           label.className = "task-complete-label";
@@ -823,11 +853,13 @@
           });
           const text = document.createTextNode(" Отметить выполненным");
           label.append(checkbox,text);
-          actions.append(label);
+          cardActions.append(label);
         }
-        card.append(head,description,meta,actions,preview);
+        card.append(head,description,meta,attachmentList,cardActions);
         return card;
       }
+
+
       async function loadTaskCenter() {
         const pendingList = $("taskPendingList");
         const historyList = $("taskHistoryList");
