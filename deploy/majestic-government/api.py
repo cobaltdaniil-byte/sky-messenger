@@ -27,6 +27,10 @@ PORT = int(os.environ.get("MAJESTIC_PORT", "8765"))
 DB_PATH = Path(os.environ.get("MAJESTIC_DB_PATH", "/var/lib/majestic-government/app.sqlite3"))
 KNOWLEDGE_PATH = Path(os.environ.get("MAJESTIC_KNOWLEDGE_PATH", "/var/lib/majestic-government/legal-corpus.json"))
 RECOGNITION_LEXICON_PATH = Path(os.environ.get("MAJESTIC_RECOGNITION_LEXICON_PATH", str(Path(__file__).with_name("recognition-lexicon.json"))))
+LOCAL_LLM_ENABLED = os.environ.get("MAJESTIC_LLM_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
+LOCAL_LLM_URL = os.environ.get("MAJESTIC_LLM_URL", "http://127.0.0.1:9931/v1/chat/completions")
+LOCAL_LLM_MODEL = os.environ.get("MAJESTIC_LLM_MODEL", "majestic-gov")
+LOCAL_LLM_TIMEOUT = min(150, max(20, int(os.environ.get("MAJESTIC_LLM_TIMEOUT", "100"))))
 _RECOGNITION_LEXICON_CACHE: dict | None = None
 SESSION_TTL = 7 * 24 * 60 * 60
 MAX_BODY = 64 * 1024
@@ -547,9 +551,49 @@ def _has_lawful_demand(value: str) -> bool:
     ))
 
 
+RP_DEPARTMENT_CONCEPTS = {
+    "LSPD": ("department_lspd", "Los Santos Police Department"),
+    "PD": ("department_pd", "Police Department (общее обозначение PD)"),
+    "FIB": ("department_fib", "Federal Investigation Bureau"),
+    "FBI": ("department_fbi", "Federal Bureau of Investigation"),
+    "LSCSD": ("department_lscsd", "Los Santos County Sheriff's Department"),
+    "USSS": ("department_usss", "United States Secret Service / USSS"),
+}
+
+
+def recognize_rp_entities(value: str) -> dict:
+    """Recognize department acronyms as spoken in Russian and explicit staff positions."""
+    departments = []
+    for code, (concept, full_name) in RP_DEPARTMENT_CONCEPTS.items():
+        if _lexicon_contains(value, concept):
+            departments.append({"code": code, "name": full_name})
+    positions = []
+    if _lexicon_contains(value, "shift_leadership"):
+        positions.append("руководитель / старший смены")
+    if _lexicon_contains(value, "officer_roles"):
+        positions.append("сотрудник / офицер / представитель подразделения")
+    return {"departments": departments, "positions": positions}
+
+
+def _local_model_ready() -> bool:
+    if not LOCAL_LLM_ENABLED:
+        return False
+    try:
+        request = urllib.request.Request(
+            LOCAL_LLM_URL.rsplit("/v1/chat/completions", 1)[0] + "/health",
+            headers={"Accept": "application/json"},
+            method="GET",
+        )
+        with urllib.request.urlopen(request, timeout=1.5) as response:
+            return 200 <= response.status < 300
+    except Exception:
+        return False
+
+
 def interpret_situation_context(value: str) -> dict:
     """Infer mission and incident together on the first description; never ask follow-up questions."""
     text = _normalized_text(value)
+    rp_entities = recognize_rp_entities(value)
 
     roles = []
     role_patterns = (
@@ -561,12 +605,22 @@ def interpret_situation_context(value: str) -> dict:
         ("Министр национальной безопасности", r"министр\w*\s+национальн\w*\s+безопасност\w*"),
         ("сотрудник LSPD", r"(?:\blspd\b|департамент\w*\s+полиц\w*)"),
         ("сотрудник LSCSD", r"(?:\blscsd\b|департамент\w*\s+шериф\w*)"),
-        ("сотрудник FIB", r"(?:\bfib\b|федеральн\w*\s+расследовательн\w*\s+бюр\w*)"),
+        ("сотрудник FIB", r"(?:\bfib\b|фиб|эф\s*ай\s*би|федеральн\w*\s+расследовательн\w*\s+бюр\w*)"),
+        ("глава / старший смены", r"(?:глав\w*\s+смен\w*|начальник\w*\s+смен\w*|старш\w*\s+смен\w*|руководител\w*\s+смен\w*|командир\w*\s+смен\w*)"),
+        ("сотрудник PD", r"(?:\bpd\b|\bпд\b|пи\s+ди|пэ\s+дэ|сотрудник\w*\s+пд)"),
         ("гражданин", r"(?:гражданин\w*|посетител\w*|человек\w*)"),
     )
     for label, pattern in role_patterns:
         if re.search(pattern, text):
             roles.append(label)
+    for department in rp_entities["departments"]:
+        code = department["code"]
+        label = "сотрудник " + code if re.search(r"(сотрудник\w*|офицер\w*|агент\w*|полицейск\w*|служащ\w*)", text) else "подразделение " + code
+        if label not in roles:
+            roles.append(label)
+    for position in rp_entities["positions"]:
+        if position not in roles:
+            roles.append(position)
 
     def has(pattern: str) -> bool:
         return bool(re.search(pattern, text))
@@ -684,6 +738,8 @@ def interpret_situation_context(value: str) -> dict:
         "roles": roles,
         "actions": actions,
         "locations": locations,
+        "departments": rp_entities["departments"],
+        "positions": rp_entities["positions"],
     }
 
 
