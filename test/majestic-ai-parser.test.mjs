@@ -242,3 +242,25 @@ test("shows an animated person pointing at the upload control with a speech bubb
   assert.ok(page.includes("prefers-reduced-motion: reduce"));
 });
 
+
+
+test("deduplicates the same person when the operative order and prosecutor section use different name lengths", () => {
+  const source = "ОПРЕДЕЛИЛ: 1. Уведомить гражданина Ricardo Mateo Cardero " +
+    "и прокурора Ricardo Cardero о принятом определении.";
+  const result = parseCourtDocuments(source);
+  assert.deepEqual(result.recipients, ["Ricardo Mateo Cardero"]);
+});
+
+test("deduplicates a mixed Latin/Cyrillic OCR spelling of the same prosecutor name", () => {
+  const source = "ОПРЕДЕЛИЛ: 1. Уведомить гражданина Nero Cardero " +
+    "и прокурора Nеro Cardero о принятом определении.";
+  const result = parseCourtDocuments(source);
+  assert.deepEqual(result.recipients, ["Nero Cardero"]);
+});
+
+test("does not merge different people who share first and last names but have different middle names", () => {
+  const source = "ОПРЕДЕЛИЛ: 1. Уведомить гражданина Ricardo Mateo Cardero " +
+    "и прокурора Ricardo Daniel Cardero о принятом определении.";
+  const result = parseCourtDocuments(source);
+  assert.equal(result.recipients.length, 2);
+});
