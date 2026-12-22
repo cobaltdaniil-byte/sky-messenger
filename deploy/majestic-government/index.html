@@ -512,6 +512,9 @@
         document.querySelectorAll("[data-auth-mode]").forEach(b=>{const yes=b.dataset.authMode===value;b.classList.toggle("active",yes);b.setAttribute("aria-selected",yes?"true":"false");});
         message("");
       }
+      document.querySelectorAll("[data-auth-mode]").forEach(button => {
+        button.addEventListener("click", () => mode(button.dataset.authMode));
+      });
       function show(user) {
         document.body.classList.add("has-session");
         $("accountName").textContent=user.displayName||user.username;
