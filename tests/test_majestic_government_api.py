@@ -846,6 +846,12 @@ class Tests(unittest.TestCase):
             )
             self.assertEqual(obstruction_review["status"], "conditional")
             self.assertIn("воспрепятствовании", obstruction_review["note"])
+            self.assertGreater(service._row_relevance_score(
+                obstructed_document, rows[("criminal", "16.10.1")]
+            ), 0)
+            self.assertTrue(service._article_candidate_is_applicable(
+                obstructed_document, rows[("criminal", "16.10.1")]
+            ))
 
             beating_without_injury = "Парень вмазал посетителю, тот жаловался на физическую боль, травм не было."
             self.assertEqual(service._article_specific_review(
