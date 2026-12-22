@@ -668,7 +668,7 @@ class Tests(unittest.TestCase):
 
         reply = service.primary_spoken_reply(situation, "")
         self.assertIn("Я сотрудник USSS", reply)
-        self.assertIn("нахожусь в ОСПД", reply)
+        self.assertIn("нахожусь в ОСПД", reply.lower())
         self.assertIn("предъявить удостоверение", reply)
         self.assertNotIn("Миранду", reply)
         self.assertNotIn("задерж", reply.lower())
