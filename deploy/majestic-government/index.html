@@ -897,7 +897,7 @@
         noticeStatus.className = "task-notice-status";
         noticeStatus.textContent = completed
           ? "Задание уже выполнено. Повторный разбор документов не запускается."
-          : "Подготавливаем адресатов и тексты уведомлений по приложенным файлам…";
+          : "Проверяем сохранённые уведомления в базе. Повторное чтение файлов не запускается, если разбор уже сохранён.";
         const noticeContent = document.createElement("div");
         noticeContent.className = "task-notice-content";
         if (completed) {
@@ -1826,7 +1826,7 @@
         ].join("\n");
       }
 
-      async function buildTaskAnalysis(task, statusElement) {
+      async function buildTaskAnalysis(task, statusElement, options = {}) {
         const documents = Array.isArray(task.documents) && task.documents.length
           ? task.documents
           : [{
@@ -1835,6 +1835,8 @@
               document_mime_type: task.document_mime_type || "application/octet-stream"
             }];
         const extractedTexts = [];
+        const sourceDocuments = [];
+        let sourceCharacters = 0;
         const failures = [];
         for (let index = 0; index < documents.length; index++) {
           const item = documents[index];
@@ -1854,12 +1856,24 @@
             const file = new File([blob], item.document_name || "document", {
               type: item.document_mime_type || blob.type || "application/octet-stream"
             });
-            const recognized = await readFile(file);
+            const recognized = String(await readFile(file) || "");
+            const remainingArchive = Math.max(0, 1_500_000 - sourceCharacters);
+            const archivedText = recognized.slice(0, Math.min(250_000, remainingArchive));
+            sourceDocuments.push({ name: file.name, text: archivedText });
+            sourceCharacters += archivedText.length;
             if (recognized.trim()) extractedTexts.push("\n\n--- " + file.name + " ---\n" + recognized);
             else failures.push(file.name + ": текст не распознан");
           } catch (error) {
             failures.push((item.document_name || "Документ") + ": " + (error?.message || "ошибка чтения"));
           }
+        }
+        if (options.archiveOnly) {
+          return {
+            documentsRead: extractedTexts.length,
+            documentsTotal: documents.length,
+            failures,
+            sourceDocuments
+          };
         }
         const sourceText = extractedTexts.join("\n");
         if (!sourceText.trim()) {
@@ -1867,6 +1881,7 @@
             documentsRead: 0,
             documentsTotal: documents.length,
             failures,
+            sourceDocuments,
             error: "Не удалось прочитать текст ни в одном приложенном файле. Проверьте качество скана или откройте документ вручную.",
             recipients: [],
             parsed: {}
@@ -1890,7 +1905,8 @@
           failures,
           parsed,
           officeContacts,
-          recipients
+          recipients,
+          sourceDocuments
         };
       }
 
@@ -1947,6 +1963,30 @@
           summary.append(field);
         });
         content.append(summary);
+        const sourceDocuments = Array.isArray(result.sourceDocuments) ? result.sourceDocuments : [];
+        if (sourceDocuments.length) {
+          const archive = document.createElement("details");
+          archive.className = "task-notice-section task-notice-ocr-archive";
+          const archiveTitle = document.createElement("summary");
+          archiveTitle.className = "task-notice-section-title";
+          archiveTitle.textContent = "Сохранённый текст прочитанных документов (" + sourceDocuments.length + ")";
+          archive.append(archiveTitle);
+          sourceDocuments.forEach(sourceDocument => {
+            const item = document.createElement("section");
+            item.className = "task-notice-section";
+            const name = document.createElement("div");
+            name.className = "task-notice-section-title";
+            name.textContent = sourceDocument.name || "Документ";
+            const body = document.createElement("pre");
+            body.className = "task-notice-section-text";
+            body.style.whiteSpace = "pre-wrap";
+            body.style.overflowWrap = "anywhere";
+            body.textContent = sourceDocument.text || "Текст не распознан.";
+            item.append(name, body);
+            archive.append(item);
+          });
+          content.append(archive);
+        }
         if (result.failures?.length) {
           const errors = document.createElement("div");
           errors.className = "task-notice-file-errors";
@@ -2056,6 +2096,10 @@
             if (saved.analysis) {
               return {
                 ...saved.analysis,
+                // Legacy records contain the saved notice data but not the OCR
+                // archive. Never re-read files on refresh just to fill that gap.
+                sourceDocuments: Array.isArray(saved.analysis.sourceDocuments)
+                  ? saved.analysis.sourceDocuments : [],
                 persisted: true,
                 persistedAt: saved.created_at
               };
