@@ -92,6 +92,16 @@ function validPersonName(value) {
   )) return null;
   const excluded = new Set(["Окружной Суд", "Верховный Суд", "Апелляционный Суд", "San Andreas"]);
   if (excluded.has(name)) return null;
+  // Institutional party captions are not people. In particular, OCR can
+  // shorten "Офис Генеральной прокуратуры" to "Офис Генеральной" and the
+  // generic name pattern would otherwise turn that fragment into a recipient.
+  const institutionalWords = new Set([
+    "офис", "генеральный", "генерального", "генеральной", "генеральному",
+    "прокуратура", "прокуратуры", "прокуратуре", "прокуратурой",
+    "office", "general", "prosecutor", "prosecution", "attorney",
+    "bureau", "administration", "governor"
+  ]);
+  if (words.some(word => institutionalWords.has(word.toLocaleLowerCase("ru-RU")))) return null;
   return name;
 }
 
