@@ -132,7 +132,7 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          curl --noproxy '*' -fsSL --max-time 25 https://gov.cobaltinc.ru/ -o "$RUNNER_TEMP/majestic-gov-public.html"
+          curl --noproxy '*' -4 -fsSL --max-time 25 https://gov.cobaltinc.ru/ -o "$RUNNER_TEMP/majestic-gov-public.html"
           grep -q "MAJESTIC GOVERNMENT" "$RUNNER_TEMP/majestic-gov-public.html"
-          curl --noproxy '*' -fsSL --max-time 25 https://gov.cobaltinc.ru/majestic-ai.js | grep -q "parseCourtDocuments"
+          curl --noproxy '*' -4 -fsSL --max-time 25 https://gov.cobaltinc.ru/majestic-ai.js | grep -q "parseCourtDocuments"
           echo "GOV_HTTPS_AND_PARSER_CHECK=ok"
