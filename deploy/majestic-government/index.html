@@ -24,6 +24,7 @@
       --radius: 24px;
     }
     * { box-sizing: border-box; }
+    html { font-size: 16px; }
     body {
       margin: 0;
       min-height: 100vh;
@@ -32,7 +33,24 @@
         radial-gradient(700px 360px at 100% 0%, rgba(255,0,85,.07), transparent 62%),
         var(--bg);
       font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      letter-spacing: -.01em;
+      letter-spacing: -.005em;
+      font-size: 15px;
+    }
+    body.has-session :is(.section-title,.section-description,.nav-button,.task-group-title,.task-card-title,.task-description,.task-notice-heading,.task-notice-status,.task-notice-recipient-name,.task-notice-recipient-role,.task-notice-message,.task-notice-field-label,.task-notice-field-value,.task-notice-section-title,.task-notice-section-text,.task-notice-warning,.task-notice-number,.task-notice-copy) {
+      font-size: calc(1em + 1px);
+    }
+    body.has-session :is(.task-notice-status,.task-notice-recipient-role,.task-notice-field-label,.task-notice-section-title) {
+      color: #625c67;
+    }
+    .task-notice-recipient-grid {
+      display: grid;
+      grid-template-columns: repeat(2,minmax(0,1fr));
+      gap: 12px;
+      width: 100%;
+    }
+    .task-notice-recipient-grid > .task-notice-recipient { min-width: 0; }
+    @media (max-width: 700px) {
+      .task-notice-recipient-grid { grid-template-columns: 1fr; }
     }
     .shell { width: min(1120px, calc(100% - 36px)); margin: 0 auto; padding: 34px 0 54px; }
     .topbar { display:flex; align-items:center; justify-content:space-between; gap:18px; margin-bottom:30px; }
@@ -717,7 +735,9 @@
         $("accountName").textContent=user.displayName||user.username;
         $("accountBox").hidden=false;$("authScreen").hidden=true;
         $("taskBellButton").hidden=false;
-        setView("builder");
+        const requestedView = decodeURIComponent(location.hash.replace(/^#/, ""));
+        const availableViews = new Set([...document.querySelectorAll("[data-view]")].map(item => item.dataset.view));
+        setView(availableViews.has(requestedView) ? requestedView : "builder", true);
         loadTaskCenter();
         // Keep the separately loaded notice builder synchronized with the active staff account.
         window.__majesticCurrentStaffProfile = user || {};
@@ -732,7 +752,10 @@
         window.__majesticCurrentStaffProfile = null;
         window.dispatchEvent(new CustomEvent("majestic:staff-session-cleared"));
       }
-      function setView(view) {
+      function setView(view, restoring = false) {
+        if (!restoring && location.hash !== "#" + encodeURIComponent(view)) {
+          history.replaceState(null, "", location.pathname + location.search + "#" + encodeURIComponent(view));
+        }
         document.querySelectorAll("[data-view-panel]").forEach(p=>p.hidden=p.dataset.viewPanel!==view);
         document.querySelectorAll("[data-view]").forEach(b=>{const yes=b.dataset.view===view;b.classList.toggle("active",yes);b.setAttribute("aria-current",yes?"page":"false");});
         if(view==="tasks")loadTaskCenter();
@@ -2024,6 +2047,8 @@
           return;
         }
         const allMessages = [];
+        const recipientGrid = document.createElement("div");
+        recipientGrid.className = "task-notice-recipient-grid";
         result.recipients.forEach((name,index) => {
           const personKey = normalizePersonKey(name);
           const contact = result.officeContacts?.find(item => normalizePersonKey(item.name) === personKey);
@@ -2058,8 +2083,9 @@
           copy.addEventListener("click", () => copyText(message,copy));
           actions.append(copy);
           recipient.append(recipientHead,body,actions);
-          content.append(recipient);
+          recipientGrid.append(recipient);
         });
+        content.append(recipientGrid);
         const copyAll = document.createElement("button");
         copyAll.type = "button";
         copyAll.className = "task-notice-copy";
@@ -2103,6 +2129,9 @@
             const saved = await taskNoticeApi(task.id, "GET");
             if (saved.analysis) {
               const savedParsed = saved.analysis.parsed || {};
+              const archivedText = (Array.isArray(saved.analysis.sourceDocuments) ? saved.analysis.sourceDocuments : [])
+                .map(item => String(item?.text || "")).join("\\n");
+              const archivedParsed = archivedText ? parseCourtDocuments(archivedText) : {};
               const extraSavedNames = extractNamedRecipients([
                 task.description || "",
                 task.instructions || "",
@@ -2112,6 +2141,7 @@
               ].join("\\n"));
               const restoredRecipients = deduplicateRecipients([
                 ...(saved.analysis.recipients || []),
+                ...(archivedParsed.recipients || []),
                 ...extraSavedNames
               ]);
               return {

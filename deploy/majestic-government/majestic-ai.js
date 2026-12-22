@@ -135,17 +135,27 @@ function extractedPersonName(value) {
   return null;
 }
 
-function extractListedPersonNames(value) {
+function validSinglePersonName(value) {
+  const name = clean(value).replace(/[.,;:]+$/, "");
+  if (!/^[A-ZА-ЯЁ][\p{L}'-]{2,}$/u.test(name)) return null;
+  if (/[А-ЯЁ]/.test(name) && !/[a-z]/i.test(name) && name === name.toLocaleUpperCase("ru-RU")) return null;
+  if (nonPersonNameWords.has(name)) return null;
+  const blocked = new Set(["офис","генеральный","генерального","генеральной","прокуратура","прокуратуры","судебные","порядок","суд","штат","истец","ответчик","администрация","usss","fib","office","general","court","plaintiff","defendant"]);
+  if (blocked.has(name.toLocaleLowerCase("ru-RU"))) return null;
+  return name;
+}
+
+function extractListedPersonNames(value, allowSingle = false) {
   return String(value ?? "")
     .split(/\s*(?:,|;|&|\/)\s*|\s+и\s+/u)
-    .map(extractedPersonName)
+    .map(part => extractedPersonName(part) || (allowSingle ? validSinglePersonName(clean(part).split(" ")[0]) : null))
     .filter(Boolean);
 }
 
 const nonPersonNameWords = new Set([
   "Секретная", "Служба", "Соединенные", "Штаты", "Америки",
   "Окружной", "Верховный", "Апелляционный", "Районный", "Городской",
-  "Суд", "Судья", "Штат", "Губернатор", "Администрация",
+  "Суд", "Судья", "Штат", "Губернатор", "Администрация", "Судебные", "Порядок",
   "Истец", "Ответчик", "Прокурор", "Представитель", "Адвокат",
   "Директор", "Начальник", "Руководитель", "Сотрудник", "Агент",
   "Уведомить", "Направить", "Обеспечить", "Поручить", "Обязать",
@@ -307,7 +317,7 @@ export function parseCourtDocuments(sourceText) {
   const recipients = [];
   const personTokenPattern = "[A-ZА-ЯЁ][\\p{L}'-]{1,}";
   const personNamePattern = personTokenPattern + "(?:\\s+" + personTokenPattern + "){1,2}";
-  const personEntryPattern = personNamePattern + "(?:\\s*\\(\\s*\\d{3,}\\s*\\))?";
+  const personEntryPattern = "(?:" + personNamePattern + "|" + personTokenPattern + ")(?:\\s*\\(\\s*\\d{3,}\\s*\\))?";
   const personListPattern = personEntryPattern + "(?:\\s*(?:,|;|и|&|/)\\s*" + personEntryPattern + ")*";
   const rolePattern = new RegExp(
     "(?:прокурор[а-яё]*|гражданин[а-яё]*|гражданк[а-яё]*|заявител[а-яё]*|ист(?:ец|цы|ца|цов|цам|цами|це)|ответчик[а-яё]*|потерпевш[а-яё]*|свидетел[а-яё]*|представител[а-яё]*|участник[а-яё]*|сторон[а-яё]*|треть[а-яё]*\\s+лиц[а-яё]*)\\s*(?:(?:процесс|дел)[а-яё]*\\s*)?(?:[:—-]\\s*)?(" + personListPattern + ")",
@@ -316,7 +326,7 @@ export function parseCourtDocuments(sourceText) {
   for (const match of text.matchAll(rolePattern)) {
     const afterRole = text.slice(match.index + match[0].length).trim();
     const continuation = afterRole.match(/^(?:делу|дела|делом|вопросу|настоящему|этому|иску|определению|решению|постановлению|ходатайству|заявлению|суду)\\b/iu)?.[0] ?? "";
-    recipients.push(...extractListedPersonNames(match[1] + (continuation ? " " + continuation : "")));
+    recipients.push(...extractListedPersonNames(match[1] + (continuation ? " " + continuation : ""), true));
   }
 
   const lawsuitPattern = /№\s*\d{1,8}\s+([A-Z][A-Za-z'-]+\s+[A-Z][A-Za-z'-]+)\s*\(\d{3,}\)\s+против\s+([A-Z][A-Za-z'-]+\s+[A-Z][A-Za-z'-]+)\s*\(\d{3,}\)/giu;
