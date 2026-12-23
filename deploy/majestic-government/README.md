@@ -143,3 +143,5 @@ The legal assistant is being evolved in layers while retaining the existing loca
 5. Completed: every proposed model citation is checked for an exact source row, non-empty article text, offence elements, mission context, explicit negation and relevance. Unsupported citations are removed, and the staff UI shows counts of checked, applicable and rejected candidates.
 
 The existing browser-based court-document OCR and notification generator are preserved. Sender identity is taken from the authenticated user profile, not OCR text.
+
+A complete one-token RP name remains eligible when it is attached to an explicit person role. This exception does not apply to incomplete one-word OCR rows in a participant list.
