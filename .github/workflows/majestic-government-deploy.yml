@@ -130,8 +130,15 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$RUNNER_TEMP/vps_known_hosts"
-          test -s "$RUNNER_TEMP/vps_known_hosts"
+          if ! ssh-keyscan -T 15 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" > "$RUNNER_TEMP/vps_known_hosts" 2> "$RUNNER_TEMP/vps_keyscan_errors"; then
+            echo "::error::Unable to retrieve the pinned Ed25519 SSH host key. No SSH login or server change was attempted."
+            sed -E 's/port [0-9]+/port [configured]/g' "$RUNNER_TEMP/vps_keyscan_errors"
+            exit 1
+          fi
+          if [[ ! -s "$RUNNER_TEMP/vps_known_hosts" ]]; then
+            echo "::error::The VDS did not return an Ed25519 SSH host key. No SSH login or server change was attempted."
+            exit 1
+          fi
           ACTUAL_FP="$(ssh-keygen -lf "$RUNNER_TEMP/vps_known_hosts" -E sha256 | awk '{print $2}' | sort -u)"
           if [[ "$ACTUAL_FP" != "SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8" ]]; then
             echo "::error::The SSH host fingerprint for $VPS_HOST does not match the previously verified VDS. No SSH login or server change was attempted."
