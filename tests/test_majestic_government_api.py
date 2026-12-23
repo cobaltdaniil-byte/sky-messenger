@@ -2678,6 +2678,15 @@ if __name__ == "__main__":
         self.assertIn("TASK_ANALYSIS_LOCAL_READY", installer)
         self.assertIn("TASK_ANALYSIS_LOCAL_STATUS", installer)
         self.assertIn("TASK_ANALYSIS_PUBLIC_STATUS", installer)
+        self.assertIn('SWAP_FILE="$SWAP_DIR/majestic-government.swap"', installer)
+        self.assertIn("SWAP_SIZE_BYTES=$((2 * 1024 * 1024 * 1024))", installer)
+        self.assertIn('swapon "$SWAP_FILE"', installer)
+        self.assertIn('FSTAB_SWAP_ENTRY="$SWAP_FILE none swap sw,nofail 0 0"', installer)
+        self.assertIn('echo "MAJESTIC_PERSISTENT_SWAP=2G"', installer)
+        self.assertIn('https://$GOV_DOMAIN/api/admin/auth/me', installer)
+        self.assertIn('ADMIN_AUTH_STATUS', installer)
+        self.assertIn('test "$ADMIN_AUTH_STATUS" = "401"', installer)
+        self.assertIn('echo "UNAUTHENTICATED_ADMIN_SESSION_STATUS=$ADMIN_AUTH_STATUS"', installer)
 
     def test_task_analysis_save_db_lock_returns_json_instead_of_dropping_upstream_connection(self):
         employee, _ = self.register()
