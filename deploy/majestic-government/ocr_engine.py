@@ -16,7 +16,6 @@ os.environ.setdefault("MKL_NUM_THREADS", "1")
 os.environ.setdefault("NUMEXPR_NUM_THREADS", "1")
 os.environ.setdefault("ORT_LOG_SEVERITY_LEVEL", "3")
 
-import io
 import re
 import shutil
 import subprocess
@@ -27,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 ENGINE_NAME = "RapidOCR 3.10.1 / PP-OCRv5 eslav / ONNX Runtime CPU"
-MAX_DOCUMENT_BYTES = 12 * 1024 * 1024
+MAX_DOCUMENT_BYTES = 20 * 1024 * 1024
 MAX_PDF_PAGES = 12
 MAX_EMBEDDED_IMAGES = 8
 MAX_IMAGE_SIDE = 2200
@@ -225,11 +224,17 @@ def _extract_office_xml(path: Path, extension: str) -> tuple[str, list[bytes]]:
 
         for node in root.iter():
             if node.tag in paragraph_tags:
-                words = [
-                    item.text or ""
-                    for item in node.iter()
-                    if item.tag.endswith("}t") and item.text
-                ]
+                words = []
+                for item in node.iter():
+                    if item.tag.endswith("}s"):
+                        repeat = int(item.attrib.get("{urn:oasis:names:tc:opendocument:xmlns:text:1.0}c", "1") or "1")
+                        words.append(" " * min(50, max(1, repeat)))
+                    elif item.tag.endswith(("}tab", "}tab-stop")):
+                        words.append("\\t")
+                    elif item.tag.endswith(("}line-break", "}br")):
+                        words.append("\\n")
+                    elif item.text:
+                        words.append(item.text)
                 line = "".join(words).strip()
                 if line:
                     text_parts.append(line)
@@ -269,21 +274,16 @@ def _read_legacy_doc(path: Path) -> str:
 
 
 def _read_rtf(path: Path) -> str:
-    """Extract plain text from RTF locally, preserving paragraph boundaries."""
+    """Extract RTF text locally with a dedicated parser."""
     raw = path.read_bytes()
     if b"\x00" in raw[:4096]:
         raise ValueError("RTF-файл имеет неподдерживаемую бинарную структуру.")
     source = _decode_text(raw)
-    source = re.sub(r"\\'[0-9a-fA-F]{2}", " ", source)
-    source = re.sub(r"\\u(-?\d+)\??", lambda m: chr(int(m.group(1)) % 65536), source)
-    source = re.sub(r"\\(par|line|row|page)\b", "\n", source)
-    source = re.sub(r"\\tab\b", " ", source)
-    source = re.sub(r"\\[a-zA-Z]+-?\d* ?", " ", source)
-    source = source.replace("{", " ").replace("}", " ")
-    source = re.sub(r"\\[{}\\]", " ", source)
-    source = re.sub(r"[ \t]+", " ", source)
-    source = re.sub(r"\n[ \t]+", "\n", source)
-    return source.strip()
+    try:
+        from striprtf.striprtf import rtf_to_text
+        return str(rtf_to_text(source, encoding="cp1251", errors="ignore") or "").strip()
+    except Exception as exc:
+        raise ValueError("Не удалось извлечь текст из файла RTF.") from exc
 
 
 def recognize_document(path_value: str | Path) -> dict[str, Any]:
@@ -293,7 +293,7 @@ def recognize_document(path_value: str | Path) -> dict[str, Any]:
         raise FileNotFoundError("Исходный файл документа не найден.")
     size = path.stat().st_size
     if size <= 0 or size > MAX_DOCUMENT_BYTES:
-        raise ValueError("Размер документа должен быть от 1 байта до 12 МБ.")
+        raise ValueError("Размер документа должен быть от 1 байта до 20 МБ.")
 
     extension = path.suffix.lower()
     pages_processed = 0
