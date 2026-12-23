@@ -284,7 +284,7 @@ jobs:
               "Обновить распознавание", "window.__majesticAnalyzeTaskCard(task,noticePanel,{force:true})",
               "generated.documentsRead === generated.documentsTotal", "rebuildFromSources: true",
               "majestic:task-analysis-error", "majestic-ai.browser.js", "window.MajesticAI",
-              "20261223-ppocrv5-browser-classic-v1", "Ожидаем загрузки классического парсера документов",
+              "20261223-ppocrv5-browser-classic-v2", "Ожидаем загрузки классического парсера документов",
               "taskCenterLoadPromise", "loadTaskCenterOnce()",
               "browser_ai_source = re.sub", "atomic_write(browser_ai_path, browser_ai)",
           ]
