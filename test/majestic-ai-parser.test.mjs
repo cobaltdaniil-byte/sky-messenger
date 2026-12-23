@@ -39,7 +39,7 @@ test("serializes shared PaddleOCR ONNX inference calls and continues after a fai
   const start = page.indexOf("let paddleOcrInferenceQueue = Promise.resolve();");
   const end = page.indexOf("async function recognizeCanvasWithPreferredEngine", start);
   assert.ok(start >= 0 && end > start, "the page must expose the shared PaddleOCR inference queue");
-  const queueSource = page.slice(start, end) + "\\nglobalThis.testPredictWithPaddleOcr = predictWithPaddleOcr;";
+  const queueSource = page.slice(start, end) + "\nglobalThis.testPredictWithPaddleOcr = predictWithPaddleOcr;";
   const context = {};
   runInNewContext(queueSource, context);
   let active = 0;
@@ -70,11 +70,11 @@ test("serializes shared PaddleOCR ONNX inference calls and continues after a fai
 
 test("queues every task OCR rebuild path, including stale saved analyses", () => {
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
-  assert.match(page, /function queueTaskAnalysis\\(task, statusElement, options = \\{\\}\\)/);
-  assert.match(page, /const reprocessed = await queueTaskAnalysis\\(task, status\\)/);
-  assert.match(page, /const refreshedArchive = await queueTaskAnalysis\\(task, status, \\{ archiveOnly: true \\}\\)/);
-  assert.doesNotMatch(page, /await buildTaskAnalysis\\(/, "no card path may bypass the shared build queue");
-  assert.equal((page.match(/buildTaskAnalysis\\(/g) || []).length, 2, "only the queue helper and function declaration may reference the raw builder");
+  assert.match(page, /function queueTaskAnalysis\(task, statusElement, options = \{\}\)/);
+  assert.match(page, /const reprocessed = await queueTaskAnalysis\(task, status\)/);
+  assert.match(page, /const refreshedArchive = await queueTaskAnalysis\(task, status, \{ archiveOnly: true \}\)/);
+  assert.doesNotMatch(page, /await buildTaskAnalysis\(/, "no card path may bypass the shared build queue");
+  assert.equal((page.match(/buildTaskAnalysis\(/g) || []).length, 2, "only the queue helper and function declaration may reference the raw builder");
 });
 
 const pageOne =
