@@ -739,13 +739,18 @@ def password_matches(password: str, encoded: str) -> bool:
 def local_ocr_runtime_ready() -> bool:
     """Check that the pinned CPU engine and both required ONNX models are present."""
     try:
-        if not (Path(__file__).with_name("ocr_engine.py").is_file()
-                and Path(__file__).with_name("rapidocr-config.yaml").is_file()):
+        if not (
+            Path(__file__).with_name("ocr_engine.py").is_file()
+            and Path(__file__).with_name("rapidocr-config.yaml").is_file()
+            and Path(__file__).with_name("rapidocr-config-en.yaml").is_file()
+        ):
             return False
         models = [path.name.casefold() for path in OCR_MODEL_PATH.rglob("*.onnx")]
         detector = any("pp-ocrv5" in name and "det" in name for name in models)
-        recognizer = any("eslav_pp-ocrv5" in name and "rec" in name for name in models)
-        return detector and recognizer
+        classifier = any("pp-ocrv5" in name and "cls" in name for name in models)
+        slavic = any("eslav_pp-ocrv5" in name and "rec" in name for name in models)
+        english = any("en_pp-ocrv5" in name and "rec" in name for name in models)
+        return detector and classifier and slavic and english
     except OSError:
         return False
 
