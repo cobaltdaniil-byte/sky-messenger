@@ -190,16 +190,18 @@ function extractCaseNumber(text, dcDocumentMatch, scDocumentMatch) {
   if (scDocumentMatch) add("SC " + scDocumentMatch[1], 100);
 
   const patterns = [
-    [/(?:номер\s+дела)\s*(?:№|No\.?)?\s*[:#]?\s*((?:SC\s*)?[A-ZА-ЯЁ0-9]{2,}(?:\s*[-/]\s*[A-ZА-ЯЁ0-9]{1,12})*)/giu, 75],
-    [/\b(?:case|docket)\s*(?:no\.?|number|#)\s*\/?\s*[:#]?\s*((?:SC\s*)?[A-ZА-ЯЁ0-9]{2,}(?:\s*[-/]\s*[A-ZА-ЯЁ0-9]{1,12})*)/giu, 75],
-    [/(?:по\s+делу|(?:^|[^а-яё])дел[оуае](?=$|[^а-яё]))\s*(?:№|No\.?)?\s*((?:SC\s*)?\d{2,8}(?:\s*\/\s*\d{1,4})?)/giu, 70],
-    [/\bSC\s*[-/]?\s*(\d{2,8})(?:\s*\/\s*\d{1,4})?/giu, 65],
-    [/\bD[CС]\s*[-/]\s*(\d{2,8})(?:\s*[-/]\s*\d{1,8})?/giu, 65]
+    [/(?:номер\s+дела)\s*(?:№|No\.?)?\s*[:#]?\s*((?:SC\s*)?[A-ZА-ЯЁ0-9]{2,}(?:\s*[-/]\s*[A-ZА-ЯЁ0-9]{1,12})*)/giu, 75, ""],
+    [/\b(?:case|docket)\s*(?:no\.?|number|#)\s*\/?\s*[:#]?\s*((?:SC\s*)?[A-ZА-ЯЁ0-9]{2,}(?:\s*[-/]\s*[A-ZА-ЯЁ0-9]{1,12})*)/giu, 75, ""],
+    [/(?:по\s+делу|(?:^|[^а-яё])дел[оуае](?=$|[^а-яё]))\s*(?:№|No\.?)?\s*((?:SC\s*)?\d{2,8}(?:\s*\/\s*\d{1,4})?)/giu, 70, ""],
+    [/\bSC\s*[-/]?\s*(\d{2,8})(?:\s*\/\s*\d{1,4})?/giu, 65, "SC "],
+    [/\bD[CС]\s*[-/]\s*(\d{2,8})(?:\s*[-/]\s*\d{1,8})?/giu, 65, "DC-"]
   ];
-  for (const [pattern, weight] of patterns) {
+  for (const [pattern, weight, prefix] of patterns) {
     for (const match of text.matchAll(pattern)) {
       const raw = match[1];
-      if (/^SC\s*\d+[/.]\d+$/iu.test(raw)) {
+      if (prefix) {
+        add(prefix + raw, weight);
+      } else if (/^SC\s*\d+[/.]\d+$/iu.test(raw)) {
         add(raw.replace(/(\d{2,8})\s*[/].*$/, "$1"), weight);
       } else if (/^D[CС]\s*[-/]\s*\d+/iu.test(raw)) {
         add(raw.replace(/^(D[CС]\s*[-/]\s*\d+).*$/iu, "$1"), weight);
