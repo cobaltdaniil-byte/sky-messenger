@@ -164,3 +164,5 @@ Task module diagnostics additionally record the module startup stage and write c
 Staff task cards now include "Обновить распознавание": it bypasses cached analysis, downloads the original attachments with cache disabled, runs browser-local OCR again, and replaces the shared saved analysis only after every attachment is read successfully. A failed or partial retry leaves the previous saved result intact.
 
 The staff-page parser import now runs through a staged dynamic import with an explicit versioned URL. Import and synchronous module initialization failures are reported directly into every task card, including cards created after the failure; this prevents tasks from remaining indefinitely at the module-connection placeholder.
+
+Deployment note: the ES-module loader update is accompanied by a parser URL cache-bust to `20261223-ppocrv5-browser-v4`; the deployment smoke test checks that task-card import failures are surfaced rather than left at the loading placeholder.
