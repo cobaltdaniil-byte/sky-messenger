@@ -450,18 +450,32 @@ def warmup_ocr() -> dict[str, Any]:
     bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
     recognized = _ocr_array(bgr)
     normalized = re.sub(r"\s+", " ", recognized).casefold()
-    slavic, english = _get_engines()
+    from rapidocr import RapidOCR
+    supported = RapidOCR.list_supported_langs("rec", "PP-OCRv5", "mobile")
+    missing_routes = {"eslav", "en"} - set(supported)
+    if missing_routes:
+        raise RuntimeError("В RapidOCR отсутствуют языковые маршруты: " + ", ".join(sorted(missing_routes)))
 
+    slavic, english = _get_engines()
     russian_ok = "судебное" in normalized and "постановление" in normalized
     english_ok = "court" in normalized and "order" in normalized
+    all_models_loaded = (
+        slavic.text_det is not None
+        and slavic.text_cls is not None
+        and slavic.text_rec is not None
+        and english.text_rec is not None
+    )
     return {
         "engine": ENGINE_NAME,
         "runtime": "onnxruntime-cpu",
-        "modelLoaded": slavic.text_rec is not None and english.text_rec is not None,
+        "supportedLanguages": sorted({"eslav", "en"}),
+        "modelLoaded": all_models_loaded,
+        "detectorLoaded": slavic.text_det is not None,
+        "orientationClassifierLoaded": slavic.text_cls is not None,
         "slavicModelLoaded": slavic.text_rec is not None,
         "englishModelLoaded": english.text_rec is not None,
         "russianSmoke": russian_ok,
         "englishSmoke": english_ok,
         "recognizedText": recognized,
-        "smokePassed": russian_ok and english_ok,
+        "smokePassed": all_models_loaded and russian_ok and english_ok,
     }
