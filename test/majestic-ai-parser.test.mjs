@@ -660,3 +660,23 @@ test("rebuilds the court shown for saved task analyses from the primary OCR docu
   assert.match(page, /archiveOnly: true/);
   assert.match(page, /Однократно восстанавливаем архив текста документа/);
 });
+
+
+test("shows saved recipient phone numbers with copy and inline edit controls", () => {
+  const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
+  assert.match(page, /function createPersonNumberControl\(name, options = \{\}\)/);
+  assert.match(page, /className = "person-number-copy"/);
+  assert.match(page, /className = "person-number-edit"/);
+  assert.match(page, /control\.dataset\.editing = "true"/);
+  assert.match(page, /personDirectoryRequest\("\/api\/people\/numbers\/save"/);
+  assert.match(page, /personNumberSaved\.add\(key\)/);
+  assert.match(page, /function renderPersonNumberControl\(control\)/);
+  const mainRenderer = page.slice(page.indexOf("function render() {"), page.indexOf("async function copyText", page.indexOf("function render() {")));
+  assert.match(mainRenderer, /createPersonNumberControl\(name\)/);
+  assert.doesNotMatch(mainRenderer, /createElement\('input'\).*person-number-input/s);
+  const taskRenderer = page.slice(page.indexOf("function renderTaskNoticePanel"), page.indexOf("function refreshTaskNoticePanels"));
+  assert.match(taskRenderer, /createPersonNumberControl\(name, \{/);
+  assert.match(page, /\.person-number-copy/);
+  assert.match(page, /\.person-number-edit/);
+});
+
