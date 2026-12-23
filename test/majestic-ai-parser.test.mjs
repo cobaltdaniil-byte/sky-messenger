@@ -7,22 +7,30 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseCourtDocuments, deduplicateRecipients, splitRecipientInput, extractNamedRecipients, formatPaddleOcrItems } from "../deploy/majestic-government/majestic-ai.js";
 
-test("the full inline task-analysis module is valid JavaScript before deployment", () => {
+test("the task analyzer is a classic script and the browser parser bundle exposes its API", () => {
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
-  const openTag = '<script type="module">';
+  const openTag = '<script id="majesticTaskAnalyzer">';
   const start = page.indexOf(openTag);
   const end = page.indexOf("</script>", start);
-  assert.ok(start >= 0 && end > start, "the page must have one inline ES module");
-  assert.equal(page.indexOf(openTag, start + openTag.length), -1, "unexpected second inline ES module");
-  const directory = mkdtempSync(join(tmpdir(), "majestic-inline-module-"));
-  const file = join(directory, "inline-module.mjs");
+  assert.ok(start >= 0 && end > start, "the page must contain the classic task analyzer");
+  assert.ok(!page.includes('<script type="module">'), "the staff page must not depend on ES-module execution");
+  const directory = mkdtempSync(join(tmpdir(), "majestic-classic-analyzer-"));
+  const file = join(directory, "inline-analyzer.js");
   try {
     writeFileSync(file, page.slice(start + openTag.length, end), "utf8");
     const checked = spawnSync(process.execPath, ["--check", file], { encoding: "utf8" });
-    assert.equal(checked.status, 0, checked.stderr || checked.stdout || "inline module syntax check failed");
+    assert.equal(checked.status, 0, checked.stderr || checked.stdout || "classic analyzer syntax check failed");
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+  const parser = readFileSync(new URL("../deploy/majestic-government/majestic-ai.js", import.meta.url), "utf8");
+  const browserParser = parser.replace(/\\bexport\\s+(?=(?:const|function)\\b)/g, "") +
+    "\\n;window.MajesticAI = Object.freeze({ splitRecipientInput, deduplicateRecipients, extractNamedRecipients, formatPaddleOcrItems, parseCourtDocuments });";
+  const context = { window: {} };
+  runInNewContext(browserParser, context);
+  assert.equal(typeof context.window.MajesticAI.parseCourtDocuments, "function");
+  assert.equal(typeof context.window.MajesticAI.deduplicateRecipients, "function");
+  assert.equal(context.window.MajesticAI.parseCourtDocuments("DC-829-01").actNumber, "DC-829-01");
 });
 
 const pageOne =
@@ -413,9 +421,9 @@ test("uses alternate local OCR modes when the first image result lacks core docu
   assert.ok(page.includes("!embeddedParse.actNumber"));
   assert.ok(page.includes("recognizeCanvasWithPreferredEngine(ocrCanvas, statusElement)"));
   assert.ok(page.includes("recognizeCanvasWithFallback(worker, source)"));
-  assert.ok(page.includes("./majestic-ai.js?v=20261223-ppocrv5-browser-v4"));
+  assert.ok(page.includes("./majestic-ai.js?v=20261223-ppocrv5-browser-classic-v1"));
   assert.ok(page.includes("function formatPaddleOcrItems(items)"));
-  assert.ok(page.includes("TASK_OCR_VERSION = \"20261223-ppocrv5-browser-v4\""));
+  assert.ok(page.includes("TASK_OCR_VERSION = \"20261223-ppocrv5-browser-classic-v1\""));
   assert.ok(page.includes("window.setTimeout(() =>"));
   assert.ok(page.includes("Модуль анализа документов не запустился"));
   assert.ok(page.includes("window.__majesticModuleLoadError"));
@@ -857,7 +865,7 @@ test("staff portal wires local PP-OCRv5 first and keeps Tesseract as fallback", 
   assert.match(page, /textDetectionModelName: "PP-OCRv5_mobile_det"/);
   assert.match(page, /recognizeCanvasWithPreferredEngine/);
   assert.match(page, /recognizeCanvasWithFallback\(worker, source\)/);
-  assert.match(page, /20261223-ppocrv5-browser-v4/);
+  assert.match(page, /20261223-ppocrv5-browser-classic-v1/);
 });
 
 test("PaddleOCR model installer pins upstream weights and emits uncompressed ustar archives", () => {
@@ -888,20 +896,21 @@ test("task analysis explicitly drains queued cards after the module becomes read
   assert.ok(!page.includes("formatPaddleOcrItems } from"));
 });
 
-test("ES module loading failures are caught and reported to every pending task card", () => {
+test("classic parser bootstrap reports missing bundle and deduplicates task-list loads", () => {
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
-  assert.ok(page.includes('window.__majesticModuleInitStage = "Ожидаем запуска модуля анализа документов"'));
-  assert.ok(page.includes('await import("./majestic-ai.js?v=20261223-ppocrv5-browser-v4")'));
+  assert.ok(page.includes('<script src="./majestic-ai.browser.js?v=20261223-classic-v1"></script>'));
+  assert.ok(page.includes("const majesticParserExports = window.MajesticAI"));
+  assert.ok(page.includes("Классический парсер majestic-ai.browser.js не загрузился"));
   assert.ok(page.includes('window.addEventListener("majestic:task-analysis-error"'));
-  assert.ok(page.includes("Ошибка загрузки majestic-ai.js"));
-  assert.ok(page.includes("Ошибка инициализации модуля"));
-  assert.ok(page.includes("...document.querySelectorAll(\".task-notice-panel\")"));
-  assert.ok(page.includes("modulePending"));
+  assert.ok(page.includes("Ошибка загрузки классического парсера"));
+  assert.ok(page.includes("taskCenterLoadPromise"));
+  assert.ok(page.includes("loadTaskCenterOnce()"));
+  assert.equal((page.match(/function loadTaskCenter\\(\\)/g) || []).length, 1);
 });
 
 test("incomplete saved OCR analyses are reprocessed after the task OCR version changes", () => {
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
-  assert.match(page, /const TASK_OCR_VERSION = "20261223-ppocrv5-browser-v4"/);
+  assert.match(page, /const TASK_OCR_VERSION = "20261223-ppocrv5-browser-classic-v1"/);
   assert.match(page, /saved\.analysis\.ocrVersion !== TASK_OCR_VERSION/);
   assert.match(page, /rebuildFromSources: true/);
 });
