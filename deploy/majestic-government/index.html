@@ -1553,10 +1553,11 @@
         const name = control.dataset.personName || key;
         const fallbackNumber = String(control.dataset.fallbackNumber || "").trim();
         const number = String(personNumberCache.get(key) || fallbackNumber).trim();
+        const hasSavedNumber = personNumberSaved.has(key) && Boolean(String(personNumberCache.get(key) || "").trim());
         const isEditing = control.dataset.editing === "true";
         control.replaceChildren();
 
-        if (number && !isEditing) {
+        if (hasSavedNumber && !isEditing) {
           const display = document.createElement("span");
           display.className = "person-number-value";
           const phoneIcon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
