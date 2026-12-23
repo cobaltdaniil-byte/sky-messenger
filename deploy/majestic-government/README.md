@@ -170,3 +170,5 @@ Deployment note: the ES-module loader update is accompanied by a parser URL cach
 The public HTTPS smoke test is pinned to the current v4 dynamic parser import and verifies that module import diagnostics are present on the deployed staff page.
 
 Task recognition no longer requires ES-module execution. Deployment derives a classic `majestic-ai.browser.js` bundle from the same tested `majestic-ai.js` parser source, publishes it atomically with the page, and the staff analyzer runs as a regular script. The task list loader is single-flight so overlapping view/session initialization cannot replace task cards before startup diagnostics run.
+
+The task-card initialization request is single-flight: entering the Tasks view and the authenticated-session bootstrap share one list load, so a second response cannot detach a card before the recognition runner starts.
