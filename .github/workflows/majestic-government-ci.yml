@@ -286,6 +286,7 @@ jobs:
               "majestic:task-analysis-error", "majestic-ai.browser.js", "window.MajesticAI",
               "20261223-ppocrv5-browser-classic-v1", "Ожидаем загрузки классического парсера документов",
               "taskCenterLoadPromise", "loadTaskCenterOnce()",
+              "browser_ai_source = re.sub", "atomic_write(browser_ai_path, browser_ai)",
           ]
           missing_task_attachments = [
               marker for marker in required_task_attachments
