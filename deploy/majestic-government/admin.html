@@ -92,6 +92,8 @@
     .task-history-files a{margin:0}
     .task-history-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
     .task-history-edit{min-height:32px;padding:0 11px;border:1px solid var(--line);border-radius:8px;background:#f8f6fa;color:var(--ink);font-size:10px;font-weight:800;cursor:pointer}
+    .task-history-delete{min-height:32px;padding:0 11px;border:1px solid #f3c5d1;border-radius:8px;background:#fff0f3;color:#b50042;font-size:10px;font-weight:850;cursor:pointer}
+    .task-history-delete:hover{background:#ffe0e8}
     .task-edit-form{display:grid;gap:11px;margin-top:13px;padding:13px;border:1px solid var(--line);border-radius:12px;background:#fbfafc}
     .task-edit-form .field{margin:0}
     .task-edit-documents{display:grid;gap:7px}
@@ -426,7 +428,40 @@
           edit.className = "task-history-edit";
           edit.textContent = "Редактировать";
           edit.addEventListener("click", () => openTaskEditor(task,card));
-          actions.append(edit);
+          const remove = document.createElement("button");
+          remove.type = "button";
+          remove.className = "task-history-delete";
+          remove.textContent = "Удалить";
+          remove.setAttribute("aria-label", "Удалить задание " + (task.notice_number || task.id));
+          const deleteFeedback = document.createElement("span");
+          deleteFeedback.className = "task-edit-feedback";
+          deleteFeedback.setAttribute("role", "status");
+          remove.addEventListener("click", async () => {
+            const taskLabel = task.notice_number || task.title || ("№" + task.id);
+            const confirmed = window.confirm(
+              "Удалить задание «" + taskLabel + "»?\\n\\n" +
+              "Оно исчезнет из кабинетов всех назначенных сотрудников. " +
+              "Вложения, сохранённый результат распознавания и отметки выполнения будут удалены. " +
+              "Это действие нельзя отменить."
+            );
+            if (!confirmed) return;
+            remove.disabled = true;
+            remove.textContent = "Удаляем…";
+            deleteFeedback.textContent = "";
+            try {
+              const result = await api("/api/admin/tasks/" + encodeURIComponent(task.id) + "/delete", {
+                method: "POST",
+                body: JSON.stringify({})
+              });
+              message(result.message || "Задание удалено.");
+              await loadAdmin();
+            } catch (error) {
+              deleteFeedback.textContent = error.message || "Не удалось удалить задание.";
+              remove.disabled = false;
+              remove.textContent = "Удалить";
+            }
+          });
+          actions.append(edit,remove,deleteFeedback);
           card.append(title,meta,actions);
           list.append(card);
         });
