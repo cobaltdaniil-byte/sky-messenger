@@ -145,3 +145,5 @@ The legal assistant is being evolved in layers while retaining the existing loca
 The existing browser-based court-document OCR and notification generator are preserved. Sender identity is taken from the authenticated user profile, not OCR text.
 
 A complete one-token RP name remains eligible when it is attached to an explicit person role. This exception does not apply to incomplete one-word OCR rows in a participant list.
+
+Cached task analyses are refreshed from archived OCR text when the recognition rules improve; stale auto-detected recipients are replaced, while instruction recipients and confirmed agency contacts are preserved.
