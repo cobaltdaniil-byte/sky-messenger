@@ -28,8 +28,9 @@ The workflow stages the HTML at `/tmp/majestic-government-index.html` and the in
 
 - Up to four local files can be selected at once.
 - Supported formats: PDF, JPG/JPEG, PNG, WEBP, BMP and TXT; each file is limited to 20 MB.
-- Text-based PDFs use their embedded text. Image scans and pictures use Tesseract OCR
-  (Russian and English); scanned PDF pages are rendered locally with PDF.js before OCR.
+- Text-based PDFs use their embedded text. Image scans and pictures use browser-local
+  PaddleOCR PP-OCRv5 first, with Tesseract as a fallback; PDF pages are rendered locally
+  with PDF.js before recognition.
 - If the first OCR pass misses an act number or participant list, the reader runs
   additional local passes with adaptive black/white preprocessing and alternate page
   segmentation. Russian and English labels for case and act numbers are supported.
@@ -43,6 +44,12 @@ The workflow stages the HTML at `/tmp/majestic-government-index.html` and the in
   and language data are downloaded from public CDNs when the user starts recognition.
 - Recognition is assistive, not a legal review: all extracted fields and recipients
   should be checked before using the RP notice.
+
+Task-card analysis bootstrap v3: cards created before the recognition module loads are
+placed in a pending queue and explicitly started when the module registers. This avoids
+relying on a one-time event listener and gives a visible module-load error if startup
+fails. Saved OCR results from v2 are reread from the original attachments once under
+the v3 cache key.
 
 
 The document reader separately detects the published document type from its heading
