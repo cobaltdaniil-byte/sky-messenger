@@ -903,6 +903,12 @@ if [[ "$TASK_ANALYSIS_LOCAL_READY" != "1" ]]; then
   exit 31
 fi
 python3 -c 'import json; p=json.load(open("/tmp/majestic-task-analysis-local.json", encoding="utf-8")); assert "error" in p'
+TASK_INSTRUCTION_ANALYSIS_LOCAL_STATUS="$(curl --noproxy '*' --silent --connect-timeout 2 --max-time 8 -X POST -H 'Content-Type: application/json' --data '{}' -o /tmp/majestic-task-instruction-local.json -w "%{http_code}" http://127.0.0.1:8765/api/tasks/0/instruction-analysis 2>/dev/null || true)"
+if [[ "$TASK_INSTRUCTION_ANALYSIS_LOCAL_STATUS" != "401" ]]; then
+  echo "Deployment stopped: task-instruction-analysis API did not enforce authentication; HTTP=$TASK_INSTRUCTION_ANALYSIS_LOCAL_STATUS." >&2
+  exit 32
+fi
+python3 -c 'import json; p=json.load(open("/tmp/majestic-task-instruction-local.json", encoding="utf-8")); assert "error" in p'
 # The old browser OCR archives are no longer public; the model files live under private /var/lib.
 rm -rf /var/www/majestic-government/ocr-models
 # The local engine imports the verified corpus explicitly as the same service account.
@@ -1063,6 +1069,9 @@ test "$LIBRARY_STATUS" = "401"
 TASK_ANALYSIS_PUBLIC_STATUS="$(curl --noproxy '*' -4 -sS --max-time 10 --resolve "$GOV_DOMAIN:443:$GOV_IPV4" -o /tmp/majestic-task-analysis-public.json -w "%{http_code}" "https://$GOV_DOMAIN/api/tasks/0/analysis")"
 test "$TASK_ANALYSIS_PUBLIC_STATUS" = "401"
 python3 -c 'import json; p=json.load(open("/tmp/majestic-task-analysis-public.json", encoding="utf-8")); assert "error" in p'
+TASK_INSTRUCTION_ANALYSIS_PUBLIC_STATUS="$(curl --noproxy '*' -4 -sS --max-time 10 -X POST -H 'Content-Type: application/json' --data '{}' --resolve "$GOV_DOMAIN:443:$GOV_IPV4" -o /tmp/majestic-task-instruction-public.json -w "%{http_code}" "https://$GOV_DOMAIN/api/tasks/0/instruction-analysis")"
+test "$TASK_INSTRUCTION_ANALYSIS_PUBLIC_STATUS" = "401"
+python3 -c 'import json; p=json.load(open("/tmp/majestic-task-instruction-public.json", encoding="utf-8")); assert "error" in p'
 grep -q 'registerForm' /tmp/majestic-gov-public-smoke.html
 echo "PRIVATE_API_HEALTH=ok"
 echo "UNAUTHENTICATED_SESSION_STATUS=$AUTH_STATUS"
