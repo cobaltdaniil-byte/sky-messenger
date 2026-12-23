@@ -384,6 +384,10 @@ test("uses alternate local OCR modes when the first image result lacks core docu
   assert.ok(page.includes("function prepareOcrBinaryCanvas(source)"));
   assert.ok(page.includes("function recognizeCanvasWithFallback(worker, source)"));
   assert.ok(page.includes("scoreCourtOcrCandidate"));
+  assert.ok(page.includes("tessdata_best@main"));
+  assert.ok(page.includes("gzip: false"));
+  assert.ok(page.includes("mergeOverlappingOcrSections(recognized)"));
+  assert.ok(page.includes("result.data.confidence"));
   assert.ok(page.includes("tessedit_pageseg_mode: mode"));
   assert.ok(page.includes("!embeddedParse.actNumber"));
   assert.ok(page.includes("recognizeCanvasWithFallback(worker, ocrCanvas)"));
