@@ -47,7 +47,7 @@ Cls:
   engine_type: onnxruntime
   lang_type: multi
   model_type: mobile
-  ocr_version: PP-OCRv4
+  ocr_version: PP-OCRv5
   task_type: cls
   model_path: null
   model_dir: null
