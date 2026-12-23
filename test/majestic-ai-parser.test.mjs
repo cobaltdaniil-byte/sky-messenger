@@ -397,6 +397,22 @@ test("allows a complete single-token RP name only in an explicit person-role con
   assert.deepEqual(noise.recipients, []);
 });
 
+
+test("rebuilds cached recipients from current OCR and removes rejected legacy OCR fragments", () => {
+  const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
+  const start = page.indexOf("const restoredRecipients = deduplicateRecipients([");
+  const end = page.indexOf("]);", start);
+  assert.ok(start >= 0 && end > start, "cached recipient reconstruction must be present");
+  const reconstruction = page.slice(start, end);
+  assert.ok(reconstruction.includes("...restoredDocumentRecipients"));
+  assert.ok(reconstruction.includes("...extraSavedNames"));
+  assert.ok(reconstruction.includes("...restoredOfficeContacts.map(contact => contact.name)"));
+  assert.ok(!reconstruction.includes("saved.analysis.recipients"),
+    "stale cached OCR recipients must not be reintroduced");
+  assert.ok(page.includes("officeContacts: restoredOfficeContacts"));
+  assert.ok(page.includes("JSON.stringify(restoredOfficeContacts)"));
+});
+
 test("defines a pink-red M favicon matching the Majestic brand mark", () => {
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
   assert.ok(page.includes('rel="icon" type="image/svg+xml"'));
