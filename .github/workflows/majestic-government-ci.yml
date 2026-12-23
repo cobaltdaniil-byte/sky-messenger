@@ -38,7 +38,7 @@ jobs:
         run: |
           node --check deploy/majestic-government/majestic-ai.js
           node --test test/majestic-ai-parser.test.mjs
-          python3 -m pip install --disable-pip-version-check --no-cache-dir "cryptography==51.0.0" "urllib3[socks]==2.8.1" "striprtf==0.0.35"
+          python3 -m pip install --disable-pip-version-check --no-cache-dir "cryptography==51.0.0" "urllib3[socks]==2.8.1" "striprtf==0.0.35" "numpy" "opencv-python-headless>=4.10,<5" "Pillow>=11,<13"
       - name: Check authenticated API and access boundaries
         run: |
           python3 -m py_compile deploy/majestic-government/api.py deploy/majestic-government/ocr_engine.py
