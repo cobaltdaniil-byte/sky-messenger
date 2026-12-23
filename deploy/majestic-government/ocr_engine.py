@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Private, CPU-only document OCR for MAJESTIC GOVERNMENT.
 
-Engine: RapidOCR 3.10.1 + PP-OCRv5 eslav recognition + ONNX Runtime.
+Engine: RapidOCR 3.10.1 + PP-OCRv5 Slavic and English recognition routes + ONNX Runtime.
 The detector, orientation classifier and recognizer run locally on this VDS.
 No document bytes or extracted text are sent to any external service.
 """
