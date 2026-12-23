@@ -640,6 +640,28 @@ export function parseCourtDocuments(sourceText) {
     recipients.push(...extractListedPersonNames(list[1] + (trailingWord ? " " + trailingWord : "")));
   }
 
+  // Court officers are notice recipients when they appear after an operative
+  // notification/delivery verb. Do not add a judge merely because the judge is
+  // named in the document header or signature block.
+  const officialNoticeActionPattern =
+    /уведом[а-яё]*|извест[а-яё]*|оповест[а-яё]*|сообщ[а-яё]*|поставить\s+в\s+известность|направ[а-яё]*|перед[а-яё]*|вруч[а-яё]*|достав[а-яё]*|ознаком[а-яё]*|довести\s+до\s+сведени[я-яё]*/giu;
+  const courtOfficerRecipientPattern = new RegExp(
+    "(?:(?:(?:окружн|верховн|апелляционн|председательствующ)[а-яё]*\\s+)?судь[яиюеё][а-яё]*|" +
+    "(?:(?:судебн[а-яё]*|суд[а-яё]*)\\s+)?секретар[а-яё]*|" +
+    "(?:court\\s+)?judge|(?:court|judicial)\\s+(?:clerk|secretary)|clerk|secretary)" +
+    "\\s*(?:[:—-]\\s*)?(" + personNamePattern + ")",
+    "giu"
+  );
+  for (const point of operativePoints) {
+    for (const action of point.matchAll(officialNoticeActionPattern)) {
+      const notificationTail = point.slice(action.index + action[0].length);
+      for (const match of notificationTail.matchAll(courtOfficerRecipientPattern)) {
+        const candidate = validPersonName(match[1]);
+        if (candidate) recipients.push(candidate);
+      }
+    }
+  }
+
   // Court documents can name the same USSS assignment by role instead of acronym:
   // "судебным приставам", "агентам Секретной службы", "сотрудникам Секретной службы".
   // Match inflected verbs because operative clauses vary across court templates.
