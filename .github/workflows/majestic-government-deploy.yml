@@ -349,6 +349,10 @@ jobs:
           grep -q "Модуль анализа документов не запустился" "$RUNNER_TEMP/majestic-gov-public.html"
           grep -Fq "window.__majesticPendingTaskCards = []" "$RUNNER_TEMP/majestic-gov-public.html"
           grep -q "queuedTaskCards.forEach" "$RUNNER_TEMP/majestic-gov-public.html"
+          grep -q "function reportTaskModuleFailure(message)" "$RUNNER_TEMP/majestic-gov-public.html"
+          grep -q "window.__majesticModuleInitStage" "$RUNNER_TEMP/majestic-gov-public.html"
+          curl --noproxy '*' -4 -sS -D "$RUNNER_TEMP/majestic-js-headers.txt" -o /dev/null "https://gov.cobaltinc.ru/majestic-ai.js?v=20261223-ppocrv5-browser-v3"
+          grep -Eiq "^content-type: *(application|text)/javascript" "$RUNNER_TEMP/majestic-js-headers.txt"
           curl --noproxy '*' -4 -fsSL --max-time 45 https://gov.cobaltinc.ru/ocr-models/det.tar -o "$RUNNER_TEMP/majestic-ppocr-det.tar"
           curl --noproxy '*' -4 -fsSL --max-time 45 https://gov.cobaltinc.ru/ocr-models/eslav-rec.tar -o "$RUNNER_TEMP/majestic-ppocr-eslav-rec.tar"
           test "$(stat -c %s "$RUNNER_TEMP/majestic-ppocr-det.tar")" -gt 3000000
