@@ -96,4 +96,26 @@ if [[ -f /etc/majestic-government/environment ]]; then
     | sed 's/^/MAJESTIC_VDS_LLM_ENV_KEY=/') || true
 fi
 
+echo "MAJESTIC_TASK_API_DIAGNOSTICS_BEGIN=1"
+if command -v systemctl >/dev/null 2>&1; then
+  systemctl show majestic-government.service \
+    -p ActiveState -p SubState -p NRestarts -p ExecMainStatus \
+    -p MemoryCurrent -p MemoryPeak -p Result --no-pager 2>/dev/null || true
+fi
+echo "MAJESTIC_TASK_API_RECENT_ERRORS_BEGIN"
+journalctl -u majestic-government.service --since "3 hours ago" --no-pager -o short-iso 2>/dev/null \
+  | grep -Ei 'MAJESTIC_TASK_ANALYSIS|Traceback|Exception|OperationalError|MemoryError|Killed|oom|error|failed|POST /api/tasks/[0-9]+/analysis' \
+  | tail -100 || true
+echo "MAJESTIC_TASK_API_RECENT_ERRORS_END"
+echo "MAJESTIC_KERNEL_OOM_BEGIN"
+journalctl -k --since "3 hours ago" --no-pager -o short-iso 2>/dev/null \
+  | grep -Ei 'out of memory|oom-kill|killed process|memory cgroup' \
+  | tail -60 || true
+echo "MAJESTIC_KERNEL_OOM_END"
+echo "MAJESTIC_NGINX_UPSTREAM_ERRORS_BEGIN"
+grep -Ei 'upstream.*(failed|prematurely closed|timed out)|connect\\(\\) failed' \
+  /var/log/nginx/error.log 2>/dev/null | tail -60 || true
+echo "MAJESTIC_NGINX_UPSTREAM_ERRORS_END"
+echo "MAJESTIC_TASK_API_DIAGNOSTICS_END=1"
+
 echo "MAJESTIC_VDS_AI_DIAGNOSTICS_END=1"
