@@ -41,7 +41,7 @@ Det:
   task_type: det
   model_path: null
   model_dir: null
-  limit_side_len: 1600
+  limit_side_len: 2000
   limit_type: max
   std: [0.5, 0.5, 0.5]
   mean: [0.5, 0.5, 0.5]

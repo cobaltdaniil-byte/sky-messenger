@@ -131,6 +131,23 @@ class RapidOcrLanguageSelectionTests(unittest.TestCase):
         self.assertEqual(selected, "COURT ORDER")
 
 
+class RapidOcrRetryPolicyTests(unittest.TestCase):
+    def test_empty_ocr_result_requests_an_alternate_pass(self):
+        self.assertTrue(ocr_engine._should_retry_ocr("", 0.0, 0, (1600, 1200, 3)))
+
+    def test_low_confidence_result_requests_an_alternate_pass(self):
+        text = "СУДЕБНОЕ ОПРЕДЕЛЕНИЕ ДЕЛО SC 11 22.02.2026"
+        self.assertTrue(ocr_engine._should_retry_ocr(text, 0.72, 12, (1600, 1200, 3)))
+
+    def test_sparse_full_page_result_requests_an_alternate_pass(self):
+        text = "СУДЕБНОЕ ОПРЕДЕЛЕНИЕ"
+        self.assertTrue(ocr_engine._should_retry_ocr(text, 0.96, 3, (1800, 1200, 3)))
+
+    def test_confident_compact_document_does_not_request_an_alternate_pass(self):
+        text = "СУДЕБНОЕ ОПРЕДЕЛЕНИЕ. Дело SC 11/2026. Дата 22.02.2026. Суд штата San Andreas."
+        self.assertFalse(ocr_engine._should_retry_ocr(text, 0.94, 10, (900, 1200, 3)))
+
+
 class RapidOcrDeploymentContractTests(unittest.TestCase):
     def test_slavic_and_english_model_routes_share_cpu_detection(self):
         config = (OCR_DIR / "rapidocr-config.yaml").read_text(encoding="utf-8")
@@ -150,6 +167,11 @@ class RapidOcrDeploymentContractTests(unittest.TestCase):
         self.assertIn("english.recognize_txt(oriented_images)", engine)
         self.assertIn("engine_type: onnxruntime", config)
         self.assertIn("intra_op_num_threads: 1", config)
+        self.assertIn("limit_side_len: 2000", config)
+        self.assertIn("limit_side_len: 2000", english_config)
+        self.assertIn("cv2.createCLAHE", engine)
+        self.assertIn("cv2.adaptiveThreshold", engine)
+        self.assertIn("def _should_retry_ocr", engine)
         self.assertIn("inter_op_num_threads: 1", config)
         api_source = (OCR_DIR / "api.py").read_text(encoding="utf-8")
         self.assertIn("textline_ori_cls", api_source)

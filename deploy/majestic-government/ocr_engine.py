@@ -114,8 +114,136 @@ def _select_recognition(eslav_text: str, eslav_score: float, english_text: str, 
     return english_text if english_score > eslav_score else eslav_text
 
 
+def _select_recognition_candidate(
+    eslav_text: str,
+    eslav_score: float,
+    english_text: str,
+    english_score: float,
+) -> tuple[str, float]:
+    """Return the chosen language result together with its own confidence."""
+    selected = _select_recognition(eslav_text, eslav_score, english_text, english_score)
+    if not selected:
+        return "", 0.0
+    if selected == eslav_text and selected == english_text:
+        return selected, max(eslav_score, english_score)
+    if selected == eslav_text:
+        return selected, eslav_score
+    return selected, english_score
+
+
+def _should_retry_ocr(text: str, confidence: float, line_count: int, image_shape) -> bool:
+    """Detect likely weak OCR results before spending CPU on alternate image views."""
+    cleaned = str(text or "").strip()
+    if not cleaned or line_count <= 0:
+        return True
+
+    visible = sum(1 for char in cleaned if not char.isspace())
+    useful = sum(1 for char in cleaned if char.isalnum())
+    if useful == 0 or useful / max(1, visible) < 0.58:
+        return True
+    if confidence < 0.83:
+        return True
+
+    try:
+        page_height = int(image_shape[0])
+    except (TypeError, ValueError, IndexError):
+        page_height = 0
+    # A full-page court scan should normally contain more than a few detected lines.
+    return page_height >= 1200 and line_count < 8
+
+
+def _ocr_quality_score(text: str, confidences: list[float], line_count: int) -> float:
+    """Rank image passes by OCR confidence, useful text volume, and line coverage."""
+    if not text or not confidences:
+        return 0.0
+    mean_confidence = sum(confidences) / len(confidences)
+    useful_chars = sum(1 for char in text if char.isalnum())
+    text_coverage = min(1.0, useful_chars / 500.0)
+    line_coverage = min(1.0, line_count / 25.0)
+    return 0.90 * mean_confidence + 0.07 * text_coverage + 0.03 * line_coverage
+
+
+def _run_ocr_pass(image, slavic, english) -> dict[str, Any]:
+    """Run one detector/classifier pass and both language recognizers."""
+    with ENGINE_LOCK:
+        original = slavic.load_img(image)
+        processed, op_record = slavic.preprocess_img(original)
+        cropped_images, detections = slavic.detect_and_crop(processed, op_record)
+        if not cropped_images or detections.boxes is None:
+            return {"text": "", "confidence": 0.0, "lineCount": 0, "quality": 0.0}
+        oriented_images, _ = slavic.cls_and_rotate(cropped_images)
+        slavic_result = slavic.recognize_txt(oriented_images)
+        english_result = english.recognize_txt(oriented_images)
+
+    slavic_texts = list(getattr(slavic_result, "txts", ()) or ())
+    slavic_scores = list(getattr(slavic_result, "scores", ()) or ())
+    english_texts = list(getattr(english_result, "txts", ()) or ())
+    english_scores = list(getattr(english_result, "scores", ()) or ())
+    boxes = list(detections.boxes)
+
+    recognized = []
+    confidences: list[float] = []
+    for index, box in enumerate(boxes):
+        eslav_text = str(slavic_texts[index] or "") if index < len(slavic_texts) else ""
+        en_text = str(english_texts[index] or "") if index < len(english_texts) else ""
+        try:
+            eslav_score = float(slavic_scores[index]) if index < len(slavic_scores) else 0.0
+        except (TypeError, ValueError):
+            eslav_score = 0.0
+        try:
+            en_score = float(english_scores[index]) if index < len(english_scores) else 0.0
+        except (TypeError, ValueError):
+            en_score = 0.0
+
+        selected, selected_score = _select_recognition_candidate(
+            eslav_text, eslav_score, en_text, en_score
+        )
+        if selected:
+            try:
+                top = sum(float(point[1]) for point in box) / len(box)
+                left = min(float(point[0]) for point in box)
+            except (TypeError, ValueError, IndexError, ZeroDivisionError):
+                top, left = index, 0
+            recognized.append((top, left, index, selected))
+            confidences.append(max(0.0, min(1.0, selected_score)))
+
+    recognized.sort(key=lambda item: (item[0], item[1], item[2]))
+    text = "\n".join(item[3] for item in recognized).strip()
+    confidence = sum(confidences) / len(confidences) if confidences else 0.0
+    line_count = len(recognized)
+    return {
+        "text": text,
+        "confidence": confidence,
+        "lineCount": line_count,
+        "quality": _ocr_quality_score(text, confidences, line_count),
+    }
+
+
+def _build_retry_variants(image) -> list:
+    """Build two inexpensive local image views for faint, shadowed, or low-contrast scans."""
+    import cv2
+
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+    contrast = clahe.apply(gray)
+    softened = cv2.GaussianBlur(contrast, (0, 0), 1.1)
+    sharpened = cv2.addWeighted(contrast, 1.35, softened, -0.35, 0)
+    adaptive = cv2.adaptiveThreshold(
+        contrast,
+        255,
+        cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+        cv2.THRESH_BINARY,
+        35,
+        11,
+    )
+    return [
+        cv2.cvtColor(sharpened, cv2.COLOR_GRAY2BGR),
+        cv2.cvtColor(adaptive, cv2.COLOR_GRAY2BGR),
+    ]
+
+
 def _ocr_array(image) -> str:
-    """Detect/crop once and recognize every line with both language-specific ONNX models."""
+    """OCR an image, retrying weak results with contrast/binarization and sideways-page views."""
     if image is None or getattr(image, "size", 0) == 0:
         return ""
     import cv2
@@ -129,8 +257,15 @@ def _ocr_array(image) -> str:
             (max(1, round(width * scale)), max(1, round(height * scale))),
             interpolation=cv2.INTER_AREA,
         )
-    elif longest < 1000:
+    elif longest < 800:
         scale = min(2.0, 1700.0 / float(longest))
+        image = cv2.resize(
+            image,
+            (max(1, round(width * scale)), max(1, round(height * scale))),
+            interpolation=cv2.INTER_CUBIC,
+        )
+    elif longest < 1400:
+        scale = min(1.4, 1800.0 / float(longest))
         if scale > 1.05:
             image = cv2.resize(
                 image,
@@ -139,48 +274,27 @@ def _ocr_array(image) -> str:
             )
 
     slavic, english = _get_engines()
-    with ENGINE_LOCK:
-        original = slavic.load_img(image)
-        processed, op_record = slavic.preprocess_img(original)
-        cropped_images, detections = slavic.detect_and_crop(processed, op_record)
-        if not cropped_images or detections.boxes is None:
-            return ""
-        oriented_images, _ = slavic.cls_and_rotate(cropped_images)
+    best = _run_ocr_pass(image, slavic, english)
 
-        # The detector and angle classifier are shared; each crop passes both recognizers.
-        slavic_result = slavic.recognize_txt(oriented_images)
-        english_result = english.recognize_txt(oriented_images)
+    if _should_retry_ocr(best["text"], best["confidence"], best["lineCount"], image.shape):
+        # Retry only on weak/sparse results: normal pages keep the fast single-pass path.
+        for variant in _build_retry_variants(image):
+            candidate = _run_ocr_pass(variant, slavic, english)
+            if candidate["quality"] > best["quality"]:
+                best = candidate
 
-    slavic_texts = list(getattr(slavic_result, "txts", ()) or ())
-    slavic_scores = list(getattr(slavic_result, "scores", ()) or ())
-    english_texts = list(getattr(english_result, "txts", ()) or ())
-    english_scores = list(getattr(english_result, "scores", ()) or ())
-    boxes = list(detections.boxes)
+        # The orientation classifier handles 0/180 degrees. Sideways phone photos
+        # need explicit 90/270 degree attempts, but only when the first passes remain weak.
+        if image.shape[1] > image.shape[0] * 1.15 and _should_retry_ocr(
+            best["text"], best["confidence"], best["lineCount"], image.shape
+        ):
+            for rotation in (cv2.ROTATE_90_CLOCKWISE, cv2.ROTATE_90_COUNTERCLOCKWISE):
+                rotated = cv2.rotate(image, rotation)
+                candidate = _run_ocr_pass(rotated, slavic, english)
+                if candidate["quality"] > best["quality"]:
+                    best = candidate
 
-    recognized = []
-    for index, box in enumerate(boxes):
-        slavic_text = slavic_texts[index] if index < len(slavic_texts) else ""
-        english_text = english_texts[index] if index < len(english_texts) else ""
-        try:
-            slavic_score = float(slavic_scores[index]) if index < len(slavic_scores) else 0.0
-        except (TypeError, ValueError):
-            slavic_score = 0.0
-        try:
-            english_score = float(english_scores[index]) if index < len(english_scores) else 0.0
-        except (TypeError, ValueError):
-            english_score = 0.0
-        selected = _select_recognition(slavic_text, slavic_score, english_text, english_score)
-        if selected:
-            try:
-                top = sum(float(point[1]) for point in box) / len(box)
-                left = min(float(point[0]) for point in box)
-            except (TypeError, ValueError, IndexError, ZeroDivisionError):
-                top, left = index, 0
-            recognized.append((top, left, index, selected))
-
-    recognized.sort(key=lambda item: (item[0], item[1], item[2]))
-    return "\n".join(item[3] for item in recognized).strip()
-
+    return str(best["text"] or "").strip()
 
 def _decode_text(payload: bytes) -> str:
     for encoding in ("utf-8-sig", "utf-16", "cp1251", "latin-1"):
