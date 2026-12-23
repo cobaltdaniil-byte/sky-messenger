@@ -203,7 +203,8 @@ function extractCaseNumber(text, dcDocumentMatch, scDocumentMatch) {
         add(prefix + raw, weight);
       } else if (/^SC\s*[-/]?\s*\d{2,8}\s*\/\s*\d{1,4}$/iu.test(raw)) {
         const parts = raw.match(/^SC\s*[-/]?\s*(\d{2,8})\s*\/\s*(\d{1,4})$/iu);
-        add(parts[2].length === 4 ? "SC " + parts[1] + "/" + parts[2] : "SC " + parts[1], weight);
+        const scPrefix = /^SC\s*-/iu.test(raw) ? "SC-" : "SC ";
+        add(parts[2].length === 4 ? scPrefix + parts[1] + "/" + parts[2] : scPrefix + parts[1], weight);
       } else if (/^D[CС]\s*[-/]\s*\d+/iu.test(raw)) {
         add(raw.replace(/^(D[CС]\s*[-/]\s*\d+).*$/iu, "$1"), weight);
       } else {
