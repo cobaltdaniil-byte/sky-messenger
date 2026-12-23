@@ -424,10 +424,10 @@
           const edit = document.createElement("button");
           edit.type = "button";
           edit.className = "task-history-edit";
-          edit.textContent = "Редактировать задание";
+          edit.textContent = "Редактировать";
           edit.addEventListener("click", () => openTaskEditor(task,card));
           actions.append(edit);
-          card.append(title,meta);
+          card.append(title,meta,actions);
           list.append(card);
         });
       }

@@ -1075,6 +1075,7 @@
         const noticeContent = document.createElement("div");
         noticeContent.className = "task-notice-content";
         noticePanel.append(noticeHeading,noticeStatus,noticeContent);
+        noticePanel.hidden = completed;
         taskMain.append(documentsColumn,noticePanel);
 
         card.append(head,description,meta,taskMain,cardActions);

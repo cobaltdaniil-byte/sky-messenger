@@ -1891,13 +1891,24 @@ class Tests(unittest.TestCase):
 
         self.assertIn('title.textContent = task.notice_number || "НОМЕР НЕ РАСПОЗНАН";', staff_page)
         self.assertIn("cardTitle.textContent = parsed.actNumber;", staff_page)
+        self.assertIn("noticePanel.hidden = completed;", staff_page)
         self.assertIn("if (!task.completed_at) return;", staff_page)
         self.assertNotIn("taskDate(task.completed_at)", staff_page)
         self.assertIn('title.textContent = task.notice_number || "НОМЕР НЕ РАСПОЗНАН";', admin_page)
-        self.assertIn("card.append(title,meta);", admin_page)
+        self.assertIn("card.append(title,meta,actions);", admin_page)
         self.assertNotIn("card.append(title,meta,description,attachments,actions);", admin_page)
         self.assertIn("ЗАКРЫТО ДЛЯ ВСЕХ ПОСЛЕ ПЕРВОГО ВЫПОЛНЕНИЯ", admin_page)
 
+    def test_completed_staff_history_hides_ocr_details_and_admin_tasks_keep_edit_button(self):
+        root = pathlib.Path(__file__).resolve().parents[1] / "deploy" / "majestic-government"
+        staff_page = (root / "index.html").read_text(encoding="utf-8")
+        admin_page = (root / "admin.html").read_text(encoding="utf-8")
+
+        self.assertIn("noticePanel.hidden = completed;", staff_page)
+        self.assertIn("void window.__majesticAnalyzeTaskCard(task, noticePanel);", staff_page)
+        self.assertIn('edit.textContent = "Редактировать";', admin_page)
+        self.assertIn('edit.addEventListener("click", () => openTaskEditor(task,card));', admin_page)
+        self.assertIn("card.append(title,meta,actions);", admin_page)
     def test_completed_task_summaries_are_attached_to_visible_metadata_blocks(self):
         root = pathlib.Path(__file__).resolve().parents[1] / "deploy" / "majestic-government"
         staff_page = (root / "index.html").read_text(encoding="utf-8")
@@ -1909,7 +1920,7 @@ class Tests(unittest.TestCase):
 
         self.assertNotIn("meta.append(summary);", admin_page)
         self.assertNotIn("meta.after(summary);", admin_page)
-        self.assertIn("card.append(title,meta);", admin_page)
+        self.assertIn("card.append(title,meta,actions);", admin_page)
 
     def test_task_completion_uses_pink_button_and_refreshes_for_all_assignees(self):
         page = (pathlib.Path(__file__).resolve().parents[1] / "deploy" / "majestic-government" / "index.html").read_text(encoding="utf-8")
