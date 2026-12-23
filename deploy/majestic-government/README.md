@@ -156,3 +156,5 @@ A complete one-token RP name remains eligible when it is attached to an explicit
 Cached task analyses are refreshed from archived OCR text when the recognition rules improve; stale auto-detected recipients are replaced, while instruction recipients and confirmed agency contacts are preserved.
 
 The account page now imports the parser with cache version `20261223-format-v3`; deployment verification checks this exact version so staff browsers do not keep an older parser module.
+
+The public deployment smoke test verifies the v3 queue declaration using literal-string matching.
