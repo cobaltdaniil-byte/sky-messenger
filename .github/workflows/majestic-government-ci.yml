@@ -142,13 +142,20 @@ jobs:
           import tempfile
           page = Path("deploy/majestic-government/index.html").read_text(encoding="utf-8")
           admin = Path("deploy/majestic-government/admin.html").read_text(encoding="utf-8")
-          module_scripts = re.findall(r"""<script\s+type=["']module["']>([\s\S]*?)</script>""", page, re.IGNORECASE)
-          if len(module_scripts) != 1:
-              raise SystemExit("Expected exactly one staff-page JavaScript module.")
-          with tempfile.NamedTemporaryFile("w", suffix=".mjs", encoding="utf-8") as script_file:
-              script_file.write(module_scripts[0])
+          task_scripts = re.findall(r"""<script id=["\']majesticTaskAnalyzer["\']>([\s\S]*?)</script>""", page, re.IGNORECASE)
+          if len(task_scripts) != 1 or '<script type="module">' in page:
+              raise SystemExit("Expected one classic staff task analyzer and no ES-module script.")
+          with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8") as script_file:
+              script_file.write(task_scripts[0])
               script_file.flush()
               subprocess.run(["node", "--check", script_file.name], check=True)
+          parser_text = Path("deploy/majestic-government/majestic-ai.js").read_text(encoding="utf-8")
+          browser_parser = re.sub(r"\bexport\s+(?=(?:const|function)\b)", "", parser_text)
+          browser_parser += "\n;window.MajesticAI = Object.freeze({ splitRecipientInput, deduplicateRecipients, extractNamedRecipients, formatPaddleOcrItems, parseCourtDocuments });\n"
+          with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8") as browser_file:
+              browser_file.write(browser_parser)
+              browser_file.flush()
+              subprocess.run(["node", "--check", browser_file.name], check=True)
           api_source = Path("deploy/majestic-government/api.py").read_text(encoding="utf-8")
           parser_source = Path("deploy/majestic-government/majestic-ai.js").read_text(encoding="utf-8")
           installer = Path("deploy/majestic-government/install-nginx.sh").read_text(encoding="utf-8")
@@ -276,8 +283,9 @@ jobs:
               'result.persisted ? "Сохранено в базе · "',
               "Обновить распознавание", "window.__majesticAnalyzeTaskCard(task,noticePanel,{force:true})",
               "generated.documentsRead === generated.documentsTotal", "rebuildFromSources: true",
-              "majestic:task-analysis-error", "Ошибка загрузки majestic-ai.js",
-              "20261223-ppocrv5-browser-v4", "Ожидаем запуска модуля анализа документов",
+              "majestic:task-analysis-error", "majestic-ai.browser.js", "window.MajesticAI",
+              "20261223-ppocrv5-browser-classic-v1", "Ожидаем загрузки классического парсера документов",
+              "taskCenterLoadPromise", "loadTaskCenterOnce()",
           ]
           missing_task_attachments = [
               marker for marker in required_task_attachments
