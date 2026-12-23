@@ -851,15 +851,15 @@ test("PaddleOCR model installer pins upstream weights and emits uncompressed ust
 
 test("task analysis explicitly drains queued cards after the module becomes ready", () => {
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
-  assert.match(page, /window\\.__majesticPendingTaskCards = \\[\\]/);
-  assert.match(page, /window\\.__majesticPendingTaskCards\\.push/);
-  assert.match(page, /queuedTaskCards\\.forEach/);
-  assert.match(page, /entry\\.start\\(\\)/);
-  assert.match(page, /analysisBootstrapTimer = window\\.setTimeout/);
-  assert.match(page, /Модуль анализа документов не запустился/);
-  assert.match(page, /window\\.addEventListener\\("unhandledrejection"/);
-  assert.doesNotMatch(page, /window\\.addEventListener\\("majestic:task-analysis-ready", startTaskAnalysis/);
-  assert.doesNotMatch(page, /import \\{[^}]*formatPaddleOcrItems[^}]*\\} from "\\.\\/majestic-ai\\.js/);
+  assert.ok(page.includes("window.__majesticPendingTaskCards = []"));
+  assert.ok(page.includes("window.__majesticPendingTaskCards.push"));
+  assert.ok(page.includes("queuedTaskCards.forEach"));
+  assert.ok(page.includes("entry.start()"));
+  assert.ok(page.includes("analysisBootstrapTimer = window.setTimeout"));
+  assert.ok(page.includes("Модуль анализа документов не запустился"));
+  assert.ok(page.includes('window.addEventListener("unhandledrejection"'));
+  assert.ok(!page.includes('window.addEventListener("majestic:task-analysis-ready", startTaskAnalysis'));
+  assert.ok(!page.includes("formatPaddleOcrItems } from"));
 });
 
 test("incomplete saved OCR analyses are reprocessed after the task OCR version changes", () => {
