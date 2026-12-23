@@ -194,7 +194,8 @@ os.makedirs(page_dir, mode=0o755, exist_ok=True)
 page_path = os.path.join(page_dir, "index.html")
 admin_path = os.path.join(page_dir, "admin.html")
 ai_path = os.path.join(page_dir, "majestic-ai.js")
-for target, label in ((page_path, "index.html"), (admin_path, "admin.html"), (ai_path, "majestic-ai.js")):
+browser_ai_path = os.path.join(page_dir, "majestic-ai.browser.js")
+for target, label in ((page_path, "index.html"), (admin_path, "admin.html"), (ai_path, "majestic-ai.js"), (browser_ai_path, "majestic-ai.browser.js")):
     if os.path.lexists(target) and (os.path.islink(target) or not os.path.isfile(target)):
         raise SystemExit("Deployment stopped safely: the target " + label + " is not a regular file.")
 
@@ -217,6 +218,10 @@ ai_backup = None
 if os.path.exists(ai_path):
     ai_backup = ai_path + ".bak.majestic-" + stamp
     shutil.copy2(ai_path, ai_backup)
+browser_ai_backup = None
+if os.path.exists(browser_ai_path):
+    browser_ai_backup = browser_ai_path + ".bak.majestic-" + stamp
+    shutil.copy2(browser_ai_path, browser_ai_backup)
 
 def atomic_write(path, data, mode=0o644):
     fd, temp_path = tempfile.mkstemp(prefix=".majestic-", dir=os.path.dirname(path))
@@ -265,6 +270,13 @@ def rollback():
             os.remove(ai_path)
         except FileNotFoundError:
             pass
+    if browser_ai_backup:
+        shutil.copy2(browser_ai_backup, browser_ai_path)
+    else:
+        try:
+            os.remove(browser_ai_path)
+        except FileNotFoundError:
+            pass
     subprocess.run(["nginx", "-t"], check=False)
     reload_nginx()
 
@@ -275,15 +287,19 @@ try:
         admin_html = f.read()
     with open(ai_source, "rb") as f:
         ai_module = f.read()
-    if b"MAJESTIC GOVERNMENT" not in html or b"majestic-ai.js" not in html:
-        raise RuntimeError("The uploaded staff HTML does not contain the expected title or AI parser reference.")
+    browser_ai_source = re.sub(r"\\bexport\\s+(?=(?:const|function)\\b)", "", ai_module.decode("utf-8"))
+    browser_ai_source += "\\n;window.MajesticAI = Object.freeze({ splitRecipientInput, deduplicateRecipients, extractNamedRecipients, formatPaddleOcrItems, parseCourtDocuments });\\n"
+    browser_ai = browser_ai_source.encode("utf-8")
+    if b"MAJESTIC GOVERNMENT" not in html or b"majestic-ai.browser.js" not in html:
+        raise RuntimeError("The uploaded staff HTML does not contain the expected title or classic browser parser reference.")
     if "Панель администратора" not in admin_html.decode("utf-8") or b"/api/admin/requests" not in admin_html:
         raise RuntimeError("The standalone administrator page is missing required content.")
-    if b"parseCourtDocuments" not in ai_module:
-        raise RuntimeError("The uploaded AI parser module is invalid.")
+    if b"parseCourtDocuments" not in ai_module or b"window.MajesticAI = Object.freeze" not in browser_ai:
+        raise RuntimeError("The uploaded AI parser or generated classic browser bundle is invalid.")
     atomic_write(page_path, html)
     atomic_write(admin_path, admin_html)
     atomic_write(ai_path, ai_module)
+    atomic_write(browser_ai_path, browser_ai)
 
     os.makedirs(os.path.dirname(snippet_path), mode=0o755, exist_ok=True)
     atomic_write(snippet_path, snippet.encode("utf-8"))
