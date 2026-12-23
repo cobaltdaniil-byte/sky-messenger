@@ -301,15 +301,15 @@ jobs:
               if marker not in installer:
                   raise SystemExit("VDS local LLM deployment is missing: " + marker)
           auth = re.search(r'<script>\s*(.*?)</script>', page, re.S)
-          module = re.search(r'<script type="module">\s*(.*?)</script>', page, re.S)
+          task_analyzer = re.search(r'<script id="majesticTaskAnalyzer">\s*(.*?)</script>', page, re.S)
           admin_script = re.search(r'<script>\s*(.*?)</script>', admin, re.S)
-          if not auth or not module or not admin_script:
-              raise SystemExit("Expected auth, document and admin scripts.")
+          if not auth or not task_analyzer or not admin_script:
+              raise SystemExit("Expected auth, classic task analyzer, and admin scripts.")
           Path("/tmp/majestic-auth.js").write_text(auth.group(1), encoding="utf-8")
-          Path("/tmp/majestic-main.mjs").write_text(module.group(1), encoding="utf-8")
+          Path("/tmp/majestic-main.js").write_text(task_analyzer.group(1), encoding="utf-8")
           Path("/tmp/majestic-admin.js").write_text(admin_script.group(1), encoding="utf-8")
           print("Staff portal and /admin markup checks passed.")
           PY
           node --check /tmp/majestic-auth.js
-          node --check /tmp/majestic-main.mjs
+          node --check /tmp/majestic-main.js
           node --check /tmp/majestic-admin.js
