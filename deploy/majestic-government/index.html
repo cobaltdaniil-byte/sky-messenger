@@ -2404,6 +2404,10 @@
         const summary = panel.closest(".task-card")?.querySelector(".task-completion-summary");
         if (!summary) return;
         const parsed = result.parsed || {};
+        if (parsed.actNumber) {
+          const cardTitle = panel.closest(".task-card")?.querySelector(".task-card-title");
+          if (cardTitle) cardTitle.textContent = parsed.actNumber;
+        }
         const recipients = Array.isArray(result.recipients) ? result.recipients.length : null;
         const noticeCount = recipients === null ? "не определено" : String(recipients);
         summary.textContent =
