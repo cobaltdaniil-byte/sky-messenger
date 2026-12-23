@@ -7,6 +7,7 @@ on:
       - "deploy/majestic-government/**"
       - "docs/majestic-legal-corpus.json"
       - "docs/administrative-code.md"
+      - ".github/workflows/majestic-government-deploy.yml"
 
 permissions:
   contents: read
