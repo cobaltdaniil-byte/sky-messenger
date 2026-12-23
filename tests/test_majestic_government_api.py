@@ -2574,7 +2574,7 @@ if __name__ == "__main__":
         # Existing GET repairs obvious legacy fragments even before browser rebuild.
         status, loaded = self.call(endpoint)
         self.assertEqual(status, 200, loaded)
-        self.assertEqual(loaded["analysis"]["recipients"], ["Walls", "Kez Orlov"])
+        self.assertEqual(loaded["analysis"]["recipients"], ["Kez Orlov"])
 
         rebuilt = {
             "rebuildFromSources": True,
@@ -2590,8 +2590,9 @@ if __name__ == "__main__":
                 "instructionRecipients": ["Newd Ove"],
             },
             "officeContacts": [],
-            "recipients": ["Newd Ove", "Kez Orlov"],
+            "recipients": ["Newd Ove", "Walls", "Kez Orlov"],
             "sourceDocuments": [{"name": "court.txt", "text": "new OCR source"}],
+            "ocrVersion": "20261223-image-reocr-v4",
         }
         status, result = self.call(endpoint, {"analysis": rebuilt})
         self.assertEqual(status, 200, result)
@@ -2599,6 +2600,7 @@ if __name__ == "__main__":
         self.assertEqual(result["analysis"]["parsed"]["actNumber"], "VS-2026-0001")
         self.assertEqual(result["analysis"]["recipients"], ["Newd Ove", "Kez Orlov"])
         self.assertEqual(result["analysis"]["sourceDocuments"][0]["text"], "new OCR source")
+        self.assertEqual(result["analysis"]["ocrVersion"], "20261223-image-reocr-v4")
 
         status, tasks = self.call("/api/tasks")
         self.assertEqual(status, 200, tasks)
