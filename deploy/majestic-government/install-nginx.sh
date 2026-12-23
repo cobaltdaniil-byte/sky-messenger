@@ -435,7 +435,6 @@ install -o root -g root -m 0644 "$API_SOURCE" "$API_DIR/api.py"
 install -o root -g majestic-government -m 0640 "$OCR_ENGINE_SOURCE" "$API_DIR/ocr_engine.py"
 install -o root -g majestic-government -m 0640 "$OCR_CONFIG_SOURCE" "$API_DIR/rapidocr-config.yaml"
 install -o root -g majestic-government -m 0640 "$OCR_EN_CONFIG_SOURCE" "$API_DIR/rapidocr-config-en.yaml"
-install -o root -g majestic-government -m 0640 "$OCR_EN_CONFIG_SOURCE" "$API_DIR/rapidocr-config-en.yaml"
 python3 - "$LEXICON_SOURCE" "$API_DIR/recognition-lexicon.json" <<'PY'
 import json, os, sys, tempfile
 source_path, target_path = sys.argv[1:]
