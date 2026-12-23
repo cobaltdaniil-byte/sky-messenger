@@ -30,6 +30,11 @@ The workflow stages the HTML at `/tmp/majestic-government-index.html` and the in
 - Supported formats: PDF, JPG/JPEG, PNG, WEBP, BMP and TXT; each file is limited to 20 MB.
 - Text-based PDFs use their embedded text. Image scans and pictures use Tesseract OCR
   (Russian and English); scanned PDF pages are rendered locally with PDF.js before OCR.
+- If the first OCR pass misses an act number or participant list, the reader runs
+  additional local passes with adaptive black/white preprocessing and alternate page
+  segmentation. Russian and English labels for case and act numbers are supported.
+- Participant lists may be numbered line-by-line or grouped by a participant/party
+  heading. Incomplete one-word OCR fragments are excluded from automatic notices.
 - The current implementation processes up to the first eight pages of each PDF.
 - The browser extracts the case number, underlying case type, court, date, act code,
   and explicitly named participants. It creates a separate editable notice for each

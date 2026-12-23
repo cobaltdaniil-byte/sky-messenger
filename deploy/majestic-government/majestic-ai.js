@@ -32,7 +32,8 @@ function normalizeEnglishPersonName(value, minimumWords = 2) {
     // A fully Cyrillic word or a word with multiple Cyrillic letters is not an RP name.
     if (cyrillicCount > 1 || !/[A-Za-z]/.test(word)) return null;
     const latin = [...word].map(char => englishNameLookalikes[char] ?? char).join("");
-    if (!/^[A-Za-z][A-Za-z'-]{1,}$/.test(latin)) return null;
+    // Automatic participant extraction rejects short fragments and initials.
+    if (!/^[A-Za-z][A-Za-z'-]{2,}$/.test(latin)) return null;
     normalizedWords.push(latin[0].toUpperCase() + latin.slice(1));
   }
 
@@ -122,6 +123,36 @@ function normalizeOcrIdentifierDigits(value) {
   );
 }
 
+function normalizeActIdentifier(value) {
+  const identifier = clean(value)
+    .replace(/^[#№:\s]+/u, "")
+    .replace(/[.,;:]+$/u, "")
+    .replace(/\s*([/-])\s*/gu, "$1")
+    .replace(/\s*\.\s*/gu, ".")
+    .replace(/\s+/gu, "")
+    .trim();
+  if (!identifier || !/\d/u.test(identifier)) return "";
+  if (/^\d{1,2}[./]\d{1,2}[./]20\d{2}$/u.test(identifier)) return "";
+  if (!/^[A-ZА-ЯЁ0-9][A-ZА-ЯЁ0-9._/-]{0,39}$/iu.test(identifier)) return "";
+  return identifier;
+}
+
+function extractLabelledActNumber(text) {
+  const patterns = [
+    /(?:номер|№)\s*(?:судебного\s+)?(?:акта|документ[а-яё]*|постановлен[а-яё]*|определен[а-яё]*|решен[а-яё]*|приговора|ордера)\s*[:#№-]?\s*([A-ZА-ЯЁ0-9]+(?:\s*[-/.]\s*[A-ZА-ЯЁ0-9]+)*)/iu,
+    /(?:акт|документ|постановление|определение|решение|приговор|ордер)\s*(?:№|номер|no\.?)\s*[:#]?\s*([A-ZА-ЯЁ0-9]+(?:\s*[-/.]\s*[A-ZА-ЯЁ0-9]+)*)/iu,
+    /(?:act|document|order|judgment|decision|ruling)\s*(?:№|no\.?|number|#)\s*[:#]?\s*([A-ZА-ЯЁ0-9]+(?:\s*[-/.]\s*[A-ZА-ЯЁ0-9]+)*)/iu,
+    /(?:№|no\.?|number|#)\s*(?:of\s+)?(?:the\s+)?(?:act|document|order|judgment|decision|ruling)\s*[:#]?\s*([A-ZА-ЯЁ0-9]+(?:\s*[-/.]\s*[A-ZА-ЯЁ0-9]+)*)/iu
+  ];
+  for (const pattern of patterns) {
+    const match = text.match(pattern);
+    if (!match) continue;
+    const identifier = normalizeActIdentifier(match[1]);
+    if (identifier) return identifier;
+  }
+  return "";
+}
+
 function validPersonName(value) {
   return normalizeEnglishPersonName(value, 2);
 }
@@ -167,6 +198,49 @@ function extractListedPersonNames(value, allowSingle = false) {
     .split(/\s*(?:,|;|&|\/)\s*|\s+и\s+/u)
     .map(part => extractedPersonName(part) || (allowSingle ? validSinglePersonName(clean(part).split(" ")[0]) : null))
     .filter(Boolean);
+}
+
+function extractParticipantSectionNames(sourceText) {
+  const lines = String(sourceText ?? "")
+    .replace(/[\u200B-\u200D\uFEFF]/g, "")
+    .replace(/\r\n?/g, "\n")
+    .split("\n");
+  const sectionHeading = /^(?:(?:список|перечень)\s+)?(?:участник(?:и|ов)?(?:\s+(?:судебн[а-яё]*\s+)?дел[а-яё]*|\s+процесс[а-яё]*)?|сторон[а-яё]*|participants?|parties|case\s+(?:participants|parties))\s*[:—-]?$/iu;
+  const inlineHeading = /^(?:(?:список|перечень)\s+)?(?:участник(?:и|ов)?(?:\s+(?:судебн[а-яё]*\s+)?дел[а-яё]*|\s+процесс[а-яё]*)?|сторон[а-яё]*|participants?|parties|case\s+(?:participants|parties))\s*[:—-]\s*(.+)$/iu;
+  const sectionEnd = /^(?:определил|постановил|решил|установил|обстоятельства|факты|суть\s+дела|резолютивная\s+часть|мотивировочная\s+часть|дата\s+(?:акта|документа)|номер\s+(?:дела|акта|документа)|судебн[а-яё]*\s+акт|определение|постановление|решение|приговор|рассмотрев|supreme\s+court|district\s+court|appellate\s+court)\b/iu;
+  const recipients = [];
+  let inSection = false;
+  const addEntries = value => {
+    const entries = String(value ?? "")
+      .split(/(?:^|\s)\d{1,3}[.)]\s*/u)
+      .map(entry => entry
+        .replace(/^\s*[•*—-]\s*/u, "")
+        .replace(/^(?:истец|ответчик|прокурор|заявитель|свидетель|потерпевший|plaintiff|defendant|claimant|respondent)\s*[:—-]\s*/iu, "")
+        .replace(/\s*\(\s*\d{3,}\s*\)\s*$/u, "")
+        .trim())
+      .filter(Boolean);
+    for (const entry of entries) recipients.push(...extractListedPersonNames(entry));
+  };
+  for (const rawLine of lines) {
+    const line = clean(rawLine);
+    if (!line) continue;
+    const inline = line.match(inlineHeading);
+    if (inline) {
+      inSection = true;
+      addEntries(inline[1]);
+      continue;
+    }
+    if (sectionHeading.test(line)) {
+      inSection = true;
+      continue;
+    }
+    if (inSection && sectionEnd.test(line)) {
+      inSection = false;
+      continue;
+    }
+    if (inSection) addEntries(line);
+  }
+  return deduplicateRecipients(recipients);
 }
 
 const nonPersonNameWords = new Set([
@@ -291,7 +365,8 @@ export function parseCourtDocuments(sourceText) {
   // Identifiers must contain digits. This prevents a stray OCR letter such as "в"
   // after "по делу" from being mistaken for the case number.
   const caseNumberPatterns = [
-    /\bCase\s*(?:No\.?|Number)\s*\/?\s*[:#]?\s*((?:[A-ZА-ЯЁ]{1,8}(?:\s+|[-/]))?\d{1,8}(?:[-/][A-ZА-ЯЁ0-9]{1,12})*)/i,
+    /номер\s+дела\s*(?:№|No\.?)?\s*[:#]?\s*((?:[A-ZА-ЯЁ]{1,8}(?:\s+|[-/]))?\d{1,8}(?:[-/][A-ZА-ЯЁ0-9]{1,12})*)/i,
+    /\b(?:Case|Docket)\s*(?:No\.?|Number|#)\s*\/?\s*[:#]?\s*((?:[A-ZА-ЯЁ]{1,8}(?:\s+|[-/]))?\d{1,8}(?:[-/][A-ZА-ЯЁ0-9]{1,12})*)/i,
     /(?:по\s+делу|(?:^|[^а-яё])дел[оуае](?=$|[^а-яё]))\s*(?:№|No\.?)?\s*(SC\s+\d{1,8}(?:\s*\/\s*\d{1,4})?)/i,
     /(?:по\s+делу|(?:^|[^а-яё])дел[оуае](?=$|[^а-яё]))\s*(?:№|No\.?)?\s*((?:[A-ZА-ЯЁ]{1,8}(?:\s+|[-/]))?\d{1,8}(?:[-/][A-ZА-ЯЁ0-9]{1,12})*)/i
   ];
@@ -309,11 +384,12 @@ export function parseCourtDocuments(sourceText) {
           : (scYearCaseMatch?.[0]?.replace(/\s+/g, " ")
             ?? (scBaseCaseMatch ? "SC " + scBaseCaseMatch[1] : ""));
 
-  const actNumber = scDocumentMatch
+  const labelledActNumber = extractLabelledActNumber(text);
+  const actNumber = labelledActNumber || (scDocumentMatch
     ? "SC " + scDocumentMatch[1] + "/" + scDocumentMatch[2]
     : dcDocumentMatch
       ? "DC" + dcDocumentMatch[1] + dcDocumentMatch[2] + dcDocumentMatch[3] + dcDocumentMatch[4]
-      : "";
+      : "");
 
   const dateMatch = text.match(/\b(\d{1,2})[./](\d{1,2})[./](20\d{2})\b/);
   const actDate = dateMatch
@@ -438,8 +514,9 @@ export function parseCourtDocuments(sourceText) {
   for (const match of text.matchAll(rolePattern)) {
     const afterRole = text.slice(match.index + match[0].length).trim();
     const continuation = afterRole.match(/^(?:делу|дела|делом|вопросу|настоящему|этому|иску|определению|решению|постановлению|ходатайству|заявлению|суду)\\b/iu)?.[0] ?? "";
-    recipients.push(...extractListedPersonNames(match[1] + (continuation ? " " + continuation : ""), true));
+    recipients.push(...extractListedPersonNames(match[1] + (continuation ? " " + continuation : "")));
   }
+  recipients.push(...extractParticipantSectionNames(partyCaptionSource));
 
   const lawsuitPattern = /№\s*\d{1,8}\s+([A-Z][A-Za-z'-]+\s+[A-Z][A-Za-z'-]+)\s*\(\d{3,}\)\s+против\s+([A-Z][A-Za-z'-]+\s+[A-Z][A-Za-z'-]+)\s*\(\d{3,}\)/giu;
   for (const match of text.matchAll(lawsuitPattern)) {

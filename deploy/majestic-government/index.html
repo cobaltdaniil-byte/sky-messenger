@@ -1405,7 +1405,7 @@
   </script>
 
   <script type="module">
-    import { parseCourtDocuments, deduplicateRecipients, splitRecipientInput, extractNamedRecipients } from "./majestic-ai.js";
+    import { parseCourtDocuments, deduplicateRecipients, splitRecipientInput, extractNamedRecipients } from "./majestic-ai.js?v=20261223-format-v2";
 
     (() => {
       const ids = ['recipient', 'caseType', 'caseNumber', 'court', 'documentType', 'actDate', 'actNumber', 'usssInstructions', 'participantClarifications', 'agent', 'staticId'];
@@ -1938,6 +1938,51 @@
         return canvas;
       }
 
+      // Adaptive black/white preprocessing for grey scans, watermarks and JPEG noise.
+      function prepareOcrBinaryCanvas(source) {
+        const canvas = prepareOcrCanvas(source);
+        const context = canvas.getContext('2d', { willReadFrequently: true });
+        const image = context.getImageData(0, 0, canvas.width, canvas.height);
+        const pixels = image.data;
+        const histogram = new Uint32Array(256);
+        let total = 0;
+        let sum = 0;
+        for (let index = 0; index < pixels.length; index += 4) {
+          const value = Math.max(0, Math.min(255, Math.round(pixels[index])));
+          histogram[value] += 1;
+          total += 1;
+          sum += value;
+        }
+        let backgroundWeight = 0;
+        let backgroundSum = 0;
+        let bestVariance = -1;
+        let threshold = 150;
+        for (let value = 0; value < 256; value += 1) {
+          backgroundWeight += histogram[value];
+          if (!backgroundWeight) continue;
+          const foregroundWeight = total - backgroundWeight;
+          if (!foregroundWeight) break;
+          backgroundSum += value * histogram[value];
+          const backgroundMean = backgroundSum / backgroundWeight;
+          const foregroundMean = (sum - backgroundSum) / foregroundWeight;
+          const variance = backgroundWeight * foregroundWeight *
+            (backgroundMean - foregroundMean) * (backgroundMean - foregroundMean);
+          if (variance > bestVariance) {
+            bestVariance = variance;
+            threshold = value;
+          }
+        }
+        threshold = Math.max(105, Math.min(210, threshold));
+        for (let index = 0; index < pixels.length; index += 4) {
+          const value = pixels[index] <= threshold ? 0 : 255;
+          pixels[index] = value;
+          pixels[index + 1] = value;
+          pixels[index + 2] = value;
+        }
+        context.putImageData(image, 0, 0);
+        return canvas;
+      }
+
       // Tall, narrow scans are OCRed in overlapping strips so each line occupies
       // more of the recognition viewport instead of shrinking into a full-page image.
       async function recognizeCanvasInSections(worker, source) {
@@ -1994,6 +2039,55 @@
         return recognized.join('\n');
       }
 
+      function scoreCourtOcrCandidate(value) {
+        const parsed = parseCourtDocuments(String(value || ""));
+        return (parsed.actNumber ? 100 : 0) +
+          (parsed.caseNumber ? 24 : 0) +
+          (parsed.actDate ? 18 : 0) +
+          (parsed.documentType ? 12 : 0) +
+          (parsed.court ? 10 : 0) +
+          Math.min(8, parsed.recipients.length) * 5 +
+          (parsed.usssInstructions ? 2 : 0);
+      }
+
+      async function recognizeCanvasWithFallback(worker, source) {
+        const primary = await recognizeCanvasInSections(worker, source);
+        const primaryParsed = parseCourtDocuments(primary);
+        if (primaryParsed.actNumber && primaryParsed.caseNumber &&
+            primaryParsed.recipients.length >= 2) return primary;
+        if (typeof worker.setParameters !== 'function') return primary;
+
+        const candidates = [primary];
+        const binaryCanvas = prepareOcrBinaryCanvas(source);
+        try {
+          for (const mode of ['6', '11']) {
+            try {
+              await worker.setParameters({ tessedit_pageseg_mode: mode });
+              const result = await worker.recognize(binaryCanvas);
+              const candidate = String(result.data.text || '').trim();
+              if (candidate) candidates.push(candidate);
+            } catch (error) {
+              // An alternate mode is best-effort; retain the primary OCR result.
+            }
+          }
+        } finally {
+          try { await worker.setParameters({ tessedit_pageseg_mode: '3' }); } catch (error) {}
+          binaryCanvas.width = 1;
+          binaryCanvas.height = 1;
+        }
+
+        let best = primary;
+        let bestScore = scoreCourtOcrCandidate(primary);
+        for (const candidate of candidates.slice(1)) {
+          const score = scoreCourtOcrCandidate(candidate);
+          if (score > bestScore) {
+            best = candidate;
+            bestScore = score;
+          }
+        }
+        return best;
+      }
+
       async function readPdf(file) {
         await loadScript('pdfJsScript', 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js', () => Boolean(window.pdfjsLib));
         window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
@@ -2037,7 +2131,7 @@
             canvas.height = Math.ceil(viewport.height);
             await page.render({ canvasContext: context, viewport }).promise;
             const ocrCanvas = prepareOcrCanvas(canvas);
-            const recognized = await recognizeCanvasInSections(worker, ocrCanvas);
+            const recognized = await recognizeCanvasWithFallback(worker, ocrCanvas);
             allText += '\n' + recognized;
             ocrCanvas.width = 1;
             ocrCanvas.height = 1;
@@ -2049,7 +2143,8 @@
         // If the PDF text layer yielded fewer than three participants, cross-check
         // text-bearing pages with local OCR. This recovers names omitted by partial
         // or broken embedded text layers without sending the document to a provider.
-        if (pagesWithTextLayer.length && parseCourtDocuments(allText).recipients.length < 3) {
+        const embeddedParse = parseCourtDocuments(allText);
+        if (pagesWithTextLayer.length && (!embeddedParse.actNumber || embeddedParse.recipients.length < 3)) {
           const worker = await getWorker();
           for (const item of pagesWithTextLayer) {
             $('aiStatus').textContent = file.name + ': дополнительная локальная проверка страницы ' +
@@ -2061,7 +2156,7 @@
             canvas.height = Math.ceil(viewport.height);
             await item.page.render({ canvasContext: context, viewport }).promise;
             const ocrCanvas = prepareOcrCanvas(canvas);
-            const recognized = await recognizeCanvasInSections(worker, ocrCanvas);
+            const recognized = await recognizeCanvasWithFallback(worker, ocrCanvas);
             if (recognized.trim()) allText += '\n' + recognized;
             ocrCanvas.width = 1;
             ocrCanvas.height = 1;
@@ -2087,7 +2182,7 @@
         const bitmap = await createImageBitmap(file);
         const canvas = prepareOcrCanvas(bitmap);
         try {
-          return await recognizeCanvasInSections(worker, canvas);
+          return await recognizeCanvasWithFallback(worker, canvas);
         } finally {
           canvas.width = 1;
           canvas.height = 1;

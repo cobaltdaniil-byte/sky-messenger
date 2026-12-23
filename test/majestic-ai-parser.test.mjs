@@ -324,6 +324,71 @@ test("preserves the DC- prefix in the case number when the document act is DC-82
   assert.equal(result.actNumber, "DC-828-03");
 });
 
+
+test("recognizes labelled act numbers and numbered participants in a different Supreme Court layout", () => {
+  const source = [
+    "SUPREME COURT OF THE STATE OF SAN ANDREAS",
+    "ОПРЕДЕЛЕНИЕ",
+    "Номер дела: 1",
+    "Дата акта: 22.02.2026",
+    "Номер определения: VS-2026-0001",
+    "Участники судебного дела:",
+    "1. Wal",
+    "2. YI",
+    "3. Newd Ove",
+    "4. SLAG",
+    "5. Rd Oly",
+    "6. Walls",
+    "7. TH TCT EIT",
+    "8. Kez Orlov"
+  ].join("\n");
+  const result = parseCourtDocuments(source);
+  assert.equal(result.caseNumber, "1");
+  assert.equal(result.actNumber, "VS-2026-0001");
+  assert.equal(result.actDate, "2026-02-22");
+  assert.equal(result.court, "Верховный");
+  assert.equal(result.documentType, "определение");
+  assert.deepEqual(result.recipients, ["Newd Ove", "Kez Orlov"]);
+});
+
+test("rejects short OCR fragments and incomplete one-token names in participant lists", () => {
+  const source = [
+    "Участники дела:",
+    "1. Wal",
+    "2. YI",
+    "3. SLAG",
+    "4. Rd Oly",
+    "5. Walls",
+    "6. TH TCT EIT",
+    "7. Kez Orlov"
+  ].join("\n");
+  assert.deepEqual(parseCourtDocuments(source).recipients, ["Kez Orlov"]);
+});
+
+test("supports common Russian and English act-number caption labels and excludes dates", () => {
+  const cases = [
+    ["Номер акта: VS-2026-0001", "VS-2026-0001"],
+    ["Номер определения № 442-08", "442-08"],
+    ["Act No. DC-830-01", "DC-830-01"],
+    ["Document Number: 12345", "12345"]
+  ];
+  for (const [source, expected] of cases) {
+    assert.equal(parseCourtDocuments(source).actNumber, expected, source);
+  }
+  assert.equal(parseCourtDocuments("Номер акта: 22.02.2026").actNumber, "");
+});
+
+test("uses alternate local OCR modes when the first image result lacks core document fields", () => {
+  const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
+  assert.ok(page.includes("function prepareOcrBinaryCanvas(source)"));
+  assert.ok(page.includes("function recognizeCanvasWithFallback(worker, source)"));
+  assert.ok(page.includes("scoreCourtOcrCandidate"));
+  assert.ok(page.includes("tessedit_pageseg_mode: mode"));
+  assert.ok(page.includes("!embeddedParse.actNumber"));
+  assert.ok(page.includes("recognizeCanvasWithFallback(worker, ocrCanvas)"));
+  assert.ok(page.includes("./majestic-ai.js?v=20261223-format-v2"));
+});
+
 test("defines a pink-red M favicon matching the Majestic brand mark", () => {
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
   assert.ok(page.includes('rel="icon" type="image/svg+xml"'));
