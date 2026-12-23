@@ -403,6 +403,21 @@
           meta.textContent = "Назначено: " + assignedCount + " · Выполнено: " +
             completedCount + " · Статус: " + (isClosed ? "ЗАКРЫТО ДЛЯ ВСЕХ" : "ОТКРЫТО") +
             " · Файлов: " + documents.length;
+          if (isClosed) {
+            const completedDate = task.completed_at
+              ? new Date(Number(task.completed_at) * 1000).toLocaleString("ru-RU", {dateStyle:"short",timeStyle:"short"})
+              : "не указана";
+            const noticeCount = task.notice_count === null || task.notice_count === undefined
+              ? "уведомления не сформированы"
+              : "уведомлений: " + Number(task.notice_count);
+            const summary = document.createElement("div");
+            summary.className = "task-history-meta task-completion-summary";
+            summary.textContent = "Постановление № " + (task.notice_number || "не распознано") +
+              " · Дата выполнения: " + completedDate +
+              " · " + noticeCount +
+              " · Выполнил: " + (task.completed_by_name || "не установлен в старой записи");
+            meta.after(summary);
+          }
           const description = document.createElement("div");
           description.className = "task-history-description";
           description.textContent = task.description || "Дополнительных инструкций нет.";
