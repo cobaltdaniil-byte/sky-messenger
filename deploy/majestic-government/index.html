@@ -1029,8 +1029,20 @@
           completeButton.textContent = "Отметить выполненным";
           completeButton.addEventListener("click", async () => {
             completeButton.disabled = true;
-            completeButton.textContent = "Сохраняем…";
+            completeButton.textContent = "Сохраняем сведения…";
             try {
+              if (typeof window.__majesticAnalyzeTaskCard !== "function") {
+                await new Promise(resolve => {
+                  window.addEventListener("majestic:task-analysis-ready", resolve, { once: true });
+                });
+              }
+              if (typeof window.__majesticAnalyzeTaskCard === "function") {
+                // Wait for the shared OCR analysis to finish saving before the
+                // task is closed, so its decree number and recipient count are
+                // already available to the staff and admin history APIs.
+                await window.__majesticAnalyzeTaskCard(task, noticePanel);
+              }
+              completeButton.textContent = "Закрываем задание…";
               await api("/api/tasks/" + encodeURIComponent(task.id) + "/complete", {
                 method:"POST",body:"{}"
               });
@@ -1056,31 +1068,25 @@
         const noticeStatus = document.createElement("div");
         noticeStatus.className = "task-notice-status";
         noticeStatus.textContent = completed
-          ? "Задание выполнено."
+          ? "Восстанавливаем сведения по выполненному заданию…"
           : "Загружаем сохранённые результаты уведомлений…";
         const noticeContent = document.createElement("div");
         noticeContent.className = "task-notice-content";
-        if (completed) {
-          const note = document.createElement("div");
-          note.className = "task-notice-warning";
-          note.textContent = "Это задание находится в истории выполненных. Готовые уведомления формируются для активных заданий.";
-          noticeContent.append(note);
-        }
         noticePanel.append(noticeHeading,noticeStatus,noticeContent);
         taskMain.append(documentsColumn,noticePanel);
 
         card.append(head,description,meta,taskMain,cardActions);
-        if (!completed) {
-          const startTaskAnalysis = () => {
-            if (typeof window.__majesticAnalyzeTaskCard === "function") {
-              void window.__majesticAnalyzeTaskCard(task, noticePanel);
-            } else {
-              noticeStatus.textContent = "Подключаем модуль распознавания документов…";
-            }
-          };
-          if (typeof window.__majesticAnalyzeTaskCard === "function") startTaskAnalysis();
-          else window.addEventListener("majestic:task-analysis-ready", startTaskAnalysis, { once: true });
-        }
+        const startTaskAnalysis = () => {
+          if (typeof window.__majesticAnalyzeTaskCard === "function") {
+            void window.__majesticAnalyzeTaskCard(task, noticePanel);
+          } else {
+            noticeStatus.textContent = "Подключаем модуль распознавания документов…";
+          }
+        };
+        // Also analyze already-completed tasks. Older history entries may never
+        // have had their OCR result persisted before the completion click.
+        if (typeof window.__majesticAnalyzeTaskCard === "function") startTaskAnalysis();
+        else window.addEventListener("majestic:task-analysis-ready", startTaskAnalysis, { once: true });
         return card;
       }
 
@@ -2391,6 +2397,19 @@
         return primary ? (parseCourtDocuments(String(primary.text)).court || "") : "";
       }
 
+      function updateTaskCompletionSummary(task, panel, result) {
+        if (!task.completed_at) return;
+        const summary = panel.closest(".task-card")?.querySelector(".task-completion-summary");
+        if (!summary) return;
+        const parsed = result.parsed || {};
+        const recipients = Array.isArray(result.recipients) ? result.recipients.length : null;
+        const noticeCount = recipients === null ? "не определено" : String(recipients);
+        summary.textContent =
+          "Постановление № " + (parsed.actNumber || task.notice_number || "не распознано") +
+          " · Выполнено: " + (taskDate(task.completed_at) || "не указана") +
+          " · Уведомлений: " + noticeCount;
+      }
+
       async function analyzeTaskCard(task, panel) {
         const documents = Array.isArray(task.documents) ? task.documents : [];
         const cacheKey = String(task.id) + ":" + documents.map(item => String(item.id || item.document_name || "")).join("|");
@@ -2427,11 +2446,19 @@
                 }
               }
 
-              const authoritativeCourt = courtFromPrimaryDocument(sourceDocuments);
+              const primarySource = sourceDocuments.find(item => String(item?.text || "").trim());
+              const extractedFromPrimary = primarySource
+                ? parseCourtDocuments(String(primarySource.text))
+                : {};
+              const authoritativeCourt = extractedFromPrimary.court || "";
               const restoredParsed = {
                 ...savedParsed,
-                // The court label is rebuilt from the first line of the archived
-                // source document, not reused from a previously incorrect cache.
+                caseNumber: savedParsed.caseNumber || extractedFromPrimary.caseNumber || "",
+                actNumber: savedParsed.actNumber || extractedFromPrimary.actNumber || "",
+                actDate: savedParsed.actDate || extractedFromPrimary.actDate || "",
+                documentType: savedParsed.documentType || extractedFromPrimary.documentType || "",
+                // The court label is rebuilt from the primary OCR source, not a
+                // potentially incorrect cached classification.
                 court: authoritativeCourt
               };
               const extraSavedNames = extractNamedRecipients([
@@ -2446,13 +2473,25 @@
                 ...sourceDocuments.flatMap(item => parseCourtDocuments(String(item?.text || "")).recipients || []),
                 ...extraSavedNames
               ]);
-              return {
+              const restoredAnalysis = {
                 ...saved.analysis,
                 parsed: restoredParsed,
                 recipients: restoredRecipients,
-                // The archive is persisted once and reused; a routine page refresh
-                // does not reopen or OCR the attached files.
-                sourceDocuments,
+                sourceDocuments
+              };
+              const needsBackfill =
+                JSON.stringify(restoredParsed) !== JSON.stringify(savedParsed) ||
+                JSON.stringify(restoredRecipients) !== JSON.stringify(saved.analysis.recipients || []);
+              if (needsBackfill && Number(saved.analysis.documentsRead || 0) > 0) {
+                const stored = await taskNoticeApi(task.id, "POST", restoredAnalysis);
+                return {
+                  ...stored.analysis,
+                  persisted: true,
+                  persistedAt: stored.created_at
+                };
+              }
+              return {
+                ...restoredAnalysis,
                 persisted: true,
                 persistedAt: saved.created_at
               };
@@ -2482,14 +2521,21 @@
         try {
           const result = await analysis;
           renderTaskNoticePanel(panel,result);
+          updateTaskCompletionSummary(task,panel,result);
+          if (result.error || result.saveError) taskAnalysisCache.delete(cacheKey);
+          return result;
         } catch (error) {
-          renderTaskNoticePanel(panel,{
+          const failed = {
             error: error?.message || "Не удалось разобрать документы задания.",
             documentsRead: 0,
             documentsTotal: documents.length,
             recipients: [],
             parsed: {}
-          });
+          };
+          renderTaskNoticePanel(panel,failed);
+          updateTaskCompletionSummary(task,panel,failed);
+          taskAnalysisCache.delete(cacheKey);
+          return failed;
         }
       }
 
