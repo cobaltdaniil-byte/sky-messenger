@@ -3827,7 +3827,7 @@ class Handler(BaseHTTPRequestHandler):
                 "documentsRead": 0,
                 "failures": ["К заданию не прикреплены файлы."],
                 "sourceDocuments": [],
-                "ocrEngine": "RapidOCR 3.10.1 / PP-OCRv5 eslav / ONNX Runtime CPU",
+                "ocrEngine": "RapidOCR 3.10.1 / PP-OCRv5 eslav+en / ONNX Runtime CPU",
                 "pagesProcessed": 0,
                 "pagesOcr": 0,
             }
@@ -4789,7 +4789,7 @@ class Handler(BaseHTTPRequestHandler):
                 "local_llm_enabled": LOCAL_LLM_ENABLED,
                 "local_llm_ready": _local_model_ready(),
                 "local_ocr_ready": local_ocr_runtime_ready(),
-                "local_ocr_engine": "RapidOCR 3.10.1 / PP-OCRv5 eslav / ONNX Runtime CPU",
+                "local_ocr_engine": "RapidOCR 3.10.1 / PP-OCRv5 eslav+en / ONNX Runtime CPU",
                 "gemini_enabled": bool(GEMINI_ENABLED and GEMINI_API_KEY),
                 "sambanova_enabled": bool(SAMBANOVA_API_KEY),
                 "groq_enabled": bool(GROQ_API_KEY),
