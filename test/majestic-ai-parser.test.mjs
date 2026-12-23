@@ -33,6 +33,50 @@ test("the task analyzer is a classic script and the browser parser bundle expose
   assert.equal(context.window.MajesticAI.parseCourtDocuments("DC-829-01").actNumber, "DC-829-01");
 });
 
+
+test("serializes shared PaddleOCR ONNX inference calls and continues after a failed run", async () => {
+  const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
+  const start = page.indexOf("let paddleOcrInferenceQueue = Promise.resolve();");
+  const end = page.indexOf("async function recognizeCanvasWithPreferredEngine", start);
+  assert.ok(start >= 0 && end > start, "the page must expose the shared PaddleOCR inference queue");
+  const queueSource = page.slice(start, end) + "\\nglobalThis.testPredictWithPaddleOcr = predictWithPaddleOcr;";
+  const context = {};
+  runInNewContext(queueSource, context);
+  let active = 0;
+  let maximumActive = 0;
+  const engine = {
+    async predict(value) {
+      active += 1;
+      maximumActive = Math.max(maximumActive, active);
+      try {
+        await new Promise(resolve => setTimeout(resolve, 5));
+        if (value === "failure") throw new Error("expected OCR failure");
+        return value;
+      } finally {
+        active -= 1;
+      }
+    }
+  };
+  const outcomes = await Promise.allSettled([
+    context.testPredictWithPaddleOcr(engine, "first"),
+    context.testPredictWithPaddleOcr(engine, "failure"),
+    context.testPredictWithPaddleOcr(engine, "third")
+  ]);
+  assert.equal(maximumActive, 1, "one ONNX session must never run two predictions concurrently");
+  assert.deepEqual(outcomes.map(item => item.status), ["fulfilled", "rejected", "fulfilled"]);
+  assert.equal(outcomes[0].value, "first");
+  assert.equal(outcomes[2].value, "third", "a failed run must not poison the prediction queue");
+});
+
+test("queues every task OCR rebuild path, including stale saved analyses", () => {
+  const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
+  assert.match(page, /function queueTaskAnalysis\\(task, statusElement, options = \\{\\}\\)/);
+  assert.match(page, /const reprocessed = await queueTaskAnalysis\\(task, status\\)/);
+  assert.match(page, /const refreshedArchive = await queueTaskAnalysis\\(task, status, \\{ archiveOnly: true \\}\\)/);
+  assert.doesNotMatch(page, /await buildTaskAnalysis\\(/, "no card path may bypass the shared build queue");
+  assert.equal((page.match(/buildTaskAnalysis\\(/g) || []).length, 2, "only the queue helper and function declaration may reference the raw builder");
+});
+
 const pageOne =
   "ОКРУЖНОЙ СУД ШТАТА САН-АНДРЕАС\n" +
   "ОПРЕДЕЛЕНИЕ\n" +
