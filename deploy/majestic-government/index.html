@@ -920,7 +920,7 @@
         const message = String(event.message || "");
         const pending = window.__majesticPendingTaskCards;
         const modulePending = window.__majesticModuleInitStage !== "Анализатор заданий зарегистрирован";
-        if (modulePending && (/majestic-ai\.js|Failed to load module script|module script|script error|unexpected token/i.test(source + " " + message) ||
+        if (modulePending && (/majestic-ai(?:\.browser)?\.js|Failed to load module script|module script|script error|unexpected token/i.test(source + " " + message) ||
             (Array.isArray(pending) && pending.length && message))) {
           reportTaskModuleFailure(message || source || "Браузер не выполнил модуль анализа документов.");
         }
