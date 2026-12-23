@@ -403,9 +403,12 @@
     .task-notice-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;color:#33283b;font-size:11px;font-weight:900}
     .task-notice-status{margin:7px 0 10px;color:#77717d;font-size:10px;line-height:1.55}
     .task-notice-content{display:grid;gap:9px}
-    .task-notice-content.is-collapsed{position:relative;max-height:220px;overflow:hidden}
-    .task-notice-content.is-collapsed::after{content:"";position:absolute;left:0;right:0;bottom:0;height:42px;background:linear-gradient(180deg,rgba(251,248,253,0),rgba(251,248,253,.98));pointer-events:none}
-    .task-notice-content.is-expanded{max-height:none;overflow:visible}
+    .task-notice-analysis-details.is-collapsed{position:relative;max-height:220px;overflow:hidden}
+    .task-notice-analysis-details.is-collapsed::after{content:"";position:absolute;left:0;right:0;bottom:0;height:42px;background:linear-gradient(180deg,rgba(251,248,253,0),rgba(251,248,253,.98));pointer-events:none}
+    .task-notice-analysis-details.is-expanded{max-height:none;overflow:visible}
+    .task-notice-generated-block{padding:12px;border:1px solid #e4e8ef;border-radius:12px;background:#fff}
+    .task-notice-generated-title{margin-bottom:9px;color:#344258;font-size:12px;font-weight:900}
+    body.has-session .task-notice-generated-title{font-size:14px}
     .task-notice-expand-toggle{display:inline-flex;align-items:center;justify-content:center;min-height:32px;margin-top:7px;padding:0 12px;border:1px solid #ded2e4;border-radius:9px;background:#fff;color:#5c4268;font-size:11px;font-weight:850;cursor:pointer}
     .task-notice-expand-toggle:hover{background:#fbf8fd;border-color:#cdbbd5}
     body.has-session .task-notice-expand-toggle{min-height:36px;font-size:13px}
@@ -1184,7 +1187,8 @@
           noticeExpandToggle.textContent = expanded ? "Свернуть" : "Показать всё";
           noticeExpandToggle.setAttribute("aria-expanded", String(expanded));
         });
-        noticePanel.append(noticeHeading,noticeStatus,noticeContent,noticeExpandToggle);
+        noticeContent.append(noticeExpandToggle);
+        noticePanel.append(noticeHeading,noticeStatus,noticeContent);
         noticePanel.hidden = completed;
         taskMain.append(documentsColumn,noticePanel);
 
@@ -2776,23 +2780,38 @@
         const status = panel.querySelector(".task-notice-status");
         const content = panel.querySelector(".task-notice-content");
         if (!status || !content) return;
+        const toggle = panel.querySelector(".task-notice-expand-toggle");
+        if (!status || !content || !toggle) return;
         taskAnalysisDataByPanel.set(panel, result);
         panel.dataset.analysisReady = "true";
         content.replaceChildren();
-        syncTaskNoticeExpansion(panel, content);
-        renderTaskInstructionSummary(panel, result, content);
+        const analysisDetails = document.createElement("div");
+        analysisDetails.className = "task-notice-analysis-details";
+        const notificationsBlock = document.createElement("section");
+        notificationsBlock.className = "task-notice-generated-block";
+        const notificationsTitle = document.createElement("div");
+        notificationsTitle.className = "task-notice-generated-title";
+        notificationsTitle.textContent = "Подготовленные уведомления";
+        notificationsBlock.append(notificationsTitle);
+        analysisDetails.append(analysisDetails, toggle, notificationsBlock);
+        syncTaskNoticeExpansion(panel, analysisDetails);
+        renderTaskInstructionSummary(panel, result, analysisDetails);
         if (result.error) {
           status.textContent = "Не удалось подготовить уведомления.";
           if (result.ocrWarnings?.length) {
             const qualityWarning = document.createElement("div");
             qualityWarning.className = "task-notice-warning";
             qualityWarning.textContent = result.ocrWarnings.join(" ");
-            content.append(qualityWarning);
+            analysisDetails.append(qualityWarning);
           }
           const error = document.createElement("div");
           error.className = "task-notice-warning";
           error.textContent = result.error;
-          content.append(error);
+          analysisDetails.append(error);
+          const unavailable = document.createElement("div");
+          unavailable.className = "task-notice-warning";
+          unavailable.textContent = "Уведомления не подготовлены: сначала нужно исправить ошибку анализа.";
+          notificationsBlock.append(unavailable);
           return;
         }
         const parsed = result.parsed || {};
@@ -2810,7 +2829,7 @@
           const qualityWarning = document.createElement("div");
           qualityWarning.className = "task-notice-warning";
           qualityWarning.textContent = result.ocrWarnings.join(" ");
-          content.append(qualityWarning);
+          analysisDetails.append(qualityWarning);
         }
         const missing = [];
         if (!parsed.caseNumber) missing.push("номер дела");
@@ -2823,7 +2842,7 @@
           warning.className = "task-notice-warning";
           warning.textContent = "Нужно проверить вручную: " + missing.join(", ") +
             ". Система не стала придумывать отсутствующие сведения.";
-          content.append(warning);
+          analysisDetails.append(warning);
         }
         const summary = document.createElement("div");
         summary.className = "task-notice-summary";
@@ -2845,7 +2864,7 @@
           field.append(label,value);
           summary.append(field);
         });
-        content.append(summary);
+        analysisDetails.append(summary);
         const sourceDocuments = Array.isArray(result.sourceDocuments) ? result.sourceDocuments : [];
         if (sourceDocuments.length) {
           const archive = document.createElement("details");
@@ -2868,13 +2887,13 @@
             item.append(name, body);
             archive.append(item);
           });
-          content.append(archive);
+          analysisDetails.append(archive);
         }
         if (result.failures?.length) {
           const errors = document.createElement("div");
           errors.className = "task-notice-file-errors";
           errors.textContent = "Не удалось прочитать: " + result.failures.join("; ");
-          content.append(errors);
+          analysisDetails.append(errors);
         }
         [
           ["Поручения USSS", parsed.usssInstructions],
@@ -2889,27 +2908,27 @@
           body.className = "task-notice-section-text";
           body.textContent = textValue;
           section.append(label,body);
-          content.append(section);
+          analysisDetails.append(section);
         });
         if (!instructionAnalysisReady) {
           const empty = document.createElement("div");
           empty.className = "task-notice-warning";
           empty.textContent = "Подтверждённый разбор описания и инструкции недоступен. Персональные уведомления не подготовлены; OCR-кандидаты не используются автоматически.";
-          content.append(empty);
+          notificationsBlock.append(empty);
           return;
         }
         if (!noticeRecipients.length) {
           const empty = document.createElement("div");
           empty.className = "task-notice-warning";
           empty.textContent = "Не найдено конкретных ФИО, которым можно подготовить персональные уведомления. Проверьте указанные группы адресатов вручную.";
-          content.append(empty);
+          notificationsBlock.append(empty);
           return;
         }
         if (unresolvedNoticeGroups.length) {
           const groupWarning = document.createElement("div");
           groupWarning.className = "task-notice-warning";
           groupWarning.textContent = "В определении также указана категория адресатов без конкретных ФИО. Их необходимо установить отдельно; отдельные персональные уведомления для этой группы пока не сформированы.";
-          content.append(groupWarning);
+          notificationsBlock.append(groupWarning);
         }
         const allMessages = [];
         const recipientGrid = document.createElement("div");
@@ -2957,14 +2976,13 @@
           recipient.append(recipientHead,body,actions);
           recipientGrid.append(recipient);
         });
-        content.append(recipientGrid);
         void lookupPersonNumbers(noticeRecipients);
         const copyAll = document.createElement("button");
         copyAll.type = "button";
         copyAll.className = "task-notice-copy";
         copyAll.textContent = "Копировать все уведомления";
         copyAll.addEventListener("click", () => copyText(allMessages.join("\n\n——————————\n\n"),copyAll));
-        content.insertBefore(copyAll, content.children[1] || null);
+        notificationsBlock.append(copyAll, recipientGrid);
       }
 
       function refreshTaskNoticePanels() {
