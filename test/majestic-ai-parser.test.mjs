@@ -39,6 +39,7 @@ test("routes all document OCR through the private server engine, including staff
   const api = readFileSync(new URL("../deploy/majestic-government/api.py", import.meta.url), "utf8");
   const engine = readFileSync(new URL("../deploy/majestic-government/ocr_engine.py", import.meta.url), "utf8");
   const config = readFileSync(new URL("../deploy/majestic-government/rapidocr-config.yaml", import.meta.url), "utf8");
+  const englishConfig = readFileSync(new URL("../deploy/majestic-government/rapidocr-config-en.yaml", import.meta.url), "utf8");
   assert.ok(page.includes('const TASK_OCR_VERSION = "20261223-rapidocr-server-v1"'));
   assert.ok(page.includes('requestOcrJson("/api/ocr"'));
   assert.ok(page.includes('/documents/'));
@@ -55,7 +56,11 @@ test("routes all document OCR through the private server engine, including staff
   assert.ok(engine.includes("from rapidocr import RapidOCR"));
   assert.ok(config.includes("lang_type: eslav"));
   assert.ok(config.includes("ocr_version: PP-OCRv5"));
-  assert.ok(config.includes("ocr_version: PP-OCRv4"));
+  assert.equal(config.match(/ocr_version: PP-OCRv5/g)?.length, 3);
+  assert.equal(englishConfig.match(/ocr_version: PP-OCRv5/g)?.length, 3);
+  assert.ok(englishConfig.includes("lang_type: en"));
+  assert.ok(config.includes("lang_type: eslav"));
+  assert.ok(page.includes("RapidOCR PP-OCRv5 eslav+en"));
   assert.ok(engine.includes("DOCUMENT_LOCK"));
   assert.ok(engine.includes("pypdfium2"));
 });
