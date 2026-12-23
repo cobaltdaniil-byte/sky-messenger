@@ -8,11 +8,13 @@ AI_SOURCE="/tmp/majestic-government-ai.js"
 API_SOURCE="/tmp/majestic-government-api.py"
 LEGAL_CORPUS_SOURCE="/tmp/majestic-government-legal-corpus.json"
 LEXICON_SOURCE="/tmp/majestic-government-recognition-lexicon.json"
+OCR_MODEL_PREPARE_SOURCE="/tmp/majestic-government-prepare-browser-ocr-models.py"
+OCR_MODEL_TARGET="/var/www/majestic-government/ocr-models"
 PAGE_DIR="/var/www/majestic-government"
 SNIPPET="/etc/nginx/snippets/majestic-government-cobaltinc.conf"
 
-if [[ ! -s "$PAGE_SOURCE" || ! -s "$ADMIN_SOURCE" || ! -s "$AI_SOURCE" || ! -s "$API_SOURCE" || ! -s "$LEGAL_CORPUS_SOURCE" || ! -s "$LEXICON_SOURCE" ]]; then
-  echo "Deployment stopped: uploaded staff/admin HTML, parser, private API, legal corpus, or recognition lexicon file is missing." >&2
+if [[ ! -s "$PAGE_SOURCE" || ! -s "$ADMIN_SOURCE" || ! -s "$AI_SOURCE" || ! -s "$API_SOURCE" || ! -s "$LEGAL_CORPUS_SOURCE" || ! -s "$LEXICON_SOURCE" || ! -s "$OCR_MODEL_PREPARE_SOURCE" ]]; then
+  echo "Deployment stopped: uploaded staff/admin HTML, parser, private API, legal corpus, recognition lexicon, or PaddleOCR model builder is missing." >&2
   exit 2
 fi
 if [[ "$(id -u)" -ne 0 ]]; then
@@ -21,6 +23,9 @@ if [[ "$(id -u)" -ne 0 ]]; then
 fi
 command -v nginx >/dev/null 2>&1 || { echo "Deployment stopped: Nginx is not installed." >&2; exit 4; }
 command -v python3 >/dev/null 2>&1 || { echo "Deployment stopped: Python 3 is required." >&2; exit 5; }
+
+# Prepare a checksum-pinned, browser-local PP-OCRv5 model bundle.
+python3 "$OCR_MODEL_PREPARE_SOURCE" "$OCR_MODEL_TARGET"
 
 python3 - "$DOMAIN" "$PAGE_SOURCE" "$ADMIN_SOURCE" "$AI_SOURCE" "$PAGE_DIR" "$SNIPPET" <<'PY'
 import os
