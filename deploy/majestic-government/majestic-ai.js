@@ -398,6 +398,64 @@ function removeSignatureAndOcrNoise(point) {
   return result;
 }
 
+/**
+ * Convert PaddleOCR.js polygon detections into visual reading order.
+ * Nearby baselines are grouped so split text fragments stay on the same line.
+ */
+export function formatPaddleOcrItems(items) {
+  if (!Array.isArray(items)) return "";
+  const boxes = items.map((item, index) => {
+    const text = String(item?.text || "")
+      .normalize("NFKC")
+      .replace(/\u00a0/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    const poly = Array.isArray(item?.poly) ? item.poly : [];
+    const points = poly.map(point => [Number(point?.[0]), Number(point?.[1])])
+      .filter(point => Number.isFinite(point[0]) && Number.isFinite(point[1]));
+    if (!text || points.length < 4) return null;
+    const xs = points.map(point => point[0]);
+    const ys = points.map(point => point[1]);
+    const left = Math.min(...xs);
+    const top = Math.min(...ys);
+    const bottom = Math.max(...ys);
+    const height = Math.max(1, bottom - top);
+    return {
+      text, index, left, centerY: (top + bottom) / 2, height,
+      score: Number.isFinite(Number(item?.score)) ? Number(item.score) : 0
+    };
+  }).filter(Boolean).sort((a, b) =>
+    a.centerY - b.centerY || a.left - b.left || b.score - a.score || a.index - b.index
+  );
+
+  const rows = [];
+  for (const box of boxes) {
+    let bestRow = null;
+    let bestDistance = Infinity;
+    for (const row of rows) {
+      const tolerance = Math.max(3, Math.min(12, Math.min(row.height, box.height) * 0.45));
+      const distance = Math.abs(row.centerY - box.centerY);
+      if (distance <= tolerance && distance < bestDistance) {
+        bestRow = row;
+        bestDistance = distance;
+      }
+    }
+    if (!bestRow) {
+      rows.push({ centerY: box.centerY, height: box.height, boxes: [box] });
+      continue;
+    }
+    bestRow.boxes.push(box);
+    bestRow.centerY = bestRow.boxes.reduce((sum, item) => sum + item.centerY, 0) / bestRow.boxes.length;
+    bestRow.height = bestRow.boxes.reduce((sum, item) => sum + item.height, 0) / bestRow.boxes.length;
+  }
+
+  return rows.sort((a, b) => a.centerY - b.centerY)
+    .map(row => row.boxes.sort((a, b) => a.left - b.left || a.index - b.index)
+      .map(box => box.text).join(" "))
+    .filter(Boolean)
+    .join("\n");
+}
+
 export function parseCourtDocuments(sourceText) {
   // Retain original line boundaries for bilingual party captions (name on one line,
   // Plaintiff/Defendant label on the next); the normalized matching text below is
