@@ -1689,7 +1689,7 @@
 
         if (statusElement?.isConnected) {
           statusElement.textContent = paddleFailure
-            ? "PaddleOCR недоступен; выполняем резервное локальное распознавание Tesseract…"
+            ? `PaddleOCR не запустился: ${paddleFailure.slice(0, 160)}. Выполняем резервное локальное распознавание Tesseract…`
             : "Проверяем неполный результат PaddleOCR резервным локальным распознаванием…";
         }
         const worker = await getOcrWorker();
@@ -1710,7 +1710,7 @@
       }
 
 
-      const TASK_OCR_VERSION = "20261223-ppocrv5-browser-classic-v1";
+      const TASK_OCR_VERSION = "20261223-ppocrv5-browser-classic-v2";
       const taskAnalysisCache = new Map();
       const taskAnalysisDataByPanel = new WeakMap();
       const taskAnalysisRunTokenByPanel = new WeakMap();
