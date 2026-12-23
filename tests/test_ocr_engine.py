@@ -122,12 +122,17 @@ class RapidOcrDocumentTests(unittest.TestCase):
 class RapidOcrDeploymentContractTests(unittest.TestCase):
     def test_single_russian_english_model_and_cpu_runtime_are_selected(self):
         config = (OCR_DIR / "rapidocr-config.yaml").read_text(encoding="utf-8")
+        english_config = (OCR_DIR / "rapidocr-config-en.yaml").read_text(encoding="utf-8")
         engine = (OCR_DIR / "ocr_engine.py").read_text(encoding="utf-8")
-        self.assertIn("ocr_version: PP-OCRv5", config)
+        self.assertEqual(config.count("ocr_version: PP-OCRv5"), 3)
+        self.assertEqual(english_config.count("ocr_version: PP-OCRv5"), 3)
         self.assertIn("lang_type: eslav", config)
+        self.assertIn("lang_type: en", english_config)
         self.assertIn("engine_type: onnxruntime", config)
         self.assertIn("intra_op_num_threads: 1", config)
         self.assertIn("inter_op_num_threads: 1", config)
+        self.assertIn("detect_and_crop", engine)
+        self.assertIn("english.recognize_txt(oriented_images)", engine)
         self.assertIn("russianSmoke", engine)
         self.assertIn("englishSmoke", engine)
 
