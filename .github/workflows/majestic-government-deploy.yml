@@ -28,7 +28,7 @@ jobs:
       - name: Checkout deployment files
         uses: actions/checkout@v4
 
-      - name: Test court document parser
+      - name: Test court parser and browser-local PaddleOCR model package
         shell: bash
         run: |
           set -Eeuo pipefail
