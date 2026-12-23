@@ -274,6 +274,8 @@ jobs:
               'DELETE FROM staff_task_notice_analyses WHERE task_id = ?',
               'taskNoticeApi(task.id, "GET")', 'taskNoticeApi(task.id, "POST", generated)',
               'result.persisted ? "Сохранено в базе · "',
+              "Обновить распознавание", "window.__majesticAnalyzeTaskCard(task,noticePanel,{force:true})",
+              "generated.documentsRead === generated.documentsTotal", "rebuildFromSources: true",
           ]
           missing_task_attachments = [
               marker for marker in required_task_attachments
