@@ -389,6 +389,14 @@ test("uses alternate local OCR modes when the first image result lacks core docu
   assert.ok(page.includes("./majestic-ai.js?v=20261223-format-v2"));
 });
 
+
+test("allows a complete single-token RP name only in an explicit person-role context", () => {
+  const valid = parseCourtDocuments("Участник судебного дела: Walis. ОПРЕДЕЛИЛ: 1. Уведомить Walis о публикации акта.");
+  assert.deepEqual(valid.recipients, ["Walis"]);
+  const noise = parseCourtDocuments("Участник судебного дела: Wal. ОПРЕДЕЛИЛ: 1. Уведомить Wal о публикации акта.");
+  assert.deepEqual(noise.recipients, []);
+});
+
 test("defines a pink-red M favicon matching the Majestic brand mark", () => {
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
   assert.ok(page.includes('rel="icon" type="image/svg+xml"'));

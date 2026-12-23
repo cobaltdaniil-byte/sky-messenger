@@ -188,7 +188,8 @@ function extractedPersonName(value) {
 // Explicit participant roles may contain a single RP character name such as Walis.
 function validSinglePersonName(value) {
   const name = normalizeEnglishPersonName(value, 1);
-  if (!name || name.includes(" ")) return null;
+  if (!name || name.includes(" ") || name.length < 4) return null;
+  if (/^[A-Z]{3,}$/.test(name)) return null;
   if (nonPersonNameWords.has(name)) return null;
   return name;
 }
@@ -514,7 +515,7 @@ export function parseCourtDocuments(sourceText) {
   for (const match of text.matchAll(rolePattern)) {
     const afterRole = text.slice(match.index + match[0].length).trim();
     const continuation = afterRole.match(/^(?:делу|дела|делом|вопросу|настоящему|этому|иску|определению|решению|постановлению|ходатайству|заявлению|суду)\\b/iu)?.[0] ?? "";
-    recipients.push(...extractListedPersonNames(match[1] + (continuation ? " " + continuation : "")));
+    recipients.push(...extractListedPersonNames(match[1] + (continuation ? " " + continuation : ""), true));
   }
   recipients.push(...extractParticipantSectionNames(partyCaptionSource));
 
