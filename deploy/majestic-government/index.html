@@ -1405,7 +1405,7 @@
   </script>
 
   <script type="module">
-    import { parseCourtDocuments, deduplicateRecipients, splitRecipientInput, extractNamedRecipients } from "./majestic-ai.js?v=20261223-format-v5";
+    import { parseCourtDocuments, deduplicateRecipients, splitRecipientInput, extractNamedRecipients, formatPaddleOcrItems } from "./majestic-ai.js?v=20261223-ppocrv5-browser-v1";
 
     (() => {
       const ids = ['recipient', 'caseType', 'caseNumber', 'court', 'documentType', 'actDate', 'actNumber', 'usssInstructions', 'participantClarifications', 'agent', 'staticId'];
@@ -1417,7 +1417,101 @@
       const localIso = new Date(today.getTime() - today.getTimezoneOffset() * 60000).toISOString().slice(0,10);
       let selectedFiles = [];
       let recognitionWorkerPromise = null;
-      const TASK_OCR_VERSION = "20261223-image-reocr-v5";
+
+      let paddleOcrEnginePromise = null;
+      let paddleOcrInitializationError = "";
+      const PADDLE_OCR_JS_URL = "https://cdn.jsdelivr.net/npm/@paddleocr/paddleocr-js@0.4.2/+esm";
+      const PADDLE_OCR_WASM_PATHS = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.26.0/dist/";
+
+      async function getPaddleOcrEngine(statusElement) {
+        if (paddleOcrInitializationError) throw new Error(paddleOcrInitializationError);
+        if (!paddleOcrEnginePromise) {
+          paddleOcrEnginePromise = (async () => {
+            if (statusElement?.isConnected) {
+              statusElement.textContent = "Загружаем локальную модель PaddleOCR PP-OCRv5 (русский + английский)…";
+            }
+            const { PaddleOCR } = await import(PADDLE_OCR_JS_URL);
+            if (!PaddleOCR || typeof PaddleOCR.create !== "function") {
+              throw new Error("Библиотека PaddleOCR.js не загрузилась.");
+            }
+            const modelBase = window.location.origin + "/ocr-models/";
+            return PaddleOCR.create({
+              textDetectionModelName: "PP-OCRv5_mobile_det",
+              textDetectionModelAsset: { url: modelBase + "det.tar" },
+              textRecognitionModelName: "eslav_PP-OCRv5_mobile_rec",
+              textRecognitionModelAsset: { url: modelBase + "eslav-rec.tar" },
+              textDetectionBatchSize: 1,
+              textRecognitionBatchSize: 1,
+              textDetLimitSideLen: 1600,
+              textDetLimitType: "max",
+              textDetMaxSideLimit: 2800,
+              textDetThresh: 0.3,
+              textDetBoxThresh: 0.6,
+              textDetUnclipRatio: 1.5,
+              textRecScoreThresh: 0,
+              ortOptions: {
+                backend: "wasm",
+                wasmPaths: PADDLE_OCR_WASM_PATHS,
+                numThreads: 1,
+                simd: true
+              }
+            });
+          })().catch(error => {
+            paddleOcrInitializationError = String(error?.message || error || "Не удалось инициализировать PaddleOCR.");
+            throw error;
+          });
+        }
+        return paddleOcrEnginePromise;
+      }
+
+      async function recognizeCanvasWithPreferredEngine(source, statusElement) {
+        let paddleText = "";
+        let paddleFailure = "";
+        try {
+          if (statusElement?.isConnected) {
+            statusElement.textContent = "Распознаём страницу локально через PaddleOCR PP-OCRv5…";
+          }
+          await new Promise(resolve => setTimeout(resolve, 0));
+          const engine = await getPaddleOcrEngine(statusElement);
+          const results = await engine.predict(source);
+          paddleText = formatPaddleOcrItems(results?.[0]?.items);
+          if (!paddleText.trim()) throw new Error("PaddleOCR не обнаружил текстовые строки.");
+          const parsed = parseCourtDocuments(paddleText);
+          if (parsed.actNumber && parsed.caseNumber && parsed.recipients.length >= 2) {
+            if (statusElement?.dataset) {
+              statusElement.dataset.ocrEngine = "PaddleOCR PP-OCRv5";
+              delete statusElement.dataset.ocrFallbackReason;
+            }
+            return paddleText;
+          }
+        } catch (error) {
+          paddleFailure = String(error?.message || error || "PaddleOCR недоступен").slice(0, 220);
+        }
+
+        if (statusElement?.isConnected) {
+          statusElement.textContent = paddleFailure
+            ? "PaddleOCR недоступен; выполняем резервное локальное распознавание Tesseract…"
+            : "Проверяем неполный результат PaddleOCR резервным локальным распознаванием…";
+        }
+        const worker = await getOcrWorker();
+        const tesseractText = String(await recognizeCanvasWithFallback(worker, source) || "");
+        const paddleScore = scoreCourtOcrCandidate(paddleText);
+        const tesseractScore = scoreCourtOcrCandidate(tesseractText);
+        const usePaddle = Boolean(paddleText.trim()) && paddleScore >= tesseractScore;
+        const chosen = usePaddle ? paddleText : tesseractText;
+        if (statusElement?.dataset) {
+          statusElement.dataset.ocrEngine = usePaddle
+            ? "PaddleOCR PP-OCRv5 (сверен с Tesseract)"
+            : "Tesseract (резерв)";
+          if (paddleFailure) statusElement.dataset.ocrFallbackReason = paddleFailure;
+          else if (!usePaddle) statusElement.dataset.ocrFallbackReason = "PaddleOCR не дал полного набора реквизитов; выбран более полный результат Tesseract.";
+          else delete statusElement.dataset.ocrFallbackReason;
+        }
+        return chosen;
+      }
+
+
+      const TASK_OCR_VERSION = "20261223-ppocrv5-browser-v1";
       const taskAnalysisCache = new Map();
       const taskAnalysisDataByPanel = new WeakMap();
       let taskAnalysisQueue = Promise.resolve();
@@ -2152,17 +2246,16 @@
         return ranked[0]?.text || primary;
       }
 
-      async function readPdf(file) {
+      async function readPdf(file, statusElement) {
         await loadScript('pdfJsScript', 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js', () => Boolean(window.pdfjsLib));
         window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
         const pdf = await window.pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
         const maxPages = Math.min(pdf.numPages, 8);
+        const progressElement = statusElement?.isConnected ? statusElement : $('aiStatus');
         let allText = '';
         const pagesWithTextLayer = [];
-        let workerPromise = null;
-        const getWorker = () => workerPromise || (workerPromise = getOcrWorker());
         for (let pageNumber = 1; pageNumber <= maxPages; pageNumber++) {
-          $('aiStatus').textContent = file.name + ': страница ' + pageNumber + '/' + maxPages;
+          if (progressElement) progressElement.textContent = file.name + ': страница ' + pageNumber + '/' + maxPages;
           const page = await pdf.getPage(pageNumber);
           const content = await page.getTextContent();
           // Preserve PDF text-line boundaries: bilingual captions place a party name
@@ -2186,7 +2279,6 @@
             allText += '\n' + pageText;
             pagesWithTextLayer.push({ page, pageNumber });
           } else {
-            const worker = await getWorker();
             const scale = 2.4;
             const viewport = page.getViewport({ scale });
             const canvas = document.createElement('canvas');
@@ -2195,7 +2287,7 @@
             canvas.height = Math.ceil(viewport.height);
             await page.render({ canvasContext: context, viewport }).promise;
             const ocrCanvas = prepareOcrCanvas(canvas);
-            const recognized = await recognizeCanvasWithFallback(worker, ocrCanvas);
+            const recognized = await recognizeCanvasWithPreferredEngine(ocrCanvas, statusElement);
             allText += '\n' + recognized;
             ocrCanvas.width = 1;
             ocrCanvas.height = 1;
@@ -2209,9 +2301,8 @@
         // or broken embedded text layers without sending the document to a provider.
         const embeddedParse = parseCourtDocuments(allText);
         if (pagesWithTextLayer.length && (!embeddedParse.actNumber || embeddedParse.recipients.length < 3)) {
-          const worker = await getWorker();
           for (const item of pagesWithTextLayer) {
-            $('aiStatus').textContent = file.name + ': дополнительная локальная проверка страницы ' +
+            progressElement.textContent = file.name + ': дополнительная локальная проверка страницы ' +
               item.pageNumber + '/' + maxPages;
             const viewport = item.page.getViewport({ scale: 2.4 });
             const canvas = document.createElement('canvas');
@@ -2220,7 +2311,7 @@
             canvas.height = Math.ceil(viewport.height);
             await item.page.render({ canvasContext: context, viewport }).promise;
             const ocrCanvas = prepareOcrCanvas(canvas);
-            const recognized = await recognizeCanvasWithFallback(worker, ocrCanvas);
+            const recognized = await recognizeCanvasWithPreferredEngine(ocrCanvas, statusElement);
             if (recognized.trim()) allText += '\n' + recognized;
             ocrCanvas.width = 1;
             ocrCanvas.height = 1;
@@ -2235,18 +2326,19 @@
         return allText;
       }
 
-      async function readFile(file) {
+      async function readFile(file, statusElement) {
         if (file.type === 'text/plain' || file.name.toLowerCase().endsWith('.txt')) return file.text();
-        if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) return readPdf(file);
-        const worker = await getOcrWorker();
+        if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) return readPdf(file, statusElement);
         if (typeof createImageBitmap !== 'function') {
+          const worker = await getOcrWorker();
           const result = await worker.recognize(file);
+          if (statusElement?.dataset) statusElement.dataset.ocrEngine = "Tesseract (резерв: браузер без ImageBitmap)";
           return result.data.text || '';
         }
         const bitmap = await createImageBitmap(file);
         const canvas = prepareOcrCanvas(bitmap);
         try {
-          return await recognizeCanvasWithFallback(worker, canvas);
+          return await recognizeCanvasWithPreferredEngine(canvas, statusElement);
         } finally {
           canvas.width = 1;
           canvas.height = 1;
@@ -2275,6 +2367,10 @@
       }
 
       async function buildTaskAnalysis(task, statusElement, options = {}) {
+        if (statusElement?.dataset) {
+          delete statusElement.dataset.ocrEngine;
+          delete statusElement.dataset.ocrFallbackReason;
+        }
         const documents = Array.isArray(task.documents) && task.documents.length
           ? task.documents
           : [{
@@ -2304,7 +2400,7 @@
             const file = new File([blob], item.document_name || "document", {
               type: item.document_mime_type || blob.type || "application/octet-stream"
             });
-            const recognized = String(await readFile(file) || "");
+            const recognized = String(await readFile(file, statusElement) || "");
             const remainingArchive = Math.max(0, 1_500_000 - sourceCharacters);
             const archivedText = recognized.slice(0, Math.min(250_000, remainingArchive));
             sourceDocuments.push({ name: file.name, text: archivedText });
@@ -2364,7 +2460,9 @@
           officeContacts,
           recipients,
           sourceDocuments,
-          ocrVersion: TASK_OCR_VERSION
+          ocrVersion: TASK_OCR_VERSION,
+          ocrEngine: statusElement?.dataset?.ocrEngine || "Встроенный текст PDF",
+          ocrFallbackReason: statusElement?.dataset?.ocrFallbackReason || ""
         };
       }
 
@@ -2387,7 +2485,9 @@
         status.textContent = (result.persisted ? "Сохранено в базе · " : "") +
           "Прочитано файлов: " + result.documentsRead + " из " + result.documentsTotal +
           " · Найдено адресатов: " + result.recipients.length + "." +
-          (result.saveError ? " Не удалось сохранить анализ: " + result.saveError : "");
+          (result.saveError ? " Не удалось сохранить анализ: " + result.saveError : "") +
+          (result.ocrEngine ? " · OCR: " + result.ocrEngine : "") +
+          (result.ocrFallbackReason ? " · " + result.ocrFallbackReason : "");
         const missing = [];
         if (!parsed.caseNumber) missing.push("номер дела");
         if (!parsed.actNumber) missing.push("номер акта");
@@ -2591,7 +2691,7 @@
               // saved OCR text archive. Re-read the original attachment once per
               // OCR version, then replace the old archived text and analysis.
               if (saved.analysis.ocrVersion !== TASK_OCR_VERSION) {
-                status.textContent = "Повторно читаем оригинал точной русско-английской OCR-моделью…";
+                status.textContent = "Повторно читаем оригинал через локальную PaddleOCR PP-OCRv5…";
                 try {
                   const reprocessed = await buildTaskAnalysis(task, status);
                   if (reprocessed.documentsRead > 0 &&
