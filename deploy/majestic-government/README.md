@@ -34,6 +34,7 @@ The workflow stages the HTML at `/tmp/majestic-government-index.html` and the in
 - Task attachments remain in the authenticated VDS file store. For image/PDF recognition the browser fetches the original attachment and performs OCR locally; the OCR script and language data are loaded from jsDelivr.
 - Browser PDF processing reads up to the first eight pages. The VDS compatibility extractor supports the additional office formats and its own file/page limits.
 - The browser extracts the case number, underlying case type, court, date, act code, and explicitly named participants. It creates a separate editable notice for each recipient and offers copy-one/copy-all actions.
+- Named judges and judicial secretaries are also included when the operative order explicitly directs that they be notified, sent the act, or otherwise informed. A judge mentioned only in the document heading or signature is not added as a recipient. Institution assignments such as USSS remain visible in the shared instruction block rather than being fabricated as a personal recipient.
 - Recognition is assistive, not a legal review: all extracted fields and recipients should be checked before using the RP notice.
 
 Task-card analysis uses cache key `20261223-tesseract-browser-restore-v1`. Existing saved analyses with an older OCR version are rebuilt from the original attachments using the restored browser path; an incomplete retry does not overwrite the previous saved result.
