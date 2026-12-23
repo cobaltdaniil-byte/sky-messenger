@@ -689,7 +689,7 @@
               <button type="button" class="btn-ai" id="runAI">✦ Распознать и заполнить</button>
               <span id="aiStatus" class="ai-status" role="status">Файлы обрабатываются в браузере.</span>
             </div>
-            <div class="privacy-note">Файлы обрабатываются локальным RapidOCR на закрытом сервере MAJESTIC GOVERNMENT. Документы не отправляются внешним OCR-провайдерам.</div>
+            <div class="privacy-note">Фотографии PNG/JPEG и другие файлы безопасно передаются на закрытый VDS MAJESTIC GOVERNMENT. Распознавание выполняется локально RapidOCR; внешним OCR-провайдерам документы не отправляются.</div>
           </section>
 
           <div class="section-label">Получатели — по одному на строку</div>
@@ -2020,7 +2020,7 @@
 
       async function requestOcrJson(url, payload, statusElement) {
         const controller = new AbortController();
-        const timeout = window.setTimeout(() => controller.abort(), 240000);
+        const timeout = window.setTimeout(() => controller.abort(), 600000);
         try {
           const response = await fetch(url, {
             method: "POST",
@@ -2038,7 +2038,7 @@
           return result;
         } catch (error) {
           if (controller.signal.aborted) {
-            throw new Error("Локальный OCR не ответил за 4 минуты. Разделите документ на несколько файлов или страниц.");
+            throw new Error("Локальный OCR не ответил за 10 минут. Разделите документ на несколько файлов или страниц.");
           }
           throw error;
         } finally {
@@ -2508,7 +2508,7 @@
               // saved OCR text archive. Re-read the original attachment once per
               // OCR version, then replace the old archived text and analysis.
               if (saved.analysis.ocrVersion !== TASK_OCR_VERSION) {
-                status.textContent = "Повторно читаем оригинал через локальную PaddleOCR PP-OCRv5…";
+                status.textContent = "Повторно читаем оригинал через серверный RapidOCR PP-OCRv5…";
                 try {
                   const reprocessed = await queueTaskAnalysis(task, status);
                   if (reprocessed.documentsRead > 0 &&
