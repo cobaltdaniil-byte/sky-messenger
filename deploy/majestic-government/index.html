@@ -689,7 +689,7 @@
               <button type="button" class="btn-ai" id="runAI">✦ Распознать и заполнить</button>
               <span id="aiStatus" class="ai-status" role="status">Файлы обрабатываются в браузере.</span>
             </div>
-            <div class="privacy-note">Фотографии PNG/JPEG и другие файлы безопасно передаются на закрытый VDS MAJESTIC GOVERNMENT. Распознавание выполняется локально RapidOCR; внешним OCR-провайдерам документы не отправляются.</div>
+            <div class="privacy-note">Файлы хранятся на закрытом VDS MAJESTIC GOVERNMENT. Изображения и сканы PDF распознаются Tesseract.js прямо в браузере на русском и английском языках; внешним OCR-провайдерам документы не отправляются.</div>
           </section>
 
           <div class="section-label">Получатели — по одному на строку</div>
@@ -1557,7 +1557,7 @@
       const today = new Date();
       const localIso = new Date(today.getTime() - today.getTimezoneOffset() * 60000).toISOString().slice(0,10);
       let selectedFiles = [];
-      const TASK_OCR_VERSION = "20261223-rapidocr-server-v3";
+      const TASK_OCR_VERSION = "20261223-tesseract-browser-restore-v1";
       const taskAnalysisCache = new Map();
       const taskAnalysisDataByPanel = new WeakMap();
       const taskAnalysisRunTokenByPanel = new WeakMap();
@@ -2046,45 +2046,249 @@
         }
       }
 
-      function fileToBase64(file) {
+      let recognitionWorkerPromise = null;
+      let activeOcrStatusElement = null;
+
+      function loadScript(id, src, readyCheck) {
+        if (readyCheck()) return Promise.resolve();
+        const existing = document.getElementById(id);
+        if (existing) return new Promise((resolve, reject) => {
+          existing.addEventListener('load', resolve, { once: true });
+          existing.addEventListener('error', () => reject(new Error('Не удалось загрузить библиотеку распознавания.')), { once: true });
+        });
         return new Promise((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onerror = () => reject(new Error("Не удалось прочитать файл перед локальным распознаванием."));
-          reader.onload = () => {
-            const dataUrl = String(reader.result || "");
-            const comma = dataUrl.indexOf(",");
-            if (comma < 0) reject(new Error("Не удалось подготовить файл к распознаванию."));
-            else resolve(dataUrl.slice(comma + 1));
-          };
-          reader.readAsDataURL(file);
+          const script = document.createElement('script');
+          script.id = id;
+          script.src = src;
+          script.async = true;
+          script.onload = resolve;
+          script.onerror = () => reject(new Error('Не удалось загрузить библиотеку распознавания. Проверьте подключение к интернету.'));
+          document.head.appendChild(script);
         });
       }
 
+      async function getOcrWorker() {
+        if (!recognitionWorkerPromise) {
+          recognitionWorkerPromise = (async () => {
+            await loadScript('tesseractScript', 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js', () => Boolean(window.Tesseract));
+            return window.Tesseract.createWorker('rus+eng', 1, {
+              logger: message => {
+                if (message.status === 'recognizing text' && Number.isFinite(message.progress)) {
+                  (activeOcrStatusElement?.isConnected ? activeOcrStatusElement : $('aiStatus')).textContent = 'Распознавание текста: ' + Math.round(message.progress * 100) + '%';
+                }
+              }
+            });
+          })().catch(error => {
+            recognitionWorkerPromise = null;
+            throw error;
+          });
+        }
+        return recognitionWorkerPromise;
+      }
+
+      function prepareOcrCanvas(source) {
+        const width = Number(source.width || source.naturalWidth);
+        const height = Number(source.height || source.naturalHeight);
+        if (!width || !height) throw new Error('Не удалось определить размер изображения для распознавания.');
+        const narrowTallScan = height > width * 2.2 && width < 1000;
+        // Very narrow full-page scans need stronger enlargement before local OCR.
+        const scale = narrowTallScan
+          ? Math.min(3, 7200 / height)
+          : Math.min(3, Math.max(1, 2400 / Math.max(width, height)));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(width * scale);
+        canvas.height = Math.round(height * scale);
+        const context = canvas.getContext('2d', { willReadFrequently: true });
+        context.imageSmoothingEnabled = true;
+        context.imageSmoothingQuality = 'high';
+        context.drawImage(source, 0, 0, canvas.width, canvas.height);
+
+        // Mild grayscale/contrast enhancement improves thin printed digits without hard thresholding.
+        const image = context.getImageData(0, 0, canvas.width, canvas.height);
+        const pixels = image.data;
+        for (let i = 0; i < pixels.length; i += 4) {
+          const gray = pixels[i] * 0.299 + pixels[i + 1] * 0.587 + pixels[i + 2] * 0.114;
+          const enhanced = Math.max(0, Math.min(255, (gray - 128) * 1.18 + 128));
+          pixels[i] = enhanced;
+          pixels[i + 1] = enhanced;
+          pixels[i + 2] = enhanced;
+        }
+        context.putImageData(image, 0, 0);
+        return canvas;
+      }
+
+      // Tall, narrow scans are OCRed in overlapping strips so each line occupies
+      // more of the recognition viewport instead of shrinking into a full-page image.
+      async function recognizeCanvasInSections(worker, source) {
+        const sectionCount = Math.min(6, Math.max(1,
+          Math.ceil(source.height / Math.max(source.width * 1.7, 1100))
+        ));
+        if (sectionCount === 1) {
+          const result = await worker.recognize(source);
+          return result.data.text || "";
+        }
+
+        const sectionHeight = Math.min(source.height,
+          Math.ceil(source.height / sectionCount * 1.08)
+        );
+        const recognized = [];
+        for (let index = 0; index < sectionCount; index++) {
+          const top = Math.round((source.height - sectionHeight) * index / (sectionCount - 1));
+          const section = document.createElement('canvas');
+          section.width = source.width;
+          section.height = sectionHeight;
+          const context = section.getContext('2d', { willReadFrequently: true });
+          context.drawImage(source, 0, top, source.width, sectionHeight,
+            0, 0, source.width, sectionHeight);
+          try {
+            const result = await worker.recognize(section);
+            if (result.data.text) recognized.push(result.data.text);
+          } finally {
+            section.width = 1;
+            section.height = 1;
+          }
+        }
+        // Add a focused sparse-text pass for the upper caption on tall, narrow scans.
+        // This is where slash-form case/act IDs and Plaintiff/Defendant labels usually sit.
+        // It stays entirely in the browser and complements the normal full-width strips.
+        if (source.height > source.width * 2.2 && source.width < 2000 &&
+            typeof worker.setParameters === 'function') {
+          const headerHeight = Math.min(source.height, Math.max(900, Math.round(source.width * 1.15)));
+          const header = document.createElement('canvas');
+          header.width = source.width;
+          header.height = headerHeight;
+          const headerContext = header.getContext('2d', { willReadFrequently: true });
+          headerContext.drawImage(source, 0, 0, source.width, headerHeight,
+            0, 0, header.width, header.height);
+          try {
+            await worker.setParameters({ tessedit_pageseg_mode: '11' });
+            const headerResult = await worker.recognize(header);
+            if (headerResult.data.text) recognized.unshift(headerResult.data.text);
+          } finally {
+            try { await worker.setParameters({ tessedit_pageseg_mode: '3' }); } catch (error) {}
+            header.width = 1;
+            header.height = 1;
+          }
+        }
+        return recognized.join('\n');
+      }
+
+      async function readPdf(file) {
+        await loadScript('pdfJsScript', 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js', () => Boolean(window.pdfjsLib));
+        window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+        const pdf = await window.pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+        const maxPages = Math.min(pdf.numPages, 8);
+        let allText = '';
+        const pagesWithTextLayer = [];
+        let workerPromise = null;
+        const getWorker = () => workerPromise || (workerPromise = getOcrWorker());
+        for (let pageNumber = 1; pageNumber <= maxPages; pageNumber++) {
+          (activeOcrStatusElement?.isConnected ? activeOcrStatusElement : $('aiStatus')).textContent = file.name + ': страница ' + pageNumber + '/' + maxPages;
+          const page = await pdf.getPage(pageNumber);
+          const content = await page.getTextContent();
+          // Preserve PDF text-line boundaries: bilingual captions place a party name
+          // and its Plaintiff/Defendant label on separate visual lines.
+          const pageParts = [];
+          let previousY = null;
+          for (const item of content.items) {
+            const itemText = String(item.str || "").trim();
+            if (!itemText) continue;
+            const y = Number(item.transform?.[5]);
+            if (pageParts.length) {
+              const lineBreak = Number.isFinite(y) && Number.isFinite(previousY) &&
+                Math.abs(y - previousY) > 2.5;
+              pageParts.push(lineBreak ? "\n" : " ");
+            }
+            pageParts.push(itemText);
+            if (Number.isFinite(y)) previousY = y;
+          }
+          const pageText = pageParts.join("").replace(/[ \t]+/g, " ").replace(/ *\n */g, "\n").trim();
+          if (pageText.length > 60) {
+            allText += '\n' + pageText;
+            pagesWithTextLayer.push({ page, pageNumber });
+          } else {
+            const worker = await getWorker();
+            const scale = 2.4;
+            const viewport = page.getViewport({ scale });
+            const canvas = document.createElement('canvas');
+            const context = canvas.getContext('2d', { willReadFrequently: true });
+            canvas.width = Math.ceil(viewport.width);
+            canvas.height = Math.ceil(viewport.height);
+            await page.render({ canvasContext: context, viewport }).promise;
+            const ocrCanvas = prepareOcrCanvas(canvas);
+            const recognized = await recognizeCanvasInSections(worker, ocrCanvas);
+            allText += '\n' + recognized;
+            ocrCanvas.width = 1;
+            ocrCanvas.height = 1;
+            canvas.width = 1;
+            canvas.height = 1;
+          }
+        }
+
+        // If the PDF text layer yielded fewer than three participants, cross-check
+        // text-bearing pages with local OCR. This recovers names omitted by partial
+        // or broken embedded text layers without sending the document to a provider.
+        if (pagesWithTextLayer.length && parseCourtDocuments(allText).recipients.length < 3) {
+          const worker = await getWorker();
+          for (const item of pagesWithTextLayer) {
+            (activeOcrStatusElement?.isConnected ? activeOcrStatusElement : $('aiStatus')).textContent = file.name + ': дополнительная локальная проверка страницы ' +
+              item.pageNumber + '/' + maxPages;
+            const viewport = item.page.getViewport({ scale: 2.4 });
+            const canvas = document.createElement('canvas');
+            const context = canvas.getContext('2d', { willReadFrequently: true });
+            canvas.width = Math.ceil(viewport.width);
+            canvas.height = Math.ceil(viewport.height);
+            await item.page.render({ canvasContext: context, viewport }).promise;
+            const ocrCanvas = prepareOcrCanvas(canvas);
+            const recognized = await recognizeCanvasInSections(worker, ocrCanvas);
+            if (recognized.trim()) allText += '\n' + recognized;
+            ocrCanvas.width = 1;
+            ocrCanvas.height = 1;
+            canvas.width = 1;
+            canvas.height = 1;
+          }
+        }
+
+        if (pdf.numPages > maxPages) {
+          (activeOcrStatusElement?.isConnected ? activeOcrStatusElement : $('aiStatus')).textContent = file.name + ': обработаны первые ' + maxPages + ' страниц из ' + pdf.numPages + '.';
+        }
+        return allText;
+      }
+
       async function readFile(file, statusElement) {
-        if (file.type === "text/plain" || file.name.toLowerCase().endsWith(".txt")) {
-          return file.text();
+        if (statusElement?.isConnected) activeOcrStatusElement = statusElement;
+        if (file.type === 'text/plain' || file.name.toLowerCase().endsWith('.txt')) return file.text();
+        if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) return readPdf(file);
+        const worker = await getOcrWorker();
+        if (typeof createImageBitmap !== 'function') {
+          const result = await worker.recognize(file);
+          return result.data.text || '';
         }
-        if (statusElement?.isConnected) {
-          statusElement.textContent = "Передаём файл локальному RapidOCR на закрытом сервере…";
+        const bitmap = await createImageBitmap(file);
+        const canvas = prepareOcrCanvas(bitmap);
+        try {
+          return await recognizeCanvasInSections(worker, canvas);
+        } finally {
+          canvas.width = 1;
+          canvas.height = 1;
+          bitmap.close?.();
         }
-        const result = await requestOcrJson("/api/ocr", {
-          documentName: file.name,
-          fileBase64: await fileToBase64(file)
-        }, statusElement);
-        if (statusElement?.isConnected) {
-          const pages = Number(result.pagesProcessed || 0);
-          const ocrPages = Number(result.pagesOcr || 0);
-          statusElement.textContent = "Обработано локально: " + pages + " стр., OCR применён к " + ocrPages + " стр.";
-        }
-        return String(result.text || "");
       }
 
       async function readTaskDocument(task, item, index, total, statusElement) {
+        const name = String(item.document_name || "Документ");
         if (statusElement?.isConnected) {
-          statusElement.textContent = "Локальный RapidOCR: документ " + (index + 1) + " из " + total + " — " + item.document_name;
+          statusElement.textContent = "Tesseract.js в браузере: документ " + (index + 1) + " из " + total + " — " + name;
         }
-        if (!item.id) {
-          const result = await requestOcrJson("/api/tasks/" + encodeURIComponent(task.id) + "/ocr", {}, statusElement);
+
+        // Keep the proven noon browser OCR for images, scanned PDFs and text files.
+        // Office formats continue through the existing private VDS extractor.
+        const browserReadable = /\\.(?:pdf|png|jpe?g|webp|bmp|tiff?)$/i.test(name) || /\\.txt$/i.test(name);
+        if (!browserReadable) {
+          const ocrRoute = item.id
+            ? "/api/tasks/" + encodeURIComponent(task.id) + "/documents/" + encodeURIComponent(item.id) + "/ocr"
+            : "/api/tasks/" + encodeURIComponent(task.id) + "/ocr";
+          const result = await requestOcrJson(ocrRoute, {}, statusElement);
           return {
             sourceDocuments: Array.isArray(result.sourceDocuments) ? result.sourceDocuments : [],
             failures: Array.isArray(result.failures) ? result.failures : [],
@@ -2094,25 +2298,40 @@
             ocrParts: Number(result.ocrParts || 0),
             ocrWarnings: Array.isArray(result.ocrWarnings) ? result.ocrWarnings : [],
             requiresManualReview: result.requiresManualReview === true,
-            engine: result.ocrEngine || result.engine || ""
+            engine: result.ocrEngine || result.engine || "RapidOCR (office-format fallback)"
           };
         }
-        const result = await requestOcrJson(
-          "/api/tasks/" + encodeURIComponent(task.id) + "/documents/" + encodeURIComponent(item.id) + "/ocr",
-          {},
-          statusElement
-        );
-        return {
-          sourceDocuments: Array.isArray(result.sourceDocuments) ? result.sourceDocuments : [],
-          failures: Array.isArray(result.failures) ? result.failures : [],
-          documentsRead: Number(result.documentsRead || 0),
-          pagesProcessed: Number(result.pagesProcessed || 0),
-          pagesOcr: Number(result.pagesOcr || 0),
-          ocrParts: Number(result.ocrParts || 0),
-            ocrWarnings: Array.isArray(result.ocrWarnings) ? result.ocrWarnings : [],
-            requiresManualReview: result.requiresManualReview === true,
-            engine: result.ocrEngine || result.engine || ""
-        };
+
+        const route = item.id
+          ? "/api/tasks/" + encodeURIComponent(task.id) + "/documents/" + encodeURIComponent(item.id)
+          : "/api/tasks/" + encodeURIComponent(task.id) + "/document";
+        const response = await fetch(route, { credentials: "same-origin", cache: "no-store" });
+        if (!response.ok) {
+          const error = await response.json().catch(() => ({}));
+          throw new Error(error.error || "HTTP " + response.status);
+        }
+        const blob = await response.blob();
+        const file = new File([blob], name, {
+          type: item.document_mime_type || blob.type || "application/octet-stream"
+        });
+        activeOcrStatusElement = statusElement?.isConnected ? statusElement : null;
+        try {
+          const recognized = String(await readFile(file, statusElement) || "");
+          const text = recognized.slice(0, 250000);
+          return {
+            sourceDocuments: text.trim() ? [{ name: file.name, text }] : [],
+            failures: text.trim() ? [] : [file.name + ": текст не распознан"],
+            documentsRead: text.trim() ? 1 : 0,
+            pagesProcessed: 0,
+            pagesOcr: 0,
+            ocrParts: 0,
+            ocrWarnings: [],
+            requiresManualReview: false,
+            engine: "Tesseract.js 5.1.1 rus+eng · browser"
+          };
+        } finally {
+          activeOcrStatusElement = null;
+        }
       }
 
       function taskNoticeMessage(recipient, parsed) {
@@ -2137,7 +2356,7 @@
 
       async function buildTaskAnalysis(task, statusElement, options = {}) {
         if (statusElement?.dataset) {
-          statusElement.dataset.ocrEngine = "RapidOCR PP-OCRv5 eslav+en · ONNX Runtime CPU";
+          statusElement.dataset.ocrEngine = "Tesseract.js 5.1.1 rus+eng · browser";
           delete statusElement.dataset.ocrFallbackReason;
         }
         const documents = Array.isArray(task.documents) && task.documents.length
@@ -2157,7 +2376,7 @@
         const ocrWarnings = [];
         let requiresManualReview = false;
         const failures = [];
-        let engineName = "RapidOCR PP-OCRv5 eslav+en · ONNX Runtime CPU";
+        let engineName = "Tesseract.js 5.1.1 rus+eng · browser";
         for (let index = 0; index < documents.length; index++) {
           const item = documents[index];
           try {
@@ -2207,7 +2426,7 @@
             documentsTotal: documents.length,
             failures,
             sourceDocuments,
-            error: "Локальный RapidOCR не смог извлечь текст из приложенных файлов. Проверьте качество скана или формат документа.",
+            error: "Tesseract.js не смог извлечь текст из приложенных файлов. Проверьте качество скана или откройте документ вручную.",
             recipients: [],
             parsed: {},
             ocrVersion: TASK_OCR_VERSION,
@@ -2579,7 +2798,7 @@
               // saved OCR text archive. Re-read the original attachment once per
               // OCR version, then replace the old archived text and analysis.
               if (saved.analysis.ocrVersion !== TASK_OCR_VERSION) {
-                status.textContent = "Повторно читаем оригинал через серверный RapidOCR PP-OCRv5…";
+                status.textContent = "Повторно читаем оригинал через Tesseract.js в браузере…";
                 try {
                   const reprocessed = await queueTaskAnalysis(task, status);
                   if (reprocessed.documentsRead > 0 &&
