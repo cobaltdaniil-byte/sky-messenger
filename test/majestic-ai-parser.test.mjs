@@ -386,7 +386,7 @@ test("uses alternate local OCR modes when the first image result lacks core docu
   assert.ok(page.includes("tessedit_pageseg_mode: mode"));
   assert.ok(page.includes("!embeddedParse.actNumber"));
   assert.ok(page.includes("recognizeCanvasWithFallback(worker, ocrCanvas)"));
-  assert.ok(page.includes("./majestic-ai.js?v=20261223-format-v2"));
+  assert.ok(page.includes("./majestic-ai.js?v=20261223-format-v3"));
 });
 
 
