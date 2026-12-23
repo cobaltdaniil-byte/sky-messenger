@@ -152,6 +152,16 @@
     .person-number-save { min-height:29px; padding:0 8px; border-radius:8px; background:#ffe1ea; color:#c90048; font-size:9px; }
     .person-number-save:disabled { opacity:.55; cursor:wait; }
     .person-number-status { color:#858993; font-size:9px; white-space:nowrap; }
+    .person-number-control { display:inline-flex; align-items:center; flex-wrap:wrap; gap:5px; min-width:0; }
+    .person-number-value { color:#514653; font-size:10px; font-weight:850; letter-spacing:.02em; white-space:nowrap; }
+    .person-number-copy,.person-number-edit,.person-number-cancel { min-height:27px; padding:0 8px; border:1px solid #f0c5d2; border-radius:8px; background:#fff4f7; color:#c90048; font-size:9px; font-weight:850; cursor:pointer; }
+    .person-number-copy:hover,.person-number-edit:hover,.person-number-cancel:hover { background:#ffe3eb; }
+    .person-number-edit { width:27px; padding:0; font-size:16px; line-height:1; }
+    .person-number-cancel { background:#f7f5f7; border-color:#e4dfe5; color:#6c6470; }
+    .task-notice-phone-control { justify-content:flex-end; max-width:100%; }
+    .task-notice-phone-control .person-number-input { width:132px; min-height:34px; font-size:11px; }
+    .task-notice-phone-control .person-number-save,.task-notice-phone-control .person-number-cancel { min-height:34px; padding:0 10px; font-size:10px; }
+    .task-notice-phone-control .person-number-status { max-width:100%; text-align:right; white-space:normal; }
     .message-number { color:#9296a0; font-size:9px; font-weight:800; letter-spacing:.1em; white-space:nowrap; }
     .message-text { padding:16px 15px; white-space:pre-wrap; color:#3e3540; font-family:Inter,"Segoe UI",Arial,sans-serif; font-size:13px; line-height:1.7; font-variant-numeric:lining-nums tabular-nums; }
     .message-card-actions { display:flex; justify-content:flex-end; padding:0 12px 12px; }
@@ -404,10 +414,6 @@
     .task-notice-recipient-role{margin-top:3px;color:#817987;font-size:9px;line-height:1.4}
     .task-notice-number{flex:0 0 auto;color:#5a4567;font-size:9px;font-weight:850;text-align:right}
     .task-notice-phone-box{display:flex;flex-direction:column;align-items:flex-end;gap:6px;min-width:0}
-    .task-notice-phone-editor{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:6px;max-width:100%}
-    .task-notice-phone-editor .person-number-input{width:132px;min-height:34px;font-size:11px}
-    .task-notice-phone-editor .person-number-save{min-height:34px;padding:0 10px;font-size:10px}
-    .task-notice-phone-editor .person-number-status{max-width:100%;text-align:right;white-space:normal}
     .task-notice-message{margin-top:8px;padding:9px;border-radius:8px;background:#f8f6fa;color:#4b4550;font-size:9px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}
     .task-notice-actions{display:flex;gap:7px;flex-wrap:wrap;margin-top:8px}
     .task-notice-copy{min-height:30px;padding:0 9px;border:1px solid #ded2e4;border-radius:8px;background:#fbf8fd;color:#5c4268;font-size:9px;font-weight:850}
