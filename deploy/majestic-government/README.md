@@ -158,3 +158,5 @@ Cached task analyses are refreshed from archived OCR text when the recognition r
 The account page now imports the parser with cache version `20261223-format-v3`; deployment verification checks this exact version so staff browsers do not keep an older parser module.
 
 The public deployment smoke test verifies the v3 queue declaration using literal-string matching.
+
+Task module diagnostics additionally record the module startup stage and write captured runtime or import errors directly into pending task cards; the bootstrap watchdog reports a missing module registration after five seconds.
