@@ -25,7 +25,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
-ENGINE_NAME = "RapidOCR 3.10.1 / PP-OCRv5 eslav / ONNX Runtime CPU"
+ENGINE_NAME = "RapidOCR 3.10.1 / PP-OCRv5 eslav+en / ONNX Runtime CPU"
 MAX_DOCUMENT_BYTES = 20 * 1024 * 1024
 MAX_PDF_PAGES = 12
 MAX_EMBEDDED_IMAGES = 8
@@ -35,34 +35,87 @@ PDF_RENDER_SCALE = 2.45
 ENGINE_LOCK = threading.Lock()
 DOCUMENT_LOCK = threading.Lock()
 _ENGINE = None
+_EN_ENGINE = None
 
 
-def _get_engine():
-    """Create one shared mobile OCR engine and reuse it for all requests."""
-    global _ENGINE
-    if _ENGINE is not None:
-        return _ENGINE
+def _get_engines():
+    """Create one RapidOCR service with a shared detector/angle model and two lightweight recognizers."""
+    global _ENGINE, _EN_ENGINE
+    if _ENGINE is not None and _EN_ENGINE is not None:
+        return _ENGINE, _EN_ENGINE
 
     with ENGINE_LOCK:
-        if _ENGINE is None:
+        if _ENGINE is None or _EN_ENGINE is None:
             import cv2
             from rapidocr import RapidOCR
 
             cv2.setNumThreads(1)
-            config_path = Path(
+            base_config = Path(
                 os.environ.get(
                     "MAJESTIC_RAPIDOCR_CONFIG",
                     str(Path(__file__).with_name("rapidocr-config.yaml")),
                 )
             )
-            if not config_path.is_file():
-                raise RuntimeError("Не найден конфиг локального RapidOCR.")
-            _ENGINE = RapidOCR(config_path=str(config_path))
-    return _ENGINE
+            english_config = Path(
+                os.environ.get(
+                    "MAJESTIC_RAPIDOCR_EN_CONFIG",
+                    str(Path(__file__).with_name("rapidocr-config-en.yaml")),
+                )
+            )
+            if not base_config.is_file() or not english_config.is_file():
+                raise RuntimeError("Не найдены конфиги русского и английского RapidOCR.")
+
+            slavic = RapidOCR(config_path=str(base_config))
+            english = RapidOCR(config_path=str(english_config))
+
+            # Both pipelines use precisely the same detector and orientation classifier.
+            # Only the small recognition model and its character dictionary differ.
+            slavic._load_det_model()
+            slavic._load_cls_model()
+            english.text_det = slavic.text_det
+            english.text_cls = slavic.text_cls
+            english._det_model_lock = slavic._det_model_lock
+            english._cls_model_lock = slavic._cls_model_lock
+            _ENGINE = slavic
+            _EN_ENGINE = english
+
+    return _ENGINE, _EN_ENGINE
+
+
+def _script_profile(value: str) -> tuple[int, int]:
+    letters = [char for char in str(value or "") if char.isalpha()]
+    cyrillic = sum(1 for char in letters if "\u0400" <= char <= "\u052f")
+    latin = sum(1 for char in letters if "a" <= char.casefold() <= "z")
+    return cyrillic, latin
+
+
+def _select_recognition(eslav_text: str, eslav_score: float, english_text: str, english_score: float) -> str:
+    """Select the higher-confidence language route, using script as a tie-breaker."""
+    eslav_text = str(eslav_text or "").strip()
+    english_text = str(english_text or "").strip()
+    if not eslav_text:
+        return english_text
+    if not english_text:
+        return eslav_text
+
+    eslav_cyrillic, eslav_latin = _script_profile(eslav_text)
+    english_cyrillic, english_latin = _script_profile(english_text)
+
+    # A clear script match wins; score comparisons handle Latin names embedded in Russian lines.
+    if eslav_cyrillic >= 2 and eslav_cyrillic > eslav_latin:
+        if english_cyrillic == 0 and english_score > eslav_score + 0.12:
+            return english_text
+        return eslav_text
+    if english_latin >= 3 and english_latin > english_cyrillic:
+        if eslav_cyrillic == 0 and eslav_score > english_score + 0.12:
+            return eslav_text
+        return english_text
+
+    return english_text if english_score > eslav_score else eslav_text
 
 
 def _ocr_array(image) -> str:
-    """Run one image through the shared ONNX session; never overlap inference."""
+    """Detect/crop once and recognize every line with both language-specific ONNX models."""
     if image is None or getattr(image, "size", 0) == 0:
         return ""
     import cv2
@@ -85,30 +138,48 @@ def _ocr_array(image) -> str:
                 interpolation=cv2.INTER_CUBIC,
             )
 
-    engine = _get_engine()
+    slavic, english = _get_engines()
     with ENGINE_LOCK:
-        result = engine(image, use_det=True, use_cls=True, use_rec=True)
+        original = slavic.load_img(image)
+        processed, op_record = slavic.preprocess_img(original)
+        cropped_images, detections = slavic.detect_and_crop(processed, op_record)
+        if not cropped_images or detections.boxes is None:
+            return ""
+        oriented_images, _ = slavic.cls_and_rotate(cropped_images)
 
-    if result is None:
-        return ""
-    texts = list(getattr(result, "txts", ()) or ())
-    boxes = getattr(result, "boxes", None)
-    if boxes is not None and len(boxes) == len(texts):
-        def order_key(item):
-            index, text = item
-            points = boxes[index]
+        # The detector and angle classifier are shared; each crop passes both recognizers.
+        slavic_result = slavic.recognize_txt(oriented_images)
+        english_result = english.recognize_txt(oriented_images)
+
+    slavic_texts = list(getattr(slavic_result, "txts", ()) or ())
+    slavic_scores = list(getattr(slavic_result, "scores", ()) or ())
+    english_texts = list(getattr(english_result, "txts", ()) or ())
+    english_scores = list(getattr(english_result, "scores", ()) or ())
+    boxes = list(detections.boxes)
+
+    recognized = []
+    for index, box in enumerate(boxes):
+        slavic_text = slavic_texts[index] if index < len(slavic_texts) else ""
+        english_text = english_texts[index] if index < len(english_texts) else ""
+        try:
+            slavic_score = float(slavic_scores[index]) if index < len(slavic_scores) else 0.0
+        except (TypeError, ValueError):
+            slavic_score = 0.0
+        try:
+            english_score = float(english_scores[index]) if index < len(english_scores) else 0.0
+        except (TypeError, ValueError):
+            english_score = 0.0
+        selected = _select_recognition(slavic_text, slavic_score, english_text, english_score)
+        if selected:
             try:
-                top = sum(float(point[1]) for point in points) / len(points)
-                left = min(float(point[0]) for point in points)
+                top = sum(float(point[1]) for point in box) / len(box)
+                left = min(float(point[0]) for point in box)
             except (TypeError, ValueError, IndexError, ZeroDivisionError):
                 top, left = index, 0
-            return top, left, index
+            recognized.append((top, left, index, selected))
 
-        texts = [text for _, text in sorted(enumerate(texts), key=order_key)]
-
-    return "\n".join(
-        text for text in (str(item or "").strip() for item in texts) if text
-    ).strip()
+    recognized.sort(key=lambda item: (item[0], item[1], item[2]))
+    return "\n".join(item[3] for item in recognized).strip()
 
 
 def _decode_text(payload: bytes) -> str:
@@ -358,7 +429,7 @@ def recognize_document(path_value: str | Path) -> dict[str, Any]:
 
 
 def warmup_ocr() -> dict[str, Any]:
-    """Load both models and verify one English and one Russian phrase on CPU."""
+    """Load both recognition models and verify Russian and English text on CPU."""
     import cv2
     import numpy as np
     from PIL import Image, ImageDraw, ImageFont
@@ -379,13 +450,16 @@ def warmup_ocr() -> dict[str, Any]:
     bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
     recognized = _ocr_array(bgr)
     normalized = re.sub(r"\s+", " ", recognized).casefold()
+    slavic, english = _get_engines()
 
     russian_ok = "судебное" in normalized and "постановление" in normalized
     english_ok = "court" in normalized and "order" in normalized
     return {
         "engine": ENGINE_NAME,
         "runtime": "onnxruntime-cpu",
-        "modelLoaded": _ENGINE is not None,
+        "modelLoaded": slavic.text_rec is not None and english.text_rec is not None,
+        "slavicModelLoaded": slavic.text_rec is not None,
+        "englishModelLoaded": english.text_rec is not None,
         "russianSmoke": russian_ok,
         "englishSmoke": english_ok,
         "recognizedText": recognized,
