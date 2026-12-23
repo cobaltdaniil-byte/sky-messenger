@@ -286,7 +286,7 @@ try:
     with open(ai_source, "rb") as f:
         ai_module = f.read()
     browser_ai_source = re.sub(r"\bexport\s+(?=(?:const|function)\b)", "", ai_module.decode("utf-8"))
-    browser_ai_source += "\n;window.MajesticAI = Object.freeze({ splitRecipientInput, deduplicateRecipients, extractNamedRecipients, formatPaddleOcrItems, parseCourtDocuments });\n"
+    browser_ai_source += "\n;window.MajesticAI = Object.freeze({ splitRecipientInput, deduplicateRecipients, extractNamedRecipients, parseCourtDocuments });\n"
     browser_ai = browser_ai_source.encode("utf-8")
     if b"MAJESTIC GOVERNMENT" not in html or b"majestic-ai.browser.js" not in html:
         raise RuntimeError("The uploaded staff HTML does not contain the expected title or classic browser parser reference.")
@@ -983,7 +983,7 @@ server {
         proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto \$scheme;
         proxy_connect_timeout 5s;
-        proxy_read_timeout 240s;
+        proxy_read_timeout 600s;
         # Authenticated local OCR can process a multi-page scanned PDF on the single-CPU VDS.
         client_max_body_size 60m;
     }
