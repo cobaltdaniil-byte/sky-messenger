@@ -103,7 +103,7 @@ def _select_recognition(eslav_text: str, eslav_score: float, english_text: str, 
 
     # A clear script match wins; score comparisons handle Latin names embedded in Russian lines.
     if eslav_cyrillic >= 2 and eslav_cyrillic > eslav_latin:
-        if english_cyrillic == 0 and english_score > eslav_score + 0.12:
+        if english_cyrillic == 0 and english_score > eslav_score + 0.25:
             return english_text
         return eslav_text
     if english_latin >= 3 and english_latin > english_cyrillic:
