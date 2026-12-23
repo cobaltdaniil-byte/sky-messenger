@@ -1868,6 +1868,7 @@ class Tests(unittest.TestCase):
         self.assertIn('.person-number-save,.person-number-copy {', page)
         self.assertIn('background:#ffe1ea; color:#c90048;', page)
         self.assertIn(".task-notice-phone-control .person-number-copy", page)
+        self.assertIn("font-size:11.5px", page)
         self.assertIn("function renderPersonNumberControl(control)", page)
         self.assertIn("const hasSavedNumber = personNumberSaved.has(key)", page)
         self.assertIn("if (hasSavedNumber && !isEditing)", page)
