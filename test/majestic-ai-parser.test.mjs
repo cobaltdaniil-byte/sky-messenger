@@ -9,12 +9,15 @@ import { parseCourtDocuments, deduplicateRecipients, splitRecipientInput, extrac
 
 test("the full inline task-analysis module is valid JavaScript before deployment", () => {
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
-  const scripts = [...page.matchAll(/<script type="module">([\\s\\S]*?)<\\/script>/g)];
-  assert.equal(scripts.length, 1, "the page must have one inline ES module");
+  const openTag = '<script type="module">';
+  const start = page.indexOf(openTag);
+  const end = page.indexOf("</script>", start);
+  assert.ok(start >= 0 && end > start, "the page must have one inline ES module");
+  assert.equal(page.indexOf(openTag, start + openTag.length), -1, "unexpected second inline ES module");
   const directory = mkdtempSync(join(tmpdir(), "majestic-inline-module-"));
   const file = join(directory, "inline-module.mjs");
   try {
-    writeFileSync(file, scripts[0][1], "utf8");
+    writeFileSync(file, page.slice(start + openTag.length, end), "utf8");
     const checked = spawnSync(process.execPath, ["--check", file], { encoding: "utf8" });
     assert.equal(checked.status, 0, checked.stderr || checked.stdout || "inline module syntax check failed");
   } finally {
