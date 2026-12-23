@@ -71,6 +71,7 @@ MAX_TASK_REQUEST_BODY = 56 * 1024 * 1024
 MAX_OCR_FILE_BYTES = 20 * 1024 * 1024
 MAX_OCR_REQUEST_BODY = 30 * 1024 * 1024
 TASK_DOCUMENTS_PATH = Path(os.environ.get("MAJESTIC_TASK_DOCUMENTS_PATH", "/var/lib/majestic-government/task-documents"))
+OCR_MODEL_PATH = Path(os.environ.get("MAJESTIC_OCR_MODEL_ROOT", "/var/lib/majestic-government/ocr-models"))
 TASK_FILE_TYPES = {
     ".pdf": ("application/pdf", True),
     ".png": ("image/png", True),
@@ -732,6 +733,21 @@ def password_matches(password: str, encoded: str) -> bool:
         )
         return hmac.compare_digest(digest.hex(), digest_hex)
     except (ValueError, TypeError):
+        return False
+
+
+def local_ocr_runtime_ready() -> bool:
+    """Check that the pinned CPU engine and both required ONNX models are present."""
+    try:
+        if not (Path(__file__).with_name("ocr_engine.py").is_file()
+                and Path(__file__).with_name("rapidocr-config.yaml").is_file()):
+            return False
+        models = [path.name for path in OCR_MODEL_PATH.glob("*.onnx")]
+        detector = any("PP-OCRv5_det" in name for name in models)
+        recognizer = any("eslav_PP-OCRv5_rec" in name for name in models)
+        classifier = any("PP-LCNet" in name for name in models)
+        return detector and recognizer and classifier
+    except OSError:
         return False
 
 
@@ -3799,6 +3815,8 @@ class Handler(BaseHTTPRequestHandler):
                 if legacy and legacy["document_storage_name"]:
                     rows = [legacy]
 
+        if document_id is not None and not rows:
+            return None
         if not rows:
             return {
                 "documentsTotal": 0,
@@ -4056,7 +4074,7 @@ class Handler(BaseHTTPRequestHandler):
             extension = Path(document_name).suffix.lower()
             file_type = TASK_FILE_TYPES.get(extension)
             if not file_type:
-                raise ValueError("Файл «" + document_name + "»: поддерживаются только PDF, PNG, JPG, WEBP и TXT.")
+                raise ValueError("Файл «" + document_name + "»: поддерживаются PDF, PNG, JPG/JPEG, WEBP, BMP, TIFF, DOC/DOCX, ODT, RTF и TXT.")
             raw_base64 = str(raw_file.get("fileBase64") or "").strip()
             if not raw_base64 or len(raw_base64) > ((MAX_TASK_FILE_BYTES + 2) // 3) * 4 + 8:
                 raise ValueError("Файл «" + document_name + "» пустой или превышает ограничение 12 МБ.")
@@ -4495,7 +4513,7 @@ class Handler(BaseHTTPRequestHandler):
             extension = Path(document_name).suffix.lower()
             file_type = TASK_FILE_TYPES.get(extension)
             if not file_type:
-                raise ValueError("Файл «" + document_name + "»: поддерживаются только PDF, PNG, JPG, WEBP и TXT.")
+                raise ValueError("Файл «" + document_name + "»: поддерживаются PDF, PNG, JPG/JPEG, WEBP, BMP, TIFF, DOC/DOCX, ODT, RTF и TXT.")
             raw_base64 = str(raw_file.get("fileBase64") or "").strip()
             if not raw_base64 or len(raw_base64) > ((MAX_TASK_FILE_BYTES + 2) // 3) * 4 + 8:
                 raise ValueError("Файл «" + document_name + "» пустой или превышает ограничение 12 МБ.")
@@ -4766,6 +4784,8 @@ class Handler(BaseHTTPRequestHandler):
                 "ok": True,
                 "local_llm_enabled": LOCAL_LLM_ENABLED,
                 "local_llm_ready": _local_model_ready(),
+                "local_ocr_ready": local_ocr_runtime_ready(),
+                "local_ocr_engine": "RapidOCR 3.10.1 / PP-OCRv5 eslav / ONNX Runtime CPU",
                 "gemini_enabled": bool(GEMINI_ENABLED and GEMINI_API_KEY),
                 "sambanova_enabled": bool(SAMBANOVA_API_KEY),
                 "groq_enabled": bool(GROQ_API_KEY),
