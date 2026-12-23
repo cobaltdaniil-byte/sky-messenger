@@ -34,43 +34,20 @@ test("the task analyzer is a classic script and the browser parser bundle expose
 });
 
 
-test("routes all document OCR through the private server engine, including staff task attachments", () => {
+test("restores the noon browser OCR for images and scanned PDFs", () => {
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
-  const api = readFileSync(new URL("../deploy/majestic-government/api.py", import.meta.url), "utf8");
-  const engine = readFileSync(new URL("../deploy/majestic-government/ocr_engine.py", import.meta.url), "utf8");
-  const config = readFileSync(new URL("../deploy/majestic-government/rapidocr-config.yaml", import.meta.url), "utf8");
-  const englishConfig = readFileSync(new URL("../deploy/majestic-government/rapidocr-config-en.yaml", import.meta.url), "utf8");
-  assert.ok(page.includes('const TASK_OCR_VERSION = "20261223-rapidocr-server-v3"'));
-  assert.ok(page.includes('requestOcrJson("/api/ocr"'));
-  assert.ok(page.includes('/documents/'));
-  assert.ok(page.includes('"/ocr"'));
+  assert.ok(page.includes('const TASK_OCR_VERSION = "20261223-tesseract-browser-restore-v1"'));
+  assert.ok(page.includes("tesseract.js@5.1.1"));
+  assert.ok(page.includes("createWorker('rus+eng', 1"));
+  assert.ok(page.includes("pdfjs-dist@3.11.174"));
+  assert.ok(page.includes("function prepareOcrCanvas(source)"));
+  assert.ok(page.includes("async function recognizeCanvasInSections(worker, source)"));
+  assert.ok(page.includes("const sectionCount = Math.min(6"));
+  assert.ok(page.includes("Tesseract.js в браузере"));
   assert.ok(page.includes("readTaskDocument(task, item"));
-  assert.ok(page.includes("RapidOCR PP-OCRv5 eslav"));
-  assert.ok(page.includes("600000"));
-  assert.ok(!page.includes("@paddleocr/paddleocr-js"));
-  assert.ok(!page.includes("tesseract.js"));
-  assert.ok(!page.includes("pdfjs-dist"));
-  assert.ok(api.includes('if path == "/api/ocr":'));
-  assert.ok(api.includes("task_document_ocr_match = re.fullmatch"));
-  assert.ok(api.includes("recognize_task_documents(task_id, int(user[\"id\"]), document_id)"));
-  assert.ok(engine.includes("from rapidocr import RapidOCR"));
-  assert.ok(config.includes("lang_type: eslav"));
-  assert.ok(config.includes("ocr_version: PP-OCRv5"));
-  assert.equal(config.match(/ocr_version: PP-OCRv5/g)?.length, 3);
-  assert.equal(englishConfig.match(/ocr_version: PP-OCRv5/g)?.length, 3);
-  assert.ok(englishConfig.includes("lang_type: en"));
-  assert.ok(config.includes("lang_type: eslav"));
-  assert.ok(page.includes("RapidOCR PP-OCRv5 eslav+en"));
-  assert.ok(engine.includes("DOCUMENT_LOCK"));
-  assert.ok(engine.includes("pypdfium2"));
-  assert.ok(engine.includes("LONG_DOCUMENT_TARGET_WIDTH = 2000"));
-  assert.ok(engine.includes("LONG_DOCUMENT_PARTS = 12"));
-  assert.ok(engine.includes("def _find_line_aware_cut_positions"));
-  assert.ok(engine.includes("def _ocr_long_document_image"));
-  assert.ok(engine.includes("MIN_TRUSTED_IMAGE_WIDTH = 600"));
-  assert.ok(page.includes("requiresManualReview"));
-  assert.ok(page.includes("OCR-фрагментов"));
-  assert.ok(api.includes('"requiresManualReview": raw.get("requiresManualReview") is True'));
+  assert.ok(!page.includes('requestOcrJson("/api/ocr"'));
+  assert.ok(!page.includes("LONG_DOCUMENT_PARTS = 12"));
+  assert.ok(page.includes("Tesseract.js 5.1.1 rus+eng · browser"));
 });
 
 test("supports PNG, JPEG, TIFF, PDF and common office document formats through one OCR service", () => {
@@ -468,15 +445,15 @@ test("supports common Russian and English act-number caption labels and excludes
   assert.equal(parseCourtDocuments("Номер акта: 22.02.2026").actNumber, "");
 });
 
-test("task analysis uses RapidOCR server version and preserves classic parser bootstrap", () => {
+test("task analysis uses restored browser Tesseract OCR and preserves classic parser bootstrap", () => {
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
-  assert.ok(page.includes('const TASK_OCR_VERSION = "20261223-rapidocr-server-v3"'));
+  assert.ok(page.includes('const TASK_OCR_VERSION = "20261223-tesseract-browser-restore-v1"'));
   assert.ok(page.includes("window.__majesticModuleLoadError"));
   assert.ok(page.includes("Модуль анализа документов не запустился"));
   assert.ok(page.includes("majestic-ai.browser.js?v=20261223-classic-v1"));
   assert.ok(!page.includes("@paddleocr/paddleocr-js"));
-  assert.ok(!page.includes("tesseract.js"));
-  assert.ok(!page.includes("pdfjs-dist"));
+  assert.ok(page.includes("tesseract.js@5.1.1"));
+  assert.ok(page.includes("pdfjs-dist@3.11.174"));
 });
 test("rejects one-token OCR fragments even when they follow a participant role", () => {
   const singleToken = parseCourtDocuments("Участник: Walis. ОПРЕДЕЛИЛ: 1. Уведомить Walis о публикации акта.");
@@ -895,7 +872,7 @@ test("task analysis explicitly drains queued cards after the module becomes read
   assert.ok(page.includes('window.addEventListener("unhandledrejection"'));
   assert.ok(!page.includes('window.addEventListener("majestic:task-analysis-ready", startTaskAnalysis'));
   assert.equal((page.match(/window.addEventListener\("unhandledrejection"/g) || []).length, 1);
-  assert.ok(!page.includes("tesseract.js"));
+  assert.ok(page.includes("tesseract.js@5.1.1"));
 });
 
 test("classic parser bootstrap reports missing bundle and deduplicates task-list loads", () => {
@@ -912,7 +889,7 @@ test("classic parser bootstrap reports missing bundle and deduplicates task-list
 
 test("incomplete saved OCR analyses are reprocessed after the task OCR version changes", () => {
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
-  assert.match(page, /const TASK_OCR_VERSION = "20261223-rapidocr-server-v3"/);
+  assert.match(page, /const TASK_OCR_VERSION = "20261223-tesseract-browser-restore-v1"/);
   assert.match(page, /saved\.analysis\.ocrVersion !== TASK_OCR_VERSION/);
   assert.match(page, /rebuildFromSources: true/);
 });
