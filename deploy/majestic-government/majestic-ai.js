@@ -376,7 +376,28 @@ function removeSignatureAndOcrNoise(point) {
   let cutAt = -1;
   for (const marker of signatureMarkers) {
     const match = marker.exec(result);
-    if (match && (cutAt < 0 || match.index < cutAt)) cutAt = match.index;
+    if (!match) continue;
+    const prefix = result.slice(0, match.index);
+    const lastSentenceBoundary = Math.max(
+      prefix.lastIndexOf("."),
+      prefix.lastIndexOf("!"),
+      prefix.lastIndexOf("?"),
+      prefix.lastIndexOf("\\n")
+    );
+    const lastNoticeVerb = Math.max(
+      prefix.lastIndexOf("уведом"),
+      prefix.lastIndexOf("извест"),
+      prefix.lastIndexOf("оповест"),
+      prefix.lastIndexOf("сообщ"),
+      prefix.lastIndexOf("направ"),
+      prefix.lastIndexOf("вруч"),
+      prefix.lastIndexOf("достав"),
+      prefix.lastIndexOf("ознаком")
+    );
+    // A judge's name after an explicit notification verb is a real recipient,
+    // not a signature overlay. Signature noise after sentence end is still cut.
+    if (lastNoticeVerb > lastSentenceBoundary) continue;
+    if (cutAt < 0 || match.index < cutAt) cutAt = match.index;
   }
   if (cutAt >= 0) result = result.slice(0, cutAt).trim();
 
