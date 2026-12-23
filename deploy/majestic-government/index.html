@@ -433,6 +433,9 @@
     .task-card-meta{margin-top:8px;color:#9296a0;font-size:9px;line-height:1.5}
     .task-card-meta>.task-completion-summary{margin-top:7px;color:#c90048;font-size:10px;font-weight:850}
     .task-card-actions{display:flex;align-items:center;flex-wrap:wrap;gap:9px;margin-top:12px}
+    .task-recognition-refresh{display:inline-flex;align-items:center;justify-content:center;min-height:42px;padding:0 15px;border:1px solid #e8bfd0;border-radius:12px;background:#fff5f8;color:#bd174e;font-size:11px;font-weight:850}
+    .task-recognition-refresh:hover:not(:disabled){background:#ffe5ed;border-color:#e4a5ba}
+    .task-recognition-refresh:disabled{opacity:.62;cursor:wait}
     .task-open-document{min-height:34px;padding:0 11px;border:1px solid #f1c0cf;border-radius:9px;background:#fff5f8;color:#c90048;font-size:10px;font-weight:800}
     .task-complete-button{display:inline-flex;align-items:center;justify-content:center;min-height:42px;padding:0 19px;border:0;border-radius:12px;background:linear-gradient(110deg,#ff4b92,#d90057);color:#fff;font-size:12px;font-weight:850;box-shadow:0 8px 18px rgba(217,0,87,.2)}
     .task-complete-button:hover:not(:disabled){filter:brightness(.98);box-shadow:0 10px 24px rgba(217,0,87,.25)}
@@ -1114,6 +1117,51 @@
         noticePanel.hidden = completed;
         taskMain.append(documentsColumn,noticePanel);
 
+        const refreshRecognitionButton = document.createElement("button");
+        refreshRecognitionButton.type = "button";
+        refreshRecognitionButton.className = "task-recognition-refresh";
+        refreshRecognitionButton.textContent = "Обновить распознавание";
+        refreshRecognitionButton.title = "Заново прочитать оригинальные вложения и полностью обновить распознанные сведения.";
+        refreshRecognitionButton.addEventListener("click", async () => {
+          refreshRecognitionButton.disabled = true;
+          refreshRecognitionButton.textContent = "Повторно распознаём…";
+          noticePanel.hidden = false;
+          noticePanel.dataset.analysisReady = "false";
+          noticeStatus.textContent = "Подготавливаем повторное чтение оригинальных файлов…";
+          noticeContent.replaceChildren();
+          try {
+            if (typeof window.__majesticAnalyzeTaskCard !== "function") {
+              await new Promise((resolve,reject) => {
+                let timeout = 0;
+                const onReady = () => { window.clearTimeout(timeout); resolve(); };
+                window.addEventListener("majestic:task-analysis-ready",onReady,{once:true});
+                timeout = window.setTimeout(() => {
+                  window.removeEventListener("majestic:task-analysis-ready",onReady);
+                  const detail = [window.__majesticModuleLoadError,window.__majesticModuleInitStage].filter(Boolean).join(" · ");
+                  reject(new Error("Модуль распознавания не запустился за 5 секунд." + (detail ? " " + detail : "")));
+                },5000);
+                if (typeof window.__majesticAnalyzeTaskCard === "function") {
+                  window.removeEventListener("majestic:task-analysis-ready",onReady);
+                  window.clearTimeout(timeout);
+                  resolve();
+                }
+              });
+            }
+            if (typeof window.__majesticAnalyzeTaskCard !== "function") {
+              throw new Error("Анализатор документов недоступен. " + (window.__majesticModuleLoadError || window.__majesticModuleInitStage || ""));
+            }
+            const refreshed = await window.__majesticAnalyzeTaskCard(task,noticePanel,{force:true});
+            if (refreshed?.error) throw new Error(refreshed.error);
+            if (refreshed?.saveError) throw new Error("Распознавание выполнено, но результат не сохранён: " + refreshed.saveError);
+          } catch (error) {
+            noticeStatus.textContent = "Не удалось обновить распознавание: " + (error?.message || "неизвестная ошибка");
+          } finally {
+            refreshRecognitionButton.disabled = false;
+            refreshRecognitionButton.textContent = "Обновить распознавание";
+          }
+        });
+        cardActions.prepend(refreshRecognitionButton);
+
         card.append(head,description,meta,taskMain,cardActions);
         let analysisBootstrapTimer = 0;
         const startTaskAnalysis = () => {
@@ -1642,6 +1690,7 @@
       const TASK_OCR_VERSION = "20261223-ppocrv5-browser-v3";
       const taskAnalysisCache = new Map();
       const taskAnalysisDataByPanel = new WeakMap();
+      const taskAnalysisRunTokenByPanel = new WeakMap();
       let taskAnalysisQueue = Promise.resolve();
       const personNumberCache = new Map();
       const personNumberSaved = new Set();
@@ -2820,13 +2869,46 @@
           " · Уведомлений: " + noticeCount;
       }
 
-      async function analyzeTaskCard(task, panel) {
+      async function analyzeTaskCard(task, panel, options = {}) {
+        const runToken = (taskAnalysisRunTokenByPanel.get(panel) || 0) + 1;
+        taskAnalysisRunTokenByPanel.set(panel,runToken);
         const documents = Array.isArray(task.documents) ? task.documents : [];
         const cacheKey = String(task.id) + ":" + documents.map(item => String(item.id || item.document_name || "")).join("|");
-        let analysis = taskAnalysisCache.get(cacheKey);
+        const forceRecognition = options.force === true;
+        if (forceRecognition) taskAnalysisCache.delete(cacheKey);
+        let analysis = forceRecognition ? null : taskAnalysisCache.get(cacheKey);
         if (!analysis) {
           const status = panel.querySelector(".task-notice-status");
           analysis = (async () => {
+            if (forceRecognition) {
+              status.textContent = "Заново читаем оригинальные вложения локально в браузере…";
+              const forcedBuild = taskAnalysisQueue.then(() => buildTaskAnalysis(task,status));
+              taskAnalysisQueue = forcedBuild.then(() => undefined, () => undefined);
+              const generated = await forcedBuild;
+              const allDocumentsRead = generated.documentsTotal > 0 &&
+                generated.documentsRead === generated.documentsTotal &&
+                Array.isArray(generated.sourceDocuments) &&
+                generated.sourceDocuments.length >= generated.documentsTotal &&
+                generated.sourceDocuments.every(item => String(item?.text || "").trim());
+              if (!allDocumentsRead || generated.failures?.length || generated.error) {
+                return {
+                  ...generated,
+                  error: "Повторное распознавание завершилось не полностью. Прочитано файлов: " +
+                    generated.documentsRead + " из " + generated.documentsTotal +
+                    ". Старый сохранённый результат не изменён. " + (generated.error || (generated.failures || []).join("; "))
+                };
+              }
+              const stored = await taskNoticeApi(task.id,"POST",{
+                ...generated,
+                rebuildFromSources: true,
+                ocrVersion: TASK_OCR_VERSION
+              });
+              return {
+                ...stored.analysis,
+                persisted: true,
+                persistedAt: stored.created_at
+              };
+            }
             status.textContent = "Загружаем сохранённый результат уведомлений…";
             const saved = await taskNoticeApi(task.id, "GET");
             if (saved.analysis) {
@@ -2981,6 +3063,7 @@
         }
         try {
           const result = await analysis;
+          if (taskAnalysisRunTokenByPanel.get(panel) !== runToken) return result;
           renderTaskNoticePanel(panel,result);
           updateTaskCompletionSummary(task,panel,result);
           if (result.error || result.saveError) taskAnalysisCache.delete(cacheKey);
