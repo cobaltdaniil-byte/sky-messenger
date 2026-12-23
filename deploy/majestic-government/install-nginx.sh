@@ -51,7 +51,7 @@ if ! swapon --noheadings --show=NAME 2>/dev/null | grep -Fxq "$SWAP_FILE"; then
 fi
 FSTAB_SWAP_ENTRY="$SWAP_FILE none swap sw,nofail 0 0"
 if ! grep -Fqx "$FSTAB_SWAP_ENTRY" /etc/fstab; then
-  printf '%s\\n' "$FSTAB_SWAP_ENTRY" >> /etc/fstab
+  printf '%s\n' "$FSTAB_SWAP_ENTRY" >> /etc/fstab
 fi
 echo "MAJESTIC_PERSISTENT_SWAP=2G"
 free -m | awk '/^Mem:/ {print "MAJESTIC_RAM_AVAILABLE_MIB=" $7} /^Swap:/ {print "MAJESTIC_SWAP_TOTAL_MIB=" $2; print "MAJESTIC_SWAP_FREE_MIB=" $4}'
