@@ -4825,6 +4825,52 @@ class Handler(BaseHTTPRequestHandler):
         if not self.request_origin_valid():
             self.send_json(403, {"error": "Запрос отклонён проверкой источника."})
             return
+        if path == "/api/ocr":
+            user = self.require_user()
+            if not user:
+                return
+            if not limited("manual-ocr:" + str(user["id"]), 8, 300):
+                self.send_json(429, {"error": "Слишком много запусков распознавания. Повторите через несколько минут."})
+                return
+            try:
+                data = self.read_json(MAX_OCR_REQUEST_BODY)
+                result = self.recognize_manual_document(data)
+            except ValueError as exc:
+                self.send_json(400, {"error": str(exc)})
+                return
+            except (OSError, RuntimeError, ImportError) as exc:
+                self.send_json(503, {"error": "Локальный распознаватель временно недоступен: " + str(exc)[:220]})
+                return
+            except Exception as exc:
+                self.send_json(503, {"error": "Локальное распознавание не удалось (" + type(exc).__name__ + ")."})
+                return
+            self.send_json(200, {
+                **result,
+                "message": "Документ обработан локально на сервере MAJESTIC GOVERNMENT.",
+            })
+            return
+        task_ocr_match = re.fullmatch(r"/api/tasks/(\\d+)/ocr", path)
+        if task_ocr_match:
+            user = self.require_user()
+            if not user:
+                return
+            task_id = int(task_ocr_match.group(1))
+            if not limited("task-ocr:" + str(user["id"]), 8, 300):
+                self.send_json(429, {"error": "Слишком много запусков распознавания заданий. Повторите через несколько минут."})
+                return
+            try:
+                result = self.recognize_task_documents(task_id, int(user["id"]))
+            except (OSError, RuntimeError, ImportError) as exc:
+                self.send_json(503, {"error": "Локальный распознаватель временно недоступен: " + str(exc)[:220]})
+                return
+            except Exception as exc:
+                self.send_json(503, {"error": "Локальное распознавание задания не удалось (" + type(exc).__name__ + ")."})
+                return
+            if result is None:
+                self.send_json(404, {"error": "Задание не найдено или не назначено вам."})
+                return
+            self.send_json(200, result)
+            return
         edit_task_match = re.fullmatch(r"/api/admin/tasks/(\d+)/edit", path)
         if edit_task_match:
             admin = self.require_admin()
