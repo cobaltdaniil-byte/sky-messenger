@@ -335,7 +335,7 @@ jobs:
           grep -q "parseCourtDocuments" "$RUNNER_TEMP/majestic-gov-public.js"
           grep -q "extractLabelledActNumber" "$RUNNER_TEMP/majestic-gov-public.js"
           grep -q "extractParticipantSectionNames" "$RUNNER_TEMP/majestic-gov-public.js"
-          grep -q "majestic-ai.js?v=20261223-format-v4" "$RUNNER_TEMP/majestic-gov-public.html"
+          grep -q "majestic-ai.js?v=20261223-format-v5" "$RUNNER_TEMP/majestic-gov-public.html"
            HEALTH_JSON="$(curl --noproxy '*' -4 -fsS --max-time 15 https://gov.cobaltinc.ru/api/health)"
            grep -q '"ok":true' <<<"$HEALTH_JSON"
            grep -q '"local_llm_enabled":' <<<"$HEALTH_JSON"
