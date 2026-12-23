@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
-import { parseCourtDocuments, deduplicateRecipients, splitRecipientInput, extractNamedRecipients } from "../deploy/majestic-government/majestic-ai.js";
+import { parseCourtDocuments, deduplicateRecipients, splitRecipientInput, extractNamedRecipients, formatPaddleOcrItems } from "../deploy/majestic-government/majestic-ai.js";
 
 const pageOne =
   "ОКРУЖНОЙ СУД ШТАТА САН-АНДРЕАС\n" +
@@ -795,3 +795,28 @@ test("shows saved recipient phone numbers with copy and inline edit controls", (
   assert.match(page, /\.person-number-edit/);
 });
 
+
+
+test("formats PaddleOCR line boxes in visual reading order and joins fragments on the same row", () => {
+  const polygon = (left, top, right, bottom) => [
+    [left, top], [right, top], [right, bottom], [left, bottom]
+  ];
+  const text = formatPaddleOcrItems([
+    { text: "№ 829-01", score: 0.99, poly: polygon(420, 20, 560, 42) },
+    { text: "ОПРЕДЕЛЕНИЕ", score: 0.98, poly: polygon(30, 19, 250, 41) },
+    { text: "от 22.12.2026", score: 0.97, poly: polygon(30, 65, 200, 86) },
+    { text: "  Окружной   суд ", score: 0.95, poly: polygon(30, 100, 260, 121) }
+  ]);
+  assert.equal(text, "ОПРЕДЕЛЕНИЕ № 829-01\\nот 22.12.2026\\nОкружной суд");
+});
+
+test("ignores empty and malformed PaddleOCR detections without losing valid text", () => {
+  const polygon = [[10, 10], [100, 10], [100, 30], [10, 30]];
+  const text = formatPaddleOcrItems([
+    { text: "   ", score: 0.99, poly: polygon },
+    { text: "Постановил", score: 0.91, poly: polygon },
+    { text: "noise", score: 0.8, poly: [[1, 2], [3, 4]] },
+    { text: "22.12.2026", score: 0.9, poly: [[NaN, 10], [20, 10], [20, 20], [10, 20]] }
+  ]);
+  assert.equal(text, "Постановил");
+});
