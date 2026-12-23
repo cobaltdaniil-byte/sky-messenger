@@ -893,13 +893,16 @@
         if(view==="tasks")loadTaskCenter();
         else if(view!=="builder"&&view!=="assistant")loadLibrary(view);
       }
+      window.__majesticModuleInitStage = "Ожидаем запуска модуля анализа документов";
       function reportTaskModuleFailure(message) {
         const detail = String(message || "Браузер не сообщил подробности ошибки.").slice(0, 360);
         window.__majesticModuleLoadError = detail;
-        const pending = window.__majesticPendingTaskCards;
-        if (!Array.isArray(pending)) return;
-        pending.forEach(entry => {
-          const panel = entry?.panel;
+        const pending = Array.isArray(window.__majesticPendingTaskCards) ? window.__majesticPendingTaskCards : [];
+        const panels = new Set([
+          ...pending.map(entry => entry?.panel).filter(Boolean),
+          ...document.querySelectorAll(".task-notice-panel")
+        ]);
+        panels.forEach(panel => {
           if (!panel?.isConnected || panel.dataset.analysisReady === "true") return;
           const status = panel.querySelector(".task-notice-status");
           if (status) {
@@ -910,18 +913,23 @@
           }
         });
       }
+      window.addEventListener("majestic:task-analysis-error", event => {
+        reportTaskModuleFailure(event.detail || "Ошибка загрузки ES-модуля распознавания.");
+      });
       window.addEventListener("error", event => {
         const source = String(event.filename || event.target?.src || "");
         const message = String(event.message || "");
         const pending = window.__majesticPendingTaskCards;
-        if (/majestic-ai\.js|Failed to load module script|module script/i.test(source + " " + message) ||
-            (Array.isArray(pending) && pending.length)) {
-          reportTaskModuleFailure(message || source || "Не удалось выполнить модуль анализа документов.");
+        const modulePending = window.__majesticModuleInitStage !== "Анализатор заданий зарегистрирован";
+        if (modulePending && (/majestic-ai\.js|Failed to load module script|module script|script error|unexpected token/i.test(source + " " + message) ||
+            (Array.isArray(pending) && pending.length && message))) {
+          reportTaskModuleFailure(message || source || "Браузер не выполнил модуль анализа документов.");
         }
       }, true);
       window.addEventListener("unhandledrejection", event => {
         const pending = window.__majesticPendingTaskCards;
-        if (Array.isArray(pending) && pending.length) {
+        const modulePending = window.__majesticModuleInitStage !== "Анализатор заданий зарегистрирован";
+        if (modulePending && (Array.isArray(pending) && pending.length || window.__majesticModuleInitStage)) {
           const reason = event.reason;
           reportTaskModuleFailure(reason?.message || reason || "Ошибка загрузки модуля анализа документов.");
         }
@@ -1148,7 +1156,7 @@
               });
             }
             if (typeof window.__majesticAnalyzeTaskCard !== "function") {
-              throw new Error("Анализатор документов недоступен. " + (window.__majesticModuleLoadError || window.__majesticModuleInitStage || ""));
+              throw new Error("Анализатор документов недоступен. " + (window.__majesticModuleLoadError || window.__majesticModuleInitStage || "Модуль не зарегистрирован."));
             }
             const refreshed = await window.__majesticAnalyzeTaskCard(task,noticePanel,{force:true});
             if (refreshed?.error) throw new Error(refreshed.error);
@@ -1204,7 +1212,9 @@
             const stage = window.__majesticModuleInitStage
               ? " Этап: " + window.__majesticModuleInitStage + "."
               : " Этап: модуль не начал выполнение.";
-            noticeStatus.textContent = "Модуль анализа документов не запустился. Задание и вложения сохранены." + detail + stage;
+            noticeStatus.textContent = window.__majesticModuleLoadError
+              ? "Ошибка запуска анализа документов: " + window.__majesticModuleLoadError + stage
+              : "Модуль анализа документов не запустился. Задание и вложения сохранены." + detail + stage;
           }, 5000);
         }
         return card;
@@ -1522,10 +1532,21 @@
   </script>
 
   <script type="module">
-    import { parseCourtDocuments, deduplicateRecipients, splitRecipientInput, extractNamedRecipients } from "./majestic-ai.js?v=20261223-ppocrv5-browser-v3";
-
-    window.__majesticModuleInitStage = "ES-модуль загружен; начало инициализации";
-    (() => {
+    window.__majesticModuleInitStage = "ES-модуль запущен; загружаем модуль распознавания";
+    let majesticParserExports;
+    try {
+      majesticParserExports = await import("./majestic-ai.js?v=20261223-ppocrv5-browser-v4");
+    } catch (error) {
+      const detail = String(error?.message || error || "Не удалось загрузить majestic-ai.js").slice(0, 360);
+      window.__majesticModuleInitStage = "Ошибка загрузки majestic-ai.js";
+      window.__majesticModuleLoadError = detail;
+      window.dispatchEvent(new CustomEvent("majestic:task-analysis-error", { detail }));
+      throw error;
+    }
+    const { parseCourtDocuments, deduplicateRecipients, splitRecipientInput, extractNamedRecipients } = majesticParserExports;
+    window.__majesticModuleInitStage = "Парсер загружен; инициализируем форму и анализ заданий";
+    try {
+      (() => {
       const ids = ['recipient', 'caseType', 'caseNumber', 'court', 'documentType', 'actDate', 'actNumber', 'usssInstructions', 'participantClarifications', 'agent', 'staticId'];
       const $ = id => document.getElementById(id);
       const value = id => $(id).value.trim();
@@ -1687,7 +1708,7 @@
       }
 
 
-      const TASK_OCR_VERSION = "20261223-ppocrv5-browser-v3";
+      const TASK_OCR_VERSION = "20261223-ppocrv5-browser-v4";
       const taskAnalysisCache = new Map();
       const taskAnalysisDataByPanel = new WeakMap();
       const taskAnalysisRunTokenByPanel = new WeakMap();
@@ -3261,7 +3282,13 @@
       renderFiles();
       render();
       hydrateStaffProfile();
-    })();
+      })();
+    } catch (error) {
+      const detail = String(error?.message || error || "Ошибка инициализации анализатора.").slice(0, 360);
+      window.__majesticModuleInitStage = "Ошибка инициализации модуля";
+      window.__majesticModuleLoadError = detail;
+      window.dispatchEvent(new CustomEvent("majestic:task-analysis-error", { detail }));
+    }
   </script>
 </body>
 </html>
