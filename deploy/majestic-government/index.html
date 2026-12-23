@@ -1484,39 +1484,32 @@
           return key && !personNumberLookupDone.has(key) && !personNumberLookupPending.has(key);
         });
         if (!missing.length) return;
+        const requestedKeys = new Set(missing.map(normalizePersonKey));
         missing.forEach(name => personNumberLookupPending.add(normalizePersonKey(name)));
+        document.querySelectorAll(".person-number-control").forEach(control => {
+          if (requestedKeys.has(control.dataset.personKey) && control.dataset.edited !== "true") {
+            renderPersonNumberControl(control);
+          }
+        });
         try {
-          const data = await personDirectoryRequest('/api/people/numbers/lookup', { names: missing });
+          const data = await personDirectoryRequest("/api/people/numbers/lookup", { names: missing });
           (data.people || []).forEach(person => {
             const key = normalizePersonKey(person.name);
             if (!key) return;
-            personNumberCache.set(key, String(person.number || ''));
+            personNumberCache.set(key, String(person.number || ""));
             personNumberSaved.add(key);
           });
-          document.querySelectorAll('.person-number-input').forEach(input => {
-            const key = input.dataset.personKey;
-            if (personNumberCache.has(key) && input.dataset.edited !== 'true') {
-              input.value = personNumberCache.get(key);
-              const status = input.parentElement.querySelector('.person-number-status');
-              if (status) status.textContent = 'Из базы';
-              const phoneDisplay = input.parentElement.parentElement?.querySelector('[data-phone-display]');
-              if (phoneDisplay) phoneDisplay.textContent = '№ ' + personNumberCache.get(key);
-            }
-          });
-          const requestedKeys = new Set(missing.map(normalizePersonKey));
-          document.querySelectorAll('.person-number-status[data-lookup-for]').forEach(status => {
-            const key = status.dataset.lookupFor;
-            if (!requestedKeys.has(key) || personNumberSaved.has(key)) return;
-            const input = status.parentElement.querySelector('.person-number-input');
-            if (input && input.dataset.edited !== 'true') {
-              status.textContent = input.value.trim() ? 'Номер можно сохранить в базу' : 'В базе номера нет';
-            }
+          document.querySelectorAll(".person-number-control").forEach(control => {
+            const key = control.dataset.personKey;
+            if (!requestedKeys.has(key)) return;
+            control.dataset.lookupError = "false";
+            if (control.dataset.edited !== "true") renderPersonNumberControl(control);
           });
         } catch (error) {
-          document.querySelectorAll('.person-number-status[data-lookup-for]').forEach(status => {
-            if (missing.some(name => normalizePersonKey(name) === status.dataset.lookupFor)) {
-              status.textContent = 'Не удалось загрузить';
-            }
+          document.querySelectorAll(".person-number-control").forEach(control => {
+            if (!requestedKeys.has(control.dataset.personKey)) return;
+            control.dataset.lookupError = "true";
+            if (control.dataset.edited !== "true") renderPersonNumberControl(control);
           });
         } finally {
           missing.forEach(name => {
@@ -1524,7 +1517,144 @@
             personNumberLookupPending.delete(key);
             personNumberLookupDone.add(key);
           });
+          document.querySelectorAll(".person-number-control").forEach(control => {
+            if (requestedKeys.has(control.dataset.personKey) && control.dataset.edited !== "true") {
+              renderPersonNumberControl(control);
+            }
+          });
         }
+      }
+
+      function createPersonNumberControl(name, options = {}) {
+        const key = normalizePersonKey(name);
+        const initialNumber = String(options.initialNumber || "").trim();
+        if (initialNumber && !personNumberCache.has(key)) personNumberCache.set(key, initialNumber);
+        const control = document.createElement("div");
+        control.className = "person-number-control" + (options.className ? " " + options.className : "");
+        control.dataset.personKey = key;
+        control.dataset.personName = name;
+        control.dataset.fallbackNumber = initialNumber;
+        control.dataset.edited = "false";
+        renderPersonNumberControl(control);
+        return control;
+      }
+
+      function renderPersonNumberControl(control) {
+        const key = control.dataset.personKey;
+        const name = control.dataset.personName || key;
+        const fallbackNumber = String(control.dataset.fallbackNumber || "").trim();
+        const number = String(personNumberCache.get(key) || fallbackNumber).trim();
+        const isEditing = control.dataset.editing === "true";
+        control.replaceChildren();
+
+        if (number && !isEditing) {
+          const display = document.createElement("span");
+          display.className = "person-number-value";
+          display.textContent = "№ " + number;
+          const copy = document.createElement("button");
+          copy.type = "button";
+          copy.className = "person-number-copy";
+          copy.textContent = "Копировать";
+          copy.title = "Скопировать номер телефона";
+          copy.setAttribute("aria-label", "Скопировать номер телефона " + name);
+          copy.addEventListener("click", () => copyText(number, copy));
+          const edit = document.createElement("button");
+          edit.type = "button";
+          edit.className = "person-number-edit";
+          edit.textContent = "✎";
+          edit.title = "Изменить номер телефона";
+          edit.setAttribute("aria-label", "Изменить номер телефона " + name);
+          edit.addEventListener("click", () => {
+            control.dataset.editing = "true";
+            control.dataset.edited = "false";
+            renderPersonNumberControl(control);
+          });
+          control.append(display, copy, edit);
+          return;
+        }
+
+        if (!number && personNumberLookupPending.has(key) && !isEditing) {
+          const pending = document.createElement("span");
+          pending.className = "person-number-status";
+          pending.textContent = "Проверяем базу…";
+          control.append(pending);
+          return;
+        }
+
+        const input = document.createElement("input");
+        input.type = "text";
+        input.className = "person-number-input";
+        input.inputMode = "tel";
+        input.maxLength = 32;
+        input.placeholder = "Введите номер телефона";
+        input.autocomplete = "tel";
+        input.setAttribute("aria-label", "Номер телефона " + name);
+        input.value = number;
+        input.addEventListener("input", () => {
+          control.dataset.edited = "true";
+          status.textContent = input.value.trim() ? "Не сохранено" : "Введите номер";
+        });
+
+        const save = document.createElement("button");
+        save.type = "button";
+        save.className = "person-number-save";
+        save.textContent = "Сохранить";
+        save.addEventListener("click", async () => {
+          const personNumber = input.value.trim();
+          if (!personNumber) {
+            status.textContent = "Введите номер";
+            input.focus();
+            return;
+          }
+          save.disabled = true;
+          status.textContent = "Сохраняю…";
+          try {
+            const result = await personDirectoryRequest("/api/people/numbers/save", {
+              name,
+              number: personNumber
+            });
+            const savedNumber = String(result.person?.number || personNumber);
+            personNumberCache.set(key, savedNumber);
+            personNumberSaved.add(key);
+            personNumberLookupDone.add(key);
+            control.dataset.fallbackNumber = savedNumber;
+            control.dataset.edited = "false";
+            control.dataset.editing = "false";
+            control.dataset.lookupError = "false";
+            renderPersonNumberControl(control);
+          } catch (error) {
+            status.textContent = error.message || "Не удалось сохранить номер";
+            save.disabled = false;
+          }
+        });
+
+        const status = document.createElement("span");
+        status.className = "person-number-status";
+        status.dataset.lookupFor = key;
+        if (control.dataset.lookupError === "true") {
+          status.textContent = "Не удалось загрузить из базы";
+        } else if (personNumberLookupDone.has(key)) {
+          status.textContent = "В базе номера нет";
+        } else if (isEditing) {
+          status.textContent = "Исправьте номер и сохраните";
+        } else {
+          status.textContent = "";
+        }
+
+        control.append(input, save);
+        if (isEditing) {
+          const cancel = document.createElement("button");
+          cancel.type = "button";
+          cancel.className = "person-number-cancel";
+          cancel.textContent = "Отмена";
+          cancel.addEventListener("click", () => {
+            control.dataset.editing = "false";
+            control.dataset.edited = "false";
+            renderPersonNumberControl(control);
+          });
+          control.append(cancel);
+        }
+        control.append(status);
       }
 
       dateInput.value = localIso;
@@ -1651,58 +1781,8 @@
           const label = document.createElement('div');
           label.className = 'message-recipient';
           label.textContent = name;
-          const personEditor = document.createElement('div');
-          personEditor.className = 'person-number-editor';
-          const personInput = document.createElement('input');
-          personInput.type = 'text';
-          personInput.className = 'person-number-input';
-          personInput.maxLength = 32;
-          personInput.placeholder = 'Номер';
-          personInput.autocomplete = 'off';
-          personInput.setAttribute('aria-label', 'Номер получателя ' + name);
-          const personKey = normalizePersonKey(name);
-          personInput.dataset.personKey = personKey;
-          personInput.dataset.edited = 'false';
-          personInput.value = personNumberCache.get(personKey) || '';
-          const personStatus = document.createElement('span');
-          personStatus.className = 'person-number-status';
-          personStatus.dataset.lookupFor = personKey;
-          personStatus.textContent = personNumberSaved.has(personKey) ? 'Из базы' : '';
-          personInput.addEventListener('input', () => {
-            personNumberCache.set(personKey, personInput.value);
-            personNumberSaved.delete(personKey);
-            personInput.dataset.edited = 'true';
-            personStatus.textContent = personInput.value.trim() ? 'Не сохранено' : '';
-          });
-          const personSave = document.createElement('button');
-          personSave.type = 'button';
-          personSave.className = 'person-number-save';
-          personSave.textContent = 'Сохранить';
-          personSave.addEventListener('click', async () => {
-            const personNumber = personInput.value.trim();
-            if (!personNumber) {
-              personStatus.textContent = 'Введите номер';
-              personInput.focus();
-              return;
-            }
-            personSave.disabled = true;
-            personStatus.textContent = 'Сохраняю…';
-            try {
-              const result = await personDirectoryRequest('/api/people/numbers/save', { name, number: personNumber });
-              const savedNumber = String(result.person?.number || personNumber);
-              personNumberCache.set(personKey, savedNumber);
-              personNumberSaved.add(personKey);
-              personInput.value = savedNumber;
-              personInput.dataset.edited = 'false';
-              personStatus.textContent = 'Сохранено';
-            } catch (error) {
-              personStatus.textContent = error.message || 'Ошибка сохранения';
-            } finally {
-              personSave.disabled = false;
-            }
-          });
-          personEditor.append(personInput, personSave, personStatus);
-          identity.append(label, personEditor);
+          const personNumberControl = createPersonNumberControl(name);
+          identity.append(label, personNumberControl);
           const number = document.createElement('div');
           number.className = 'message-number';
           number.textContent = 'NOTICE ' + String(index + 1).padStart(2, '0');
@@ -2219,71 +2299,11 @@
 
           const phoneBox = document.createElement("div");
           phoneBox.className = "task-notice-phone-box";
-          const number = document.createElement("div");
-          number.className = "task-notice-number";
-          number.dataset.phoneDisplay = "true";
-          number.textContent = phone ? "№ " + phone : "Номер не найден";
-
-          const phoneEditor = document.createElement("div");
-          phoneEditor.className = "person-number-editor task-notice-phone-editor";
-          const phoneInput = document.createElement("input");
-          phoneInput.type = "text";
-          phoneInput.className = "person-number-input";
-          phoneInput.inputMode = "tel";
-          phoneInput.maxLength = 32;
-          phoneInput.placeholder = "Введите номер телефона";
-          phoneInput.autocomplete = "tel";
-          phoneInput.setAttribute("aria-label", "Номер телефона " + name);
-          phoneInput.dataset.personKey = personKey;
-          phoneInput.dataset.edited = "false";
-          phoneInput.value = phone;
-          const phoneStatus = document.createElement("span");
-          phoneStatus.className = "person-number-status";
-          phoneStatus.dataset.lookupFor = personKey;
-          phoneStatus.textContent = personNumberSaved.has(personKey)
-            ? "Из базы"
-            : (phone ? "Контакт — можно сохранить" : "Проверяем базу…");
-          phoneInput.addEventListener("input", () => {
-            personNumberCache.set(personKey, phoneInput.value);
-            personNumberSaved.delete(personKey);
-            phoneInput.dataset.edited = "true";
-            phoneStatus.textContent = phoneInput.value.trim() ? "Не сохранено" : "Введите номер";
+          const phoneControl = createPersonNumberControl(name, {
+            initialNumber: phone,
+            className: "task-notice-phone-control"
           });
-
-          const phoneSave = document.createElement("button");
-          phoneSave.type = "button";
-          phoneSave.className = "person-number-save";
-          phoneSave.textContent = "Сохранить";
-          phoneSave.addEventListener("click", async () => {
-            const personNumber = phoneInput.value.trim();
-            if (!personNumber) {
-              phoneStatus.textContent = "Введите номер";
-              phoneInput.focus();
-              return;
-            }
-            phoneSave.disabled = true;
-            phoneStatus.textContent = "Сохраняю…";
-            try {
-              const saved = await personDirectoryRequest("/api/people/numbers/save", {
-                name,
-                number: personNumber
-              });
-              const savedNumber = String(saved.person?.number || personNumber);
-              personNumberCache.set(personKey, savedNumber);
-              personNumberSaved.add(personKey);
-              personNumberLookupDone.add(personKey);
-              phoneInput.value = savedNumber;
-              phoneInput.dataset.edited = "false";
-              number.textContent = "№ " + savedNumber;
-              phoneStatus.textContent = "Сохранено в общей базе";
-            } catch (error) {
-              phoneStatus.textContent = error.message || "Не удалось сохранить номер";
-            } finally {
-              phoneSave.disabled = false;
-            }
-          });
-          phoneEditor.append(phoneInput,phoneSave,phoneStatus);
-          phoneBox.append(number,phoneEditor);
+          phoneBox.append(phoneControl);
           recipientHead.append(identity,phoneBox);
 
           const body = document.createElement("div");
