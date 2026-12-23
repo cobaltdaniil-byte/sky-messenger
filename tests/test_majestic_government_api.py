@@ -1879,7 +1879,7 @@ class Tests(unittest.TestCase):
         self.assertIn("addEventListener('blur', () => { void lookupPersonNumbers(recipients()); });", page)
         self.assertIn("task-notice-phone-control", page)
         self.assertNotIn("task-notice-phone-editor", page)
-        self.assertIn("void lookupPersonNumbers(result.recipients)", page)
+        self.assertIn("void lookupPersonNumbers(noticeRecipients)", page)
         self.assertIn('personDirectoryRequest("/api/people/numbers/save"', page)
 
 
@@ -1925,6 +1925,21 @@ class Tests(unittest.TestCase):
         self.assertNotIn("meta.append(summary);", admin_page)
         self.assertNotIn("meta.after(summary);", admin_page)
         self.assertIn("card.append(title,meta,actions);", admin_page)
+
+    def test_task_notice_cards_use_only_explicit_instruction_person_recipients(self):
+        page = (pathlib.Path(__file__).resolve().parents[1]
+                / "deploy" / "majestic-government" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("function getConfirmedTaskNoticeRecipients(result)", page)
+        self.assertIn('String(item.kind || "").toLowerCase() !== "person"', page)
+        self.assertIn("const noticeRecipients = getConfirmedTaskNoticeRecipients(result);", page)
+        self.assertIn("noticeRecipients.forEach((name,index) =>", page)
+        self.assertIn("void lookupPersonNumbers(noticeRecipients)", page)
+        self.assertIn("Подтверждённых адресатов:", page)
+        self.assertIn("Круг адресатов — нужно уточнить конкретных лиц", page)
+        self.assertIn("Персональные карточки для этой группы не создаются", page)
+        self.assertIn("if (!instructionAnalysisReady)", page)
+        self.assertNotIn("result.recipients.forEach((name,index) =>", page)
+        self.assertNotIn("void lookupPersonNumbers(result.recipients)", page)
 
     def test_task_completion_uses_pink_button_and_refreshes_for_all_assignees(self):
         page = (pathlib.Path(__file__).resolve().parents[1] / "deploy" / "majestic-government" / "index.html").read_text(encoding="utf-8")
