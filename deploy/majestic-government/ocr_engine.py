@@ -85,8 +85,9 @@ def _ocr_array(image) -> str:
                 interpolation=cv2.INTER_CUBIC,
             )
 
+    engine = _get_engine()
     with ENGINE_LOCK:
-        result = _get_engine()(image, use_det=True, use_cls=True, use_rec=True)
+        result = engine(image, use_det=True, use_cls=True, use_rec=True)
 
     if result is None:
         return ""
@@ -147,10 +148,11 @@ def _read_pdf(path: Path) -> tuple[str, int, int]:
     sections: list[str] = []
     pages_processed = 0
     pages_ocr = 0
-    document = pdfium.PdfDocument(str(path))
     try:
-        if getattr(document, "is_encrypted", False):
-            raise ValueError("PDF защищён паролем; откройте его и сохраните незашифрованную копию.")
+        document = pdfium.PdfDocument(str(path))
+    except Exception as exc:
+        raise ValueError("PDF не удалось открыть. Возможно, он повреждён или защищён паролем.") from exc
+    try:
         total_pages = len(document)
         if total_pages < 1:
             raise ValueError("PDF не содержит страниц.")
@@ -269,18 +271,18 @@ def _read_legacy_doc(path: Path) -> str:
 def _read_rtf(path: Path) -> str:
     """Extract plain text from RTF locally, preserving paragraph boundaries."""
     raw = path.read_bytes()
-    if b"\\x00" in raw[:4096]:
+    if b"\x00" in raw[:4096]:
         raise ValueError("RTF-файл имеет неподдерживаемую бинарную структуру.")
     source = _decode_text(raw)
-    source = re.sub(r"\\\\'[0-9a-fA-F]{2}", " ", source)
-    source = re.sub(r"\\\\u(-?\\d+)\\??", lambda m: chr(int(m.group(1)) % 65536), source)
-    source = re.sub(r"\\\\(par|line|row|page)\\b", "\\n", source)
-    source = re.sub(r"\\\\tab\\b", " ", source)
-    source = re.sub(r"\\\\[a-zA-Z]+-?\\d* ?", " ", source)
+    source = re.sub(r"\\'[0-9a-fA-F]{2}", " ", source)
+    source = re.sub(r"\\u(-?\d+)\??", lambda m: chr(int(m.group(1)) % 65536), source)
+    source = re.sub(r"\\(par|line|row|page)\b", "\n", source)
+    source = re.sub(r"\\tab\b", " ", source)
+    source = re.sub(r"\\[a-zA-Z]+-?\d* ?", " ", source)
     source = source.replace("{", " ").replace("}", " ")
-    source = re.sub(r"\\\\[{}\\\\]", " ", source)
-    source = re.sub(r"[ \\t]+", " ", source)
-    source = re.sub(r"\\n[ \\t]+", "\\n", source)
+    source = re.sub(r"\\[{}\\]", " ", source)
+    source = re.sub(r"[ \t]+", " ", source)
+    source = re.sub(r"\n[ \t]+", "\n", source)
     return source.strip()
 
 
