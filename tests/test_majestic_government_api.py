@@ -1905,7 +1905,8 @@ class Tests(unittest.TestCase):
         admin_page = (root / "admin.html").read_text(encoding="utf-8")
 
         self.assertIn("noticePanel.hidden = completed;", staff_page)
-        self.assertIn("void window.__majesticAnalyzeTaskCard(task, noticePanel);", staff_page)
+        self.assertIn("Promise.resolve()", staff_page)
+        self.assertIn(".then(() => window.__majesticAnalyzeTaskCard(task, noticePanel))", staff_page)
         self.assertIn('edit.textContent = "Редактировать";', admin_page)
         self.assertIn('edit.addEventListener("click", () => openTaskEditor(task,card));', admin_page)
         self.assertIn("card.append(title,meta,actions);", admin_page)
