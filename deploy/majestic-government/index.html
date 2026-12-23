@@ -1417,7 +1417,7 @@
       const localIso = new Date(today.getTime() - today.getTimezoneOffset() * 60000).toISOString().slice(0,10);
       let selectedFiles = [];
       let recognitionWorkerPromise = null;
-      const TASK_OCR_VERSION = "20261223-image-reocr-v4";
+      const TASK_OCR_VERSION = "20261223-image-reocr-v5";
       const taskAnalysisCache = new Map();
       const taskAnalysisDataByPanel = new WeakMap();
       let taskAnalysisQueue = Promise.resolve();
@@ -2030,7 +2030,7 @@
             const trimmed = line.trim();
             if (!trimmed) continue;
             const duplicate = trimmed.length >= 8 &&
-              output.slice(-36).some(previous => similarOcrOverlapLines(previous, trimmed));
+              output.slice(-12).some(previous => similarOcrOverlapLines(previous, trimmed));
             if (!duplicate) output.push(trimmed);
           }
         }
@@ -2111,7 +2111,7 @@
             primaryParsed.recipients.length >= 2) return primary;
         if (typeof worker.setParameters !== 'function') return primary;
 
-        const candidates = [primary];
+        const candidates = [{ text: primary, confidence: 0 }];
         const binaryCanvas = prepareOcrBinaryCanvas(source);
         try {
           // Retry both the enhanced grayscale image and its thresholded
@@ -2126,7 +2126,10 @@
                 await worker.setParameters({ tessedit_pageseg_mode: mode });
                 const result = await worker.recognize(canvas);
                 const candidate = String(result.data.text || '').trim();
-                if (candidate) candidates.push(candidate);
+                if (candidate) candidates.push({
+                  text: candidate,
+                  confidence: Number.isFinite(result.data.confidence) ? result.data.confidence : 0
+                });
               } catch (error) {
                 // One OCR variant failing must not discard the other passes.
               }
@@ -2139,26 +2142,14 @@
         }
 
         const ranked = candidates.map(candidate => ({
-          text: candidate,
-          score: scoreCourtOcrCandidate(candidate)
+          text: candidate.text,
+          // Structured court fields are the primary quality signal. Native
+          // Tesseract confidence breaks ties between otherwise similar passes.
+          score: scoreCourtOcrCandidate(candidate.text) + Math.max(0, candidate.confidence) * 0.2
         })).sort((a, b) => b.score - a.score);
-        const best = ranked[0]?.text || primary;
-        const bestScore = ranked[0]?.score ?? scoreCourtOcrCandidate(primary);
-        // Merge only near-best OCR passes. This recovers a case number or a
-        // participant caption seen by one layout mode without importing
-        // every low-confidence fragment from the whole document.
-        const credible = ranked
-          .filter(item => item.score >= bestScore - 20)
-          .map(item => item.text);
-        const merged = [...new Set(credible)].join("\n\n");
-        const bestParsed = parseCourtDocuments(best);
-        const mergedParsed = parseCourtDocuments(merged);
-        if ((!bestParsed.actNumber && mergedParsed.actNumber) ||
-            (!bestParsed.caseNumber && mergedParsed.caseNumber) ||
-            mergedParsed.recipients.length > bestParsed.recipients.length) {
-          return merged;
-        }
-        return best;
+        // Keep one coherent OCR rendition. Joining full-page alternatives creates
+        // repeated paragraphs and mixes incompatible readings of names/numbers.
+        return ranked[0]?.text || primary;
       }
 
       async function readPdf(file) {
