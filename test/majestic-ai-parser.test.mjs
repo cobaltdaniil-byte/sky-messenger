@@ -421,7 +421,7 @@ test("uses alternate local OCR modes when the first image result lacks core docu
   assert.ok(page.includes("!embeddedParse.actNumber"));
   assert.ok(page.includes("recognizeCanvasWithPreferredEngine(ocrCanvas, statusElement)"));
   assert.ok(page.includes("recognizeCanvasWithFallback(worker, source)"));
-  assert.ok(page.includes("./majestic-ai.js?v=20261223-ppocrv5-browser-classic-v1"));
+  assert.ok(page.includes("majestic-ai.browser.js?v=20261223-classic-v1"));
   assert.ok(page.includes("function formatPaddleOcrItems(items)"));
   assert.ok(page.includes("TASK_OCR_VERSION = \"20261223-ppocrv5-browser-classic-v1\""));
   assert.ok(page.includes("window.setTimeout(() =>"));
@@ -905,7 +905,7 @@ test("classic parser bootstrap reports missing bundle and deduplicates task-list
   assert.ok(page.includes("Ошибка загрузки классического парсера"));
   assert.ok(page.includes("taskCenterLoadPromise"));
   assert.ok(page.includes("loadTaskCenterOnce()"));
-  assert.equal((page.match(/function loadTaskCenter\\(\\)/g) || []).length, 1);
+  assert.equal((page.match(/function loadTaskCenter\(\)/g) || []).length, 1);
 });
 
 test("incomplete saved OCR analyses are reprocessed after the task OCR version changes", () => {
