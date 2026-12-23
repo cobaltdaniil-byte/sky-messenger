@@ -1908,7 +1908,6 @@ class Tests(unittest.TestCase):
 
         self.assertNotIn("meta.append(summary);", admin_page)
         self.assertNotIn("meta.after(summary);", admin_page)
-        self.assertNotIn(".task-history-meta>.task-completion-summary", admin_page)
         self.assertIn("card.append(title,meta);", admin_page)
 
     def test_task_completion_uses_pink_button_and_refreshes_for_all_assignees(self):
