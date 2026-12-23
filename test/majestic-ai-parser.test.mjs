@@ -943,3 +943,11 @@ test("saved task-analysis API requests time out instead of leaving task cards lo
   assert.match(page, /window\.clearTimeout\(timeout\)/);
   assert.match(page, /Сервер не ответил за 30 секунд при загрузке результатов задания/);
 });
+
+
+test("saved task-analysis failures expose HTTP status and response content type", () => {
+  const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
+  assert.match(page, /const responseText = await response\.text\(\)/);
+  assert.match(page, /response\.headers\.get\(["']content-type["']\)/i);
+  assert.match(page, /HTTP \\?\$\{response\.status\}/);
+});
