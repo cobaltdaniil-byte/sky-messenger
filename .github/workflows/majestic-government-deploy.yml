@@ -1,4 +1,5 @@
 name: Deploy Majestic Government page
+# Deploy private RapidOCR PP-OCRv5 eslav CPU engine after successful regression tests.
 # Gate VDS publication on private CPU-only RapidOCR Russian-English regression tests.
 
 on:
