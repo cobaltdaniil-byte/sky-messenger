@@ -2349,6 +2349,19 @@ if __name__ == "__main__":
         self.assertEqual(status, 400, rejected)
         self.assertIn("хотя бы один", rejected["error"])
 
+    def test_task_analysis_get_route_is_registered_and_requires_staff_session(self):
+        status, response = self.call("/api/tasks/0/analysis")
+        self.assertEqual(status, 401, response)
+        self.assertIn("необходимо войти", response.get("error", "").lower())
+
+    def test_task_analysis_deployment_smoke_checks_local_and_public_routes(self):
+        installer = (pathlib.Path(__file__).resolve().parents[1]
+                     / "deploy" / "majestic-government" / "install-nginx.sh").read_text(encoding="utf-8")
+        self.assertIn("http://127.0.0.1:8765/api/tasks/0/analysis", installer)
+        self.assertIn('https://$GOV_DOMAIN/api/tasks/0/analysis', installer)
+        self.assertIn("TASK_ANALYSIS_LOCAL_STATUS", installer)
+        self.assertIn("TASK_ANALYSIS_PUBLIC_STATUS", installer)
+
     def test_task_notice_analysis_is_saved_reused_and_invalidated_on_file_edit(self):
         employee, _ = self.register()
         self.assertEqual(self.bootstrap()[0], 201)
