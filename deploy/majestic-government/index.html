@@ -2477,8 +2477,26 @@
             ...options,
             signal: controller.signal
           });
-          const data = await response.json().catch(() => ({}));
-          if (!response.ok) throw new Error(data.error || "Не удалось получить сохранённый анализ задания.");
+          const responseText = await response.text();
+          const contentType = response.headers.get("content-type") || "не указан";
+          let data = {};
+          if (responseText) {
+            try {
+              data = JSON.parse(responseText);
+            } catch {
+              data = {};
+            }
+          }
+          if (!response.ok) {
+            const serverError = typeof data.error === "string" ? data.error.trim() : "";
+            throw new Error(serverError || "Запрос сохранённого анализа вернул HTTP " +
+              response.status + " (" + contentType + ").");
+          }
+          if (!contentType.toLowerCase().includes("application/json") ||
+              !data || typeof data !== "object" || Array.isArray(data)) {
+            throw new Error("Сервер вернул некорректный ответ при загрузке сохранённого анализа: HTTP " +
+              response.status + " (" + contentType + ").");
+          }
           return data;
         } catch (error) {
           if (controller.signal.aborted) {
