@@ -883,8 +883,25 @@ systemctl is-active --quiet majestic-government.service || {
   systemctl status majestic-government.service --no-pager -l || true
   exit 30
 }
-TASK_ANALYSIS_LOCAL_STATUS="$(curl --noproxy '*' -sS --max-time 10 -o /tmp/majestic-task-analysis-local.json -w "%{http_code}" http://127.0.0.1:8765/api/tasks/0/analysis)"
-test "$TASK_ANALYSIS_LOCAL_STATUS" = "401"
+TASK_ANALYSIS_LOCAL_READY=0
+TASK_ANALYSIS_LOCAL_STATUS="000"
+for attempt in $(seq 1 60); do
+  TASK_ANALYSIS_LOCAL_STATUS="$(curl --noproxy '*' --silent --connect-timeout 2 --max-time 5 -o /tmp/majestic-task-analysis-local.json -w "%{http_code}" http://127.0.0.1:8765/api/tasks/0/analysis 2>/dev/null || true)"
+  if [[ "$TASK_ANALYSIS_LOCAL_STATUS" == "401" ]]; then
+    TASK_ANALYSIS_LOCAL_READY=1
+    break
+  fi
+  if ! systemctl is-active --quiet majestic-government.service; then
+    break
+  fi
+  sleep 2
+done
+if [[ "$TASK_ANALYSIS_LOCAL_READY" != "1" ]]; then
+  echo "Deployment stopped: task-analysis API did not become ready; HTTP=$TASK_ANALYSIS_LOCAL_STATUS." >&2
+  systemctl status majestic-government.service --no-pager -l || true
+  journalctl -u majestic-government.service -n 40 --no-pager || true
+  exit 31
+fi
 python3 -c 'import json; p=json.load(open("/tmp/majestic-task-analysis-local.json", encoding="utf-8")); assert "error" in p'
 # The old browser OCR archives are no longer public; the model files live under private /var/lib.
 rm -rf /var/www/majestic-government/ocr-models
