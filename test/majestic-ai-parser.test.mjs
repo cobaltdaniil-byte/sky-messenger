@@ -413,9 +413,9 @@ test("uses alternate local OCR modes when the first image result lacks core docu
   assert.ok(page.includes("!embeddedParse.actNumber"));
   assert.ok(page.includes("recognizeCanvasWithPreferredEngine(ocrCanvas, statusElement)"));
   assert.ok(page.includes("recognizeCanvasWithFallback(worker, source)"));
-  assert.ok(page.includes("./majestic-ai.js?v=20261223-ppocrv5-browser-v3"));
+  assert.ok(page.includes("./majestic-ai.js?v=20261223-ppocrv5-browser-v4"));
   assert.ok(page.includes("function formatPaddleOcrItems(items)"));
-  assert.ok(page.includes("TASK_OCR_VERSION = \"20261223-ppocrv5-browser-v3\""));
+  assert.ok(page.includes("TASK_OCR_VERSION = \"20261223-ppocrv5-browser-v4\""));
   assert.ok(page.includes("window.setTimeout(() =>"));
   assert.ok(page.includes("Модуль анализа документов не запустился"));
   assert.ok(page.includes("window.__majesticModuleLoadError"));
