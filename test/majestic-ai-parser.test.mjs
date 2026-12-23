@@ -392,7 +392,12 @@ test("uses alternate local OCR modes when the first image result lacks core docu
   assert.ok(page.includes("!embeddedParse.actNumber"));
   assert.ok(page.includes("recognizeCanvasWithPreferredEngine(ocrCanvas, statusElement)"));
   assert.ok(page.includes("recognizeCanvasWithFallback(worker, source)"));
-  assert.ok(page.includes("./majestic-ai.js?v=20261223-ppocrv5-browser-v1"));
+  assert.ok(page.includes("./majestic-ai.js?v=20261223-ppocrv5-browser-v2"));
+  assert.ok(page.includes("function formatPaddleOcrItems(items)"));
+  assert.ok(page.includes("TASK_OCR_VERSION = \"20261223-ppocrv5-browser-v2\""));
+  assert.ok(page.includes("window.setTimeout(() =>"));
+  assert.ok(page.includes("Модуль анализа документов не запустился"));
+  assert.ok(page.includes("window.__majesticModuleLoadError"));
 });
 
 
@@ -841,4 +846,21 @@ test("PaddleOCR model installer pins upstream weights and emits uncompressed ust
   assert.match(script, /025039bac23eb4a308efcefa4d58eab3af440767815c6ba6938468bf6353ee5a/);
   assert.match(script, /tarfile\.USTAR_FORMAT/);
   assert.match(script, /documentInference.*browser-local/);
+});
+
+
+test("task analysis does not stay on an endless pre-module placeholder", () => {
+  const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
+  assert.match(page, /window\.addEventListener\("majestic:task-analysis-ready", startTaskAnalysis/);
+  assert.match(page, /analysisBootstrapTimer = window\.setTimeout/);
+  assert.match(page, /Модуль анализа документов не запустился/);
+  assert.match(page, /window\.__majesticModuleLoadError/);
+  assert.doesNotMatch(page, /import \{[^}]*formatPaddleOcrItems[^}]*\} from "\.\/majestic-ai\.js/);
+});
+
+test("incomplete saved OCR analyses are reprocessed after the task OCR version changes", () => {
+  const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
+  assert.match(page, /const TASK_OCR_VERSION = "20261223-ppocrv5-browser-v2"/);
+  assert.match(page, /saved\.analysis\.ocrVersion !== TASK_OCR_VERSION/);
+  assert.match(page, /rebuildFromSources: true/);
 });

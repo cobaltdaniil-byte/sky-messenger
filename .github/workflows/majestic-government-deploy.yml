@@ -343,7 +343,10 @@ jobs:
           grep -q "parseCourtDocuments" "$RUNNER_TEMP/majestic-gov-public.js"
           grep -q "extractLabelledActNumber" "$RUNNER_TEMP/majestic-gov-public.js"
           grep -q "extractParticipantSectionNames" "$RUNNER_TEMP/majestic-gov-public.js"
-          grep -q "majestic-ai.js?v=20261223-ppocrv5-browser-v1" "$RUNNER_TEMP/majestic-gov-public.html"
+          grep -q "majestic-ai.js?v=20261223-ppocrv5-browser-v2" "$RUNNER_TEMP/majestic-gov-public.html"
+          grep -q "TASK_OCR_VERSION = \"20261223-ppocrv5-browser-v2\"" "$RUNNER_TEMP/majestic-gov-public.html"
+          grep -q "function formatPaddleOcrItems(items)" "$RUNNER_TEMP/majestic-gov-public.html"
+          grep -q "Модуль анализа документов не запустился" "$RUNNER_TEMP/majestic-gov-public.html"
           curl --noproxy '*' -4 -fsSL --max-time 45 https://gov.cobaltinc.ru/ocr-models/det.tar -o "$RUNNER_TEMP/majestic-ppocr-det.tar"
           curl --noproxy '*' -4 -fsSL --max-time 45 https://gov.cobaltinc.ru/ocr-models/eslav-rec.tar -o "$RUNNER_TEMP/majestic-ppocr-eslav-rec.tar"
           test "$(stat -c %s "$RUNNER_TEMP/majestic-ppocr-det.tar")" -gt 3000000

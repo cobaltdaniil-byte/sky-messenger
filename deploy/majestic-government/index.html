@@ -893,7 +893,7 @@
       window.addEventListener("error", event => {
         const source = String(event.filename || event.target?.src || "");
         const message = String(event.message || "");
-        if (/majestic-ai\\.js|Failed to load module script|module script/i.test(source + " " + message)) {
+        if (/majestic-ai\.js|Failed to load module script|module script/i.test(source + " " + message)) {
           window.__majesticModuleLoadError = message || "Не удалось загрузить модуль анализа документов.";
         }
       }, true);
