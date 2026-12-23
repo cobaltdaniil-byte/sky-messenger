@@ -394,7 +394,7 @@
           card.className = "task-history-card";
           const title = document.createElement("div");
           title.className = "task-history-title";
-          title.textContent = task.title;
+          title.textContent = task.notice_number || task.title;
           const documents = task.documents || [];
           const meta = document.createElement("div");
           meta.className = "task-history-meta";
@@ -405,21 +405,6 @@
           meta.textContent = "Назначено: " + assignedCount +
             " · Статус: " + (isClosed ? "ЗАКРЫТО ДЛЯ ВСЕХ ПОСЛЕ ПЕРВОГО ВЫПОЛНЕНИЯ" : "ОТКРЫТО") +
             " · Файлов: " + documents.length;
-          if (isClosed) {
-            const completedDate = task.completed_at
-              ? new Date(Number(task.completed_at) * 1000).toLocaleString("ru-RU", {dateStyle:"short",timeStyle:"short"})
-              : "не указана";
-            const noticeCount = task.notice_count === null || task.notice_count === undefined
-              ? "не определено"
-              : String(Number(task.notice_count));
-            const summary = document.createElement("div");
-            summary.className = "task-history-meta task-completion-summary";
-            summary.textContent = "Постановление № " + (task.notice_number || "не распознано") +
-              " · Выполнено: " + completedDate +
-              " · Уведомлений: " + noticeCount +
-              " · Выполнил: " + (task.completed_by_name || "не установлен в старой записи");
-            meta.append(summary);
-          }
           const description = document.createElement("div");
           description.className = "task-history-description";
           description.textContent = task.description || "Дополнительных инструкций нет.";
@@ -442,7 +427,7 @@
           edit.textContent = "Редактировать задание";
           edit.addEventListener("click", () => openTaskEditor(task,card));
           actions.append(edit);
-          card.append(title,meta,description,attachments,actions);
+          card.append(title,meta);
           list.append(card);
         });
       }
