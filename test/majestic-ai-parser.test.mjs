@@ -195,6 +195,25 @@ test("extracts both a citizen and a prosecutor named in the same notification or
   assert.equal(result.recipients.length, 2);
 });
 
+test("extracts a judge and judicial secretary named in a DC-828-05 notice order", () => {
+  const source = [
+    "ОКРУЖНОЙ СУД ШТАТА SAN ANDREAS",
+    "ОПРЕДЕЛЕНИЕ",
+    "DC-828-05",
+    "Окружной судья Alex North рассмотрел материалы дела.",
+    "ОПРЕДЕЛИЛ:",
+    "1. Поручить USSS уведомить судью Dobrynya Hatred, судебного секретаря Mary Fox, прокурора Nero Cardero и гражданина Lin Fox о принятом определении."
+  ].join("\\n");
+  const result = parseCourtDocuments(source);
+  for (const name of ["Dobrynya Hatred", "Mary Fox", "Nero Cardero", "Lin Fox"]) {
+    assert.ok(result.recipients.includes(name), name + " must be included as a notice recipient");
+    assert.ok(result.instructionRecipients.includes(name), name + " must be included in the USSS notice assignment");
+  }
+  assert.equal(result.recipients.length, 4);
+  assert.match(result.usssInstructions, /USSS уведомить судью Dobrynya Hatred, судебного секретаря Mary Fox/i);
+  assert.ok(!result.recipients.includes("Alex North"), "a judge named only in the document header is not a notice recipient");
+});
+
 test("recognizes a female citizen as a notification recipient", () => {
   const source = "ОПРЕДЕЛИЛ: 1. Уведомить гражданку Mary Fox о принятом определении.";
   const result = parseCourtDocuments(source);
