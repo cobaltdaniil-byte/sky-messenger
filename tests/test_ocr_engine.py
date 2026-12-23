@@ -119,8 +119,20 @@ class RapidOcrDocumentTests(unittest.TestCase):
         self.assertEqual(maximum_active, 1)
 
 
+class RapidOcrLanguageSelectionTests(unittest.TestCase):
+    def test_cyrillic_lines_prefer_the_slavic_recognizer(self):
+        selected = ocr_engine._select_recognition(
+            "СУДЕБНОЕ ПОСТАНОВЛЕНИЕ", 0.91, "CYДEБНОЕ ПОСТАНОВЛЕНИЕ", 0.78
+        )
+        self.assertEqual(selected, "СУДЕБНОЕ ПОСТАНОВЛЕНИЕ")
+
+    def test_english_lines_prefer_the_english_recognizer(self):
+        selected = ocr_engine._select_recognition("C0URT OR0ER", 0.68, "COURT ORDER", 0.97)
+        self.assertEqual(selected, "COURT ORDER")
+
+
 class RapidOcrDeploymentContractTests(unittest.TestCase):
-    def test_single_russian_english_model_and_cpu_runtime_are_selected(self):
+    def test_slavic_and_english_model_routes_share_cpu_detection(self):
         config = (OCR_DIR / "rapidocr-config.yaml").read_text(encoding="utf-8")
         english_config = (OCR_DIR / "rapidocr-config-en.yaml").read_text(encoding="utf-8")
         engine = (OCR_DIR / "ocr_engine.py").read_text(encoding="utf-8")
