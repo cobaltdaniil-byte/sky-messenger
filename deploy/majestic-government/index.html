@@ -1619,6 +1619,15 @@
 
       let paddleOcrEnginePromise = null;
       let paddleOcrInitializationError = "";
+      let paddleOcrInferenceQueue = Promise.resolve();
+
+      // ONNX Runtime Web's WASM backend rejects overlapping runs on one session.
+      // All OCR entry points (task cards and the manual form) share this queue.
+      function predictWithPaddleOcr(engine, source) {
+        const prediction = paddleOcrInferenceQueue.then(() => engine.predict(source));
+        paddleOcrInferenceQueue = prediction.then(() => undefined, () => undefined);
+        return prediction;
+      }
       const PADDLE_OCR_JS_URL = "https://cdn.jsdelivr.net/npm/@paddleocr/paddleocr-js@0.4.2/+esm";
       const PADDLE_OCR_WASM_PATHS = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.26.0/dist/";
 
@@ -1672,7 +1681,7 @@
           }
           await new Promise(resolve => setTimeout(resolve, 0));
           const engine = await getPaddleOcrEngine(statusElement);
-          const results = await engine.predict(source);
+          const results = await predictWithPaddleOcr(engine, source);
           paddleText = formatPaddleOcrItems(results?.[0]?.items);
           if (!paddleText.trim()) throw new Error("PaddleOCR не обнаружил текстовые строки.");
           const parsed = parseCourtDocuments(paddleText);
@@ -1710,11 +1719,16 @@
       }
 
 
-      const TASK_OCR_VERSION = "20261223-ppocrv5-browser-classic-v2";
+      const TASK_OCR_VERSION = "20261223-ppocrv5-browser-classic-v3-serialized";
       const taskAnalysisCache = new Map();
       const taskAnalysisDataByPanel = new WeakMap();
       const taskAnalysisRunTokenByPanel = new WeakMap();
       let taskAnalysisQueue = Promise.resolve();
+      function queueTaskAnalysis(task, statusElement, options = {}) {
+        const queued = taskAnalysisQueue.then(() => buildTaskAnalysis(task, statusElement, options));
+        taskAnalysisQueue = queued.then(() => undefined, () => undefined);
+        return queued;
+      }
       const personNumberCache = new Map();
       const personNumberSaved = new Set();
       const personNumberLookupDone = new Set();
@@ -2905,8 +2919,7 @@
           analysis = (async () => {
             if (forceRecognition) {
               status.textContent = "Заново читаем оригинальные вложения локально в браузере…";
-              const forcedBuild = taskAnalysisQueue.then(() => buildTaskAnalysis(task,status));
-              taskAnalysisQueue = forcedBuild.then(() => undefined, () => undefined);
+              const forcedBuild = queueTaskAnalysis(task,status);
               const generated = await forcedBuild;
               const allDocumentsRead = generated.documentsTotal > 0 &&
                 generated.documentsRead === generated.documentsTotal &&
@@ -2941,7 +2954,7 @@
               if (saved.analysis.ocrVersion !== TASK_OCR_VERSION) {
                 status.textContent = "Повторно читаем оригинал через локальную PaddleOCR PP-OCRv5…";
                 try {
-                  const reprocessed = await buildTaskAnalysis(task, status);
+                  const reprocessed = await queueTaskAnalysis(task, status);
                   if (reprocessed.documentsRead > 0 &&
                       reprocessed.sourceDocuments?.some(item => String(item?.text || "").trim())) {
                     const stored = await taskNoticeApi(task.id, "POST", {
@@ -2968,7 +2981,7 @@
               if (!sourceDocuments.some(item => String(item?.text || "").trim())) {
                 status.textContent = "Однократно восстанавливаем архив текста документа…";
                 try {
-                  const refreshedArchive = await buildTaskAnalysis(task, status, { archiveOnly: true });
+                  const refreshedArchive = await queueTaskAnalysis(task, status, { archiveOnly: true });
                   if (refreshedArchive.documentsRead > 0 && refreshedArchive.sourceDocuments.length) {
                     sourceDocuments = refreshedArchive.sourceDocuments;
                     await taskNoticeApi(task.id, "POST", {
@@ -3063,9 +3076,7 @@
               };
             }
             status.textContent = "Сохранённого разбора пока нет. Начинаем первое чтение документов…";
-            const queuedBuild = taskAnalysisQueue.then(() => buildTaskAnalysis(task,status));
-            taskAnalysisQueue = queuedBuild.then(() => undefined, () => undefined);
-            const generated = await queuedBuild;
+            const generated = await queueTaskAnalysis(task,status);
             if (generated.documentsRead > 0) {
               try {
                 const stored = await taskNoticeApi(task.id, "POST", generated);
