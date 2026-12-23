@@ -1,8 +1,26 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { runInNewContext } from "node:vm";
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { parseCourtDocuments, deduplicateRecipients, splitRecipientInput, extractNamedRecipients, formatPaddleOcrItems } from "../deploy/majestic-government/majestic-ai.js";
+
+test("the full inline task-analysis module is valid JavaScript before deployment", () => {
+  const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
+  const scripts = [...page.matchAll(/<script type="module">([\\s\\S]*?)<\\/script>/g)];
+  assert.equal(scripts.length, 1, "the page must have one inline ES module");
+  const directory = mkdtempSync(join(tmpdir(), "majestic-inline-module-"));
+  const file = join(directory, "inline-module.mjs");
+  try {
+    writeFileSync(file, scripts[0][1], "utf8");
+    const checked = spawnSync(process.execPath, ["--check", file], { encoding: "utf8" });
+    assert.equal(checked.status, 0, checked.stderr || checked.stdout || "inline module syntax check failed");
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
 
 const pageOne =
   "ОКРУЖНОЙ СУД ШТАТА САН-АНДРЕАС\n" +
