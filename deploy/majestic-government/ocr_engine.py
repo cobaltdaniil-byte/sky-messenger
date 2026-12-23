@@ -228,18 +228,22 @@ def _build_retry_variants(image) -> list:
     contrast = clahe.apply(gray)
     softened = cv2.GaussianBlur(contrast, (0, 0), 1.1)
     sharpened = cv2.addWeighted(contrast, 1.35, softened, -0.35, 0)
-    adaptive = cv2.adaptiveThreshold(
-        contrast,
-        255,
-        cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
-        cv2.THRESH_BINARY,
-        35,
-        11,
-    )
-    return [
-        cv2.cvtColor(sharpened, cv2.COLOR_GRAY2BGR),
-        cv2.cvtColor(adaptive, cv2.COLOR_GRAY2BGR),
-    ]
+    variants = [cv2.cvtColor(sharpened, cv2.COLOR_GRAY2BGR)]
+    # OpenCV requires an odd adaptive-threshold block size greater than 1
+    # and no larger than the image dimensions.
+    shortest_side = min(contrast.shape[:2])
+    block_size = min(35, shortest_side if shortest_side % 2 else shortest_side - 1)
+    if block_size >= 3:
+        adaptive = cv2.adaptiveThreshold(
+            contrast,
+            255,
+            cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+            cv2.THRESH_BINARY,
+            block_size,
+            11,
+        )
+        variants.append(cv2.cvtColor(adaptive, cv2.COLOR_GRAY2BGR))
+    return variants
 
 
 def _ocr_array(image) -> str:

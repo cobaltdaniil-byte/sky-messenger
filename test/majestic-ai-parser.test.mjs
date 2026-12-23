@@ -40,7 +40,7 @@ test("routes all document OCR through the private server engine, including staff
   const engine = readFileSync(new URL("../deploy/majestic-government/ocr_engine.py", import.meta.url), "utf8");
   const config = readFileSync(new URL("../deploy/majestic-government/rapidocr-config.yaml", import.meta.url), "utf8");
   const englishConfig = readFileSync(new URL("../deploy/majestic-government/rapidocr-config-en.yaml", import.meta.url), "utf8");
-  assert.ok(page.includes('const TASK_OCR_VERSION = "20261223-rapidocr-server-v1"'));
+  assert.ok(page.includes('const TASK_OCR_VERSION = "20261223-rapidocr-server-v2"'));
   assert.ok(page.includes('requestOcrJson("/api/ocr"'));
   assert.ok(page.includes('/documents/'));
   assert.ok(page.includes('"/ocr"'));
@@ -462,7 +462,7 @@ test("supports common Russian and English act-number caption labels and excludes
 
 test("task analysis uses RapidOCR server version and preserves classic parser bootstrap", () => {
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
-  assert.ok(page.includes('const TASK_OCR_VERSION = "20261223-rapidocr-server-v1"'));
+  assert.ok(page.includes('const TASK_OCR_VERSION = "20261223-rapidocr-server-v2"'));
   assert.ok(page.includes("window.__majesticModuleLoadError"));
   assert.ok(page.includes("Модуль анализа документов не запустился"));
   assert.ok(page.includes("majestic-ai.browser.js?v=20261223-classic-v1"));
@@ -904,7 +904,7 @@ test("classic parser bootstrap reports missing bundle and deduplicates task-list
 
 test("incomplete saved OCR analyses are reprocessed after the task OCR version changes", () => {
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
-  assert.match(page, /const TASK_OCR_VERSION = "20261223-rapidocr-server-v1"/);
+  assert.match(page, /const TASK_OCR_VERSION = "20261223-rapidocr-server-v2"/);
   assert.match(page, /saved\.analysis\.ocrVersion !== TASK_OCR_VERSION/);
   assert.match(page, /rebuildFromSources: true/);
 });
