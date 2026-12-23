@@ -4067,17 +4067,16 @@ class Handler(BaseHTTPRequestHandler):
         def is_valid_english_person_name(value):
             name = unicodedata.normalize("NFKC", str(value or "")).strip()
             words = name.split()
-            if not 1 <= len(words) <= 3:
+            # Court notices require a full first-name + surname pair. A single
+            # token such as "Walls" is not a valid recipient even if it is long
+            # enough to look like a character name; OCR frequently truncates names.
+            if not 2 <= len(words) <= 3:
                 return False
-            if any(not re.fullmatch(r"[A-Za-z][A-Za-z'-]{1,}", word) for word in words):
+            if any(not re.fullmatch(r"[A-Za-z][A-Za-z'-]{2,}", word) for word in words):
                 return False
-            # A single-token RP character name is allowed only when it is a
-            # complete name (e.g. Walis), not a 2-3 letter OCR shard.
-            if len(words) == 1 and (len(words[0]) < 4 or words[0].isupper()):
-                return False
-            # For multi-part names, reject clipped tokens and all-caps OCR noise
-            # such as "Rd Oly" or "TH TCT EIT".
-            if len(words) > 1 and (any(len(word) < 3 for word in words) or all(word.isupper() for word in words)):
+            # Reject clipped tokens and all-caps OCR noise such as "Rd Oly"
+            # and "TH TCT EIT".
+            if any(len(word) < 3 for word in words) or all(word.isupper() for word in words):
                 return False
             institutional_words = {
                 "united", "states", "america", "american", "secret", "service",
@@ -4185,6 +4184,7 @@ class Handler(BaseHTTPRequestHandler):
             "officeContacts": contacts,
             "recipients": recipients,
             "sourceDocuments": source_documents,
+            "ocrVersion": clean_text(raw.get("ocrVersion"), "версия OCR", 80),
         }
 
     def get_task_notice_analysis(self, task_id: int, user_id: int):
