@@ -402,7 +402,7 @@ systemctl reload nginx 2>/dev/null || service nginx reload
 command -v apt-get >/dev/null 2>&1 || { echo "Deployment stopped: required server packages are missing and apt-get is unavailable." >&2; exit 27; }
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq ca-certificates curl ffmpeg python3-venv antiword
+apt-get install -y -qq ca-certificates curl ffmpeg python3-venv antiword fonts-dejavu-core
 if ! command -v certbot >/dev/null 2>&1; then
   apt-get install -y -qq certbot
 fi
@@ -464,7 +464,7 @@ chown majestic-government:majestic-government "$API_DATA"
 python3 -m venv "$API_DIR/venv"
 "$API_DIR/venv/bin/python" -m pip install --disable-pip-version-check --no-cache-dir \
   "vosk==0.3.45" "cryptography==51.0.0" "urllib3[socks]==2.8.1" \
-  "rapidocr==3.10.1" "onnxruntime>=1.23.2,<1.33" "pypdfium2==5.16.0" "striprtf==0.0.35"
+  "rapidocr==3.10.1" "onnxruntime>=1.23.2,<1.33" "pypdfium2==5.16.0" "striprtf==0.0.35" "Pillow>=11,<13"
 
 # Download only the selected small PP-OCRv5 model set into the private data directory.
 OCR_MODEL_ROOT="$API_DATA/ocr-models"
@@ -481,7 +481,7 @@ runuser -u majestic-government -- env \
   PYTHONPATH="$API_DIR" \
   MAJESTIC_RAPIDOCR_CONFIG="$API_DIR/rapidocr-config.yaml" \
   OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 \
-  "$API_DIR/venv/bin/python" -c 'from ocr_engine import warmup_ocr; result = warmup_ocr(); print("MAJESTIC_LOCAL_OCR_WARMUP=ok ENGINE=" + result["engine"] + " MODEL_LOADED=" + str(result["modelLoaded"])); assert result["modelLoaded"] is True'
+  "$API_DIR/venv/bin/python" -c 'from ocr_engine import warmup_ocr; import json; result = warmup_ocr(); print("MAJESTIC_LOCAL_OCR_SMOKE=" + json.dumps(result, ensure_ascii=False)); assert result["modelLoaded"] is True and result["russianSmoke"] and result["englishSmoke"], "Russian-English OCR smoke test failed"'
 PROXY_KEY_FILE="$API_ENV_DIR/proxy-credentials.key"
 "$API_DIR/venv/bin/python" - "$PROXY_KEY_FILE" "$API_DATA/app.sqlite3" <<'PY'
 import os
@@ -839,6 +839,7 @@ EnvironmentFile=-/etc/majestic-government/environment
 EnvironmentFile=-/etc/majestic-government/groq.env
 Environment=MAJESTIC_VOSK_MODEL_PATH=/var/lib/majestic-government/models/vosk-model-small-ru-0.22
 Environment=MAJESTIC_RAPIDOCR_CONFIG=/opt/majestic-government/rapidocr-config.yaml
+Environment=MAJESTIC_OCR_MODEL_ROOT=/var/lib/majestic-government/ocr-models
 Environment=OMP_NUM_THREADS=1
 Environment=OPENBLAS_NUM_THREADS=1
 Environment=MKL_NUM_THREADS=1
