@@ -25,6 +25,37 @@ fi
 command -v nginx >/dev/null 2>&1 || { echo "Deployment stopped: Nginx is not installed." >&2; exit 4; }
 command -v python3 >/dev/null 2>&1 || { echo "Deployment stopped: Python 3 is required." >&2; exit 5; }
 
+# Keep the staff/admin API alive when a large local OCR scan spikes RAM.
+# This VDS has limited physical memory; persistent swap prevents the kernel
+# from killing the main authentication service during a document-recognition pass.
+command -v swapon >/dev/null 2>&1 || { echo "Deployment stopped: swapon is unavailable." >&2; exit 6; }
+command -v mkswap >/dev/null 2>&1 || { echo "Deployment stopped: mkswap is unavailable." >&2; exit 6; }
+SWAP_DIR="/var/swap"
+SWAP_FILE="$SWAP_DIR/majestic-government.swap"
+SWAP_SIZE_BYTES=$((2 * 1024 * 1024 * 1024))
+install -d -m 0700 "$SWAP_DIR"
+if ! swapon --noheadings --show=NAME 2>/dev/null | grep -Fxq "$SWAP_FILE"; then
+  if [[ -e "$SWAP_FILE" && "$(stat -c '%s' "$SWAP_FILE" 2>/dev/null || echo 0)" -ne "$SWAP_SIZE_BYTES" ]]; then
+    rm -f "$SWAP_FILE"
+  fi
+  if [[ ! -e "$SWAP_FILE" ]]; then
+    if ! fallocate -l 2G "$SWAP_FILE"; then
+      rm -f "$SWAP_FILE"
+      dd if=/dev/zero of="$SWAP_FILE" bs=1M count=2048 status=none
+    fi
+    chmod 0600 "$SWAP_FILE"
+    mkswap "$SWAP_FILE" >/dev/null
+  fi
+  chmod 0600 "$SWAP_FILE"
+  swapon "$SWAP_FILE"
+fi
+FSTAB_SWAP_ENTRY="$SWAP_FILE none swap sw,nofail 0 0"
+if ! grep -Fqx "$FSTAB_SWAP_ENTRY" /etc/fstab; then
+  printf '%s\\n' "$FSTAB_SWAP_ENTRY" >> /etc/fstab
+fi
+echo "MAJESTIC_PERSISTENT_SWAP=2G"
+free -m | awk '/^Mem:/ {print "MAJESTIC_RAM_AVAILABLE_MIB=" $7} /^Swap:/ {print "MAJESTIC_SWAP_TOTAL_MIB=" $2; print "MAJESTIC_SWAP_FREE_MIB=" $4}'
+
 # The private server OCR engine runs locally; models are downloaded into the private data directory.
 python3 - "$DOMAIN" "$PAGE_SOURCE" "$ADMIN_SOURCE" "$AI_SOURCE" "$PAGE_DIR" "$SNIPPET" <<'PY'
 import os
