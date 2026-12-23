@@ -1884,6 +1884,19 @@ class Tests(unittest.TestCase):
 
 
 
+    def test_completed_task_summaries_are_attached_to_visible_metadata_blocks(self):
+        root = pathlib.Path(__file__).resolve().parents[1] / "deploy" / "majestic-government"
+        staff_page = (root / "index.html").read_text(encoding="utf-8")
+        admin_page = (root / "admin.html").read_text(encoding="utf-8")
+
+        self.assertIn("meta.append(completionSummary);", staff_page)
+        self.assertNotIn("meta.after(completionSummary);", staff_page)
+        self.assertIn(".task-card-meta>.task-completion-summary", staff_page)
+
+        self.assertIn("meta.append(summary);", admin_page)
+        self.assertNotIn("meta.after(summary);", admin_page)
+        self.assertIn(".task-history-meta>.task-completion-summary", admin_page)
+
     def test_task_completion_uses_pink_button_and_refreshes_for_all_assignees(self):
         page = (pathlib.Path(__file__).resolve().parents[1] / "deploy" / "majestic-government" / "index.html").read_text(encoding="utf-8")
         self.assertIn("task-complete-button", page)
