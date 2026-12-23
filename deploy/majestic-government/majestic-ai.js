@@ -382,7 +382,7 @@ function removeSignatureAndOcrNoise(point) {
       prefix.lastIndexOf("."),
       prefix.lastIndexOf("!"),
       prefix.lastIndexOf("?"),
-      prefix.lastIndexOf("\\n")
+      prefix.lastIndexOf("\n")
     );
     const lastNoticeVerb = Math.max(
       prefix.lastIndexOf("уведом"),
