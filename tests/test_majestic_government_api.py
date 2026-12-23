@@ -1910,6 +1910,9 @@ class Tests(unittest.TestCase):
         self.assertIn('edit.textContent = "Редактировать";', admin_page)
         self.assertIn('edit.addEventListener("click", () => openTaskEditor(task,card));', admin_page)
         self.assertIn("card.append(title,meta,actions);", admin_page)
+        self.assertIn('remove.textContent = "Удалить";', admin_page)
+        self.assertIn('"/api/admin/tasks/" + encodeURIComponent(task.id) + "/delete"', admin_page)
+        self.assertIn("window.confirm(", admin_page)
     def test_completed_task_summaries_are_attached_to_visible_metadata_blocks(self):
         root = pathlib.Path(__file__).resolve().parents[1] / "deploy" / "majestic-government"
         staff_page = (root / "index.html").read_text(encoding="utf-8")
@@ -2147,6 +2150,7 @@ if __name__ == "__main__":
     def test_task_routes_require_the_correct_authenticated_role(self):
         self.assertEqual(self.call("/api/tasks")[0], 401)
         self.assertEqual(self.call("/api/admin/tasks")[0], 401)
+        self.assertEqual(self.call("/api/admin/tasks/999/delete", {})[0], 401)
         self.assertEqual(self.call("/api/admin/tasks", {
             "title": "Denied", "description": "", "documentName": "x.txt",
             "fileBase64": base64.b64encode(b"x").decode(), "assignToAll": True, "userIds": []
@@ -2160,6 +2164,7 @@ if __name__ == "__main__":
             "username": employee["username"], "password": employee["password"]
         })[0], 200)
         self.assertEqual(self.call("/api/admin/tasks")[0], 401)
+        self.assertEqual(self.call("/api/admin/tasks/999/delete", {})[0], 401)
         self.assertEqual(self.call("/api/admin/tasks", {
             "title": "Denied", "description": "", "documentName": "x.txt",
             "fileBase64": base64.b64encode(b"x").decode(), "assignToAll": True, "userIds": []
@@ -2348,6 +2353,87 @@ if __name__ == "__main__":
         })
         self.assertEqual(status, 400, rejected)
         self.assertIn("хотя бы один", rejected["error"])
+
+    def test_admin_can_delete_task_and_remove_assignments_documents_and_analysis(self):
+        employee, _ = self.register()
+        self.assertEqual(self.bootstrap()[0], 201)
+        admin_cookie = self.cookies.get("mg_admin_session")
+        user_id = self.approve_registered_user(employee)
+
+        first_file = b"First private attachment."
+        second_file = b"Second private attachment."
+        status, created = self.call("/api/admin/tasks", {
+            "title": "Удаляемое задание DC-828-05",
+            "description": "Проверка полного удаления задания.",
+            "files": [
+                {"documentName": "first.txt", "fileBase64": base64.b64encode(first_file).decode("ascii")},
+                {"documentName": "second.txt", "fileBase64": base64.b64encode(second_file).decode("ascii")},
+            ],
+            "assignToAll": True,
+            "userIds": [],
+        })
+        self.assertEqual(status, 201, created)
+        task_id = created["task"]["id"]
+
+        with service.connect_db() as db:
+            storage_names = [
+                row["document_storage_name"]
+                for row in db.execute(
+                    "SELECT document_storage_name FROM staff_task_documents WHERE task_id = ?",
+                    (task_id,),
+                ).fetchall()
+            ]
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM staff_task_assignments WHERE task_id = ?", (task_id,)
+            ).fetchone()[0], 1)
+            db.execute(
+                """INSERT INTO staff_task_notice_analyses
+                   (task_id, analysis_json, created_at, created_by)
+                   VALUES (?, ?, ?, ?)""",
+                (task_id, json.dumps({"parsed": {"actNumber": "DC-828-05"}, "recipients": ["John Smith"]}),
+                 1234567890, user_id),
+            )
+        stored_paths = [service.TASK_DOCUMENTS_PATH / name for name in storage_names]
+        self.assertEqual(len(stored_paths), 2)
+        self.assertTrue(all(path.is_file() for path in stored_paths))
+
+        self.cookies = {}
+        self.assertEqual(self.call("/api/auth/login", {
+            "username": employee["username"], "password": employee["password"]
+        })[0], 200)
+        employee_cookie = dict(self.cookies)
+        status, inbox_before = self.call("/api/tasks")
+        self.assertEqual(status, 200, inbox_before)
+        self.assertEqual([task["id"] for task in inbox_before["tasks"]], [task_id])
+
+        self.cookies = {"mg_admin_session": admin_cookie}
+        status, deleted = self.call(f"/api/admin/tasks/{task_id}/delete", {})
+        self.assertEqual(status, 200, deleted)
+        self.assertTrue(deleted["ok"])
+        self.assertEqual(deleted["task"]["files_removed"], 2)
+        self.assertEqual(deleted["task"]["files_cleanup_failed"], 0)
+        self.assertTrue(all(not path.exists() for path in stored_paths))
+
+        with service.connect_db() as db:
+            for table in ("staff_tasks", "staff_task_assignments", "staff_task_documents", "staff_task_notice_analyses"):
+                count = db.execute(
+                    f"SELECT COUNT(*) FROM {table} WHERE " +
+                    ("id = ?" if table == "staff_tasks" else "task_id = ?"),
+                    (task_id,),
+                ).fetchone()[0]
+                self.assertEqual(count, 0, table + " rows should cascade on task deletion")
+
+        self.cookies = employee_cookie
+        status, inbox_after = self.call("/api/tasks")
+        self.assertEqual(status, 200, inbox_after)
+        self.assertEqual(inbox_after["tasks"], [])
+        self.assertEqual(inbox_after["pending_count"], 0)
+        self.assertEqual(self.call(f"/api/tasks/{task_id}/analysis")[0], 404)
+        self.assertEqual(self.call_binary(f"/api/tasks/{task_id}/documents/1")[0], 404)
+
+        self.cookies = {"mg_admin_session": admin_cookie}
+        self.assertEqual(self.call("/api/admin/tasks")[1]["tasks"], [])
+        self.assertEqual(self.call(f"/api/admin/tasks/{task_id}/delete", {})[0], 404)
 
     def test_task_analysis_get_route_is_registered_and_requires_staff_session(self):
         status, response = self.call("/api/tasks/0/analysis")
