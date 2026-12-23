@@ -420,7 +420,6 @@ export function parseCourtDocuments(sourceText) {
   const dcBaseCaseMatch = text.match(/\bD[CС]\s*[-\/]\s*(\d{1,8})(?!\d)/i);
   // Identifiers must contain digits. This prevents a stray OCR letter such as "в"
   // after "по делу" from being mistaken for the case number.
-  const dcBaseCaseMatch = text.match(/\bD[CС]\s*[-/]\s*(\d{1,8})(?!\d)/i);
   const caseNumber = extractCaseNumber(text, dcDocumentMatch || (dcBaseCaseMatch ? ["", "", dcBaseCaseMatch[1]] : null), scDocumentMatch);
 
   const labelledActNumber = extractLabelledActNumber(text);
