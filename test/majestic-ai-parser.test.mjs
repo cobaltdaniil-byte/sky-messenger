@@ -877,9 +877,14 @@ test("task analysis explicitly drains queued cards after the module becomes read
   assert.ok(page.includes("queuedTaskCards.forEach"));
   assert.ok(page.includes("entry.start()"));
   assert.ok(page.includes("analysisBootstrapTimer = window.setTimeout"));
+  assert.ok(page.includes("}, 5000);"));
   assert.ok(page.includes("Модуль анализа документов не запустился"));
+  assert.ok(page.includes("function reportTaskModuleFailure(message)"));
+  assert.ok(page.includes("window.__majesticModuleInitStage"));
+  assert.ok(page.includes("Ошибка запуска анализа документов: "));
   assert.ok(page.includes('window.addEventListener("unhandledrejection"'));
   assert.ok(!page.includes('window.addEventListener("majestic:task-analysis-ready", startTaskAnalysis'));
+  assert.equal((page.match(/window.addEventListener\("unhandledrejection"/g) || []).length, 1);
   assert.ok(!page.includes("formatPaddleOcrItems } from"));
 });
 
