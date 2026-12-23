@@ -2682,6 +2682,8 @@ if __name__ == "__main__":
         self.assertIn("SWAP_SIZE_BYTES=$((2 * 1024 * 1024 * 1024))", installer)
         self.assertIn('swapon "$SWAP_FILE"', installer)
         self.assertIn('FSTAB_SWAP_ENTRY="$SWAP_FILE none swap sw,nofail 0 0"', installer)
+        self.assertIn('kept = [line for line in existing if not line.startswith(swap_file + " ")]', installer)
+        self.assertIn('fstab_path.write_text("\\n".join(kept).rstrip("\\n") + "\\n", encoding="utf-8")', installer)
         self.assertIn('echo "MAJESTIC_PERSISTENT_SWAP=2G"', installer)
         self.assertIn('https://$GOV_DOMAIN/api/admin/auth/me', installer)
         self.assertIn('ADMIN_AUTH_STATUS', installer)
