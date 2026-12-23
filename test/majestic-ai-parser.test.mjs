@@ -469,7 +469,7 @@ test("task analysis uses restored browser Tesseract OCR and preserves classic pa
   assert.ok(page.includes('const TASK_OCR_VERSION = "20261223-tesseract-browser-restore-v1"'));
   assert.ok(page.includes("window.__majesticModuleLoadError"));
   assert.ok(page.includes("Модуль анализа документов не запустился"));
-  assert.ok(page.includes("majestic-ai.browser.js?v=20261223-classic-v1"));
+  assert.ok(page.includes("majestic-ai.browser.js?v=20261223-classic-v2"));
   assert.ok(!page.includes("@paddleocr/paddleocr-js"));
   assert.ok(page.includes("tesseract.js@5.1.1"));
   assert.ok(page.includes("pdfjs-dist@3.11.174"));
@@ -896,7 +896,7 @@ test("task analysis explicitly drains queued cards after the module becomes read
 
 test("classic parser bootstrap reports missing bundle and deduplicates task-list loads", () => {
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
-  assert.ok(page.includes('<script src="./majestic-ai.browser.js?v=20261223-classic-v1"></script>'));
+  assert.ok(page.includes('<script src="./majestic-ai.browser.js?v=20261223-classic-v2"></script>'));
   assert.ok(page.includes("const majesticParserExports = window.MajesticAI"));
   assert.ok(page.includes("Классический парсер majestic-ai.browser.js не загрузился"));
   assert.ok(page.includes('window.addEventListener("majestic:task-analysis-error"'));
