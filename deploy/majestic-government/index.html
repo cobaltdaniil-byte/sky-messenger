@@ -403,11 +403,13 @@
     .task-notice-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;color:#33283b;font-size:11px;font-weight:900}
     .task-notice-status{margin:7px 0 10px;color:#77717d;font-size:10px;line-height:1.55}
     .task-notice-content{display:grid;gap:9px}
+    .task-notice-analysis-details{display:grid;gap:9px}
+    .task-notice-expand-toggle{justify-self:start}
     .task-notice-analysis-details.is-collapsed{position:relative;max-height:220px;overflow:hidden}
     .task-notice-analysis-details.is-collapsed::after{content:"";position:absolute;left:0;right:0;bottom:0;height:42px;background:linear-gradient(180deg,rgba(251,248,253,0),rgba(251,248,253,.98));pointer-events:none}
     .task-notice-analysis-details.is-expanded{max-height:none;overflow:visible}
-    .task-notice-generated-block{padding:12px;border:1px solid #e4e8ef;border-radius:12px;background:#fff}
-    .task-notice-generated-title{margin-bottom:9px;color:#344258;font-size:12px;font-weight:900}
+    .task-notice-generated-block{display:grid;gap:9px;padding:12px;border:1px solid #e4e8ef;border-radius:12px;background:#fff}
+    .task-notice-generated-title{color:#344258;font-size:12px;font-weight:900}
     body.has-session .task-notice-generated-title{font-size:14px}
     .task-notice-expand-toggle{display:inline-flex;align-items:center;justify-content:center;min-height:32px;margin-top:7px;padding:0 12px;border:1px solid #ded2e4;border-radius:9px;background:#fff;color:#5c4268;font-size:11px;font-weight:850;cursor:pointer}
     .task-notice-expand-toggle:hover{background:#fbf8fd;border-color:#cdbbd5}
@@ -1182,10 +1184,12 @@
         noticeExpandToggle.addEventListener("click", () => {
           const expanded = noticePanel.dataset.noticeExpanded !== "true";
           noticePanel.dataset.noticeExpanded = String(expanded);
-          noticeContent.classList.toggle("is-expanded", expanded);
-          noticeContent.classList.toggle("is-collapsed", !expanded);
-          noticeExpandToggle.textContent = expanded ? "Свернуть" : "Показать всё";
-          noticeExpandToggle.setAttribute("aria-expanded", String(expanded));
+          const details = noticeContent.querySelector(".task-notice-analysis-details");
+          if (details) syncTaskNoticeExpansion(noticePanel, details);
+          else {
+            noticeExpandToggle.textContent = expanded ? "Свернуть" : "Показать всё";
+            noticeExpandToggle.setAttribute("aria-expanded", String(expanded));
+          }
         });
         noticeContent.append(noticeExpandToggle);
         noticePanel.append(noticeHeading,noticeStatus,noticeContent);
@@ -2779,7 +2783,6 @@
       function renderTaskNoticePanel(panel, result) {
         const status = panel.querySelector(".task-notice-status");
         const content = panel.querySelector(".task-notice-content");
-        if (!status || !content) return;
         const toggle = panel.querySelector(".task-notice-expand-toggle");
         if (!status || !content || !toggle) return;
         taskAnalysisDataByPanel.set(panel, result);
@@ -2793,7 +2796,7 @@
         notificationsTitle.className = "task-notice-generated-title";
         notificationsTitle.textContent = "Подготовленные уведомления";
         notificationsBlock.append(notificationsTitle);
-        analysisDetails.append(analysisDetails, toggle, notificationsBlock);
+        content.append(analysisDetails, toggle, notificationsBlock);
         syncTaskNoticeExpansion(panel, analysisDetails);
         renderTaskInstructionSummary(panel, result, analysisDetails);
         if (result.error) {
