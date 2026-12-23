@@ -168,3 +168,5 @@ The staff-page parser import now runs through a staged dynamic import with an ex
 Deployment note: the ES-module loader update is accompanied by a parser URL cache-bust to `20261223-ppocrv5-browser-v4`; the deployment smoke test checks that task-card import failures are surfaced rather than left at the loading placeholder.
 
 The public HTTPS smoke test is pinned to the current v4 dynamic parser import and verifies that module import diagnostics are present on the deployed staff page.
+
+Task recognition no longer requires ES-module execution. Deployment derives a classic `majestic-ai.browser.js` bundle from the same tested `majestic-ai.js` parser source, publishes it atomically with the page, and the staff analyzer runs as a regular script. The task list loader is single-flight so overlapping view/session initialization cannot replace task cards before startup diagnostics run.
