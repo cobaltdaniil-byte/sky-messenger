@@ -162,6 +162,9 @@ jobs:
           api_source = Path("deploy/majestic-government/api.py").read_text(encoding="utf-8")
           parser_source = Path("deploy/majestic-government/majestic-ai.js").read_text(encoding="utf-8")
           installer = Path("deploy/majestic-government/install-nginx.sh").read_text(encoding="utf-8")
+          english_ocr_config = Path("deploy/majestic-government/rapidocr-config-en.yaml").read_text(encoding="utf-8")
+          if "lang_type: en" not in english_ocr_config or "ocr_version: PP-OCRv5" not in english_ocr_config:
+              raise SystemExit("English PP-OCRv5 model route is missing from rapidocr-config-en.yaml.")
           corpus = json.loads(Path("docs/majestic-legal-corpus.json").read_text(encoding="utf-8"))
           lexicon = json.loads(Path("deploy/majestic-government/recognition-lexicon.json").read_text(encoding="utf-8"))
           required_concepts = {"government_building", "refusal_to_leave", "lawful_demand", "actual_obstruction", "explicit_non_interference", "department_lspd", "department_pd", "department_fib", "department_fbi", "department_lscsd", "department_usss", "shift_leadership", "officer_roles", "physical_assault", "injury", "noncompliance", "obstruction", "public_disorder", "property_damage", "weapon_threat", "search_and_seizure", "detention", "controlled_substances", "official_documents", "vehicle_incident"}
@@ -292,7 +295,7 @@ jobs:
               "browser_ai_source = re.sub", "atomic_write(browser_ai_path, browser_ai)",
               "/api/ocr", "task_document_ocr_match", "recognize_manual_document",
               "recognize_task_documents", "RapidOCR 3.10.1", "PP-OCRv5 eslav",
-              "ocr_engine.py", "rapidocr-config.yaml", "rapidocr-config-en.yaml", "download_models --config", "eslav+en", "lang_type: en",
+              "ocr_engine.py", "rapidocr-config.yaml", "rapidocr-config-en.yaml", "download_models --config", "eslav+en",
               "local_ocr_ready", "Russian-English OCR smoke test failed",
           ]
           missing_task_attachments = [
