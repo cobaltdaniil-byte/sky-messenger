@@ -149,7 +149,7 @@ class RapidOcrDeploymentContractTests(unittest.TestCase):
         self.assertIn("OCR_MODEL_ROOT", installer)
         self.assertIn('rapidocr download_models --config', installer)
         self.assertIn("Russian-English OCR smoke test failed", installer)
-        self.assertNotIn("/var/www/majestic-government/ocr-models", installer)
+        self.assertIn("rm -rf /var/www/majestic-government/ocr-models", installer)
 
 
 if __name__ == "__main__":
