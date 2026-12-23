@@ -1913,6 +1913,16 @@ class Tests(unittest.TestCase):
         self.assertEqual(status, 201, created)
         task_id = created["task"]["id"]
         self.assertEqual(created["task"]["assigned_count"], 2)
+        with service.connect_db() as db:
+            db.execute(
+                """INSERT INTO staff_task_notice_analyses
+                   (task_id, analysis_json, created_at, created_by)
+                   VALUES (?, ?, ?, ?)""",
+                (task_id, json.dumps({
+                    "parsed": {"actNumber": "DC-829"},
+                    "recipients": ["Alex Cobalt", "Daniil Cobalt", "Jane Smith", "John Smith", "Max Stone"]
+                }), 1234567890, one_id),
+            )
 
         self.cookies = {}
         status, login_one = self.call("/api/auth/login", {
@@ -1931,6 +1941,8 @@ class Tests(unittest.TestCase):
         self.assertEqual(inbox_one_after["pending_count"], 0)
         self.assertEqual(len(inbox_one_after["tasks"]), 1)
         self.assertIsNotNone(inbox_one_after["tasks"][0]["completed_at"])
+        self.assertEqual(inbox_one_after["tasks"][0]["notice_number"], "DC-829")
+        self.assertEqual(inbox_one_after["tasks"][0]["notice_count"], 5)
 
         self.cookies = {"mg_admin_session": admin_cookie}
         status, admin_tasks = self.call("/api/admin/tasks")
@@ -1938,6 +1950,10 @@ class Tests(unittest.TestCase):
         self.assertEqual(admin_tasks["tasks"][0]["assigned_count"], 2)
         self.assertEqual(admin_tasks["tasks"][0]["completed_count"], 2)
         self.assertTrue(admin_tasks["tasks"][0]["is_closed"])
+        self.assertEqual(admin_tasks["tasks"][0]["notice_number"], "DC-829")
+        self.assertEqual(admin_tasks["tasks"][0]["notice_count"], 5)
+        self.assertEqual(admin_tasks["tasks"][0]["completed_by_name"], employee_one["rpName"])
+        self.assertIsNotNone(admin_tasks["tasks"][0]["completed_at"])
 
         self.cookies = {}
         status, login_two = self.call("/api/auth/login", {
@@ -2024,6 +2040,7 @@ if __name__ == "__main__":
         self.assertEqual(admin_after["tasks"][0]["assigned_count"], 2)
         self.assertEqual(admin_after["tasks"][0]["completed_count"], 2)
         self.assertTrue(admin_after["tasks"][0]["is_closed"])
+        self.assertEqual(admin_after["tasks"][0]["completed_by_name"], employee_one["rpName"])
 
         self.cookies.clear()
         status, login_two = self.call("/api/auth/login", {
