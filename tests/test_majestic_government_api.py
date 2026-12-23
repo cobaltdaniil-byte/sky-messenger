@@ -2010,7 +2010,7 @@ if __name__ == "__main__":
 
         # Simulate the legacy state: only the first assignee has a completion timestamp.
         # Reading the admin history must reconcile the old row and close the task for everyone.
-        first_done_at = int(time.time()) - 30
+        first_done_at = 1234567890
         with service.connect_db() as db:
             db.execute(
                 "UPDATE staff_task_assignments SET completed_at = ? WHERE task_id = ? AND user_id = ?",
