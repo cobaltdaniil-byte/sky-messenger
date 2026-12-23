@@ -36,7 +36,7 @@ jobs:
           node --test test/majestic-ai-parser.test.mjs
           python3 -m pip install --disable-pip-version-check --no-cache-dir "cryptography==51.0.0" "urllib3[socks]==2.8.1"
           bash -n deploy/majestic-government/install-nginx.sh
-          python3 -m py_compile deploy/majestic-government/api.py deploy/majestic-government/verify-ai-provider.py
+          python3 -m py_compile deploy/majestic-government/api.py deploy/majestic-government/verify-ai-provider.py deploy/majestic-government/prepare-browser-ocr-models.py
           python3 -m unittest discover -s tests -p "test_majestic_government_api.py" -v
       - name: Validate existing VDS credential
         shell: bash
@@ -264,6 +264,14 @@ jobs:
             -o ConnectTimeout=10 -o LogLevel=ERROR \
             deploy/majestic-government/install-nginx.sh \
             "root@$VPS_HOST:/tmp/install-nginx.sh"
+          sshpass -e scp -P "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            deploy/majestic-government/prepare-browser-ocr-models.py \
+            "root@$VPS_HOST:/tmp/majestic-government-prepare-browser-ocr-models.py"
 
       - name: Publish the isolated Nginx location
         shell: bash
@@ -303,7 +311,7 @@ jobs:
             -o PreferredAuthentications=password \
             -o PubkeyAuthentication=no \
             -o ConnectTimeout=10 -o LogLevel=ERROR \
-             "root@$VPS_HOST" 'set -Eeuo pipefail; test -s /var/www/majestic-government/index.html; test -s /var/www/majestic-government/admin.html; test -s /var/www/majestic-government/majestic-ai.js; test -s /opt/majestic-government/api.py; test -s /opt/majestic-government/recognition-lexicon.json; test -s /var/lib/majestic-government/models/vosk-model-small-ru-0.22/am/final.mdl; test -x /opt/majestic-government/venv/bin/python; /opt/majestic-government/venv/bin/python -c "import vosk"; systemctl is-active --quiet majestic-government.service; if systemctl is-active --quiet majestic-government-model.service; then systemctl is-active --quiet majestic-government-llm.service; test -x /var/lib/majestic-government/.local/bin/llama; curl --fail --silent --max-time 10 http://127.0.0.1:9931/health >/dev/null; curl --fail --silent --max-time 10 http://127.0.0.1:9931/v1/models | grep -Eq "\"id\"[[:space:]]*:[[:space:]]*\"majestic-gov\""; echo "MAJESTIC_LOCAL_LLM_HEALTH=ok MODEL=majestic-gov"; else echo "MAJESTIC_LOCAL_LLM_HEALTH=rules-fallback"; fi; nginx -t >/dev/null; OLD_STATUS="$(curl -k -sS --max-time 15 --resolve avito.cobaltinc.ru:443:127.0.0.1 -o /tmp/majestic-retired-local.html -w "%{http_code}" https://avito.cobaltinc.ru/Majestic)"; test "$OLD_STATUS" = "410"; if grep -q "MAJESTIC GOVERNMENT" /tmp/majestic-retired-local.html; then echo "Former MAJESTIC page is still served on Avito domain." >&2; exit 1; fi; curl -kfsSL --max-time 15 --resolve gov.cobaltinc.ru:443:127.0.0.1 https://gov.cobaltinc.ru/ -o /tmp/majestic-gov-local.html; grep -q "MAJESTIC GOVERNMENT" /tmp/majestic-gov-local.html; grep -q view-constitution /tmp/majestic-gov-local.html; grep -q view-procedural /tmp/majestic-gov-local.html; grep -q view-ethics /tmp/majestic-gov-local.html; if grep -q data-view.*laws /tmp/majestic-gov-local.html; then echo "Empty Laws tab is still published." >&2; exit 1; fi; grep -q def._article_candidate_is_applicable /opt/majestic-government/api.py; curl -kfsSL --max-time 15 --resolve gov.cobaltinc.ru:443:127.0.0.1 https://gov.cobaltinc.ru/admin -o /tmp/majestic-admin-local.html; grep -q "Панель администратора" /tmp/majestic-admin-local.html; curl -kfsSL --max-time 15 --resolve gov.cobaltinc.ru:443:127.0.0.1 https://gov.cobaltinc.ru/majestic-ai.js -o /tmp/majestic-gov-local.js; grep -q "parseCourtDocuments" /tmp/majestic-gov-local.js; echo "AVITO_MAJESTIC_RETIRED=410"; echo "GOV_SITE_AND_PARSER_CHECK=ok"'
+             "root@$VPS_HOST" 'set -Eeuo pipefail; test -s /var/www/majestic-government/index.html; test -s /var/www/majestic-government/admin.html; test -s /var/www/majestic-government/majestic-ai.js; test -s /var/www/majestic-government/ocr-models/det.tar; test -s /var/www/majestic-government/ocr-models/eslav-rec.tar; test -s /var/www/majestic-government/ocr-models/manifest.json; tar -tf /var/www/majestic-government/ocr-models/det.tar | grep -Fxq inference.onnx; tar -tf /var/www/majestic-government/ocr-models/eslav-rec.tar | grep -Fxq inference.onnx; test -s /opt/majestic-government/api.py; test -s /opt/majestic-government/recognition-lexicon.json; test -s /var/lib/majestic-government/models/vosk-model-small-ru-0.22/am/final.mdl; test -x /opt/majestic-government/venv/bin/python; /opt/majestic-government/venv/bin/python -c "import vosk"; systemctl is-active --quiet majestic-government.service; if systemctl is-active --quiet majestic-government-model.service; then systemctl is-active --quiet majestic-government-llm.service; test -x /var/lib/majestic-government/.local/bin/llama; curl --fail --silent --max-time 10 http://127.0.0.1:9931/health >/dev/null; curl --fail --silent --max-time 10 http://127.0.0.1:9931/v1/models | grep -Eq "\"id\"[[:space:]]*:[[:space:]]*\"majestic-gov\""; echo "MAJESTIC_LOCAL_LLM_HEALTH=ok MODEL=majestic-gov"; else echo "MAJESTIC_LOCAL_LLM_HEALTH=rules-fallback"; fi; nginx -t >/dev/null; OLD_STATUS="$(curl -k -sS --max-time 15 --resolve avito.cobaltinc.ru:443:127.0.0.1 -o /tmp/majestic-retired-local.html -w "%{http_code}" https://avito.cobaltinc.ru/Majestic)"; test "$OLD_STATUS" = "410"; if grep -q "MAJESTIC GOVERNMENT" /tmp/majestic-retired-local.html; then echo "Former MAJESTIC page is still served on Avito domain." >&2; exit 1; fi; curl -kfsSL --max-time 15 --resolve gov.cobaltinc.ru:443:127.0.0.1 https://gov.cobaltinc.ru/ -o /tmp/majestic-gov-local.html; grep -q "MAJESTIC GOVERNMENT" /tmp/majestic-gov-local.html; grep -q view-constitution /tmp/majestic-gov-local.html; grep -q view-procedural /tmp/majestic-gov-local.html; grep -q view-ethics /tmp/majestic-gov-local.html; if grep -q data-view.*laws /tmp/majestic-gov-local.html; then echo "Empty Laws tab is still published." >&2; exit 1; fi; grep -q def._article_candidate_is_applicable /opt/majestic-government/api.py; curl -kfsSL --max-time 15 --resolve gov.cobaltinc.ru:443:127.0.0.1 https://gov.cobaltinc.ru/admin -o /tmp/majestic-admin-local.html; grep -q "Панель администратора" /tmp/majestic-admin-local.html; curl -kfsSL --max-time 15 --resolve gov.cobaltinc.ru:443:127.0.0.1 https://gov.cobaltinc.ru/majestic-ai.js -o /tmp/majestic-gov-local.js; grep -q "parseCourtDocuments" /tmp/majestic-gov-local.js; echo "AVITO_MAJESTIC_RETIRED=410"; echo "GOV_SITE_AND_PARSER_CHECK=ok"'
       - name: Verify the old Avito URL is gone
         shell: bash
         run: |
@@ -335,7 +343,12 @@ jobs:
           grep -q "parseCourtDocuments" "$RUNNER_TEMP/majestic-gov-public.js"
           grep -q "extractLabelledActNumber" "$RUNNER_TEMP/majestic-gov-public.js"
           grep -q "extractParticipantSectionNames" "$RUNNER_TEMP/majestic-gov-public.js"
-          grep -q "majestic-ai.js?v=20261223-format-v5" "$RUNNER_TEMP/majestic-gov-public.html"
+          grep -q "majestic-ai.js?v=20261223-ppocrv5-browser-v1" "$RUNNER_TEMP/majestic-gov-public.html"
+          curl --noproxy '*' -4 -fsSL --max-time 45 https://gov.cobaltinc.ru/ocr-models/det.tar -o "$RUNNER_TEMP/majestic-ppocr-det.tar"
+          curl --noproxy '*' -4 -fsSL --max-time 45 https://gov.cobaltinc.ru/ocr-models/eslav-rec.tar -o "$RUNNER_TEMP/majestic-ppocr-eslav-rec.tar"
+          test "$(stat -c %s "$RUNNER_TEMP/majestic-ppocr-det.tar")" -gt 3000000
+          test "$(stat -c %s "$RUNNER_TEMP/majestic-ppocr-eslav-rec.tar")" -gt 5000000
+          echo "MAJESTIC_PADDLE_OCR_MODEL_ASSETS=ok"
            HEALTH_JSON="$(curl --noproxy '*' -4 -fsS --max-time 15 https://gov.cobaltinc.ru/api/health)"
            grep -q '"ok":true' <<<"$HEALTH_JSON"
            grep -q '"local_llm_enabled":' <<<"$HEALTH_JSON"

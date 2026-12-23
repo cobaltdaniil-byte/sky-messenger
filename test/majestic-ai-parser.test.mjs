@@ -820,3 +820,24 @@ test("ignores empty and malformed PaddleOCR detections without losing valid text
   ]);
   assert.equal(text, "Постановил");
 });
+
+
+test("staff portal wires local PP-OCRv5 first and keeps Tesseract as fallback", () => {
+  const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
+  assert.match(page, /@paddleocr\/paddleocr-js@0\.4\.2\/\+esm/);
+  assert.match(page, /onnxruntime-web@1\.26\.0\/dist/);
+  assert.match(page, /textRecognitionModelName: "eslav_PP-OCRv5_mobile_rec"/);
+  assert.match(page, /textDetectionModelName: "PP-OCRv5_mobile_det"/);
+  assert.match(page, /recognizeCanvasWithPreferredEngine/);
+  assert.match(page, /recognizeCanvasWithFallback\(worker, source\)/);
+  assert.match(page, /20261223-ppocrv5-browser-v1/);
+});
+
+test("PaddleOCR model installer pins upstream weights and emits uncompressed ustar archives", () => {
+  const script = readFileSync(new URL("../deploy/majestic-government/prepare-browser-ocr-models.py", import.meta.url), "utf8");
+  assert.match(script, /4d97c44a20d30a81aad087d6a396b08f786c4635742afc391f6621f5c6ae78ae/);
+  assert.match(script, /08705d6721849b1347d26187f15a5e362c431963a2a62bfff4feac578c489aab/);
+  assert.match(script, /025039bac23eb4a308efcefa4d58eab3af440767815c6ba6938468bf6353ee5a/);
+  assert.match(script, /tarfile\.USTAR_FORMAT/);
+  assert.match(script, /documentInference.*browser-local/);
+});
