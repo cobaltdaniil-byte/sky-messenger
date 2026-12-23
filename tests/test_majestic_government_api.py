@@ -1889,10 +1889,11 @@ class Tests(unittest.TestCase):
         staff_page = (root / "index.html").read_text(encoding="utf-8")
         admin_page = (root / "admin.html").read_text(encoding="utf-8")
 
-        self.assertIn("title.textContent = task.notice_number || task.title;", staff_page)
+        self.assertIn('title.textContent = task.notice_number || "НОМЕР НЕ РАСПОЗНАН";', staff_page)
         self.assertIn("cardTitle.textContent = parsed.actNumber;", staff_page)
+        self.assertIn("if (!task.completed_at) return;", staff_page)
         self.assertNotIn("taskDate(task.completed_at)", staff_page)
-        self.assertIn("title.textContent = task.notice_number || task.title;", admin_page)
+        self.assertIn('title.textContent = task.notice_number || "НОМЕР НЕ РАСПОЗНАН";', admin_page)
         self.assertIn("card.append(title,meta);", admin_page)
         self.assertNotIn("card.append(title,meta,description,attachments,actions);", admin_page)
         self.assertIn("ЗАКРЫТО ДЛЯ ВСЕХ ПОСЛЕ ПЕРВОГО ВЫПОЛНЕНИЯ", admin_page)

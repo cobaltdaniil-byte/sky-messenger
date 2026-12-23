@@ -394,7 +394,7 @@
           card.className = "task-history-card";
           const title = document.createElement("div");
           title.className = "task-history-title";
-          title.textContent = task.notice_number || task.title;
+          title.textContent = task.notice_number || "НОМЕР НЕ РАСПОЗНАН";
           const documents = task.documents || [];
           const meta = document.createElement("div");
           meta.className = "task-history-meta";

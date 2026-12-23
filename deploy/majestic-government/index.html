@@ -913,7 +913,7 @@
         head.className = "task-card-head";
         const title = document.createElement("div");
         title.className = "task-card-title";
-        title.textContent = task.notice_number || task.title;
+        title.textContent = task.notice_number || "НОМЕР НЕ РАСПОЗНАН";
         const status = document.createElement("span");
         status.className = "task-status";
         status.textContent = completed ? "ВЫПОЛНЕНО" : "НОВОЕ ЗАДАНИЕ";
@@ -2400,14 +2400,14 @@
       }
 
       function updateTaskCompletionSummary(task, panel, result) {
-        if (!task.completed_at) return;
-        const summary = panel.closest(".task-card")?.querySelector(".task-completion-summary");
-        if (!summary) return;
         const parsed = result.parsed || {};
         if (parsed.actNumber) {
           const cardTitle = panel.closest(".task-card")?.querySelector(".task-card-title");
           if (cardTitle) cardTitle.textContent = parsed.actNumber;
         }
+        if (!task.completed_at) return;
+        const summary = panel.closest(".task-card")?.querySelector(".task-completion-summary");
+        if (!summary) return;
         const recipients = Array.isArray(result.recipients) ? result.recipients.length : null;
         const noticeCount = recipients === null ? "не определено" : String(recipients);
         summary.textContent =
