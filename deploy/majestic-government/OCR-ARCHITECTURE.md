@@ -32,3 +32,8 @@
 - [PaddleOCR.js package](https://www.npmjs.com/package/@paddleocr/paddleocr-js)
 - [RapidOCR model assets](https://github.com/RapidAI/RapidOCR)
 - [ONNX Runtime Web](https://onnxruntime.ai/docs/get-started/with-javascript/web.html)
+
+
+## Проверка публикации
+
+Deploy workflow проверяет наличие обоих архивов на VDS и их скачивание с публичного HTTPS-домена. Проверки содержимого архивов выполняются без раннего закрытия stdout, чтобы `pipefail` не трактовал SIGPIPE от `grep -q` как отказ корректного архива.
