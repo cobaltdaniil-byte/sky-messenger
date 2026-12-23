@@ -836,7 +836,7 @@ test("staff portal wires local PP-OCRv5 first and keeps Tesseract as fallback", 
   assert.match(page, /textDetectionModelName: "PP-OCRv5_mobile_det"/);
   assert.match(page, /recognizeCanvasWithPreferredEngine/);
   assert.match(page, /recognizeCanvasWithFallback\(worker, source\)/);
-  assert.match(page, /20261223-ppocrv5-browser-v1/);
+  assert.match(page, /20261223-ppocrv5-browser-v2/);
 });
 
 test("PaddleOCR model installer pins upstream weights and emits uncompressed ustar archives", () => {
