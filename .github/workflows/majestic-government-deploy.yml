@@ -1,5 +1,5 @@
 name: Deploy Majestic Government page
-# Gate VDS publication on serialized browser-local PaddleOCR regression tests.
+# Gate VDS publication on private CPU-only RapidOCR Russian-English regression tests.
 
 on:
   push:
@@ -30,15 +30,15 @@ jobs:
       - name: Checkout deployment files
         uses: actions/checkout@v4
 
-      - name: Test court parser and browser-local PaddleOCR model package
+      - name: Test court parser and private RapidOCR engine
         shell: bash
         run: |
           set -Eeuo pipefail
           node --check deploy/majestic-government/majestic-ai.js
           node --test test/majestic-ai-parser.test.mjs
-          python3 -m pip install --disable-pip-version-check --no-cache-dir "cryptography==51.0.0" "urllib3[socks]==2.8.1"
+          python3 -m pip install --disable-pip-version-check --no-cache-dir "cryptography==51.0.0" "urllib3[socks]==2.8.1" "striprtf==0.0.35"
           bash -n deploy/majestic-government/install-nginx.sh
-          python3 -m py_compile deploy/majestic-government/api.py deploy/majestic-government/verify-ai-provider.py deploy/majestic-government/prepare-browser-ocr-models.py
+          python3 -m py_compile deploy/majestic-government/api.py deploy/majestic-government/ocr_engine.py deploy/majestic-government/verify-ai-provider.py
           python3 -m unittest discover -s tests -p "test_*.py" -v
       - name: Validate existing VDS credential
         shell: bash
@@ -272,8 +272,16 @@ jobs:
             -o PreferredAuthentications=password \
             -o PubkeyAuthentication=no \
             -o ConnectTimeout=10 -o LogLevel=ERROR \
-            deploy/majestic-government/prepare-browser-ocr-models.py \
-            "root@$VPS_HOST:/tmp/majestic-government-prepare-browser-ocr-models.py"
+            deploy/majestic-government/ocr_engine.py \
+            "root@$VPS_HOST:/tmp/majestic-government-ocr-engine.py"
+          sshpass -e scp -P "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            deploy/majestic-government/rapidocr-config.yaml \
+            "root@$VPS_HOST:/tmp/majestic-government-rapidocr-config.yaml"
 
       - name: Publish the isolated Nginx location
         shell: bash
@@ -348,11 +356,10 @@ jobs:
           grep -q "window.MajesticAI = Object.freeze" "$RUNNER_TEMP/majestic-gov-browser-parser.js"
           grep -q "extractParticipantSectionNames" "$RUNNER_TEMP/majestic-gov-public.js"
           grep -Fq '<script src="./majestic-ai.browser.js?v=20261223-classic-v1"></script>' "$RUNNER_TEMP/majestic-gov-public.html"
-          grep -q "TASK_OCR_VERSION = \"20261223-ppocrv5-browser-classic-v3-serialized\"" "$RUNNER_TEMP/majestic-gov-public.html"
+          grep -q "TASK_OCR_VERSION = \"20261223-rapidocr-server-v1\"" "$RUNNER_TEMP/majestic-gov-public.html"
           grep -Fq '<script id="majesticTaskAnalyzer">' "$RUNNER_TEMP/majestic-gov-public.html"
           if grep -Fq '<script type="module">' "$RUNNER_TEMP/majestic-gov-public.html"; then echo "::error::Staff page still depends on an ES module."; exit 1; fi
-          grep -q "function formatPaddleOcrItems(items)" "$RUNNER_TEMP/majestic-gov-public.html"
-          grep -q "Модуль анализа документов не запустился" "$RUNNER_TEMP/majestic-gov-public.html"
+                    grep -q "Модуль анализа документов не запустился" "$RUNNER_TEMP/majestic-gov-public.html"
           grep -Fq "window.__majesticPendingTaskCards = []" "$RUNNER_TEMP/majestic-gov-public.html"
           grep -q "queuedTaskCards.forEach" "$RUNNER_TEMP/majestic-gov-public.html"
           grep -q "function reportTaskModuleFailure(message)" "$RUNNER_TEMP/majestic-gov-public.html"
@@ -363,7 +370,7 @@ jobs:
           curl --noproxy '*' -4 -fsSL --max-time 45 https://gov.cobaltinc.ru/ocr-models/eslav-rec.tar -o "$RUNNER_TEMP/majestic-ppocr-eslav-rec.tar"
           test "$(stat -c %s "$RUNNER_TEMP/majestic-ppocr-det.tar")" -gt 3000000
           test "$(stat -c %s "$RUNNER_TEMP/majestic-ppocr-eslav-rec.tar")" -gt 5000000
-          echo "MAJESTIC_PADDLE_OCR_MODEL_ASSETS=ok"
+          echo "MAJESTIC_PRIVATE_RAPIDOCR_UI=ok"
            HEALTH_JSON="$(curl --noproxy '*' -4 -fsS --max-time 15 https://gov.cobaltinc.ru/api/health)"
            grep -q '"ok":true' <<<"$HEALTH_JSON"
            grep -q '"local_llm_enabled":' <<<"$HEALTH_JSON"
