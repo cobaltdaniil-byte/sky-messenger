@@ -84,6 +84,7 @@
     .task-history-card{padding:14px;border:1px solid var(--line);border-radius:13px;background:#fff}
     .task-history-title{font-size:13px;font-weight:800;color:var(--ink)}
     .task-history-meta{margin-top:5px;color:var(--muted);font-size:10px;line-height:1.55}
+    .task-history-meta>.task-completion-summary{margin-top:7px;color:var(--accent);font-size:10px;font-weight:850}
     .task-history-description{margin-top:8px;color:var(--ink);font-size:11px;line-height:1.55;white-space:pre-wrap}
     .task-history-card a{display:inline-flex;margin-top:9px;color:var(--accent);font-size:11px;font-weight:750;text-decoration:none}
     .task-history-card a:hover{text-decoration:underline}
@@ -417,7 +418,7 @@
               " · Выполнено: " + completedDate +
               " · Уведомлений: " + noticeCount +
               " · Выполнил: " + (task.completed_by_name || "не установлен в старой записи");
-            meta.after(summary);
+            meta.append(summary);
           }
           const description = document.createElement("div");
           description.className = "task-history-description";
