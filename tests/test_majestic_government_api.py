@@ -2592,7 +2592,7 @@ if __name__ == "__main__":
             "officeContacts": [],
             "recipients": ["Newd Ove", "Walls", "Kez Orlov"],
             "sourceDocuments": [{"name": "court.txt", "text": "new OCR source"}],
-            "ocrVersion": "20261223-image-reocr-v4",
+            "ocrVersion": "20261223-image-reocr-v5",
         }
         status, result = self.call(endpoint, {"analysis": rebuilt})
         self.assertEqual(status, 200, result)
@@ -2600,7 +2600,7 @@ if __name__ == "__main__":
         self.assertEqual(result["analysis"]["parsed"]["actNumber"], "VS-2026-0001")
         self.assertEqual(result["analysis"]["recipients"], ["Newd Ove", "Kez Orlov"])
         self.assertEqual(result["analysis"]["sourceDocuments"][0]["text"], "new OCR source")
-        self.assertEqual(result["analysis"]["ocrVersion"], "20261223-image-reocr-v4")
+        self.assertEqual(result["analysis"]["ocrVersion"], "20261223-image-reocr-v5")
 
         status, tasks = self.call("/api/tasks")
         self.assertEqual(status, 200, tasks)
