@@ -883,6 +883,9 @@ systemctl is-active --quiet majestic-government.service || {
   systemctl status majestic-government.service --no-pager -l || true
   exit 30
 }
+TASK_ANALYSIS_LOCAL_STATUS="$(curl --noproxy '*' -sS --max-time 10 -o /tmp/majestic-task-analysis-local.json -w "%{http_code}" http://127.0.0.1:8765/api/tasks/0/analysis)"
+test "$TASK_ANALYSIS_LOCAL_STATUS" = "401"
+python3 -c 'import json; p=json.load(open("/tmp/majestic-task-analysis-local.json", encoding="utf-8")); assert "error" in p'
 # The old browser OCR archives are no longer public; the model files live under private /var/lib.
 rm -rf /var/www/majestic-government/ocr-models
 # The local engine imports the verified corpus explicitly as the same service account.
@@ -1040,10 +1043,15 @@ AUTH_STATUS="$(curl --noproxy '*' -4 -sS --max-time 10 --resolve "$GOV_DOMAIN:44
 test "$AUTH_STATUS" = "401"
 LIBRARY_STATUS="$(curl --noproxy '*' -4 -sS --max-time 10 --resolve "$GOV_DOMAIN:443:$GOV_IPV4" -o /tmp/majestic-library-unauth.json -w "%{http_code}" "https://$GOV_DOMAIN/api/library/criminal")"
 test "$LIBRARY_STATUS" = "401"
+TASK_ANALYSIS_PUBLIC_STATUS="$(curl --noproxy '*' -4 -sS --max-time 10 --resolve "$GOV_DOMAIN:443:$GOV_IPV4" -o /tmp/majestic-task-analysis-public.json -w "%{http_code}" "https://$GOV_DOMAIN/api/tasks/0/analysis")"
+test "$TASK_ANALYSIS_PUBLIC_STATUS" = "401"
+python3 -c 'import json; p=json.load(open("/tmp/majestic-task-analysis-public.json", encoding="utf-8")); assert "error" in p'
 grep -q 'registerForm' /tmp/majestic-gov-public-smoke.html
 echo "PRIVATE_API_HEALTH=ok"
 echo "UNAUTHENTICATED_SESSION_STATUS=$AUTH_STATUS"
 echo "UNAUTHENTICATED_LIBRARY_STATUS=$LIBRARY_STATUS"
+echo "UNAUTHENTICATED_TASK_ANALYSIS_STATUS=$TASK_ANALYSIS_PUBLIC_STATUS"
+echo "UNAUTHENTICATED_TASK_ANALYSIS_LOCAL_STATUS=$TASK_ANALYSIS_LOCAL_STATUS"
 printf "Published https://%s/ with a valid Let's Encrypt certificate.\n" "$GOV_DOMAIN"
 printf 'The existing /Majestic/ route was left untouched for rollback.\n'
 # Run the VDS deployment workflow for the gov hostname.
