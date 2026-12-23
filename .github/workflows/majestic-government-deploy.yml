@@ -1,4 +1,5 @@
 name: Deploy Majestic Government page
+# Gate VDS publication on serialized browser-local PaddleOCR regression tests.
 
 on:
   push:
