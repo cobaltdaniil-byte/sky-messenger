@@ -347,7 +347,7 @@ jobs:
           grep -q "window.MajesticAI = Object.freeze" "$RUNNER_TEMP/majestic-gov-browser-parser.js"
           grep -q "extractParticipantSectionNames" "$RUNNER_TEMP/majestic-gov-public.js"
           grep -Fq '<script src="./majestic-ai.browser.js?v=20261223-classic-v1"></script>' "$RUNNER_TEMP/majestic-gov-public.html"
-          grep -q "TASK_OCR_VERSION = \"20261223-ppocrv5-browser-classic-v2\"" "$RUNNER_TEMP/majestic-gov-public.html"
+          grep -q "TASK_OCR_VERSION = \"20261223-ppocrv5-browser-classic-v3-serialized\"" "$RUNNER_TEMP/majestic-gov-public.html"
           grep -Fq '<script id="majesticTaskAnalyzer">' "$RUNNER_TEMP/majestic-gov-public.html"
           if grep -Fq '<script type="module">' "$RUNNER_TEMP/majestic-gov-public.html"; then echo "::error::Staff page still depends on an ES module."; exit 1; fi
           grep -q "function formatPaddleOcrItems(items)" "$RUNNER_TEMP/majestic-gov-public.html"
