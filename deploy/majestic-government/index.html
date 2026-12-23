@@ -911,7 +911,7 @@
         const source = String(event.filename || event.target?.src || "");
         const message = String(event.message || "");
         const pending = window.__majesticPendingTaskCards;
-        if (/majestic-ai\\.js|Failed to load module script|module script/i.test(source + " " + message) ||
+        if (/majestic-ai\.js|Failed to load module script|module script/i.test(source + " " + message) ||
             (Array.isArray(pending) && pending.length)) {
           reportTaskModuleFailure(message || source || "Не удалось выполнить модуль анализа документов.");
         }
@@ -921,13 +921,6 @@
         if (Array.isArray(pending) && pending.length) {
           const reason = event.reason;
           reportTaskModuleFailure(reason?.message || reason || "Ошибка загрузки модуля анализа документов.");
-        }
-      }, true);
-      window.addEventListener("unhandledrejection", event => {
-        const pending = window.__majesticPendingTaskCards;
-        if (Array.isArray(pending) && pending.length) {
-          const reason = event.reason;
-          window.__majesticModuleLoadError = String(reason?.message || reason || "Ошибка загрузки модуля анализа документов.").slice(0, 300);
         }
       }, true);
       const taskDocumentUrls = new Map();
