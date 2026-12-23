@@ -452,28 +452,16 @@ test("supports common Russian and English act-number caption labels and excludes
   assert.equal(parseCourtDocuments("Номер акта: 22.02.2026").actNumber, "");
 });
 
-test("uses alternate local OCR modes when the first image result lacks core document fields", () => {
+test("task analysis uses RapidOCR server version and preserves classic parser bootstrap", () => {
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
-  assert.ok(page.includes("function prepareOcrBinaryCanvas(source)"));
-  assert.ok(page.includes("function recognizeCanvasWithFallback(worker, source)"));
-  assert.ok(page.includes("scoreCourtOcrCandidate"));
-  assert.ok(page.includes("tessdata_best@main"));
-  assert.ok(page.includes("gzip: false"));
-  assert.ok(page.includes("mergeOverlappingOcrSections(recognized)"));
-  assert.ok(page.includes("result.data.confidence"));
-  assert.ok(page.includes("tessedit_pageseg_mode: mode"));
-  assert.ok(page.includes("!embeddedParse.actNumber"));
-  assert.ok(page.includes("recognizeCanvasWithPreferredEngine(ocrCanvas, statusElement)"));
-  assert.ok(page.includes("recognizeCanvasWithFallback(worker, source)"));
-  assert.ok(page.includes("majestic-ai.browser.js?v=20261223-classic-v1"));
-  assert.ok(page.includes("function obsoleteBrowserOcrFormatter(items)"));
-  assert.ok(page.includes("TASK_OCR_VERSION = \"20261223-rapidocr-server-v1\""));
-  assert.ok(page.includes("window.setTimeout(() =>"));
-  assert.ok(page.includes("Модуль анализа документов не запустился"));
+  assert.ok(page.includes('const TASK_OCR_VERSION = "20261223-rapidocr-server-v1"'));
   assert.ok(page.includes("window.__majesticModuleLoadError"));
+  assert.ok(page.includes("Модуль анализа документов не запустился"));
+  assert.ok(page.includes("majestic-ai.browser.js?v=20261223-classic-v1"));
+  assert.ok(!page.includes("@paddleocr/paddleocr-js"));
+  assert.ok(!page.includes("tesseract.js"));
+  assert.ok(!page.includes("pdfjs-dist"));
 });
-
-
 test("rejects one-token OCR fragments even when they follow a participant role", () => {
   const singleToken = parseCourtDocuments("Участник: Walis. ОПРЕДЕЛИЛ: 1. Уведомить Walis о публикации акта.");
   assert.deepEqual(singleToken.recipients, []);
@@ -891,7 +879,7 @@ test("task analysis explicitly drains queued cards after the module becomes read
   assert.ok(page.includes('window.addEventListener("unhandledrejection"'));
   assert.ok(!page.includes('window.addEventListener("majestic:task-analysis-ready", startTaskAnalysis'));
   assert.equal((page.match(/window.addEventListener\("unhandledrejection"/g) || []).length, 1);
-  assert.ok(!page.includes("obsoleteBrowserOcrFormatter } from"));
+  assert.ok(!page.includes("tesseract.js"));
 });
 
 test("classic parser bootstrap reports missing bundle and deduplicates task-list loads", () => {
