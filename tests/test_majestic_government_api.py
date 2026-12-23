@@ -1937,6 +1937,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(status, 200, admin_tasks)
         self.assertEqual(admin_tasks["tasks"][0]["assigned_count"], 2)
         self.assertEqual(admin_tasks["tasks"][0]["completed_count"], 2)
+        self.assertTrue(admin_tasks["tasks"][0]["is_closed"])
 
         self.cookies = {}
         status, login_two = self.call("/api/auth/login", {
@@ -2007,19 +2008,22 @@ if __name__ == "__main__":
         self.assertEqual(headers.get_content_type(), "application/pdf")
         self.assertEqual(downloaded, source)
 
-        status, completed = self.call(f"/api/tasks/{created['task']['id']}/complete", {})
-        self.assertEqual(status, 200, completed)
-        status, inbox_after = self.call("/api/tasks")
-        self.assertEqual(status, 200, inbox_after)
-        self.assertEqual(inbox_after["pending_count"], 0)
-        self.assertIsNotNone(inbox_after["tasks"][0]["completed_at"])
+        # Simulate the legacy state: only the first assignee has a completion timestamp.
+        # Reading the admin history must reconcile the old row and close the task for everyone.
+        first_done_at = int(time.time()) - 30
+        with service.connect_db() as db:
+            db.execute(
+                "UPDATE staff_task_assignments SET completed_at = ? WHERE task_id = ? AND user_id = ?",
+                (first_done_at, created["task"]["id"], one_id),
+            )
 
-        # The task stays in history and is not removed after it is marked complete.
+        # The task stays in history, but the admin must see it as closed for all.
         self.cookies = {"mg_admin_session": admin_cookie}
         status, admin_after = self.call("/api/admin/tasks")
         self.assertEqual(status, 200, admin_after)
         self.assertEqual(admin_after["tasks"][0]["assigned_count"], 2)
-        self.assertEqual(admin_after["tasks"][0]["completed_count"], 1)
+        self.assertEqual(admin_after["tasks"][0]["completed_count"], 2)
+        self.assertTrue(admin_after["tasks"][0]["is_closed"])
 
         self.cookies.clear()
         status, login_two = self.call("/api/auth/login", {
@@ -2028,8 +2032,8 @@ if __name__ == "__main__":
         self.assertEqual(status, 200, login_two)
         status, second_inbox = self.call("/api/tasks")
         self.assertEqual(status, 200, second_inbox)
-        self.assertEqual(second_inbox["pending_count"], 1)
-        self.assertIsNone(second_inbox["tasks"][0]["completed_at"])
+        self.assertEqual(second_inbox["pending_count"], 0)
+        self.assertIsNotNone(second_inbox["tasks"][0]["completed_at"])
 
     def test_admin_can_assign_task_to_selected_staff_only(self):
         employee_one, _ = self.register()
