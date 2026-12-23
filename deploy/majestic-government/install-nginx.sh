@@ -287,8 +287,8 @@ try:
         admin_html = f.read()
     with open(ai_source, "rb") as f:
         ai_module = f.read()
-    browser_ai_source = re.sub(r"\\bexport\\s+(?=(?:const|function)\\b)", "", ai_module.decode("utf-8"))
-    browser_ai_source += "\\n;window.MajesticAI = Object.freeze({ splitRecipientInput, deduplicateRecipients, extractNamedRecipients, formatPaddleOcrItems, parseCourtDocuments });\\n"
+    browser_ai_source = re.sub(r"\bexport\s+(?=(?:const|function)\b)", "", ai_module.decode("utf-8"))
+    browser_ai_source += "\n;window.MajesticAI = Object.freeze({ splitRecipientInput, deduplicateRecipients, extractNamedRecipients, formatPaddleOcrItems, parseCourtDocuments });\n"
     browser_ai = browser_ai_source.encode("utf-8")
     if b"MAJESTIC GOVERNMENT" not in html or b"majestic-ai.browser.js" not in html:
         raise RuntimeError("The uploaded staff HTML does not contain the expected title or classic browser parser reference.")
