@@ -403,6 +403,12 @@
     .task-notice-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;color:#33283b;font-size:11px;font-weight:900}
     .task-notice-status{margin:7px 0 10px;color:#77717d;font-size:10px;line-height:1.55}
     .task-notice-content{display:grid;gap:9px}
+    .task-notice-content.is-collapsed{position:relative;max-height:220px;overflow:hidden}
+    .task-notice-content.is-collapsed::after{content:"";position:absolute;left:0;right:0;bottom:0;height:42px;background:linear-gradient(180deg,rgba(251,248,253,0),rgba(251,248,253,.98));pointer-events:none}
+    .task-notice-content.is-expanded{max-height:none;overflow:visible}
+    .task-notice-expand-toggle{display:inline-flex;align-items:center;justify-content:center;min-height:32px;margin-top:7px;padding:0 12px;border:1px solid #ded2e4;border-radius:9px;background:#fff;color:#5c4268;font-size:11px;font-weight:850;cursor:pointer}
+    .task-notice-expand-toggle:hover{background:#fbf8fd;border-color:#cdbbd5}
+    body.has-session .task-notice-expand-toggle{min-height:36px;font-size:13px}
     .task-notice-summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;padding:9px;border:1px solid #eee8f0;border-radius:10px;background:#fff}
     .task-notice-field{min-width:0}
     .task-notice-field-label{color:#96909a;font-size:8px;font-weight:800;text-transform:uppercase;letter-spacing:.04em}
@@ -1152,6 +1158,7 @@
         const noticePanel = document.createElement("aside");
         noticePanel.className = "task-notice-panel";
         noticePanel.dataset.taskId = String(task.id);
+        noticePanel.dataset.noticeExpanded = "false";
         const noticeHeading = document.createElement("div");
         noticeHeading.className = "task-notice-heading";
         noticeHeading.textContent = "Анализ задания и уведомления";
@@ -1162,7 +1169,22 @@
           : "Подключаем модуль анализа документов…";
         const noticeContent = document.createElement("div");
         noticeContent.className = "task-notice-content";
-        noticePanel.append(noticeHeading,noticeStatus,noticeContent);
+        noticeContent.id = "task-notice-content-" + String(task.id);
+        const noticeExpandToggle = document.createElement("button");
+        noticeExpandToggle.type = "button";
+        noticeExpandToggle.className = "task-notice-expand-toggle";
+        noticeExpandToggle.textContent = "Показать всё";
+        noticeExpandToggle.setAttribute("aria-expanded", "false");
+        noticeExpandToggle.setAttribute("aria-controls", noticeContent.id);
+        noticeExpandToggle.addEventListener("click", () => {
+          const expanded = noticePanel.dataset.noticeExpanded !== "true";
+          noticePanel.dataset.noticeExpanded = String(expanded);
+          noticeContent.classList.toggle("is-expanded", expanded);
+          noticeContent.classList.toggle("is-collapsed", !expanded);
+          noticeExpandToggle.textContent = expanded ? "Свернуть" : "Показать всё";
+          noticeExpandToggle.setAttribute("aria-expanded", String(expanded));
+        });
+        noticePanel.append(noticeHeading,noticeStatus,noticeContent,noticeExpandToggle);
         noticePanel.hidden = completed;
         taskMain.append(documentsColumn,noticePanel);
 
@@ -2734,6 +2756,22 @@
         );
       }
 
+      function syncTaskNoticeExpansion(panel, content) {
+        const toggle = panel.querySelector(".task-notice-expand-toggle");
+        if (!toggle) return;
+        const expanded = panel.dataset.noticeExpanded === "true";
+        content.classList.toggle("is-expanded", expanded);
+        content.classList.toggle("is-collapsed", !expanded);
+        toggle.textContent = expanded ? "Свернуть" : "Показать всё";
+        toggle.setAttribute("aria-expanded", String(expanded));
+        requestAnimationFrame(() => {
+          if (!content.isConnected || panel.hidden) return;
+          const needsToggle = content.scrollHeight > 222;
+          toggle.hidden = !needsToggle;
+          if (!needsToggle && !expanded) content.classList.remove("is-collapsed");
+        });
+      }
+
       function renderTaskNoticePanel(panel, result) {
         const status = panel.querySelector(".task-notice-status");
         const content = panel.querySelector(".task-notice-content");
@@ -2741,6 +2779,7 @@
         taskAnalysisDataByPanel.set(panel, result);
         panel.dataset.analysisReady = "true";
         content.replaceChildren();
+        syncTaskNoticeExpansion(panel, content);
         renderTaskInstructionSummary(panel, result, content);
         if (result.error) {
           status.textContent = "Не удалось подготовить уведомления.";
