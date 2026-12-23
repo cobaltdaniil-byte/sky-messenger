@@ -8,13 +8,13 @@ AI_SOURCE="/tmp/majestic-government-ai.js"
 API_SOURCE="/tmp/majestic-government-api.py"
 LEGAL_CORPUS_SOURCE="/tmp/majestic-government-legal-corpus.json"
 LEXICON_SOURCE="/tmp/majestic-government-recognition-lexicon.json"
-OCR_MODEL_PREPARE_SOURCE="/tmp/majestic-government-prepare-browser-ocr-models.py"
-OCR_MODEL_TARGET="/var/www/majestic-government/ocr-models"
+OCR_ENGINE_SOURCE="/tmp/majestic-government-ocr-engine.py"
+OCR_CONFIG_SOURCE="/tmp/majestic-government-rapidocr-config.yaml"
 PAGE_DIR="/var/www/majestic-government"
 SNIPPET="/etc/nginx/snippets/majestic-government-cobaltinc.conf"
 
-if [[ ! -s "$PAGE_SOURCE" || ! -s "$ADMIN_SOURCE" || ! -s "$AI_SOURCE" || ! -s "$API_SOURCE" || ! -s "$LEGAL_CORPUS_SOURCE" || ! -s "$LEXICON_SOURCE" || ! -s "$OCR_MODEL_PREPARE_SOURCE" ]]; then
-  echo "Deployment stopped: uploaded staff/admin HTML, parser, private API, legal corpus, recognition lexicon, or PaddleOCR model builder is missing." >&2
+if [[ ! -s "$PAGE_SOURCE" || ! -s "$ADMIN_SOURCE" || ! -s "$AI_SOURCE" || ! -s "$API_SOURCE" || ! -s "$LEGAL_CORPUS_SOURCE" || ! -s "$LEXICON_SOURCE" || ! -s "$OCR_ENGINE_SOURCE" || ! -s "$OCR_CONFIG_SOURCE" ]]; then
+  echo "Deployment stopped: staff/admin HTML, parser, private API, legal corpus, recognition lexicon, or local OCR engine/configuration is missing." >&2
   exit 2
 fi
 if [[ "$(id -u)" -ne 0 ]]; then
@@ -24,9 +24,7 @@ fi
 command -v nginx >/dev/null 2>&1 || { echo "Deployment stopped: Nginx is not installed." >&2; exit 4; }
 command -v python3 >/dev/null 2>&1 || { echo "Deployment stopped: Python 3 is required." >&2; exit 5; }
 
-# Prepare a checksum-pinned, browser-local PP-OCRv5 model bundle.
-python3 "$OCR_MODEL_PREPARE_SOURCE" "$OCR_MODEL_TARGET"
-
+# The private server OCR engine runs locally; models are downloaded into the private data directory.
 python3 - "$DOMAIN" "$PAGE_SOURCE" "$ADMIN_SOURCE" "$AI_SOURCE" "$PAGE_DIR" "$SNIPPET" <<'PY'
 import os
 import re
@@ -404,7 +402,7 @@ systemctl reload nginx 2>/dev/null || service nginx reload
 command -v apt-get >/dev/null 2>&1 || { echo "Deployment stopped: required server packages are missing and apt-get is unavailable." >&2; exit 27; }
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq ca-certificates curl ffmpeg python3-venv
+apt-get install -y -qq ca-certificates curl ffmpeg python3-venv antiword
 if ! command -v certbot >/dev/null 2>&1; then
   apt-get install -y -qq certbot
 fi
@@ -433,6 +431,8 @@ fi
 chown root:majestic-government "$API_ENV_DIR"
 chmod 0750 "$API_ENV_DIR"
 install -o root -g root -m 0644 "$API_SOURCE" "$API_DIR/api.py"
+install -o root -g majestic-government -m 0640 "$OCR_ENGINE_SOURCE" "$API_DIR/ocr_engine.py"
+install -o root -g majestic-government -m 0640 "$OCR_CONFIG_SOURCE" "$API_DIR/rapidocr-config.yaml"
 python3 - "$LEXICON_SOURCE" "$API_DIR/recognition-lexicon.json" <<'PY'
 import json, os, sys, tempfile
 source_path, target_path = sys.argv[1:]
@@ -462,7 +462,9 @@ chown majestic-government:majestic-government "$API_DATA"
 
 # Speech recognition runs on this VDS with the open-source Vosk runtime and Russian model.
 python3 -m venv "$API_DIR/venv"
-"$API_DIR/venv/bin/python" -m pip install --disable-pip-version-check --no-cache-dir "vosk==0.3.45" "cryptography==51.0.0" "urllib3[socks]==2.8.1"
+"$API_DIR/venv/bin/python" -m pip install --disable-pip-version-check --no-cache-dir \
+  "vosk==0.3.45" "cryptography==51.0.0" "urllib3[socks]==2.8.1" \
+  "rapidocr==3.10.1" "onnxruntime>=1.23.2,<1.33" "pypdfium2==5.16.0" "striprtf==0.0.35"
 PROXY_KEY_FILE="$API_ENV_DIR/proxy-credentials.key"
 "$API_DIR/venv/bin/python" - "$PROXY_KEY_FILE" "$API_DATA/app.sqlite3" <<'PY'
 import os
@@ -955,8 +957,8 @@ server {
         proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto \$scheme;
         proxy_connect_timeout 5s;
-        proxy_read_timeout 120s;
-        # Task uploads allow up to ten documents (40 MB total) encoded as base64 JSON.
+        proxy_read_timeout 240s;
+        # Authenticated local OCR can process a multi-page scanned PDF on the single-CPU VDS.
         client_max_body_size 60m;
     }
 
