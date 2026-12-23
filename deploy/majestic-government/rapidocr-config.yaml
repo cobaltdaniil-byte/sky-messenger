@@ -23,6 +23,15 @@ EngineConfig:
     cpu_ep_cfg:
       arena_extend_strategy: kSameAsRequested
     use_cuda: false
+  openvino:
+    inference_num_threads: 1
+    performance_hint: null
+    performance_num_requests: -1
+    enable_cpu_pinning: false
+    num_streams: 1
+    enable_hyper_threading: false
+    scheduling_core_type: null
+    inference_precision_hint: f32
 
 Det:
   engine_type: onnxruntime
