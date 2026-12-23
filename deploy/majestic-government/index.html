@@ -2489,8 +2489,9 @@
           }
           if (!response.ok) {
             const serverError = typeof data.error === "string" ? data.error.trim() : "";
-            throw new Error(serverError || "Запрос сохранённого анализа вернул HTTP " +
-              response.status + " (" + contentType + ").");
+            throw new Error(serverError || "Запрос " + (options.method || "GET") +
+              " /api/tasks/" + taskId + "/analysis вернул HTTP " + response.status +
+              " (" + contentType + ").");
           }
           if (!contentType.toLowerCase().includes("application/json") ||
               !data || typeof data !== "object" || Array.isArray(data)) {
