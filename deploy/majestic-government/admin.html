@@ -397,8 +397,12 @@
           const documents = task.documents || [];
           const meta = document.createElement("div");
           meta.className = "task-history-meta";
-          meta.textContent = "Назначено: " + task.assigned_count + " · Выполнено: " +
-            task.completed_count + " · Файлов: " + documents.length;
+          const assignedCount = Number(task.assigned_count || 0);
+          const completedCount = Number(task.completed_count || 0);
+          const isClosed = assignedCount > 0 && completedCount >= assignedCount;
+          meta.textContent = "Назначено: " + assignedCount + " · Выполнено: " +
+            completedCount + " · Статус: " + (isClosed ? "ЗАКРЫТО ДЛЯ ВСЕХ" : "ОТКРЫТО") +
+            " · Файлов: " + documents.length;
           const description = document.createElement("div");
           description.className = "task-history-description";
           description.textContent = task.description || "Дополнительных инструкций нет.";
