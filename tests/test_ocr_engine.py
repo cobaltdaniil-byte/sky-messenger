@@ -148,6 +148,46 @@ class RapidOcrRetryPolicyTests(unittest.TestCase):
         self.assertFalse(ocr_engine._should_retry_ocr(text, 0.94, 10, (900, 1200, 3)))
 
 
+class LongDocumentImageSegmentationTests(unittest.TestCase):
+    def test_long_portrait_image_targets_2000px_width_without_downscaling_large_sources(self):
+        self.assertEqual(ocr_engine._long_document_target_size(148, 2048), (2000, 27676))
+        self.assertEqual(ocr_engine._long_document_target_size(2400, 9600), (2400, 9600))
+
+    def test_line_aware_cuts_choose_blank_bands_between_text_rows(self):
+        import numpy as np
+        from PIL import Image, ImageDraw
+
+        image = Image.new("RGB", (2000, 2400), "white")
+        draw = ImageDraw.Draw(image)
+        for y in range(35, 2380, 100):
+            draw.line((60, y, 1940, y + 3), fill="black", width=3)
+
+        cuts = ocr_engine._find_line_aware_cut_positions(image, 12)
+        self.assertEqual(len(cuts), 11)
+        self.assertEqual(cuts, sorted(cuts))
+        gray = np.asarray(image.convert("L"))
+        for cut in cuts:
+            band = gray[max(0, cut - 8):min(gray.shape[0], cut + 8), :]
+            self.assertLess(int(np.count_nonzero(band < 235)), 900)
+
+    def test_long_photo_runs_exactly_12_ordered_ocr_crops_and_flags_tiny_source(self):
+        from PIL import Image
+
+        source = Image.new("RGB", (148, 2048), "white")
+        scaled = Image.new("RGB", (2000, 2400), "white")
+        with patch.object(ocr_engine, "_resize_long_document_image", return_value=scaled):
+            with patch.object(ocr_engine, "_ocr_array", side_effect=[f"FRAGMENT {i}" for i in range(1, 13)]) as ocr:
+                result = ocr_engine._ocr_long_document_image(source)
+
+        self.assertEqual(ocr.call_count, 12)
+        self.assertTrue(all(call.args[0].shape[1] == 2000 for call in ocr.call_args_list))
+        self.assertEqual(result["parts"], 12)
+        self.assertEqual(result["text"].splitlines()[::2], [f"FRAGMENT {i}" for i in range(1, 13)])
+        self.assertTrue(result["requiresManualReview"])
+        self.assertTrue(any("148 px" in warning for warning in result["warnings"]))
+        self.assertEqual(result["processedWidth"], 2000)
+
+
 class RapidOcrDeploymentContractTests(unittest.TestCase):
     def test_slavic_and_english_model_routes_share_cpu_detection(self):
         config = (OCR_DIR / "rapidocr-config.yaml").read_text(encoding="utf-8")
@@ -167,11 +207,19 @@ class RapidOcrDeploymentContractTests(unittest.TestCase):
         self.assertIn("english.recognize_txt(oriented_images)", engine)
         self.assertIn("engine_type: onnxruntime", config)
         self.assertIn("intra_op_num_threads: 1", config)
-        self.assertIn("limit_side_len: 2000", config)
-        self.assertIn("limit_side_len: 2000", english_config)
+        self.assertIn("max_side_len: 2600", config)
+        self.assertIn("max_side_len: 2600", english_config)
+        self.assertIn("limit_side_len: 2600", config)
+        self.assertIn("limit_side_len: 2600", english_config)
         self.assertIn("cv2.createCLAHE", engine)
         self.assertIn("cv2.adaptiveThreshold", engine)
         self.assertIn("def _should_retry_ocr", engine)
+        self.assertIn("LONG_DOCUMENT_TARGET_WIDTH = 2000", engine)
+        self.assertIn("LONG_DOCUMENT_PARTS = 12", engine)
+        self.assertIn("def _find_line_aware_cut_positions", engine)
+        self.assertIn("MIN_TRUSTED_IMAGE_WIDTH = 600", engine)
+        self.assertIn('"ocrWarnings"', api_source)
+        self.assertIn('"requiresManualReview"', api_source)
         self.assertIn("inter_op_num_threads: 1", config)
         api_source = (OCR_DIR / "api.py").read_text(encoding="utf-8")
         self.assertIn("textline_ori_cls", api_source)

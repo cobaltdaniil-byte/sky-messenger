@@ -3830,6 +3830,9 @@ class Handler(BaseHTTPRequestHandler):
                 "ocrEngine": "RapidOCR 3.10.1 / PP-OCRv5 eslav+en / ONNX Runtime CPU",
                 "pagesProcessed": 0,
                 "pagesOcr": 0,
+                "ocrParts": 0,
+                "ocrWarnings": [],
+                "requiresManualReview": False,
             }
 
         from ocr_engine import ENGINE_NAME, recognize_document
@@ -3839,6 +3842,9 @@ class Handler(BaseHTTPRequestHandler):
         documents_read = 0
         pages_processed = 0
         pages_ocr = 0
+        ocr_parts = 0
+        ocr_warnings = []
+        requires_manual_review = False
         for row in rows:
             name = str(row["document_name"] or "Документ")
             storage_name = str(row["document_storage_name"] or "")
@@ -3851,6 +3857,9 @@ class Handler(BaseHTTPRequestHandler):
                 text_value = str(result.get("text") or "").strip()
                 pages_processed += int(result.get("pagesProcessed") or 0)
                 pages_ocr += int(result.get("pagesOcr") or 0)
+                ocr_parts += int(result.get("ocrParts") or 0)
+                ocr_warnings.extend(result.get("ocrWarnings") or [])
+                requires_manual_review = requires_manual_review or bool(result.get("requiresManualReview"))
                 if not text_value:
                     failures.append(name + ": распознаватель не обнаружил текст.")
                     continue
@@ -3869,9 +3878,12 @@ class Handler(BaseHTTPRequestHandler):
             "ocrEngine": ENGINE_NAME,
             "pagesProcessed": pages_processed,
             "pagesOcr": pages_ocr,
+            "ocrParts": ocr_parts,
+            "ocrWarnings": list(dict.fromkeys(ocr_warnings)),
+            "requiresManualReview": requires_manual_review,
         }
 
-    def recognize_manual_document(self, data: dict) -> dict:
+    def recognize_manual_document:(self, data: dict) -> dict:
         """Recognize one manually uploaded file; bytes remain on this private VDS."""
         name = Path(str(data.get("documentName") or "document")).name
         extension = Path(name).suffix.lower()
@@ -3903,6 +3915,9 @@ class Handler(BaseHTTPRequestHandler):
                 "text": str(result.get("text") or "")[:1_000_000],
                 "pagesProcessed": int(result.get("pagesProcessed") or 0),
                 "pagesOcr": int(result.get("pagesOcr") or 0),
+                "ocrParts": int(result.get("ocrParts") or 0),
+                "ocrWarnings": list(result.get("ocrWarnings") or []),
+                "requiresManualReview": bool(result.get("requiresManualReview")),
                 "engine": result.get("engine"),
             }
         finally:
@@ -4331,6 +4346,13 @@ class Handler(BaseHTTPRequestHandler):
             "recipients": recipients,
             "sourceDocuments": source_documents,
             "ocrVersion": clean_text(raw.get("ocrVersion"), "версия OCR", 80),
+            "ocrWarnings": [
+                clean_text(value, "предупреждение OCR", 400)
+                for value in (raw.get("ocrWarnings", [])[:20] if isinstance(raw.get("ocrWarnings", []), list) else [])
+                if str(value or "").strip()
+            ],
+            "requiresManualReview": raw.get("requiresManualReview") is True,
+            "ocrParts": max(0, min(500, int(raw.get("ocrParts") or 0))),
         }
 
     def get_task_notice_analysis(self, task_id: int, user_id: int):

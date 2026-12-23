@@ -5,7 +5,7 @@ Global:
   use_rec: true
   use_preprocess_img: true
   min_side_len: 30
-  max_side_len: 2200
+  max_side_len: 2600
   use_vertical_padding: true
   min_height: 30
   width_height_ratio: 10
@@ -41,7 +41,7 @@ Det:
   task_type: det
   model_path: null
   model_dir: null
-  limit_side_len: 2000
+  limit_side_len: 2600
   limit_type: max
   std: [0.5, 0.5, 0.5]
   mean: [0.5, 0.5, 0.5]

@@ -1557,7 +1557,7 @@
       const today = new Date();
       const localIso = new Date(today.getTime() - today.getTimezoneOffset() * 60000).toISOString().slice(0,10);
       let selectedFiles = [];
-      const TASK_OCR_VERSION = "20261223-rapidocr-server-v2";
+      const TASK_OCR_VERSION = "20261223-rapidocr-server-v3";
       const taskAnalysisCache = new Map();
       const taskAnalysisDataByPanel = new WeakMap();
       const taskAnalysisRunTokenByPanel = new WeakMap();
@@ -2091,6 +2091,9 @@
             documentsRead: Number(result.documentsRead || 0),
             pagesProcessed: Number(result.pagesProcessed || 0),
             pagesOcr: Number(result.pagesOcr || 0),
+            ocrParts: Number(result.ocrParts || 0),
+            ocrWarnings: Array.isArray(result.ocrWarnings) ? result.ocrWarnings : [],
+            requiresManualReview: result.requiresManualReview === true,
             engine: result.ocrEngine || result.engine || ""
           };
         }
@@ -2105,7 +2108,10 @@
           documentsRead: Number(result.documentsRead || 0),
           pagesProcessed: Number(result.pagesProcessed || 0),
           pagesOcr: Number(result.pagesOcr || 0),
-          engine: result.ocrEngine || result.engine || ""
+          ocrParts: Number(result.ocrParts || 0),
+            ocrWarnings: Array.isArray(result.ocrWarnings) ? result.ocrWarnings : [],
+            requiresManualReview: result.requiresManualReview === true,
+            engine: result.ocrEngine || result.engine || ""
         };
       }
 
@@ -2147,6 +2153,9 @@
         let documentsRead = 0;
         let pagesProcessed = 0;
         let pagesOcr = 0;
+        let ocrParts = 0;
+        const ocrWarnings = [];
+        let requiresManualReview = false;
         const failures = [];
         let engineName = "RapidOCR PP-OCRv5 eslav+en · ONNX Runtime CPU";
         for (let index = 0; index < documents.length; index++) {
@@ -2155,6 +2164,9 @@
             const result = await readTaskDocument(task, item, index, documents.length, statusElement);
             pagesProcessed += result.pagesProcessed;
             pagesOcr += result.pagesOcr;
+            ocrParts += result.ocrParts;
+            ocrWarnings.push(...result.ocrWarnings);
+            requiresManualReview = requiresManualReview || result.requiresManualReview;
             if (result.engine) engineName = result.engine;
             failures.push(...result.failures);
             for (const source of result.sourceDocuments) {
@@ -2182,7 +2194,10 @@
             sourceDocuments,
             ocrEngine: engineName,
             pagesProcessed,
-            pagesOcr
+            pagesOcr,
+            ocrParts,
+            ocrWarnings: [...new Set(ocrWarnings)],
+            requiresManualReview
           };
         }
         const sourceText = extractedTexts.join("\n");
@@ -2198,7 +2213,28 @@
             ocrVersion: TASK_OCR_VERSION,
             ocrEngine: engineName,
             pagesProcessed,
-            pagesOcr
+            pagesOcr,
+            ocrParts,
+            ocrWarnings: [...new Set(ocrWarnings)],
+            requiresManualReview
+          };
+        }
+        if (requiresManualReview) {
+          return {
+            documentsRead: extractedTexts.length,
+            documentsTotal: documents.length,
+            failures,
+            parsed: {},
+            officeContacts: [],
+            recipients: [],
+            sourceDocuments,
+            ocrVersion: TASK_OCR_VERSION,
+            ocrEngine: engineName,
+            pagesProcessed,
+            pagesOcr,
+            ocrParts,
+            ocrWarnings: [...new Set(ocrWarnings)],
+            requiresManualReview: true
           };
         }
         const parsed = parseCourtDocuments(sourceText);
@@ -2233,7 +2269,10 @@
           ocrVersion: TASK_OCR_VERSION,
           ocrEngine: engineName,
           pagesProcessed,
-          pagesOcr
+          pagesOcr,
+          ocrParts,
+          ocrWarnings: [...new Set(ocrWarnings)],
+          requiresManualReview
         };
       }
 
@@ -2246,6 +2285,12 @@
         content.replaceChildren();
         if (result.error) {
           status.textContent = "Не удалось подготовить уведомления.";
+          if (result.ocrWarnings?.length) {
+            const qualityWarning = document.createElement("div");
+            qualityWarning.className = "task-notice-warning";
+            qualityWarning.textContent = result.ocrWarnings.join(" ");
+            content.append(qualityWarning);
+          }
           const error = document.createElement("div");
           error.className = "task-notice-warning";
           error.textContent = result.error;
@@ -2258,7 +2303,14 @@
           " · Найдено адресатов: " + result.recipients.length + "." +
           (result.saveError ? " Не удалось сохранить анализ: " + result.saveError : "") +
           (result.ocrEngine ? " · OCR: " + result.ocrEngine : "") +
-          (result.ocrFallbackReason ? " · " + result.ocrFallbackReason : "");
+          (result.ocrFallbackReason ? " · " + result.ocrFallbackReason : "") +
+          (result.ocrParts ? " · OCR-фрагментов: " + result.ocrParts : "");
+        if (result.ocrWarnings?.length) {
+          const qualityWarning = document.createElement("div");
+          qualityWarning.className = "task-notice-warning";
+          qualityWarning.textContent = result.ocrWarnings.join(" ");
+          content.append(qualityWarning);
+        }
         const missing = [];
         if (!parsed.caseNumber) missing.push("номер дела");
         if (!parsed.actNumber) missing.push("номер акта");

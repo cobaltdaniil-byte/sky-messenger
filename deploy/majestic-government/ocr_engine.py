@@ -29,7 +29,11 @@ ENGINE_NAME = "RapidOCR 3.10.1 / PP-OCRv5 eslav+en / ONNX Runtime CPU"
 MAX_DOCUMENT_BYTES = 20 * 1024 * 1024
 MAX_PDF_PAGES = 12
 MAX_EMBEDDED_IMAGES = 8
-MAX_IMAGE_SIDE = 2200
+MAX_IMAGE_SIDE = 2600
+LONG_DOCUMENT_TARGET_WIDTH = 2000
+LONG_DOCUMENT_PARTS = 12
+LONG_DOCUMENT_ASPECT_RATIO = 2.5
+MIN_TRUSTED_IMAGE_WIDTH = 600
 PDF_RENDER_SCALE = 2.45
 
 ENGINE_LOCK = threading.Lock()
@@ -247,7 +251,7 @@ def _build_retry_variants(image) -> list:
 
 
 def _ocr_array(image) -> str:
-    """OCR an image, retrying weak results with contrast/binarization and sideways-page views."""
+    """OCR one bounded image crop; long pages are split before reaching this function."""
     if image is None or getattr(image, "size", 0) == 0:
         return ""
     import cv2
@@ -281,14 +285,14 @@ def _ocr_array(image) -> str:
     best = _run_ocr_pass(image, slavic, english)
 
     if _should_retry_ocr(best["text"], best["confidence"], best["lineCount"], image.shape):
-        # Retry only on weak/sparse results: normal pages keep the fast single-pass path.
+        # Retry only weak tiles: normal tiles keep the fast single-pass route.
         for variant in _build_retry_variants(image):
             candidate = _run_ocr_pass(variant, slavic, english)
             if candidate["quality"] > best["quality"]:
                 best = candidate
 
         # The orientation classifier handles 0/180 degrees. Sideways phone photos
-        # need explicit 90/270 degree attempts, but only when the first passes remain weak.
+        # need explicit 90/270 degree attempts, but only when the tile remains weak.
         if image.shape[1] > image.shape[0] * 1.15 and _should_retry_ocr(
             best["text"], best["confidence"], best["lineCount"], image.shape
         ):
@@ -299,6 +303,173 @@ def _ocr_array(image) -> str:
                     best = candidate
 
     return str(best["text"] or "").strip()
+
+
+def _is_long_document_image(width: int, height: int) -> bool:
+    """Recognize tall document photos that need a tiled OCR pass."""
+    width = max(1, int(width))
+    height = max(1, int(height))
+    return height >= 1200 and height / float(width) >= LONG_DOCUMENT_ASPECT_RATIO
+
+
+def _long_document_target_size(width: int, height: int) -> tuple[int, int]:
+    """Scale portrait document images to at least 2000 px wide without downscaling."""
+    width = max(1, int(width))
+    height = max(1, int(height))
+    target_width = max(LONG_DOCUMENT_TARGET_WIDTH, width)
+    target_height = max(1, round(height * target_width / float(width)))
+    return target_width, target_height
+
+
+def _resize_long_document_image(image):
+    """Upscale the complete source proportionally before calculating 12 OCR regions."""
+    from PIL import Image
+
+    target_size = _long_document_target_size(*image.size)
+    source = image.convert("RGB")
+    if source.size == target_size:
+        return source
+    resampling = getattr(Image, "Resampling", Image)
+    return source.resize(target_size, resample=resampling.LANCZOS)
+
+
+def _find_line_aware_cut_positions(image, parts: int = LONG_DOCUMENT_PARTS) -> list[int]:
+    """Find horizontal cut positions at the lowest-ink gaps near 12 equal-height targets."""
+    import numpy as np
+    from PIL import Image
+
+    if parts < 2:
+        return []
+    width, height = image.size
+    if height < parts * 24:
+        # Keep each OCR region tall enough for line detection on very short images.
+        return [round(index * height / parts) for index in range(1, parts)]
+
+    analysis_width = min(600, width)
+    analysis_height = max(1, round(height * analysis_width / float(width)))
+    resampling = getattr(Image, "Resampling", Image)
+    preview = image.convert("L").resize(
+        (analysis_width, analysis_height),
+        resample=resampling.BILINEAR,
+    )
+    pixels = np.asarray(preview, dtype=np.uint8)
+    left = max(0, round(analysis_width * 0.02))
+    right = min(analysis_width, max(left + 1, round(analysis_width * 0.98)))
+    ink_rows = np.count_nonzero(pixels[:, left:right] < 235, axis=1).astype(np.float32)
+    projection = ink_rows / max(1.0, float(right - left))
+    smoothing = np.ones(5, dtype=np.float32) / 5.0
+    activity = np.convolve(projection, smoothing, mode="same")
+
+    scale_y = height / float(analysis_height)
+    nominal_height = height / float(parts)
+    minimum_height = max(24, int(nominal_height * 0.68))
+    search_radius = max(8, int(nominal_height * 0.22))
+    cuts: list[int] = []
+    previous = 0
+
+    for index in range(1, parts):
+        target = round(index * nominal_height)
+        lower = max(previous + minimum_height, target - search_radius)
+        upper = min(height - (parts - index) * minimum_height, target + search_radius)
+        if upper <= lower:
+            chosen = target
+        else:
+            low_preview = max(1, int(lower / scale_y))
+            high_preview = min(analysis_height - 2, int(upper / scale_y))
+            if high_preview <= low_preview:
+                chosen = target
+            else:
+                candidates = np.arange(low_preview, high_preview + 1, dtype=np.int32)
+                distances = np.abs(candidates.astype(np.float32) * scale_y - target)
+                distance_penalty = (distances / max(1.0, float(search_radius))) * 0.008
+                scores = activity[candidates] + distance_penalty
+                chosen_preview = int(candidates[int(np.argmin(scores))])
+                chosen = round(chosen_preview * scale_y)
+
+        chosen = max(previous + minimum_height, min(chosen, height - (parts - index) * minimum_height))
+        cuts.append(chosen)
+        previous = chosen
+
+    return cuts
+
+
+def _ocr_long_document_image(image) -> dict[str, Any]:
+    """Upscale a long scan to >=2000 px wide and OCR it as exactly 12 line-aware crops."""
+    import cv2
+    import numpy as np
+
+    original_width, original_height = image.size
+    scaled = _resize_long_document_image(image)
+    cuts = _find_line_aware_cut_positions(scaled, LONG_DOCUMENT_PARTS)
+    boundaries = [0, *cuts, scaled.height]
+    recognized_parts: list[str] = []
+
+    for index in range(LONG_DOCUMENT_PARTS):
+        top = boundaries[index]
+        bottom = boundaries[index + 1]
+        crop = scaled.crop((0, top, scaled.width, bottom))
+        rgb = np.asarray(crop, dtype=np.uint8)
+        bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+        recognized = _ocr_array(bgr)
+        if recognized:
+            recognized_parts.append(recognized)
+        del bgr, rgb, crop
+
+    warnings = []
+    requires_manual_review = original_width < MIN_TRUSTED_IMAGE_WIDTH
+    if requires_manual_review:
+        warnings.append(
+            "Исходное изображение имеет ширину всего "
+            + str(original_width)
+            + " px. Оно увеличено до "
+            + str(scaled.width)
+            + " px и прочитано в 12 частях, но увеличение не восстанавливает утраченные детали. "
+              "Автоматические реквизиты отключены — требуется оригинал лучшего качества и ручная проверка."
+        )
+
+    return {
+        "text": "\n\n".join(recognized_parts).strip(),
+        "parts": LONG_DOCUMENT_PARTS,
+        "warnings": warnings,
+        "requiresManualReview": requires_manual_review,
+        "originalWidth": original_width,
+        "originalHeight": original_height,
+        "processedWidth": scaled.width,
+        "processedHeight": scaled.height,
+    }
+
+
+def _recognize_pil_image(image) -> dict[str, Any]:
+    """Choose tiled processing for long scans and preserve image quality metadata."""
+    import cv2
+    import numpy as np
+
+    width, height = image.size
+    if _is_long_document_image(width, height):
+        return _ocr_long_document_image(image)
+
+    rgb = np.asarray(image.convert("RGB"), dtype=np.uint8)
+    bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+    recognized = _ocr_array(bgr)
+    requires_manual_review = width < MIN_TRUSTED_IMAGE_WIDTH
+    warnings = []
+    if requires_manual_review:
+        warnings.append(
+            "Исходное изображение имеет ширину всего "
+            + str(width)
+            + " px. Увеличение такого файла не восстановит мелкий текст; "
+              "для автоматического извлечения реквизитов нужен оригинал лучшего качества."
+        )
+    return {
+        "text": recognized,
+        "parts": 1,
+        "warnings": warnings,
+        "requiresManualReview": requires_manual_review,
+        "originalWidth": width,
+        "originalHeight": height,
+        "processedWidth": width,
+        "processedHeight": height,
+    }
 
 def _decode_text(payload: bytes) -> str:
     for encoding in ("utf-8-sig", "utf-16", "cp1251", "latin-1"):
@@ -499,17 +670,27 @@ def _recognize_document_unlocked(path_value: str | Path) -> dict[str, Any]:
     extension = path.suffix.lower()
     pages_processed = 0
     pages_ocr = 0
+    ocr_parts = 0
+    ocr_warnings: list[str] = []
+    requires_manual_review = False
 
     if extension == ".txt":
         text = _decode_text(path.read_bytes())
         pages_processed = 1
     elif extension == ".pdf":
         text, pages_processed, pages_ocr = _read_pdf(path)
+        ocr_parts = pages_ocr
     elif extension in {".docx", ".odt"}:
         text, embedded_images = _extract_office_xml(path, extension)
+        from io import BytesIO
+        from PIL import Image
         for image_bytes in embedded_images:
-            image = _image_from_bytes(image_bytes)
-            recognized = _ocr_array(image)
+            with Image.open(BytesIO(image_bytes)) as embedded_image:
+                image_result = _recognize_pil_image(embedded_image)
+            recognized = image_result["text"]
+            ocr_parts += int(image_result.get("parts") or 0)
+            ocr_warnings.extend(image_result.get("warnings") or [])
+            requires_manual_review = requires_manual_review or bool(image_result.get("requiresManualReview"))
             if recognized:
                 text = (text + "\n" + recognized).strip()
                 pages_ocr += 1
@@ -523,23 +704,24 @@ def _recognize_document_unlocked(path_value: str | Path) -> dict[str, Any]:
         text = _read_rtf(path)
         pages_processed = 1
     elif extension in {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff"}:
-        import cv2
-        import numpy as np
         from PIL import Image
 
-        parts = []
+        recognized_pages = []
         with Image.open(path) as source:
             frame_count = min(int(getattr(source, "n_frames", 1) or 1), MAX_PDF_PAGES)
             for frame_index in range(frame_count):
                 source.seek(frame_index)
-                rgb = np.asarray(source.convert("RGB"), dtype=np.uint8)
-                image = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
-                recognized = _ocr_array(image)
+                frame = source.copy()
+                image_result = _recognize_pil_image(frame)
+                recognized = str(image_result.get("text") or "").strip()
+                ocr_parts += int(image_result.get("parts") or 0)
+                ocr_warnings.extend(image_result.get("warnings") or [])
+                requires_manual_review = requires_manual_review or bool(image_result.get("requiresManualReview"))
                 if recognized:
-                    parts.append(recognized)
+                    recognized_pages.append(recognized)
                     pages_ocr += 1
                 pages_processed += 1
-        text = "\n\n".join(parts).strip()
+        text = "\n\n".join(recognized_pages).strip()
     else:
         raise ValueError("Этот формат пока не поддерживается.")
 
@@ -547,6 +729,9 @@ def _recognize_document_unlocked(path_value: str | Path) -> dict[str, Any]:
         "text": str(text or "").strip(),
         "pagesProcessed": pages_processed,
         "pagesOcr": pages_ocr,
+        "ocrParts": ocr_parts,
+        "ocrWarnings": list(dict.fromkeys(ocr_warnings)),
+        "requiresManualReview": requires_manual_review,
         "engine": ENGINE_NAME,
     }
 
