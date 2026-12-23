@@ -747,7 +747,7 @@ def local_ocr_runtime_ready() -> bool:
             return False
         models = [path.name.casefold() for path in OCR_MODEL_PATH.rglob("*.onnx")]
         detector = any("pp-ocrv5" in name and "det" in name for name in models)
-        classifier = any("pp-ocrv5" in name and "cls" in name for name in models)
+        classifier = any("textline_ori_cls" in name for name in models)
         slavic = any("eslav_pp-ocrv5" in name and "rec" in name for name in models)
         english = any("en_pp-ocrv5" in name and "rec" in name for name in models)
         return detector and classifier and slavic and english
