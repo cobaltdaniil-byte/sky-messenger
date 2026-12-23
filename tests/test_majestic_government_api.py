@@ -1930,7 +1930,9 @@ class Tests(unittest.TestCase):
         self.assertIn("taskBadgeRefreshInFlight", page)
         self.assertIn('"/api/tasks/" + encodeURIComponent(task.id) + "/complete"', page)
         self.assertIn("await window.__majesticAnalyzeTaskCard(task, noticePanel)", page)
-        self.assertIn("if (typeof window.__majesticAnalyzeTaskCard === \"function\") startTaskAnalysis();", page)
+        self.assertIn("if (typeof window.__majesticAnalyzeTaskCard === \"function\") {", page)
+        self.assertIn("analysisBootstrapTimer = window.setTimeout", page)
+        self.assertIn("Модуль анализа документов не запустился", page)
         self.assertIn("updateTaskCompletionSummary(task,panel,result)", page)
 
     def test_one_assignee_completes_shared_task_for_all_assignees(self):
