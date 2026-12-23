@@ -2605,14 +2605,16 @@
         }
 
         const recipients = Array.isArray(analysis.recipients) ? analysis.recipients : [];
+        const namedRecipients = recipients.filter(recipient => String(recipient?.kind || "").toLowerCase() === "person");
+        const unresolvedGroups = recipients.filter(recipient => String(recipient?.kind || "").toLowerCase() !== "person");
         const recipientHeading = document.createElement("div");
         recipientHeading.className = "task-instruction-subhead";
-        recipientHeading.textContent = "Кому направить уведомление";
+        recipientHeading.textContent = "Кому направить персональные уведомления";
         section.append(recipientHeading);
-        if (recipients.length) {
+        if (namedRecipients.length) {
           const list = document.createElement("div");
           list.className = "task-instruction-list";
-          recipients.forEach((recipient, index) => {
+          namedRecipients.forEach((recipient, index) => {
             const item = document.createElement("article");
             item.className = "task-instruction-item";
             const name = document.createElement("div");
@@ -2631,8 +2633,32 @@
         } else {
           const empty = document.createElement("div");
           empty.className = "task-instruction-empty";
-          empty.textContent = "В тексте не подтверждено, кому направлять уведомление. Просто упомянутые имена не включены в список адресатов.";
+          empty.textContent = "В тексте нет подтверждённых ФИО конкретных адресатов. Упомянутые имена не включаются в персональные уведомления.";
           section.append(empty);
+        }
+        if (unresolvedGroups.length) {
+          const groupHeading = document.createElement("div");
+          groupHeading.className = "task-instruction-subhead";
+          groupHeading.textContent = "Круг адресатов — нужно уточнить конкретных лиц";
+          const groupList = document.createElement("div");
+          groupList.className = "task-instruction-list";
+          unresolvedGroups.forEach(group => {
+            const item = document.createElement("article");
+            item.className = "task-instruction-item";
+            const name = document.createElement("div");
+            name.className = "task-instruction-item-title";
+            name.textContent = group.name;
+            const reason = document.createElement("div");
+            reason.className = "task-instruction-item-detail";
+            reason.textContent = (group.reason || "Указана категория адресатов без конкретных ФИО.") +
+              " Персональные карточки для этой группы не создаются, пока имена не установлены.";
+            const evidence = document.createElement("div");
+            evidence.className = "task-instruction-evidence";
+            evidence.textContent = "Основание: «" + (group.evidence || "") + "»";
+            item.append(name, reason, evidence);
+            groupList.append(item);
+          });
+          section.append(groupHeading, groupList);
         }
 
         const uncertainties = Array.isArray(analysis.uncertainties) ? analysis.uncertainties : [];
@@ -2647,6 +2673,37 @@
         disclaimer.textContent = "Это подготовленный разбор текста, а не отправка уведомлений. Перед отправкой проверьте адресатов.";
         section.append(disclaimer);
         content.append(section);
+      }
+
+      function getConfirmedTaskNoticeRecipients(result) {
+        const analysis = result?.instructionAnalysis;
+        if (!analysis || result?.instructionAnalysisError) return [];
+        const raw = Array.isArray(analysis.recipients) ? analysis.recipients : [];
+        const seen = new Set();
+        const names = [];
+        raw.forEach(item => {
+          if (!item || String(item.kind || "").toLowerCase() !== "person") return;
+          const name = String(item.name || "").trim();
+          const evidence = String(item.evidence || "").trim();
+          const namePattern = /^[A-Za-z][A-Za-z'-]{2,}(?:\s+[A-Za-z][A-Za-z'-]{2,}){1,2}$/;
+          if (!namePattern.test(name) || !evidence.toLocaleLowerCase("en-US").includes(name.toLocaleLowerCase("en-US"))) return;
+          if (!/(?:уведом|извест|направ|отправ|вруч|сообщ|переда)/iu.test(evidence)) return;
+          const key = name.toLocaleLowerCase("en-US");
+          if (seen.has(key)) return;
+          seen.add(key);
+          names.push(name);
+        });
+        return names;
+      }
+
+      function getUnresolvedTaskNoticeGroups(result) {
+        const analysis = result?.instructionAnalysis;
+        if (!analysis || result?.instructionAnalysisError) return [];
+        const raw = Array.isArray(analysis.recipients) ? analysis.recipients : [];
+        return raw.filter(item =>
+          item && String(item.kind || "").toLowerCase() !== "person" &&
+          String(item.name || "").trim()
+        );
       }
 
       function renderTaskNoticePanel(panel, result) {
@@ -2672,9 +2729,12 @@
           return;
         }
         const parsed = result.parsed || {};
+        const instructionAnalysisReady = !!result.instructionAnalysis && !result.instructionAnalysisError;
+        const noticeRecipients = getConfirmedTaskNoticeRecipients(result);
+        const unresolvedNoticeGroups = getUnresolvedTaskNoticeGroups(result);
         status.textContent = (result.persisted ? "Сохранено в базе · " : "") +
           "Прочитано файлов: " + result.documentsRead + " из " + result.documentsTotal +
-          " · Найдено адресатов: " + result.recipients.length + "." +
+          " · Подтверждённых адресатов: " + (instructionAnalysisReady ? noticeRecipients.length : "анализ не готов") + "." +
           (result.saveError ? " Не удалось сохранить анализ: " + result.saveError : "") +
           (result.ocrEngine ? " · OCR: " + result.ocrEngine : "") +
           (result.ocrFallbackReason ? " · " + result.ocrFallbackReason : "") +
@@ -2689,7 +2749,8 @@
         if (!parsed.caseNumber) missing.push("номер дела");
         if (!parsed.actNumber) missing.push("номер акта");
         if (!parsed.actDate) missing.push("дату публикации");
-        if (!result.recipients.length) missing.push("адресатов");
+        if (!instructionAnalysisReady) missing.push("проверенный ИИ-разбор адресатов");
+        else if (!noticeRecipients.length) missing.push("конкретные ФИО адресатов");
         if (missing.length) {
           const warning = document.createElement("div");
           warning.className = "task-notice-warning";
@@ -2763,17 +2824,30 @@
           section.append(label,body);
           content.append(section);
         });
-        if (!result.recipients.length) {
+        if (!instructionAnalysisReady) {
           const empty = document.createElement("div");
           empty.className = "task-notice-warning";
-          empty.textContent = "В распознанном тексте не удалось подтвердить, кому направлять уведомления. Ознакомьтесь с документом вручную.";
+          empty.textContent = "Подтверждённый разбор описания и инструкции недоступен. Персональные уведомления не подготовлены; OCR-кандидаты не используются автоматически.";
           content.append(empty);
           return;
+        }
+        if (!noticeRecipients.length) {
+          const empty = document.createElement("div");
+          empty.className = "task-notice-warning";
+          empty.textContent = "Не найдено конкретных ФИО, которым можно подготовить персональные уведомления. Проверьте указанные группы адресатов вручную.";
+          content.append(empty);
+          return;
+        }
+        if (unresolvedNoticeGroups.length) {
+          const groupWarning = document.createElement("div");
+          groupWarning.className = "task-notice-warning";
+          groupWarning.textContent = "В определении также указана категория адресатов без конкретных ФИО. Их необходимо установить отдельно; отдельные персональные уведомления для этой группы пока не сформированы.";
+          content.append(groupWarning);
         }
         const allMessages = [];
         const recipientGrid = document.createElement("div");
         recipientGrid.className = "task-notice-recipient-grid";
-        result.recipients.forEach((name,index) => {
+        noticeRecipients.forEach((name,index) => {
           const personKey = normalizePersonKey(name);
           const contact = result.officeContacts?.find(item => normalizePersonKey(item.name) === personKey);
           const savedPhone = personNumberSaved.has(personKey) ? (personNumberCache.get(personKey) || "") : "";
@@ -2817,7 +2891,7 @@
           recipientGrid.append(recipient);
         });
         content.append(recipientGrid);
-        void lookupPersonNumbers(result.recipients);
+        void lookupPersonNumbers(noticeRecipients);
         const copyAll = document.createElement("button");
         copyAll.type = "button";
         copyAll.className = "task-notice-copy";
@@ -2942,8 +3016,10 @@
         if (!task.completed_at) return;
         const summary = panel.closest(".task-card")?.querySelector(".task-completion-summary");
         if (!summary) return;
-        const recipients = Array.isArray(result.recipients) ? result.recipients.length : null;
-        const noticeCount = recipients === null ? "не определено" : String(recipients);
+        const hasInstructionAnalysis = !!result.instructionAnalysis && !result.instructionAnalysisError;
+        const noticeCount = hasInstructionAnalysis
+          ? String(getConfirmedTaskNoticeRecipients(result).length)
+          : "не определено";
         summary.textContent =
           "Постановление № " + (parsed.actNumber || task.notice_number || "не распознано") +
           " · Выполнено: " + (task.completed_at ? new Date(Number(task.completed_at) * 1000).toLocaleString("ru-RU", { dateStyle:"short", timeStyle:"short" }) : "не указана") +
