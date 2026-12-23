@@ -2329,15 +2329,22 @@ if __name__ == "__main__":
                 "court": "Окружной",
                 "actDate": "2026-12-22",
                 "actNumber": "SC 811/02",
-                "instructionRecipients": ["Nero Cardero"],
+                "instructionRecipients": [
+                    "Nero Cardero", "Соединенных Штатов Америки",
+                    "Секретной Соединенных", "Соединенных Штатов",
+                ],
             },
             "officeContacts": [],
-            "recipients": ["Nero Cardero"],
+            "recipients": [
+                "Nero Cardero", "Соединенных Штатов Америки",
+                "Секретной Соединенных", "Соединенных Штатов",
+            ],
         }
         status, saved = self.call(endpoint, {"analysis": analysis})
         self.assertEqual(status, 200, saved)
         self.assertTrue(saved["saved"])
         self.assertEqual(saved["analysis"]["recipients"], ["Nero Cardero"])
+        self.assertEqual(saved["analysis"]["parsed"]["instructionRecipients"], ["Nero Cardero"])
 
         changed_analysis = {**analysis, "parsed": {**analysis["parsed"], "caseNumber": "SHOULD-NOT-OVERWRITE"}}
         status, repeated = self.call(endpoint, {"analysis": changed_analysis})

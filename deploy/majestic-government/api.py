@@ -3973,6 +3973,22 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("Поле «" + label + "» превышает допустимую длину.")
             return result
 
+        def is_valid_english_person_name(value):
+            name = unicodedata.normalize("NFKC", str(value or "")).strip()
+            words = name.split()
+            if not 1 <= len(words) <= 3:
+                return False
+            if any(not re.fullmatch(r"[A-Za-z][A-Za-z'-]{1,}", word) for word in words):
+                return False
+            institutional_words = {
+                "united", "states", "america", "american", "secret", "service",
+                "supreme", "district", "court", "state", "san", "andreas", "of",
+                "office", "general", "prosecutor", "prosecution", "attorney", "bureau",
+                "administration", "governor", "government", "federal", "plaintiff",
+                "defendant", "us", "usa", "usss", "fib",
+            }
+            return not any(word.casefold() in institutional_words for word in words)
+
         try:
             documents_total = int(raw.get("documentsTotal", 0))
             documents_read = int(raw.get("documentsRead", 0))
@@ -3995,29 +4011,23 @@ class Handler(BaseHTTPRequestHandler):
         raw_instruction_recipients = parsed_raw.get("instructionRecipients", [])
         if isinstance(raw_instruction_recipients, list):
             parsed["instructionRecipients"] = list(dict.fromkeys(
-                clean_text(name, "адресат из поручения", 150)
-                for name in raw_instruction_recipients[:100] if str(name or "").strip()
+                name for name in (
+                    clean_text(value, "адресат из поручения", 150)
+                    for value in raw_instruction_recipients[:100] if str(value or "").strip()
+                )
+                if is_valid_english_person_name(name)
             ))
 
         raw_recipients = raw.get("recipients", [])
         if not isinstance(raw_recipients, list) or len(raw_recipients) > 100:
             raise ValueError("Список адресатов задания должен содержать не более 100 имён.")
 
-        def is_institution_fragment(name: str) -> bool:
-            normalized = unicodedata.normalize("NFKC", name).casefold().replace("ё", "е")
-            tokens = set(re.findall(r"[a-zа-я]+", normalized))
-            return bool(tokens & {
-                "офис", "office", "генеральный", "генерального", "генеральной",
-                "прокуратура", "прокуратуры", "прокуратуре", "prosecutor",
-                "prosecution", "attorney", "bureau", "administration", "governor"
-            })
-
         recipients = list(dict.fromkeys(
             name for name in (
                 clean_text(value, "получатель уведомления", 150)
                 for value in raw_recipients if str(value or "").strip()
             )
-            if not is_institution_fragment(name)
+            if is_valid_english_person_name(name)
         ))
 
         raw_contacts = raw.get("officeContacts", [])
@@ -4033,7 +4043,7 @@ class Handler(BaseHTTPRequestHandler):
                 "number": clean_text(contact.get("number"), "номер контакта", 32),
             }
             key = item["name"].casefold()
-            if item["name"] and item["role"] and item["number"] and key not in seen:
+            if item["name"] and is_valid_english_person_name(item["name"]) and item["role"] and item["number"] and key not in seen:
                 contacts.append(item)
                 seen.add(key)
 

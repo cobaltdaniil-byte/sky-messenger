@@ -4,6 +4,44 @@ const clean = value => String(value ?? "")
   .replace(/\s+/g, " ")
   .trim();
 
+const englishNameLookalikes = Object.freeze({
+  "А":"A", "В":"B", "Е":"E", "К":"K", "М":"M", "Н":"H", "О":"O",
+  "Р":"P", "С":"C", "Т":"T", "Х":"X", "У":"Y", "Ё":"E", "І":"I",
+  "Ј":"J", "Ѕ":"S", "Ӏ":"L",
+  "а":"a", "в":"b", "е":"e", "к":"k", "м":"m", "н":"h", "о":"o",
+  "р":"p", "с":"c", "т":"t", "х":"x", "у":"y", "ё":"e", "і":"i",
+  "ј":"j", "ѕ":"s", "ӏ":"l"
+});
+
+const englishInstitutionWords = new Set([
+  "united", "states", "america", "american", "secret", "service",
+  "supreme", "district", "court", "state", "san", "andreas", "of",
+  "office", "general", "prosecutor", "prosecution", "attorney", "bureau",
+  "administration", "governor", "government", "federal", "plaintiff",
+  "defendant", "us", "usa", "usss", "fib"
+]);
+
+function normalizeEnglishPersonName(value, minimumWords = 2) {
+  const sourceWords = clean(value).replace(/[.,;:]+$/, "").split(" ").filter(Boolean);
+  if (sourceWords.length < minimumWords || sourceWords.length > 3) return null;
+
+  const normalizedWords = [];
+  for (const word of sourceWords) {
+    const cyrillicCount = (word.match(/[А-Яа-яЁёІіЈјЅѕӀӏ]/gu) || []).length;
+    // OCR may substitute one visually similar Cyrillic character in an English name.
+    // A fully Cyrillic word or a word with multiple Cyrillic letters is not an RP name.
+    if (cyrillicCount > 1 || !/[A-Za-z]/.test(word)) return null;
+    const latin = [...word].map(char => englishNameLookalikes[char] ?? char).join("");
+    if (!/^[A-Za-z][A-Za-z'-]{1,}$/.test(latin)) return null;
+    normalizedWords.push(latin[0].toUpperCase() + latin.slice(1));
+  }
+
+  if (normalizedWords.some(word => englishInstitutionWords.has(word.toLocaleLowerCase("en-US")))) {
+    return null;
+  }
+  return normalizedWords.join(" ");
+}
+
 const normalizePersonNameKey = value => clean(value)
   .normalize("NFKD")
   .replace(/[\u0300-\u036f]/g, "")
@@ -54,16 +92,18 @@ export const splitRecipientInput = input => {
 export const deduplicateRecipients = values => {
   const result = [];
   for (const value of values) {
-    const existingIndex = result.findIndex(existing => samePersonName(existing, value));
+    const candidate = validPersonName(value) || validSinglePersonName(value);
+    if (!candidate) continue;
+    const existingIndex = result.findIndex(existing => samePersonName(existing, candidate));
     if (existingIndex < 0) {
-      result.push(value);
+      result.push(candidate);
       continue;
     }
 
     // Otherwise keep the most complete display name if one occurrence includes a middle name.
     const existingWords = clean(result[existingIndex]).split(" ").length;
-    const candidateWords = clean(value).split(" ").length;
-    if (candidateWords > existingWords) result[existingIndex] = value;
+    const candidateWords = clean(candidate).split(" ").length;
+    if (candidateWords > existingWords) result[existingIndex] = candidate;
   }
   return result;
 };
@@ -83,28 +123,7 @@ function normalizeOcrIdentifierDigits(value) {
 }
 
 function validPersonName(value) {
-  const name = clean(value).replace(/[.,;:]+$/, "");
-  const words = name.split(" ");
-  if (words.length < 2 || words.length > 3) return null;
-  if (words.some(word =>
-    !/^[A-ZА-ЯЁ][\p{L}'-]{1,}$/u.test(word) ||
-    (/[А-ЯЁ]/.test(word) && !/[a-z]/i.test(word) && word === word.toLocaleUpperCase("ru-RU"))
-  )) return null;
-  const excluded = new Set(["Окружной Суд", "Верховный Суд", "Апелляционный Суд", "San Andreas"]);
-  if (excluded.has(name)) return null;
-  // Institutional party captions are not people. In particular, OCR can
-  // shorten "Офис Генеральной прокуратуры" to "Офис Генеральной" and the
-  // generic name pattern would otherwise turn that fragment into a recipient.
-  const institutionalWords = new Set([
-    "офис", "генеральный", "генерального", "генеральной", "генеральному",
-    "прокуратура", "прокуратуры", "прокуратуре", "прокуратурой",
-    "office", "general", "prosecutor", "prosecution", "attorney",
-    "bureau", "administration", "governor", "usss", "fib", "судебные", "порядок",
-    "обязать", "поручить", "уведомить", "направить", "обеспечить",
-    "дополнительно", "дополнительное", "задание", "инструкция"
-  ]);
-  if (words.some(word => institutionalWords.has(word.toLocaleLowerCase("ru-RU")))) return null;
-  return name;
+  return normalizeEnglishPersonName(value, 2);
 }
 
 function extractedPersonName(value) {
@@ -137,12 +156,9 @@ function extractedPersonName(value) {
 
 // Explicit participant roles may contain a single RP character name such as Walis.
 function validSinglePersonName(value) {
-  const name = clean(value).replace(/[.,;:]+$/, "");
-  if (!/^[A-ZА-ЯЁ][\p{L}'-]{2,}$/u.test(name)) return null;
-  if (/[А-ЯЁ]/.test(name) && !/[a-z]/i.test(name) && name === name.toLocaleUpperCase("ru-RU")) return null;
+  const name = normalizeEnglishPersonName(value, 1);
+  if (!name || name.includes(" ")) return null;
   if (nonPersonNameWords.has(name)) return null;
-  const blocked = new Set(["офис","генеральный","генерального","генеральной","прокуратура","прокуратуры","судебные","порядок","суд","штат","истец","ответчик","администрация","usss","fib","office","general","court","plaintiff","defendant"]);
-  if (blocked.has(name.toLocaleLowerCase("ru-RU"))) return null;
   return name;
 }
 

@@ -135,17 +135,31 @@ test("recognizes a female citizen as a notification recipient", () => {
   assert.ok(result.recipients.includes("Mary Fox"));
 });
 
-test("extracts a recipient written directly after the verb without a role", () => {
-  const source = "ОПРЕДЕЛИЛ: 1. Обязать сотрудников USSS уведомить Ник Мун о настоящем определении.";
+test("extracts an English recipient written directly after the verb without a role", () => {
+  const source = "ОПРЕДЕЛИЛ: 1. Обязать сотрудников USSS уведомить Nick Moon о настоящем определении.";
   const result = parseCourtDocuments(source);
-  assert.deepEqual(result.recipients, ["Ник Мун"]);
+  assert.deepEqual(result.recipients, ["Nick Moon"]);
 });
 
-test("extracts a bare name and a role-labeled prosecutor from the same clause", () => {
-  const source = "ОПРЕДЕЛИЛ: 1. Уведомить Ник Мун и прокурора Nero Cardero о принятом определении.";
+test("extracts an English bare name and a role-labeled prosecutor from the same clause", () => {
+  const source = "ОПРЕДЕЛИЛ: 1. Уведомить Nick Moon и прокурора Nero Cardero о принятом определении.";
   const result = parseCourtDocuments(source);
-  assert.ok(result.recipients.includes("Ник Мун"));
+  assert.ok(result.recipients.includes("Nick Moon"));
   assert.ok(result.recipients.includes("Nero Cardero"));
+});
+
+test("never turns Russian institution fragments into recipients and canonicalizes OCR lookalikes", () => {
+  const source =
+    "Участник судебного дела: Соединенных Штатов Америки. " +
+    "Участник судебного дела: Секретной Соединенных. " +
+    "Участник судебного дела: Соединенных Штатов. " +
+    "ОПРЕДЕЛИЛ: 1. Уведомить гражданина Nеro Cardero о настоящем определении.";
+  const result = parseCourtDocuments(source);
+  assert.deepEqual(result.recipients, ["Nero Cardero"]);
+  assert.deepEqual(
+    splitRecipientInput("Nero Cardero\nСоединенных Штатов Америки\nСекретной Соединенных"),
+    ["Nero Cardero"]
+  );
 });
 
 test("extracts English Case No/SC identifiers containing letters and digits", () => {
