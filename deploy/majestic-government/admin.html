@@ -222,7 +222,7 @@
         <form class="form" id="taskForm">
           <div class="field"><label for="taskTitle">Название задания</label><input id="taskTitle" maxlength="160" required placeholder="Например, Ознакомиться с определением SC 811/01"></div>
           <div class="field"><label for="taskDescription">Что требуется выполнить</label><textarea id="taskDescription" rows="3" maxlength="10000" placeholder="Изучить приложенный документ, выполнить поручение и отметить задание выполненным."></textarea></div>
-          <div class="field"><label for="taskDocument">Документ для сотрудников</label><input id="taskDocument" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,application/pdf,image/png,image/jpeg,image/webp,text/plain" multiple required><div class="section-note">До 10 файлов за одно задание. PDF, PNG, JPG, WEBP или TXT · до 12 МБ на файл и до 40 МБ суммарно. Все вложения хранятся в закрытом хранилище сервера.</div><div class="section-note" id="taskFileSelection" aria-live="polite">Файлы не выбраны.</div></div>
+          <div class="field"><label for="taskDocument">Документ для сотрудников</label><input id="taskDocument" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff,.txt,.doc,.docx,.odt,.rtf,application/pdf,image/*,text/plain,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.oasis.opendocument.text,application/rtf" multiple required><div class="section-note">До 10 файлов за одно задание. PDF, фото JPG/PNG/WEBP/BMP/TIFF, DOC/DOCX, ODT, RTF или TXT · до 12 МБ на файл и до 40 МБ суммарно. Все вложения хранятся в закрытом хранилище сервера.</div><div class="section-note" id="taskFileSelection" aria-live="polite">Файлы не выбраны.</div></div>
           <label class="proxy-toggle" for="taskAssignAll"><input id="taskAssignAll" type="checkbox" checked><span>Назначить всем активным сотрудникам</span></label>
           <div id="taskRecipientList" class="task-recipient-list" hidden aria-label="Выбор сотрудников"></div>
           <button class="primary" type="submit">Опубликовать задание</button>
@@ -491,7 +491,7 @@
         const fileInput = document.createElement("input");
         fileInput.type = "file";
         fileInput.multiple = true;
-        fileInput.accept = ".pdf,.png,.jpg,.jpeg,.webp,.txt,application/pdf,image/png,image/jpeg,image/webp,text/plain";
+        fileInput.accept = ".pdf,.png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff,.txt,.doc,.docx,.odt,.rtf,application/pdf,image/*,text/plain,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.oasis.opendocument.text,application/rtf";
         const fileInfo = document.createElement("div");
         fileInfo.className = "task-edit-file-info";
         fileInfo.textContent = "Новые файлы не выбраны. Текущие вложения сохранятся.";
