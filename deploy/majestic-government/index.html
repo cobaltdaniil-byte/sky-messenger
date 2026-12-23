@@ -890,13 +890,37 @@
         if(view==="tasks")loadTaskCenter();
         else if(view!=="builder"&&view!=="assistant")loadLibrary(view);
       }
+      function reportTaskModuleFailure(message) {
+        const detail = String(message || "Браузер не сообщил подробности ошибки.").slice(0, 360);
+        window.__majesticModuleLoadError = detail;
+        const pending = window.__majesticPendingTaskCards;
+        if (!Array.isArray(pending)) return;
+        pending.forEach(entry => {
+          const panel = entry?.panel;
+          if (!panel?.isConnected || panel.dataset.analysisReady === "true") return;
+          const status = panel.querySelector(".task-notice-status");
+          if (status) {
+            const stage = window.__majesticModuleInitStage
+              ? " Этап: " + window.__majesticModuleInitStage + "."
+              : " Этап: модуль не начал выполнение.";
+            status.textContent = "Ошибка запуска анализа документов: " + detail + stage;
+          }
+        });
+      }
       window.addEventListener("error", event => {
         const source = String(event.filename || event.target?.src || "");
         const message = String(event.message || "");
         const pending = window.__majesticPendingTaskCards;
-        if (/majestic-ai\.js|Failed to load module script|module script/i.test(source + " " + message) ||
+        if (/majestic-ai\\.js|Failed to load module script|module script/i.test(source + " " + message) ||
             (Array.isArray(pending) && pending.length)) {
-          window.__majesticModuleLoadError = message || "Ошибка JavaScript при запуске модуля анализа документов.";
+          reportTaskModuleFailure(message || source || "Не удалось выполнить модуль анализа документов.");
+        }
+      }, true);
+      window.addEventListener("unhandledrejection", event => {
+        const pending = window.__majesticPendingTaskCards;
+        if (Array.isArray(pending) && pending.length) {
+          const reason = event.reason;
+          reportTaskModuleFailure(reason?.message || reason || "Ошибка загрузки модуля анализа документов.");
         }
       }, true);
       window.addEventListener("unhandledrejection", event => {
@@ -1136,8 +1160,11 @@
             const detail = window.__majesticModuleLoadError
               ? " Ошибка загрузки: " + window.__majesticModuleLoadError
               : "";
-            noticeStatus.textContent = "Модуль анализа документов не запустился. Задание и вложения сохранены." + detail;
-          }, 10000);
+            const stage = window.__majesticModuleInitStage
+              ? " Этап: " + window.__majesticModuleInitStage + "."
+              : " Этап: модуль не начал выполнение.";
+            noticeStatus.textContent = "Модуль анализа документов не запустился. Задание и вложения сохранены." + detail + stage;
+          }, 5000);
         }
         return card;
       }
@@ -1456,6 +1483,7 @@
   <script type="module">
     import { parseCourtDocuments, deduplicateRecipients, splitRecipientInput, extractNamedRecipients } from "./majestic-ai.js?v=20261223-ppocrv5-browser-v3";
 
+    window.__majesticModuleInitStage = "ES-модуль загружен; начало инициализации";
     (() => {
       const ids = ['recipient', 'caseType', 'caseNumber', 'court', 'documentType', 'actDate', 'actNumber', 'usssInstructions', 'participantClarifications', 'agent', 'staticId'];
       const $ = id => document.getElementById(id);
@@ -1898,7 +1926,8 @@
         control.append(status);
       }
 
-      dateInput.value = localIso;
+      if (dateInput) dateInput.value = localIso;
+      window.__majesticModuleInitStage = "Элементы формы инициализированы";
 
       function formatDate(v) {
         if (!v) return '[ДД.ММ.ГГГГ]';
@@ -2978,6 +3007,7 @@
         }
       }
 
+      window.__majesticModuleInitStage = "Анализатор заданий подготовлен";
       window.__majesticAnalyzeTaskCard = analyzeTaskCard;
       const queuedTaskCards = Array.isArray(window.__majesticPendingTaskCards)
         ? window.__majesticPendingTaskCards.splice(0)
@@ -2990,6 +3020,7 @@
           entry.start();
         }
       });
+      window.__majesticModuleInitStage = "Анализатор заданий зарегистрирован";
 
       function renderFiles() {
         const list = $('fileList');
