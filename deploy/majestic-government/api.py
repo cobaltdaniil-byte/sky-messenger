@@ -3771,7 +3771,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
-    def recognize_task_documents(self, task_id: int, user_id: int) -> dict | None:
+    def recognize_task_documents(self, task_id: int, user_id: int, document_id: int | None = None) -> dict | None:
         """OCR all files for one assigned task using the private local RapidOCR engine."""
         with connect_db() as db:
             assigned = db.execute(
@@ -3780,13 +3780,17 @@ class Handler(BaseHTTPRequestHandler):
             ).fetchone()
             if not assigned:
                 return None
+            document_filter = " AND id = ?" if document_id is not None else ""
+            params = [task_id]
+            if document_id is not None:
+                params.append(document_id)
             rows = db.execute(
                 """SELECT id, document_name, document_storage_name, document_mime_type
-                   FROM staff_task_documents WHERE task_id = ? ORDER BY id""",
-                (task_id,),
+                   FROM staff_task_documents WHERE task_id = ?""" + document_filter + " ORDER BY id",
+                params,
             ).fetchall()
             # Preserve compatibility with task records created before multi-file attachments.
-            if not rows:
+            if not rows and document_id is None:
                 legacy = db.execute(
                     """SELECT document_name, document_storage_name, document_mime_type
                        FROM staff_tasks WHERE id = ?""",
@@ -4848,6 +4852,29 @@ class Handler(BaseHTTPRequestHandler):
                 **result,
                 "message": "Документ обработан локально на сервере MAJESTIC GOVERNMENT.",
             })
+            return
+        task_document_ocr_match = re.fullmatch(r"/api/tasks/(\d+)/documents/(\d+)/ocr", path)
+        if task_document_ocr_match:
+            user = self.require_user()
+            if not user:
+                return
+            task_id = int(task_document_ocr_match.group(1))
+            document_id = int(task_document_ocr_match.group(2))
+            if not limited("task-ocr:" + str(user["id"]), 120, 300):
+                self.send_json(429, {"error": "Слишком много запусков распознавания заданий. Повторите через несколько минут."})
+                return
+            try:
+                result = self.recognize_task_documents(task_id, int(user["id"]), document_id)
+            except (OSError, RuntimeError, ImportError) as exc:
+                self.send_json(503, {"error": "Локальный распознаватель временно недоступен: " + str(exc)[:220]})
+                return
+            except Exception as exc:
+                self.send_json(503, {"error": "Локальное распознавание задания не удалось (" + type(exc).__name__ + ")."})
+                return
+            if result is None:
+                self.send_json(404, {"error": "Задание или документ не найдены либо не назначены вам."})
+                return
+            self.send_json(200, result)
             return
         task_ocr_match = re.fullmatch(r"/api/tasks/(\d+)/ocr", path)
         if task_ocr_match:
