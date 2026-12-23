@@ -1829,6 +1829,13 @@ class Tests(unittest.TestCase):
         self.assertEqual(status, 200, saved)
         self.assertEqual(saved["person"]["number"], "27913542")
 
+        # Correcting an existing entry must update the shared row, not create a duplicate.
+        status, updated = self.call("/api/people/numbers/save", {
+            "name": "NERO CARDERO", "number": "27913543"
+        })
+        self.assertEqual(status, 200, updated)
+        self.assertEqual(updated["person"]["number"], "27913543")
+
         self.cookies.clear()
         status, login = self.call("/api/auth/login", {
             "username": employee["username"], "password": employee["password"]
@@ -1838,7 +1845,7 @@ class Tests(unittest.TestCase):
             "names": ["  nero   cardero ", "Unknown Person"]
         })
         self.assertEqual(status, 200, lookup)
-        self.assertEqual(lookup["people"], [{"name": "nero cardero", "number": "27913542"}])
+        self.assertEqual(lookup["people"], [{"name": "nero cardero", "number": "27913543"}])
 
     def test_person_number_directory_is_not_available_to_guests(self):
         self.assertEqual(self.call("/api/people/numbers/save", {
@@ -1848,15 +1855,21 @@ class Tests(unittest.TestCase):
             "names": ["Nero Cardero"]
         })[0], 401)
 
-    def test_notice_builder_has_per_recipient_number_editor_and_database_lookup(self):
+    def test_notice_builder_shows_saved_numbers_with_copy_and_inline_edit_controls(self):
         page = (pathlib.Path(__file__).resolve().parents[1] / "deploy" / "majestic-government" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("person-number-control", page)
         self.assertIn("person-number-input", page)
         self.assertIn("person-number-save", page)
+        self.assertIn("person-number-copy", page)
+        self.assertIn("person-number-edit", page)
+        self.assertIn("function renderPersonNumberControl(control)", page)
+        self.assertIn('control.dataset.editing = "true"', page)
         self.assertIn("/api/people/numbers/lookup", page)
         self.assertIn("/api/people/numbers/save", page)
         self.assertIn("void lookupPersonNumbers(uniqueRecipients)", page)
         self.assertIn("addEventListener('blur', () => { void lookupPersonNumbers(recipients()); });", page)
-        self.assertIn("task-notice-phone-editor", page)
+        self.assertIn("task-notice-phone-control", page)
+        self.assertNotIn("task-notice-phone-editor", page)
         self.assertIn("void lookupPersonNumbers(result.recipients)", page)
         self.assertIn('personDirectoryRequest("/api/people/numbers/save"', page)
 
