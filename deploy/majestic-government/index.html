@@ -2591,7 +2591,7 @@
               // saved OCR text archive. Re-read the original attachment once per
               // OCR version, then replace the old archived text and analysis.
               if (saved.analysis.ocrVersion !== TASK_OCR_VERSION) {
-                status.textContent = "Повторно читаем исходный документ улучшенным профилем OCR…";
+                status.textContent = "Повторно читаем оригинал точной русско-английской OCR-моделью…";
                 try {
                   const reprocessed = await buildTaskAnalysis(task, status);
                   if (reprocessed.documentsRead > 0 &&
