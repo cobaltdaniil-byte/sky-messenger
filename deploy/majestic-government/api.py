@@ -4504,6 +4504,70 @@ class Handler(BaseHTTPRequestHandler):
             "saved": upgraded or (cursor is not None and cursor.rowcount == 1),
         }
 
+    def delete_staff_task(self, task_id: int):
+        """Delete a task, its cascaded assignments/analysis, and its private attachments."""
+        with connect_db() as db:
+            task = db.execute(
+                "SELECT document_storage_name FROM staff_tasks WHERE id = ?",
+                (task_id,),
+            ).fetchone()
+            if not task:
+                return None
+
+            storage_names = {
+                str(row["document_storage_name"] or "")
+                for row in db.execute(
+                    "SELECT document_storage_name FROM staff_task_documents WHERE task_id = ?",
+                    (task_id,),
+                ).fetchall()
+            }
+            legacy_storage_name = str(task["document_storage_name"] or "")
+            if legacy_storage_name:
+                storage_names.add(legacy_storage_name)
+
+            # Foreign keys cascade to assignments, attachment metadata and OCR analyses.
+            db.execute("DELETE FROM staff_tasks WHERE id = ?", (task_id,))
+
+            # Do not unlink a stored file if another surviving row still references it.
+            unused_storage_names = []
+            for storage_name in storage_names:
+                if not storage_name or Path(storage_name).name != storage_name:
+                    continue
+                referenced = db.execute(
+                    """SELECT 1
+                       WHERE EXISTS (
+                           SELECT 1 FROM staff_task_documents
+                           WHERE document_storage_name = ?
+                       )
+                       OR EXISTS (
+                           SELECT 1 FROM staff_tasks
+                           WHERE document_storage_name = ?
+                       )
+                       LIMIT 1""",
+                    (storage_name, storage_name),
+                ).fetchone()
+                if not referenced:
+                    unused_storage_names.append(storage_name)
+
+        files_removed = 0
+        files_cleanup_failed = 0
+        for storage_name in unused_storage_names:
+            stored_path = TASK_DOCUMENTS_PATH / storage_name
+            try:
+                if stored_path.is_file() or stored_path.is_symlink():
+                    stored_path.unlink(missing_ok=True)
+                    files_removed += 1
+            except OSError:
+                # The database deletion is already committed. Keep the response truthful
+                # and surface cleanup failures without making the deleted task reappear.
+                files_cleanup_failed += 1
+
+        return {
+            "id": task_id,
+            "files_removed": files_removed,
+            "files_cleanup_failed": files_cleanup_failed,
+        }
+
     def edit_staff_task(self, task_id: int, data: dict):
         title = str(data.get("title") or "").strip()
         description = str(data.get("description") or "").strip()
@@ -4945,6 +5009,27 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(404, {"error": "Задание не найдено или не назначено вам."})
                 return
             self.send_json(200, result)
+            return
+        delete_task_match = re.fullmatch(r"/api/admin/tasks/(\d+)/delete", path)
+        if delete_task_match:
+            admin = self.require_admin()
+            if not admin:
+                return
+            if not limited("admin-task-delete:" + str(admin["id"]), 20):
+                self.send_json(429, {"error": "Слишком много удалений заданий. Повторите позже."})
+                return
+            deleted = self.delete_staff_task(int(delete_task_match.group(1)))
+            if deleted is None:
+                self.send_json(404, {"error": "Задание не найдено."})
+                return
+            message = "Задание удалено из кабинетов сотрудников. Вложения и сохранённый результат распознавания удалены."
+            if deleted["files_cleanup_failed"]:
+                message += " Не удалось автоматически удалить файлов: " + str(deleted["files_cleanup_failed"]) + "."
+            self.send_json(200, {
+                "ok": True,
+                "task": deleted,
+                "message": message,
+            })
             return
         edit_task_match = re.fullmatch(r"/api/admin/tasks/(\d+)/edit", path)
         if edit_task_match:
