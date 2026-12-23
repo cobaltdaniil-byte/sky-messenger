@@ -2359,6 +2359,8 @@ if __name__ == "__main__":
                      / "deploy" / "majestic-government" / "install-nginx.sh").read_text(encoding="utf-8")
         self.assertIn("http://127.0.0.1:8765/api/tasks/0/analysis", installer)
         self.assertIn('https://$GOV_DOMAIN/api/tasks/0/analysis', installer)
+        self.assertIn("for attempt in $(seq 1 60)", installer)
+        self.assertIn("TASK_ANALYSIS_LOCAL_READY", installer)
         self.assertIn("TASK_ANALYSIS_LOCAL_STATUS", installer)
         self.assertIn("TASK_ANALYSIS_PUBLIC_STATUS", installer)
 
