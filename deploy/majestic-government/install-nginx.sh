@@ -465,6 +465,23 @@ python3 -m venv "$API_DIR/venv"
 "$API_DIR/venv/bin/python" -m pip install --disable-pip-version-check --no-cache-dir \
   "vosk==0.3.45" "cryptography==51.0.0" "urllib3[socks]==2.8.1" \
   "rapidocr==3.10.1" "onnxruntime>=1.23.2,<1.33" "pypdfium2==5.16.0" "striprtf==0.0.35"
+
+# Download only the selected small PP-OCRv5 model set into the private data directory.
+OCR_MODEL_ROOT="$API_DATA/ocr-models"
+install -d -m 0750 -o majestic-government -g majestic-government "$OCR_MODEL_ROOT"
+chown root:majestic-government "$API_DIR/ocr_engine.py" "$API_DIR/rapidocr-config.yaml"
+chmod 0640 "$API_DIR/ocr_engine.py" "$API_DIR/rapidocr-config.yaml"
+runuser -u majestic-government -- env \
+  HOME="$API_DATA" \
+  MAJESTIC_RAPIDOCR_CONFIG="$API_DIR/rapidocr-config.yaml" \
+  "$API_DIR/venv/bin/rapidocr" download_models --config "$API_DIR/rapidocr-config.yaml"
+# Run one real ONNX inference before restarting the API; do not publish a half-working engine.
+runuser -u majestic-government -- env \
+  HOME="$API_DATA" \
+  PYTHONPATH="$API_DIR" \
+  MAJESTIC_RAPIDOCR_CONFIG="$API_DIR/rapidocr-config.yaml" \
+  OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 \
+  "$API_DIR/venv/bin/python" -c 'from ocr_engine import warmup_ocr; result = warmup_ocr(); print("MAJESTIC_LOCAL_OCR_WARMUP=ok ENGINE=" + result["engine"] + " MODEL_LOADED=" + str(result["modelLoaded"])); assert result["modelLoaded"] is True'
 PROXY_KEY_FILE="$API_ENV_DIR/proxy-credentials.key"
 "$API_DIR/venv/bin/python" - "$PROXY_KEY_FILE" "$API_DATA/app.sqlite3" <<'PY'
 import os
@@ -821,11 +838,17 @@ Environment=MAJESTIC_KNOWLEDGE_PATH=/var/lib/majestic-government/legal-corpus.js
 EnvironmentFile=-/etc/majestic-government/environment
 EnvironmentFile=-/etc/majestic-government/groq.env
 Environment=MAJESTIC_VOSK_MODEL_PATH=/var/lib/majestic-government/models/vosk-model-small-ru-0.22
+Environment=MAJESTIC_RAPIDOCR_CONFIG=/opt/majestic-government/rapidocr-config.yaml
+Environment=OMP_NUM_THREADS=1
+Environment=OPENBLAS_NUM_THREADS=1
+Environment=MKL_NUM_THREADS=1
+Environment=NUMEXPR_NUM_THREADS=1
+Environment=ORT_LOG_SEVERITY_LEVEL=3
 Environment=MAJESTIC_LLM_URL=http://127.0.0.1:9931/v1/chat/completions
 Environment=MAJESTIC_LLM_MODEL=majestic-gov
 Environment=MAJESTIC_LLM_TIMEOUT=100
 Environment=MAJESTIC_LLM_ENABLED=${LLM_ENABLED}
-# These two paths are owned by this deployment; ignore stale overrides from the private env file.
+# These paths are owned by this deployment; ignore stale overrides from the private env file.
 UnsetEnvironment=MAJESTIC_DB_PATH MAJESTIC_KNOWLEDGE_PATH
 ExecStart=/opt/majestic-government/venv/bin/python /opt/majestic-government/api.py
 Restart=on-failure
@@ -851,6 +874,8 @@ systemctl is-active --quiet majestic-government.service || {
   systemctl status majestic-government.service --no-pager -l || true
   exit 30
 }
+# The old browser OCR archives are no longer public; the model files live under private /var/lib.
+rm -rf /var/www/majestic-government/ocr-models
 # The local engine imports the verified corpus explicitly as the same service account.
 # This avoids depending on stale systemd environment overrides or an old startup import.
 runuser -u majestic-government -- env \
