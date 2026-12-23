@@ -23,6 +23,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -60,6 +61,7 @@ GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
 GROQ_MODEL = os.environ.get("MAJESTIC_GROQ_MODEL", "openai/gpt-oss-120b").strip()
 GROQ_TIMEOUT = min(90, max(15, int(os.environ.get("MAJESTIC_GROQ_TIMEOUT", "75"))))
 LOCAL_LLM_LOCK = threading.Lock()
+TASK_ANALYSIS_SAVE_LOCK = threading.Lock()
 _RECOGNITION_LEXICON_CACHE: dict | None = None
 SESSION_TTL = 7 * 24 * 60 * 60
 MAX_BODY = 64 * 1024
@@ -4998,12 +5000,40 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(429, {"error": "Слишком много сохранений анализа заданий. Повторите позже."})
                 return
             try:
-                data = self.read_json(MAX_TASK_ANALYSIS_BYTES)
-                result = self.save_task_notice_analysis(
-                    int(task_analysis_match.group(1)), int(user["id"]), data.get("analysis")
-                )
+                # The VDS uses one small SQLite database. Keep concurrent task-card
+                # saves from holding multiple large JSON payloads and write transactions.
+                with TASK_ANALYSIS_SAVE_LOCK:
+                    data = self.read_json(MAX_TASK_ANALYSIS_BYTES)
+                    result = self.save_task_notice_analysis(
+                        int(task_analysis_match.group(1)), int(user["id"]), data.get("analysis")
+                    )
             except ValueError as exc:
                 self.send_json(400, {"error": str(exc)})
+                return
+            except sqlite3.Error as exc:
+                detail = type(exc).__name__
+                print("MAJESTIC_TASK_ANALYSIS_SAVE_DB_ERROR=" + detail + ": " + str(exc)[:240], flush=True)
+                self.send_json(503, {
+                    "error": "База данных временно не смогла сохранить анализ (" + detail + "). Повторите сохранение."
+                })
+                return
+            except MemoryError:
+                print("MAJESTIC_TASK_ANALYSIS_SAVE_MEMORY_ERROR=1", flush=True)
+                try:
+                    import gc
+                    gc.collect()
+                except Exception:
+                    pass
+                self.send_json(503, {
+                    "error": "Серверу не хватило памяти для сохранения анализа. Исходный документ не удалён; повторите позже."
+                })
+                return
+            except Exception as exc:
+                print("MAJESTIC_TASK_ANALYSIS_SAVE_ERROR=" + type(exc).__name__, flush=True)
+                traceback.print_exc()
+                self.send_json(500, {
+                    "error": "Внутренняя ошибка при сохранении анализа (" + type(exc).__name__ + "). Исходный документ задания сохранён."
+                })
                 return
             if result is None:
                 self.send_json(404, {"error": "Задание не найдено или не назначено вам."})
