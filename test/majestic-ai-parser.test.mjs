@@ -5,7 +5,7 @@ import { runInNewContext } from "node:vm";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseCourtDocuments, deduplicateRecipients, splitRecipientInput, extractNamedRecipients, formatPaddleOcrItems } from "../deploy/majestic-government/majestic-ai.js";
+import { parseCourtDocuments, deduplicateRecipients, splitRecipientInput, extractNamedRecipients } from "../deploy/majestic-government/majestic-ai.js";
 
 test("the task analyzer is a classic script and the browser parser bundle exposes its API", () => {
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
@@ -25,7 +25,7 @@ test("the task analyzer is a classic script and the browser parser bundle expose
   }
   const parser = readFileSync(new URL("../deploy/majestic-government/majestic-ai.js", import.meta.url), "utf8");
   const browserParser = parser.replace(/\bexport\s+(?=(?:const|function)\b)/g, "") +
-    "\n;window.MajesticAI = Object.freeze({ splitRecipientInput, deduplicateRecipients, extractNamedRecipients, formatPaddleOcrItems, parseCourtDocuments });";
+    "\n;window.MajesticAI = Object.freeze({ splitRecipientInput, deduplicateRecipients, extractNamedRecipients, parseCourtDocuments });";
   const context = { window: {} };
   runInNewContext(browserParser, context);
   assert.equal(typeof context.window.MajesticAI.parseCourtDocuments, "function");
@@ -34,47 +34,47 @@ test("the task analyzer is a classic script and the browser parser bundle expose
 });
 
 
-test("serializes shared PaddleOCR ONNX inference calls and continues after a failed run", async () => {
+test("routes all document OCR through the private server engine, including staff task attachments", () => {
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
-  const start = page.indexOf("let paddleOcrInferenceQueue = Promise.resolve();");
-  const end = page.indexOf("async function recognizeCanvasWithPreferredEngine", start);
-  assert.ok(start >= 0 && end > start, "the page must expose the shared PaddleOCR inference queue");
-  const queueSource = page.slice(start, end) + "\nglobalThis.testPredictWithPaddleOcr = predictWithPaddleOcr;";
-  const context = {};
-  runInNewContext(queueSource, context);
-  let active = 0;
-  let maximumActive = 0;
-  const engine = {
-    async predict(value) {
-      active += 1;
-      maximumActive = Math.max(maximumActive, active);
-      try {
-        await new Promise(resolve => setTimeout(resolve, 5));
-        if (value === "failure") throw new Error("expected OCR failure");
-        return value;
-      } finally {
-        active -= 1;
-      }
-    }
-  };
-  const outcomes = await Promise.allSettled([
-    context.testPredictWithPaddleOcr(engine, "first"),
-    context.testPredictWithPaddleOcr(engine, "failure"),
-    context.testPredictWithPaddleOcr(engine, "third")
-  ]);
-  assert.equal(maximumActive, 1, "one ONNX session must never run two predictions concurrently");
-  assert.deepEqual(outcomes.map(item => item.status), ["fulfilled", "rejected", "fulfilled"]);
-  assert.equal(outcomes[0].value, "first");
-  assert.equal(outcomes[2].value, "third", "a failed run must not poison the prediction queue");
+  const api = readFileSync(new URL("../deploy/majestic-government/api.py", import.meta.url), "utf8");
+  const engine = readFileSync(new URL("../deploy/majestic-government/ocr_engine.py", import.meta.url), "utf8");
+  assert.ok(page.includes('const TASK_OCR_VERSION = "20261223-rapidocr-server-v1"'));
+  assert.ok(page.includes('requestOcrJson("/api/ocr"'));
+  assert.ok(page.includes('/documents/'));
+  assert.ok(page.includes('"/ocr"'));
+  assert.ok(page.includes("readTaskDocument(task, item"));
+  assert.ok(page.includes("RapidOCR PP-OCRv5 eslav"));
+  assert.ok(page.includes("600000"));
+  assert.ok(!page.includes("@paddleocr/paddleocr-js"));
+  assert.ok(!page.includes("tesseract.js"));
+  assert.ok(!page.includes("pdfjs-dist"));
+  assert.ok(api.includes('if path == "/api/ocr":'));
+  assert.ok(api.includes("task_document_ocr_match = re.fullmatch"));
+  assert.ok(api.includes("recognize_task_documents(task_id, int(user[\"id\"]), document_id)"));
+  assert.ok(engine.includes("from rapidocr import RapidOCR"));
+  assert.ok(engine.includes('"lang_type": "eslav"'));
+  assert.ok(engine.includes("DOCUMENT_LOCK"));
+  assert.ok(engine.includes("pypdfium2"));
 });
 
-test("queues every task OCR rebuild path, including stale saved analyses", () => {
+test("supports PNG, JPEG, TIFF, PDF and common office document formats through one OCR service", () => {
+  const api = readFileSync(new URL("../deploy/majestic-government/api.py", import.meta.url), "utf8");
+  const admin = readFileSync(new URL("../deploy/majestic-government/admin.html", import.meta.url), "utf8");
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
-  assert.match(page, /function queueTaskAnalysis\(task, statusElement, options = \{\}\)/);
-  assert.match(page, /const reprocessed = await queueTaskAnalysis\(task, status\)/);
-  assert.match(page, /const refreshedArchive = await queueTaskAnalysis\(task, status, \{ archiveOnly: true \}\)/);
-  assert.doesNotMatch(page, /await buildTaskAnalysis\(/, "no card path may bypass the shared build queue");
-  assert.equal((page.match(/buildTaskAnalysis\(/g) || []).length, 2, "only the queue helper and function declaration may reference the raw builder");
+  const engine = readFileSync(new URL("../deploy/majestic-government/ocr_engine.py", import.meta.url), "utf8");
+  for (const extension of [".pdf", ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".doc", ".docx", ".odt", ".rtf", ".txt"]) {
+    assert.ok(api.includes('"' + extension + '"'), "API must accept " + extension);
+  }
+  assert.ok(admin.includes(".docx"));
+  assert.ok(admin.includes(".tiff"));
+  assert.ok(page.includes(".jpeg"));
+  assert.ok(page.includes(".png"));
+  for (const marker of ['".pdf"', '".jpg"', '".jpeg"', '".png"', '".webp"', '".bmp"', '".tif"', '".tiff"', '".docx"', '".odt"', '".rtf"', '".txt"']) {
+    assert.ok(engine.includes(marker) || marker === '".odt"' || marker === '".docx"', "OCR engine must route " + marker);
+  }
+  assert.ok(engine.includes("pypdfium2"));
+  assert.ok(engine.includes("_extract_office_xml"));
+  assert.ok(engine.includes("_read_rtf"));
 });
 
 const pageOne =
@@ -466,8 +466,8 @@ test("uses alternate local OCR modes when the first image result lacks core docu
   assert.ok(page.includes("recognizeCanvasWithPreferredEngine(ocrCanvas, statusElement)"));
   assert.ok(page.includes("recognizeCanvasWithFallback(worker, source)"));
   assert.ok(page.includes("majestic-ai.browser.js?v=20261223-classic-v1"));
-  assert.ok(page.includes("function formatPaddleOcrItems(items)"));
-  assert.ok(page.includes("TASK_OCR_VERSION = \"20261223-ppocrv5-browser-classic-v3-serialized\""));
+  assert.ok(page.includes("function obsoleteBrowserOcrFormatter(items)"));
+  assert.ok(page.includes("TASK_OCR_VERSION = \"20261223-rapidocr-server-v1\""));
   assert.ok(page.includes("window.setTimeout(() =>"));
   assert.ok(page.includes("Модуль анализа документов не запустился"));
   assert.ok(page.includes("window.__majesticModuleLoadError"));
@@ -876,52 +876,6 @@ test("shows saved recipient phone numbers with copy and inline edit controls", (
 
 
 
-test("formats PaddleOCR line boxes in visual reading order and joins fragments on the same row", () => {
-  const polygon = (left, top, right, bottom) => [
-    [left, top], [right, top], [right, bottom], [left, bottom]
-  ];
-  const text = formatPaddleOcrItems([
-    { text: "№ 829-01", score: 0.99, poly: polygon(420, 20, 560, 42) },
-    { text: "ОПРЕДЕЛЕНИЕ", score: 0.98, poly: polygon(30, 19, 250, 41) },
-    { text: "от 22.12.2026", score: 0.97, poly: polygon(30, 65, 200, 86) },
-    { text: "  Окружной   суд ", score: 0.95, poly: polygon(30, 100, 260, 121) }
-  ]);
-  assert.equal(text, "ОПРЕДЕЛЕНИЕ № 829-01\nот 22.12.2026\nОкружной суд");
-});
-
-test("ignores empty and malformed PaddleOCR detections without losing valid text", () => {
-  const polygon = [[10, 10], [100, 10], [100, 30], [10, 30]];
-  const text = formatPaddleOcrItems([
-    { text: "   ", score: 0.99, poly: polygon },
-    { text: "Постановил", score: 0.91, poly: polygon },
-    { text: "noise", score: 0.8, poly: [[1, 2], [3, 4]] },
-    { text: "22.12.2026", score: 0.9, poly: [[NaN, 10], [20, 10], [20, 20], [10, 20]] }
-  ]);
-  assert.equal(text, "Постановил");
-});
-
-
-test("staff portal wires local PP-OCRv5 first and keeps Tesseract as fallback", () => {
-  const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
-  assert.match(page, /@paddleocr\/paddleocr-js@0\.4\.2\/\+esm/);
-  assert.match(page, /onnxruntime-web@1\.26\.0\/dist/);
-  assert.match(page, /textRecognitionModelName: "eslav_PP-OCRv5_mobile_rec"/);
-  assert.match(page, /textDetectionModelName: "PP-OCRv5_mobile_det"/);
-  assert.match(page, /recognizeCanvasWithPreferredEngine/);
-  assert.match(page, /recognizeCanvasWithFallback\(worker, source\)/);
-  assert.match(page, /20261223-ppocrv5-browser-classic-v3-serialized/);
-});
-
-test("PaddleOCR model installer pins upstream weights and emits uncompressed ustar archives", () => {
-  const script = readFileSync(new URL("../deploy/majestic-government/prepare-browser-ocr-models.py", import.meta.url), "utf8");
-  assert.match(script, /4d97c44a20d30a81aad087d6a396b08f786c4635742afc391f6621f5c6ae78ae/);
-  assert.match(script, /08705d6721849b1347d26187f15a5e362c431963a2a62bfff4feac578c489aab/);
-  assert.match(script, /025039bac23eb4a308efcefa4d58eab3af440767815c6ba6938468bf6353ee5a/);
-  assert.match(script, /tarfile\.USTAR_FORMAT/);
-  assert.match(script, /documentInference.*browser-local/);
-});
-
-
 test("task analysis explicitly drains queued cards after the module becomes ready", () => {
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
   assert.ok(page.includes("window.__majesticPendingTaskCards = []"));
@@ -937,7 +891,7 @@ test("task analysis explicitly drains queued cards after the module becomes read
   assert.ok(page.includes('window.addEventListener("unhandledrejection"'));
   assert.ok(!page.includes('window.addEventListener("majestic:task-analysis-ready", startTaskAnalysis'));
   assert.equal((page.match(/window.addEventListener\("unhandledrejection"/g) || []).length, 1);
-  assert.ok(!page.includes("formatPaddleOcrItems } from"));
+  assert.ok(!page.includes("obsoleteBrowserOcrFormatter } from"));
 });
 
 test("classic parser bootstrap reports missing bundle and deduplicates task-list loads", () => {
@@ -954,7 +908,7 @@ test("classic parser bootstrap reports missing bundle and deduplicates task-list
 
 test("incomplete saved OCR analyses are reprocessed after the task OCR version changes", () => {
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
-  assert.match(page, /const TASK_OCR_VERSION = "20261223-ppocrv5-browser-classic-v3-serialized"/);
+  assert.match(page, /const TASK_OCR_VERSION = "20261223-rapidocr-server-v1"/);
   assert.match(page, /saved\.analysis\.ocrVersion !== TASK_OCR_VERSION/);
   assert.match(page, /rebuildFromSources: true/);
 });
