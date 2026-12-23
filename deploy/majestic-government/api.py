@@ -742,11 +742,10 @@ def local_ocr_runtime_ready() -> bool:
         if not (Path(__file__).with_name("ocr_engine.py").is_file()
                 and Path(__file__).with_name("rapidocr-config.yaml").is_file()):
             return False
-        models = [path.name for path in OCR_MODEL_PATH.glob("*.onnx")]
-        detector = any("PP-OCRv5_det" in name for name in models)
-        recognizer = any("eslav_PP-OCRv5_rec" in name for name in models)
-        classifier = any("PP-LCNet" in name for name in models)
-        return detector and recognizer and classifier
+        models = [path.name.casefold() for path in OCR_MODEL_PATH.rglob("*.onnx")]
+        detector = any("pp-ocrv5" in name and "det" in name for name in models)
+        recognizer = any("eslav_pp-ocrv5" in name and "rec" in name for name in models)
+        return detector and recognizer
     except OSError:
         return False
 
