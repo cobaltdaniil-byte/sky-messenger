@@ -2435,6 +2435,181 @@ if __name__ == "__main__":
         self.assertEqual(self.call("/api/admin/tasks")[1]["tasks"], [])
         self.assertEqual(self.call(f"/api/admin/tasks/{task_id}/delete", {})[0], 404)
 
+    def test_task_instruction_analysis_only_accepts_recipients_with_explicit_notice_quotes(self):
+        source = (
+            "Описание и инструкция:\n"
+            "USSS обязан уведомить Nero Cardero о заседании. "
+            "Судья John Smith подписал определение."
+        )
+        result = service._validate_task_instruction_analysis({
+            "summary": "Уведомить адресата о заседании.",
+            "actions": [
+                {
+                    "title": "Уведомить Nero Cardero",
+                    "detail": "Направить извещение о заседании.",
+                    "evidence": "обязан уведомить Nero Cardero о заседании",
+                },
+                {
+                    "title": "Придуманное действие",
+                    "detail": "Не подтверждено исходным текстом.",
+                    "evidence": "сотрудник обязан составить рапорт",
+                },
+            ],
+            "recipients": [
+                {
+                    "name": "Nero Cardero",
+                    "kind": "person",
+                    "explicit_notice": True,
+                    "reason": "Прямо указан адресатом уведомления.",
+                    "evidence": "обязан уведомить Nero Cardero о заседании",
+                },
+                {
+                    "name": "John Smith",
+                    "kind": "person",
+                    "explicit_notice": True,
+                    "reason": "Упомянут в документе.",
+                    "evidence": "Судья John Smith подписал определение",
+                },
+                {
+                    "name": "Jane Doe",
+                    "kind": "person",
+                    "explicit_notice": True,
+                    "reason": "Неверная цитата.",
+                    "evidence": "уведомить Jane Doe",
+                },
+                {
+                    "name": "Мария Иванова",
+                    "kind": "person",
+                    "explicit_notice": True,
+                    "reason": "Неверный язык имени.",
+                    "evidence": "уведомить Марию Иванову",
+                },
+            ],
+            "uncertainties": [],
+        }, source)
+        self.assertIsNotNone(result)
+        self.assertEqual([item["title"] for item in result["actions"]], ["Уведомить Nero Cardero"])
+        self.assertEqual([item["name"] for item in result["recipients"]], ["Nero Cardero"])
+
+    def test_task_instruction_analysis_is_authenticated_shared_cached_and_rebuilt_after_description_edit(self):
+        employee, _ = self.register()
+        self.assertEqual(self.bootstrap()[0], 201)
+        admin_cookie = self.cookies.get("mg_admin_session")
+        user_id = self.approve_registered_user(employee)
+
+        description = (
+            "USSS обязан уведомить Nero Cardero о заседании. "
+            "Сотрудник USSS должен подготовить копию решения. "
+            "Судья John Smith подписал определение."
+        )
+        status, created = self.call("/api/admin/tasks", {
+            "title": "Анализ описания и инструкции",
+            "description": description,
+            "files": [{
+                "documentName": "task-instruction.txt",
+                "fileBase64": base64.b64encode(b"Source attachment for task instruction test.").decode("ascii"),
+            }],
+            "assignToAll": False,
+            "userIds": [user_id],
+        })
+        self.assertEqual(status, 201, created)
+        task_id = created["task"]["id"]
+        endpoint = f"/api/tasks/{task_id}/instruction-analysis"
+
+        # Anonymous users cannot retrieve the analysis.
+        self.cookies = {}
+        self.assertEqual(self.call(endpoint, {})[0], 401)
+
+        # A logged-in employee who was not assigned this task cannot retrieve it.
+        other, _ = self.register()
+        other_id = self.approve_registered_user(other)
+        self.cookies = {}
+        status, _ = self.call("/api/auth/login", {
+            "username": other["username"], "password": other["password"]
+        })
+        self.assertEqual(status, 200)
+        self.assertEqual(self.call(endpoint, {})[0], 404)
+
+        self.cookies = {}
+        status, _ = self.call("/api/auth/login", {
+            "username": employee["username"], "password": employee["password"]
+        })
+        self.assertEqual(status, 200)
+        valid_model_result = {
+            "summary": "Уведомить Nero Cardero о заседании и подготовить копию решения.",
+            "actions": [{
+                "title": "Подготовить копию решения",
+                "detail": "Подготовить копию решения для исполнения поручения.",
+                "responsible": "Сотрудник USSS",
+                "timing": "",
+                "evidence": "Сотрудник USSS должен подготовить копию решения",
+            }],
+            "recipients": [{
+                "name": "Nero Cardero",
+                "kind": "person",
+                "reason": "Текст прямо поручает USSS уведомить этого человека.",
+                "evidence": "USSS обязан уведомить Nero Cardero о заседании",
+            }, {
+                "name": "John Smith",
+                "kind": "person",
+                "reason": "Упомянут как судья, но не адресат уведомления.",
+                "evidence": "Судья John Smith подписал определение",
+                "explicit_notice": True,
+            }],
+            "uncertainties": [],
+        }
+        refreshed_model_result = {
+            **valid_model_result,
+            "summary": "Уведомить Nero Cardero и передать ему копию решения.",
+            "actions": [{
+                "title": "Передать копию решения",
+                "detail": "Передать копию решения после подготовки.",
+                "responsible": "Сотрудник USSS",
+                "timing": "",
+                "evidence": "Сотрудник USSS обязан передать копию решения",
+            }],
+        }
+        with mock.patch.object(
+            service,
+            "_call_task_instruction_model",
+            side_effect=[valid_model_result, refreshed_model_result],
+        ) as model:
+            status, first = self.call(endpoint, {})
+            self.assertEqual(status, 200, first)
+            self.assertEqual(first["analysis"]["summary"], valid_model_result["summary"])
+            self.assertEqual([item["name"] for item in first["analysis"]["recipients"]], ["Nero Cardero"])
+            self.assertEqual(len(first["analysis"]["actions"]), 1)
+            self.assertFalse(first["cached"])
+
+            status, cached = self.call(endpoint, {})
+            self.assertEqual(status, 200, cached)
+            self.assertTrue(cached["cached"])
+            self.assertEqual(model.call_count, 1)
+
+            # Description changes produce a different source hash and a new analysis.
+            self.cookies = {"mg_admin_session": admin_cookie}
+            updated_description = (
+                "USSS обязан уведомить Nero Cardero о заседании. "
+                "Сотрудник USSS обязан передать копию решения. "
+                "Судья John Smith подписал определение."
+            )
+            status, edited = self.call(f"/api/admin/tasks/{task_id}/edit", {
+                "title": "Анализ описания и инструкции",
+                "description": updated_description,
+            })
+            self.assertEqual(status, 200, edited)
+
+            self.cookies = {}
+            status, _ = self.call("/api/auth/login", {
+                "username": employee["username"], "password": employee["password"]
+            })
+            self.assertEqual(status, 200)
+            status, rebuilt = self.call(endpoint, {})
+            self.assertEqual(status, 200, rebuilt)
+            self.assertFalse(rebuilt["cached"])
+            self.assertEqual(rebuilt["analysis"]["summary"], refreshed_model_result["summary"])
+            self.assertEqual(model.call_count, 2)
+
     def test_task_analysis_get_route_is_registered_and_requires_staff_session(self):
         status, response = self.call("/api/tasks/0/analysis")
         self.assertEqual(status, 401, response)
