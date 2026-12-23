@@ -298,7 +298,7 @@ jobs:
               "def get_or_create_task_instruction_analysis", "def _call_task_instruction_model",
               "def _validate_task_instruction_analysis", "/instruction-analysis",
               "explicit_notice", "renderTaskInstructionSummary", "Суть задания и инструкция",
-              "Что необходимо сделать", "Кому направить уведомление",
+              "Что необходимо сделать", "Кому направить персональные уведомления", "Круг адресатов — нужно уточнить конкретных лиц",
               "Основание в тексте:", "Обновить разбор",
               "Обновить распознавание", "window.__majesticAnalyzeTaskCard(task,noticePanel,{force:true})",
               "generated.documentsRead === generated.documentsTotal", "rebuildFromSources: true",
