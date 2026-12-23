@@ -669,7 +669,7 @@ test("recognizes the court when it appears after the first line but within the f
 test("rebuilds the court shown for saved task analyses from the primary OCR document", () => {
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
   assert.match(page, /function courtFromPrimaryDocument\(sourceDocuments\)/);
-  assert.match(page, /const authoritativeCourt = courtFromPrimaryDocument\(sourceDocuments\)/);
+  assert.match(page, /const authoritativeCourt = extractedFromPrimary\.court \|\| ""/);
   assert.match(page, /parsed\.court = courtFromPrimaryDocument\(sourceDocuments\)/);
   assert.match(page, /archiveOnly: true/);
   assert.match(page, /Однократно восстанавливаем архив текста документа/);
