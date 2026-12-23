@@ -464,7 +464,7 @@ chown majestic-government:majestic-government "$API_DATA"
 python3 -m venv "$API_DIR/venv"
 "$API_DIR/venv/bin/python" -m pip install --disable-pip-version-check --no-cache-dir \
   "vosk==0.3.45" "cryptography==51.0.0" "urllib3[socks]==2.8.1" \
-  "rapidocr==3.10.1" "onnxruntime>=1.23.2,<1.33" "pypdfium2==5.16.0" "striprtf==0.0.35" "Pillow>=11,<13"
+  "rapidocr==3.10.1" "onnxruntime>=1.23.2,<1.33" "opencv-python-headless>=4.10,<5" "pypdfium2==5.16.0" "striprtf==0.0.35" "Pillow>=11,<13"
 
 # Download only the selected small PP-OCRv5 model set into the private data directory.
 OCR_MODEL_ROOT="$API_DATA/ocr-models"
