@@ -893,11 +893,23 @@
       window.addEventListener("error", event => {
         const source = String(event.filename || event.target?.src || "");
         const message = String(event.message || "");
-        if (/majestic-ai\.js|Failed to load module script|module script/i.test(source + " " + message)) {
-          window.__majesticModuleLoadError = message || "Не удалось загрузить модуль анализа документов.";
+        const pending = window.__majesticPendingTaskCards;
+        if (/majestic-ai\.js|Failed to load module script|module script/i.test(source + " " + message) ||
+            (Array.isArray(pending) && pending.length)) {
+          window.__majesticModuleLoadError = message || "Ошибка JavaScript при запуске модуля анализа документов.";
+        }
+      }, true);
+      window.addEventListener("unhandledrejection", event => {
+        const pending = window.__majesticPendingTaskCards;
+        if (Array.isArray(pending) && pending.length) {
+          const reason = event.reason;
+          window.__majesticModuleLoadError = String(reason?.message || reason || "Ошибка загрузки модуля анализа документов.").slice(0, 300);
         }
       }, true);
       const taskDocumentUrls = new Map();
+      // Cards created before the ES module finishes loading are queued here and
+      // started explicitly by the module after its analyzer function is ready.
+      window.__majesticPendingTaskCards = [];
       let taskListSignature = "";
       function taskDate(timestamp) {
         if (!timestamp) return "";
@@ -1078,7 +1090,7 @@
         noticeStatus.className = "task-notice-status";
         noticeStatus.textContent = completed
           ? "Восстанавливаем сведения по выполненному заданию…"
-          : "Загружаем сохранённые результаты уведомлений…";
+          : "Подключаем модуль анализа документов…";
         const noticeContent = document.createElement("div");
         noticeContent.className = "task-notice-content";
         noticePanel.append(noticeHeading,noticeStatus,noticeContent);
@@ -1090,17 +1102,31 @@
         const startTaskAnalysis = () => {
           if (typeof window.__majesticAnalyzeTaskCard === "function") {
             if (analysisBootstrapTimer) window.clearTimeout(analysisBootstrapTimer);
-            void window.__majesticAnalyzeTaskCard(task, noticePanel);
+            const pending = window.__majesticPendingTaskCards;
+            if (Array.isArray(pending)) {
+              const index = pending.findIndex(entry => entry?.panel === noticePanel);
+              if (index >= 0) pending.splice(index, 1);
+            }
+            void Promise.resolve()
+              .then(() => window.__majesticAnalyzeTaskCard(task, noticePanel))
+              .catch(error => {
+                const detail = error?.message || "Неизвестная ошибка запуска анализа.";
+                noticeStatus.textContent = "Не удалось запустить анализ документов: " + detail;
+              });
           } else {
-            noticeStatus.textContent = "Подключаем модуль распознавания документов…";
+            noticeStatus.textContent = "Подключаем модуль анализа документов…";
           }
         };
-        // Also analyze already-completed tasks. Older history entries may never
-        // have had their OCR result persisted before the completion click.
+        // Add every card to a queue. The ES module drains the queue after it
+        // registers the analyzer, so startup does not depend on a one-shot event.
         if (typeof window.__majesticAnalyzeTaskCard === "function") {
           startTaskAnalysis();
         } else {
-          window.addEventListener("majestic:task-analysis-ready", startTaskAnalysis, { once: true });
+          window.__majesticPendingTaskCards.push({
+            task,
+            panel: noticePanel,
+            start: startTaskAnalysis
+          });
           analysisBootstrapTimer = window.setTimeout(() => {
             if (!noticePanel.isConnected || noticePanel.dataset.analysisReady === "true") return;
             if (typeof window.__majesticAnalyzeTaskCard === "function") {
@@ -1110,7 +1136,7 @@
             const detail = window.__majesticModuleLoadError
               ? " Ошибка загрузки: " + window.__majesticModuleLoadError
               : "";
-            noticeStatus.textContent = "Модуль анализа документов не запустился. Обновите страницу; задание и вложения сохранены." + detail;
+            noticeStatus.textContent = "Модуль анализа документов не запустился. Задание и вложения сохранены." + detail;
           }, 10000);
         }
         return card;
@@ -1428,7 +1454,7 @@
   </script>
 
   <script type="module">
-    import { parseCourtDocuments, deduplicateRecipients, splitRecipientInput, extractNamedRecipients } from "./majestic-ai.js?v=20261223-ppocrv5-browser-v2";
+    import { parseCourtDocuments, deduplicateRecipients, splitRecipientInput, extractNamedRecipients } from "./majestic-ai.js?v=20261223-ppocrv5-browser-v3";
 
     (() => {
       const ids = ['recipient', 'caseType', 'caseNumber', 'court', 'documentType', 'actDate', 'actNumber', 'usssInstructions', 'participantClarifications', 'agent', 'staticId'];
@@ -1592,7 +1618,7 @@
       }
 
 
-      const TASK_OCR_VERSION = "20261223-ppocrv5-browser-v2";
+      const TASK_OCR_VERSION = "20261223-ppocrv5-browser-v3";
       const taskAnalysisCache = new Map();
       const taskAnalysisDataByPanel = new WeakMap();
       let taskAnalysisQueue = Promise.resolve();
@@ -2953,7 +2979,17 @@
       }
 
       window.__majesticAnalyzeTaskCard = analyzeTaskCard;
+      const queuedTaskCards = Array.isArray(window.__majesticPendingTaskCards)
+        ? window.__majesticPendingTaskCards.splice(0)
+        : [];
+      // Preserve the completion-button waiter, then explicitly drain all cards
+      // that were constructed while the module was loading.
       window.dispatchEvent(new Event("majestic:task-analysis-ready"));
+      queuedTaskCards.forEach(entry => {
+        if (entry?.panel?.isConnected && typeof entry.start === "function") {
+          entry.start();
+        }
+      });
 
       function renderFiles() {
         const list = $('fileList');
