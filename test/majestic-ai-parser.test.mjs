@@ -24,8 +24,8 @@ test("the task analyzer is a classic script and the browser parser bundle expose
     rmSync(directory, { recursive: true, force: true });
   }
   const parser = readFileSync(new URL("../deploy/majestic-government/majestic-ai.js", import.meta.url), "utf8");
-  const browserParser = parser.replace(/\\bexport\\s+(?=(?:const|function)\\b)/g, "") +
-    "\\n;window.MajesticAI = Object.freeze({ splitRecipientInput, deduplicateRecipients, extractNamedRecipients, formatPaddleOcrItems, parseCourtDocuments });";
+  const browserParser = parser.replace(/\bexport\s+(?=(?:const|function)\b)/g, "") +
+    "\n;window.MajesticAI = Object.freeze({ splitRecipientInput, deduplicateRecipients, extractNamedRecipients, formatPaddleOcrItems, parseCourtDocuments });";
   const context = { window: {} };
   runInNewContext(browserParser, context);
   assert.equal(typeof context.window.MajesticAI.parseCourtDocuments, "function");
