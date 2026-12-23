@@ -38,11 +38,12 @@ jobs:
         run: |
           node --check deploy/majestic-government/majestic-ai.js
           node --test test/majestic-ai-parser.test.mjs
-          python3 -m pip install --disable-pip-version-check --no-cache-dir "cryptography==51.0.0" "urllib3[socks]==2.8.1"
+          python3 -m pip install --disable-pip-version-check --no-cache-dir "cryptography==51.0.0" "urllib3[socks]==2.8.1" "striprtf==0.0.35"
       - name: Check authenticated API and access boundaries
         run: |
-          python3 -m py_compile deploy/majestic-government/api.py
+          python3 -m py_compile deploy/majestic-government/api.py deploy/majestic-government/ocr_engine.py
           python3 -m unittest discover -s tests -p "test_majestic_government_api.py" -v
+          python3 -m unittest discover -s tests -p "test_ocr_engine.py" -v
       - name: Diagnose Groq API access and GPT-OSS model
         # External provider availability is diagnostic; rate limits and regional network blocks
         # must not suppress the local API, access-boundary, or deployment checks.
