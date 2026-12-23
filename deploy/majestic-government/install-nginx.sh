@@ -50,9 +50,18 @@ if ! swapon --noheadings --show=NAME 2>/dev/null | grep -Fxq "$SWAP_FILE"; then
   swapon "$SWAP_FILE"
 fi
 FSTAB_SWAP_ENTRY="$SWAP_FILE none swap sw,nofail 0 0"
-if ! grep -Fqx "$FSTAB_SWAP_ENTRY" /etc/fstab; then
-  printf '%s\n' "$FSTAB_SWAP_ENTRY" >> /etc/fstab
-fi
+python3 - "$SWAP_FILE" "$FSTAB_SWAP_ENTRY" <<'PY'
+from pathlib import Path
+import sys
+
+swap_file, expected_entry = sys.argv[1:]
+fstab_path = Path("/etc/fstab")
+existing = fstab_path.read_text(encoding="utf-8").splitlines() if fstab_path.exists() else []
+# Remove stale or malformed entries for this managed swap file before adding one clean line.
+kept = [line for line in existing if not line.startswith(swap_file + " ")]
+kept.append(expected_entry)
+fstab_path.write_text("\n".join(kept).rstrip("\n") + "\n", encoding="utf-8")
+PY
 echo "MAJESTIC_PERSISTENT_SWAP=2G"
 free -m | awk '/^Mem:/ {print "MAJESTIC_RAM_AVAILABLE_MIB=" $7} /^Swap:/ {print "MAJESTIC_SWAP_TOTAL_MIB=" $2; print "MAJESTIC_SWAP_FREE_MIB=" $4}'
 
