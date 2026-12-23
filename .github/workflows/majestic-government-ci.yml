@@ -290,7 +290,7 @@ jobs:
           ]
           missing_task_attachments = [
               marker for marker in required_task_attachments
-              if marker not in api_source + admin + page + parser_source
+              if marker not in api_source + admin + page + parser_source + installer
           ]
           if missing_task_attachments:
               raise SystemExit("Task attachment workflow is incomplete: " + ", ".join(missing_task_attachments))
