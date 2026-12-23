@@ -1941,6 +1941,17 @@ class Tests(unittest.TestCase):
         self.assertNotIn("result.recipients.forEach((name,index) =>", page)
         self.assertNotIn("void lookupPersonNumbers(result.recipients)", page)
 
+    def test_personal_task_description_collapses_and_can_expand(self):
+        page = (pathlib.Path(__file__).resolve().parents[1]
+                / "deploy" / "majestic-government" / "index.html").read_text(encoding="utf-8")
+        self.assertIn(".task-card-description.is-collapsed", page)
+        self.assertIn(".task-card-description.is-expanded", page)
+        self.assertIn(".task-card-description-toggle", page)
+        self.assertIn('descriptionToggle.textContent = "Развернуть";', page)
+        self.assertIn('descriptionToggle.textContent = expanded ? "Свернуть" : "Развернуть";', page)
+        self.assertIn('descriptionToggle.setAttribute("aria-expanded", String(expanded));', page)
+        self.assertIn("card.append(head,description,descriptionToggle,meta,taskMain,cardActions);", page)
+
     def test_task_completion_uses_pink_button_and_refreshes_for_all_assignees(self):
         page = (pathlib.Path(__file__).resolve().parents[1] / "deploy" / "majestic-government" / "index.html").read_text(encoding="utf-8")
         self.assertIn("task-complete-button", page)
