@@ -203,7 +203,7 @@ test("extracts a judge and judicial secretary named in a DC-828-05 notice order"
     "Окружной судья Alex North рассмотрел материалы дела.",
     "ОПРЕДЕЛИЛ:",
     "1. Поручить USSS уведомить судью Dobrynya Hatred, судебного секретаря Mary Fox, прокурора Nero Cardero и гражданина Lin Fox о принятом определении."
-  ].join("\\n");
+  ].join("\n");
   const result = parseCourtDocuments(source);
   for (const name of ["Dobrynya Hatred", "Mary Fox", "Nero Cardero", "Lin Fox"]) {
     assert.ok(result.recipients.includes(name), name + " must be included as a notice recipient");
