@@ -896,6 +896,24 @@ test("incomplete saved OCR analyses are reprocessed after the task OCR version c
 });
 
 
+test("each task card can force a complete re-recognition from original attachments", () => {
+  const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
+  assert.ok(page.includes('refreshRecognitionButton.textContent = "Обновить распознавание"'));
+  assert.ok(page.includes("cardActions.prepend(refreshRecognitionButton)"));
+  assert.ok(page.includes("window.__majesticAnalyzeTaskCard(task,noticePanel,{force:true})"));
+  assert.ok(page.includes("noticePanel.hidden = false"));
+  const start = page.indexOf("async function analyzeTaskCard(task, panel, options = {})");
+  const end = page.indexOf("window.__majesticModuleInitStage = \"Анализатор заданий подготовлен\"", start);
+  assert.ok(start >= 0 && end > start, "task analyzer must be present");
+  const analyzer = page.slice(start,end);
+  assert.ok(analyzer.includes("if (forceRecognition) taskAnalysisCache.delete(cacheKey)"));
+  assert.ok(analyzer.includes("buildTaskAnalysis(task,status)"));
+  assert.ok(analyzer.includes("generated.documentsRead === generated.documentsTotal"));
+  assert.ok(analyzer.includes("rebuildFromSources: true"));
+  assert.ok(analyzer.includes("ocrVersion: TASK_OCR_VERSION"));
+  assert.ok(analyzer.includes("Старый сохранённый результат не изменён"));
+});
+
 test("saved task-analysis API requests time out instead of leaving task cards loading forever", () => {
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
   assert.match(page, /const controller = new AbortController\(\)/);
