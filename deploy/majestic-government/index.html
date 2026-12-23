@@ -2131,7 +2131,7 @@
 
       async function buildTaskAnalysis(task, statusElement, options = {}) {
         if (statusElement?.dataset) {
-          statusElement.dataset.ocrEngine = "RapidOCR PP-OCRv5 eslav · ONNX Runtime CPU";
+          statusElement.dataset.ocrEngine = "RapidOCR PP-OCRv5 eslav+en · ONNX Runtime CPU";
           delete statusElement.dataset.ocrFallbackReason;
         }
         const documents = Array.isArray(task.documents) && task.documents.length
@@ -2148,7 +2148,7 @@
         let pagesProcessed = 0;
         let pagesOcr = 0;
         const failures = [];
-        let engineName = "RapidOCR PP-OCRv5 eslav · ONNX Runtime CPU";
+        let engineName = "RapidOCR PP-OCRv5 eslav+en · ONNX Runtime CPU";
         for (let index = 0; index < documents.length; index++) {
           const item = documents[index];
           try {
