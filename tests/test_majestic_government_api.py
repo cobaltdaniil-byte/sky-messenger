@@ -1952,18 +1952,23 @@ class Tests(unittest.TestCase):
         self.assertIn('descriptionToggle.setAttribute("aria-expanded", String(expanded));', page)
         self.assertIn("card.append(head,description,descriptionToggle,meta,taskMain,cardActions);", page)
 
-    def test_task_analysis_and_notifications_panel_can_expand_and_collapse(self):
+    def test_task_analysis_collapses_but_notifications_remain_a_separate_visible_block(self):
         page = (pathlib.Path(__file__).resolve().parents[1]
                 / "deploy" / "majestic-government" / "index.html").read_text(encoding="utf-8")
-        self.assertIn(".task-notice-content.is-collapsed", page)
-        self.assertIn(".task-notice-content.is-expanded", page)
-        self.assertIn(".task-notice-expand-toggle", page)
+        self.assertIn(".task-notice-analysis-details.is-collapsed", page)
+        self.assertIn(".task-notice-analysis-details.is-expanded", page)
+        self.assertNotIn(".task-notice-content.is-collapsed", page)
+        self.assertIn(".task-notice-generated-block", page)
+        self.assertIn('notificationsTitle.textContent = "Подготовленные уведомления";', page)
         self.assertIn('noticeExpandToggle.textContent = "Показать всё";', page)
         self.assertIn('noticeExpandToggle.textContent = expanded ? "Свернуть" : "Показать всё";', page)
         self.assertIn('noticeExpandToggle.setAttribute("aria-controls", noticeContent.id);', page)
-        self.assertIn("syncTaskNoticeExpansion(panel, content);", page)
-        self.assertIn("noticePanel.append(noticeHeading,noticeStatus,noticeContent,noticeExpandToggle);", page)
+        self.assertIn('const details = noticeContent.querySelector(".task-notice-analysis-details");', page)
+        self.assertIn("content.append(analysisDetails, toggle, notificationsBlock);", page)
+        self.assertIn("syncTaskNoticeExpansion(panel, analysisDetails);", page)
         self.assertIn('const needsToggle = content.scrollHeight > 222;', page)
+        self.assertIn("notificationsBlock.append(copyAll, recipientGrid);", page)
+        self.assertIn('noticeExpandToggle.setAttribute("aria-expanded", String(expanded));', page)
 
     def test_task_completion_uses_pink_button_and_refreshes_for_all_assignees(self):
         page = (pathlib.Path(__file__).resolve().parents[1] / "deploy" / "majestic-government" / "index.html").read_text(encoding="utf-8")
