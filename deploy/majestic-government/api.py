@@ -68,6 +68,8 @@ MAX_TASK_TOTAL_BYTES = 40 * 1024 * 1024
 MAX_TASK_FILES = 10
 MAX_TASK_ANALYSIS_BYTES = 5 * 1024 * 1024
 MAX_TASK_REQUEST_BODY = 56 * 1024 * 1024
+MAX_OCR_FILE_BYTES = 20 * 1024 * 1024
+MAX_OCR_REQUEST_BODY = 30 * 1024 * 1024
 TASK_DOCUMENTS_PATH = Path(os.environ.get("MAJESTIC_TASK_DOCUMENTS_PATH", "/var/lib/majestic-government/task-documents"))
 TASK_FILE_TYPES = {
     ".pdf": ("application/pdf", True),
@@ -75,7 +77,14 @@ TASK_FILE_TYPES = {
     ".jpg": ("image/jpeg", True),
     ".jpeg": ("image/jpeg", True),
     ".webp": ("image/webp", True),
+    ".bmp": ("image/bmp", True),
+    ".tif": ("image/tiff", True),
+    ".tiff": ("image/tiff", True),
     ".txt": ("text/plain; charset=utf-8", True),
+    ".doc": ("application/msword", True),
+    ".docx": ("application/vnd.openxmlformats-officedocument.wordprocessingml.document", True),
+    ".odt": ("application/vnd.oasis.opendocument.text", True),
+    ".rtf": ("application/rtf", True),
 }
 MAX_AUDIO_BODY = 20 * 1024 * 1024
 MAX_AUDIO_SECONDS = 600
@@ -3761,6 +3770,117 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "same-origin")
         self.end_headers()
         self.wfile.write(payload)
+
+    def recognize_task_documents(self, task_id: int, user_id: int) -> dict | None:
+        """OCR all files for one assigned task using the private local RapidOCR engine."""
+        with connect_db() as db:
+            assigned = db.execute(
+                "SELECT 1 FROM staff_task_assignments WHERE task_id = ? AND user_id = ?",
+                (task_id, user_id),
+            ).fetchone()
+            if not assigned:
+                return None
+            rows = db.execute(
+                """SELECT id, document_name, document_storage_name, document_mime_type
+                   FROM staff_task_documents WHERE task_id = ? ORDER BY id""",
+                (task_id,),
+            ).fetchall()
+            # Preserve compatibility with task records created before multi-file attachments.
+            if not rows:
+                legacy = db.execute(
+                    """SELECT document_name, document_storage_name, document_mime_type
+                       FROM staff_tasks WHERE id = ?""",
+                    (task_id,),
+                ).fetchone()
+                if legacy and legacy["document_storage_name"]:
+                    rows = [legacy]
+
+        if not rows:
+            return {
+                "documentsTotal": 0,
+                "documentsRead": 0,
+                "failures": ["К заданию не прикреплены файлы."],
+                "sourceDocuments": [],
+                "ocrEngine": "RapidOCR 3.10.1 / PP-OCRv5 eslav / ONNX Runtime CPU",
+                "pagesProcessed": 0,
+                "pagesOcr": 0,
+            }
+
+        from ocr_engine import ENGINE_NAME, recognize_document
+
+        source_documents = []
+        failures = []
+        documents_read = 0
+        pages_processed = 0
+        pages_ocr = 0
+        for row in rows:
+            name = str(row["document_name"] or "Документ")
+            storage_name = str(row["document_storage_name"] or "")
+            if not storage_name or Path(storage_name).name != storage_name:
+                failures.append(name + ": некорректный путь к файлу в хранилище.")
+                continue
+            path = TASK_DOCUMENTS_PATH / storage_name
+            try:
+                result = recognize_document(path)
+                text_value = str(result.get("text") or "").strip()
+                pages_processed += int(result.get("pagesProcessed") or 0)
+                pages_ocr += int(result.get("pagesOcr") or 0)
+                if not text_value:
+                    failures.append(name + ": распознаватель не обнаружил текст.")
+                    continue
+                source_documents.append({"name": name, "text": text_value[:250_000]})
+                documents_read += 1
+            except (OSError, ValueError, RuntimeError, ImportError) as exc:
+                failures.append(name + ": " + str(exc)[:240])
+            except Exception as exc:
+                failures.append(name + ": локальный OCR завершился ошибкой (" + type(exc).__name__ + ").")
+
+        return {
+            "documentsTotal": len(rows),
+            "documentsRead": documents_read,
+            "failures": failures[:MAX_TASK_FILES],
+            "sourceDocuments": source_documents,
+            "ocrEngine": ENGINE_NAME,
+            "pagesProcessed": pages_processed,
+            "pagesOcr": pages_ocr,
+        }
+
+    def recognize_manual_document(self, data: dict) -> dict:
+        """Recognize one manually uploaded file; bytes remain on this private VDS."""
+        name = Path(str(data.get("documentName") or "document")).name
+        extension = Path(name).suffix.lower()
+        file_type = TASK_FILE_TYPES.get(extension)
+        if not file_type:
+            raise ValueError("Формат файла не поддерживается. Используйте PDF, изображения, DOC/DOCX, ODT, RTF или TXT.")
+        raw_base64 = str(data.get("fileBase64") or "").strip()
+        if not raw_base64 or len(raw_base64) > ((MAX_OCR_FILE_BYTES + 2) // 3) * 4 + 8:
+            raise ValueError("Не удалось прочитать файл или он превышает 20 МБ.")
+        try:
+            payload = base64.b64decode(raw_base64, validate=True)
+        except (ValueError, base64.binascii.Error) as exc:
+            raise ValueError("Данные файла переданы в неверном формате.") from exc
+        if not payload or len(payload) > MAX_OCR_FILE_BYTES:
+            raise ValueError("Размер файла должен быть от 1 байта до 20 МБ.")
+
+        TASK_DOCUMENTS_PATH.mkdir(parents=True, exist_ok=True, mode=0o700)
+        descriptor, temporary_name = tempfile.mkstemp(
+            prefix=".manual-ocr-", suffix=extension, dir=str(TASK_DOCUMENTS_PATH)
+        )
+        temporary_path = Path(temporary_name)
+        try:
+            os.fchmod(descriptor, 0o600)
+            with os.fdopen(descriptor, "wb") as stream:
+                stream.write(payload)
+            from ocr_engine import recognize_document
+            result = recognize_document(temporary_path)
+            return {
+                "text": str(result.get("text") or "")[:1_000_000],
+                "pagesProcessed": int(result.get("pagesProcessed") or 0),
+                "pagesOcr": int(result.get("pagesOcr") or 0),
+                "engine": result.get("engine"),
+            }
+        finally:
+            temporary_path.unlink(missing_ok=True)
 
     def task_documents_for_ids(self, db, task_ids: list[int]) -> dict[int, list[dict]]:
         if not task_ids:
