@@ -1096,6 +1096,8 @@ grep -q 'parseCourtDocuments' /tmp/majestic-gov-parser-smoke.js
 curl --noproxy '*' -4 -fsS --max-time 10 --resolve "$GOV_DOMAIN:443:$GOV_IPV4" "https://$GOV_DOMAIN/api/health" | grep -q '"ok":true'
 AUTH_STATUS="$(curl --noproxy '*' -4 -sS --max-time 10 --resolve "$GOV_DOMAIN:443:$GOV_IPV4" -o /tmp/majestic-auth-unauth.json -w "%{http_code}" "https://$GOV_DOMAIN/api/auth/me")"
 test "$AUTH_STATUS" = "401"
+ADMIN_AUTH_STATUS="$(curl --noproxy '*' -4 -sS --max-time 10 --resolve "$GOV_DOMAIN:443:$GOV_IPV4" -o /tmp/majestic-admin-auth-unauth.json -w "%{http_code}" "https://$GOV_DOMAIN/api/admin/auth/me")"
+test "$ADMIN_AUTH_STATUS" = "401"
 LIBRARY_STATUS="$(curl --noproxy '*' -4 -sS --max-time 10 --resolve "$GOV_DOMAIN:443:$GOV_IPV4" -o /tmp/majestic-library-unauth.json -w "%{http_code}" "https://$GOV_DOMAIN/api/library/criminal")"
 test "$LIBRARY_STATUS" = "401"
 TASK_ANALYSIS_PUBLIC_STATUS="$(curl --noproxy '*' -4 -sS --max-time 10 --resolve "$GOV_DOMAIN:443:$GOV_IPV4" -o /tmp/majestic-task-analysis-public.json -w "%{http_code}" "https://$GOV_DOMAIN/api/tasks/0/analysis")"
@@ -1107,6 +1109,7 @@ python3 -c 'import json; p=json.load(open("/tmp/majestic-task-instruction-public
 grep -q 'registerForm' /tmp/majestic-gov-public-smoke.html
 echo "PRIVATE_API_HEALTH=ok"
 echo "UNAUTHENTICATED_SESSION_STATUS=$AUTH_STATUS"
+echo "UNAUTHENTICATED_ADMIN_SESSION_STATUS=$ADMIN_AUTH_STATUS"
 echo "UNAUTHENTICATED_LIBRARY_STATUS=$LIBRARY_STATUS"
 echo "UNAUTHENTICATED_TASK_ANALYSIS_STATUS=$TASK_ANALYSIS_PUBLIC_STATUS"
 echo "UNAUTHENTICATED_TASK_ANALYSIS_LOCAL_STATUS=$TASK_ANALYSIS_LOCAL_STATUS"
