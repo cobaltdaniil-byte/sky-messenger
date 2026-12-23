@@ -391,9 +391,9 @@ test("uses alternate local OCR modes when the first image result lacks core docu
 
 
 test("allows a complete single-token RP name only in an explicit person-role context", () => {
-  const valid = parseCourtDocuments("Участник судебного дела: Walis. ОПРЕДЕЛИЛ: 1. Уведомить Walis о публикации акта.");
+  const valid = parseCourtDocuments("Участник: Walis. ОПРЕДЕЛИЛ: 1. Уведомить Walis о публикации акта.");
   assert.deepEqual(valid.recipients, ["Walis"]);
-  const noise = parseCourtDocuments("Участник судебного дела: Wal. ОПРЕДЕЛИЛ: 1. Уведомить Wal о публикации акта.");
+  const noise = parseCourtDocuments("Участник: Wal. ОПРЕДЕЛИЛ: 1. Уведомить Wal о публикации акта.");
   assert.deepEqual(noise.recipients, []);
 });
 
