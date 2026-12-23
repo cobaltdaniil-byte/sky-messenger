@@ -399,22 +399,23 @@
           meta.className = "task-history-meta";
           const assignedCount = Number(task.assigned_count || 0);
           const completedCount = Number(task.completed_count || 0);
-          const isClosed = assignedCount > 0 && completedCount >= assignedCount;
-          meta.textContent = "Назначено: " + assignedCount + " · Выполнено: " +
-            completedCount + " · Статус: " + (isClosed ? "ЗАКРЫТО ДЛЯ ВСЕХ" : "ОТКРЫТО") +
+          const isClosed = task.is_closed === true ||
+            (assignedCount > 0 && completedCount >= assignedCount);
+          meta.textContent = "Назначено: " + assignedCount +
+            " · Статус: " + (isClosed ? "ЗАКРЫТО ДЛЯ ВСЕХ ПОСЛЕ ПЕРВОГО ВЫПОЛНЕНИЯ" : "ОТКРЫТО") +
             " · Файлов: " + documents.length;
           if (isClosed) {
             const completedDate = task.completed_at
               ? new Date(Number(task.completed_at) * 1000).toLocaleString("ru-RU", {dateStyle:"short",timeStyle:"short"})
               : "не указана";
             const noticeCount = task.notice_count === null || task.notice_count === undefined
-              ? "уведомления не сформированы"
-              : "уведомлений: " + Number(task.notice_count);
+              ? "не определено"
+              : String(Number(task.notice_count));
             const summary = document.createElement("div");
             summary.className = "task-history-meta task-completion-summary";
             summary.textContent = "Постановление № " + (task.notice_number || "не распознано") +
-              " · Дата выполнения: " + completedDate +
-              " · " + noticeCount +
+              " · Выполнено: " + completedDate +
+              " · Уведомлений: " + noticeCount +
               " · Выполнил: " + (task.completed_by_name || "не установлен в старой записи");
             meta.after(summary);
           }
