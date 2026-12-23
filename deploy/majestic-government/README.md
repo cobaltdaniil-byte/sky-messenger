@@ -166,3 +166,5 @@ Staff task cards now include "Обновить распознавание": it b
 The staff-page parser import now runs through a staged dynamic import with an explicit versioned URL. Import and synchronous module initialization failures are reported directly into every task card, including cards created after the failure; this prevents tasks from remaining indefinitely at the module-connection placeholder.
 
 Deployment note: the ES-module loader update is accompanied by a parser URL cache-bust to `20261223-ppocrv5-browser-v4`; the deployment smoke test checks that task-card import failures are surfaced rather than left at the loading placeholder.
+
+The public HTTPS smoke test is pinned to the current v4 dynamic parser import and verifies that module import diagnostics are present on the deployed staff page.
