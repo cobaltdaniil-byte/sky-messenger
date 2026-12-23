@@ -1937,7 +1937,7 @@ class Tests(unittest.TestCase):
         self.assertIn("if (typeof window.__majesticAnalyzeTaskCard === \"function\") {", page)
         self.assertIn("analysisBootstrapTimer = window.setTimeout", page)
         self.assertIn("Модуль анализа документов не запустился", page)
-        self.assertIn("updateTaskCompletionSummary(task,panel,result)", page)
+        self.assertIn("updateTaskCompletionSummary(task,panel,displayedResult)", page)
 
     def test_one_assignee_completes_shared_task_for_all_assignees(self):
         employee_one, _ = self.register()
