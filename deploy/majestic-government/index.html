@@ -913,7 +913,7 @@
         head.className = "task-card-head";
         const title = document.createElement("div");
         title.className = "task-card-title";
-        title.textContent = task.title;
+        title.textContent = task.notice_number || task.title;
         const status = document.createElement("span");
         status.className = "task-status";
         status.textContent = completed ? "ВЫПОЛНЕНО" : "НОВОЕ ЗАДАНИЕ";
@@ -941,7 +941,7 @@
             : String(Number(task.notice_count));
           completionSummary.textContent =
             "Постановление № " + (task.notice_number || "не распознано") +
-            " · Выполнено: " + (taskDate(task.completed_at) || "не указана") +
+            " · Выполнено: " + (task.completed_at ? new Date(Number(task.completed_at) * 1000).toLocaleString("ru-RU", { dateStyle:"short", timeStyle:"short" }) : "не указана") +
             " · Уведомлений: " + noticeCount;
           meta.append(completionSummary);
         }
@@ -2408,7 +2408,7 @@
         const noticeCount = recipients === null ? "не определено" : String(recipients);
         summary.textContent =
           "Постановление № " + (parsed.actNumber || task.notice_number || "не распознано") +
-          " · Выполнено: " + (taskDate(task.completed_at) || "не указана") +
+          " · Выполнено: " + (task.completed_at ? new Date(Number(task.completed_at) * 1000).toLocaleString("ru-RU", { dateStyle:"short", timeStyle:"short" }) : "не указана") +
           " · Уведомлений: " + noticeCount;
       }
 
