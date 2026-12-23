@@ -930,18 +930,17 @@
         const meta = document.createElement("div");
         meta.className = "task-card-meta";
         meta.textContent = "Файлов: " + documents.length + " · Получено: " + taskDate(task.assigned_at) +
-          " · От: Директор USSS" +
-          (completed ? " · Выполнено: " + taskDate(task.completed_at) : "");
+          " · От: Директор USSS";
         if (completed) {
           const completionSummary = document.createElement("div");
           completionSummary.className = "task-card-meta task-completion-summary";
           const noticeCount = task.notice_count === null || task.notice_count === undefined
-            ? "уведомления не сформированы"
-            : "уведомлений: " + Number(task.notice_count);
+            ? "не определено"
+            : String(Number(task.notice_count));
           completionSummary.textContent =
             "Постановление № " + (task.notice_number || "не распознано") +
-            " · Дата выполнения: " + (taskDate(task.completed_at) || "не указана") +
-            " · " + noticeCount;
+            " · Выполнено: " + (taskDate(task.completed_at) || "не указана") +
+            " · Уведомлений: " + noticeCount;
           meta.after(completionSummary);
         }
 
