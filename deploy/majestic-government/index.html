@@ -1178,6 +1178,7 @@
         const noticeExpandToggle = document.createElement("button");
         noticeExpandToggle.type = "button";
         noticeExpandToggle.className = "task-notice-expand-toggle";
+        noticeExpandToggle.hidden = true;
         noticeExpandToggle.textContent = "Показать всё";
         noticeExpandToggle.setAttribute("aria-expanded", "false");
         noticeExpandToggle.setAttribute("aria-controls", noticeContent.id);
@@ -2771,6 +2772,7 @@
         content.classList.toggle("is-expanded", expanded);
         content.classList.toggle("is-collapsed", !expanded);
         toggle.textContent = expanded ? "Свернуть" : "Показать всё";
+        toggle.setAttribute("aria-controls", content.id);
         toggle.setAttribute("aria-expanded", String(expanded));
         requestAnimationFrame(() => {
           if (!content.isConnected || panel.hidden) return;
@@ -2790,6 +2792,7 @@
         content.replaceChildren();
         const analysisDetails = document.createElement("div");
         analysisDetails.className = "task-notice-analysis-details";
+        analysisDetails.id = "task-notice-analysis-" + String(panel.dataset.taskId);
         const notificationsBlock = document.createElement("section");
         notificationsBlock.className = "task-notice-generated-block";
         const notificationsTitle = document.createElement("div");
