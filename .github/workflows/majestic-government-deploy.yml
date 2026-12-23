@@ -347,7 +347,7 @@ jobs:
           grep -q "TASK_OCR_VERSION = \"20261223-ppocrv5-browser-v3\"" "$RUNNER_TEMP/majestic-gov-public.html"
           grep -q "function formatPaddleOcrItems(items)" "$RUNNER_TEMP/majestic-gov-public.html"
           grep -q "Модуль анализа документов не запустился" "$RUNNER_TEMP/majestic-gov-public.html"
-          grep -q "window.__majesticPendingTaskCards = []" "$RUNNER_TEMP/majestic-gov-public.html"
+          grep -Fq "window.__majesticPendingTaskCards = []" "$RUNNER_TEMP/majestic-gov-public.html"
           grep -q "queuedTaskCards.forEach" "$RUNNER_TEMP/majestic-gov-public.html"
           curl --noproxy '*' -4 -fsSL --max-time 45 https://gov.cobaltinc.ru/ocr-models/det.tar -o "$RUNNER_TEMP/majestic-ppocr-det.tar"
           curl --noproxy '*' -4 -fsSL --max-time 45 https://gov.cobaltinc.ru/ocr-models/eslav-rec.tar -o "$RUNNER_TEMP/majestic-ppocr-eslav-rec.tar"
