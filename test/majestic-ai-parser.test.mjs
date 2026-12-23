@@ -808,7 +808,7 @@ test("formats PaddleOCR line boxes in visual reading order and joins fragments o
     { text: "от 22.12.2026", score: 0.97, poly: polygon(30, 65, 200, 86) },
     { text: "  Окружной   суд ", score: 0.95, poly: polygon(30, 100, 260, 121) }
   ]);
-  assert.equal(text, "ОПРЕДЕЛЕНИЕ № 829-01\\nот 22.12.2026\\nОкружной суд");
+  assert.equal(text, "ОПРЕДЕЛЕНИЕ № 829-01\nот 22.12.2026\nОкружной суд");
 });
 
 test("ignores empty and malformed PaddleOCR detections without losing valid text", () => {
