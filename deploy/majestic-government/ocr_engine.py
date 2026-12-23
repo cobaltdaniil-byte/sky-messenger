@@ -49,22 +49,15 @@ def _get_engine():
             from rapidocr import RapidOCR
 
             cv2.setNumThreads(1)
-            _ENGINE = RapidOCR(
-                params={
-                    "Det.engine_type": "onnxruntime",
-                    "Det.lang_type": "multi",
-                    "Det.model_type": "mobile",
-                    "Det.ocr_version": "PP-OCRv5",
-                    "Cls.engine_type": "onnxruntime",
-                    "Cls.lang_type": "multi",
-                    "Cls.model_type": "mobile",
-                    "Cls.ocr_version": "PP-OCRv5",
-                    "Rec.engine_type": "onnxruntime",
-                    "Rec.lang_type": "eslav",
-                    "Rec.model_type": "mobile",
-                    "Rec.ocr_version": "PP-OCRv5",
-                }
+            config_path = Path(
+                os.environ.get(
+                    "MAJESTIC_RAPIDOCR_CONFIG",
+                    str(Path(__file__).with_name("rapidocr-config.yaml")),
+                )
             )
+            if not config_path.is_file():
+                raise RuntimeError("Не найден конфиг локального RapidOCR.")
+            _ENGINE = RapidOCR(config_path=str(config_path))
     return _ENGINE
 
 
@@ -147,44 +140,60 @@ def _image_from_bytes(payload: bytes):
 
 
 def _read_pdf(path: Path) -> tuple[str, int, int]:
-    import fitz
-    import numpy as np
     import cv2
+    import numpy as np
+    import pypdfium2 as pdfium
 
     sections: list[str] = []
     pages_processed = 0
     pages_ocr = 0
-    with fitz.open(str(path)) as document:
-        if document.is_encrypted:
+    document = pdfium.PdfDocument(str(path))
+    try:
+        if getattr(document, "is_encrypted", False):
             raise ValueError("PDF защищён паролем; откройте его и сохраните незашифрованную копию.")
-        page_count = min(document.page_count, MAX_PDF_PAGES)
+        total_pages = len(document)
+        if total_pages < 1:
+            raise ValueError("PDF не содержит страниц.")
+        page_count = min(total_pages, MAX_PDF_PAGES)
         for page_number in range(page_count):
-            page = document.load_page(page_number)
-            native_text = page.get_text("text", sort=True).strip()
-            if _looks_like_valid_pdf_text(native_text):
-                sections.append(native_text)
-            else:
-                pixmap = page.get_pixmap(
-                    matrix=fitz.Matrix(PDF_RENDER_SCALE, PDF_RENDER_SCALE),
-                    colorspace=fitz.csRGB,
-                    alpha=False,
-                )
-                rgb = np.frombuffer(pixmap.samples, dtype=np.uint8).reshape(
-                    pixmap.height, pixmap.width, pixmap.n
-                )
-                image = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
-                recognized = _ocr_array(image)
-                if recognized:
-                    sections.append(recognized)
-                    pages_ocr += 1
-                elif native_text:
-                    # Preserve a partial searchable text layer if the scan is faint.
+            page = document[page_number]
+            try:
+                text_page = page.get_textpage()
+                try:
+                    native_text = str(text_page.get_text_bounded() or "").strip()
+                finally:
+                    text_page.close()
+
+                if _looks_like_valid_pdf_text(native_text):
                     sections.append(native_text)
-            pages_processed += 1
+                else:
+                    # Render only pages that do not contain a reliable selectable text layer.
+                    bitmap = page.render(scale=PDF_RENDER_SCALE, rotation=0)
+                    try:
+                        rgb = np.asarray(bitmap.to_pil().convert("RGB"))
+                        image = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+                    finally:
+                        bitmap.close()
+                    recognized = _ocr_array(image)
+                    if recognized:
+                        sections.append(recognized)
+                        pages_ocr += 1
+                    elif native_text:
+                        # Keep a partial embedded text layer when the page scan is faint.
+                        sections.append(native_text)
+                pages_processed += 1
+            finally:
+                page.close()
+    except Exception as exc:
+        if isinstance(exc, ValueError):
+            raise
+        raise ValueError("Не удалось открыть или прочитать PDF: " + type(exc).__name__) from exc
+    finally:
+        document.close()
 
     text = "\n\n".join(section for section in sections if section.strip()).strip()
-    if path and pages_processed and document.page_count > MAX_PDF_PAGES:
-        text += "\n\n[Обработаны первые " + str(MAX_PDF_PAGES) + " страниц из " + str(document.page_count) + ".]"
+    if total_pages > MAX_PDF_PAGES:
+        text += "\n\n[Обработаны первые " + str(MAX_PDF_PAGES) + " страниц из " + str(total_pages) + ".]"
     return text, pages_processed, pages_ocr
 
 
@@ -257,6 +266,24 @@ def _read_legacy_doc(path: Path) -> str:
     return _decode_text(completed.stdout)
 
 
+def _read_rtf(path: Path) -> str:
+    """Extract plain text from RTF locally, preserving paragraph boundaries."""
+    raw = path.read_bytes()
+    if b"\\x00" in raw[:4096]:
+        raise ValueError("RTF-файл имеет неподдерживаемую бинарную структуру.")
+    source = _decode_text(raw)
+    source = re.sub(r"\\\\'[0-9a-fA-F]{2}", " ", source)
+    source = re.sub(r"\\\\u(-?\\d+)\\??", lambda m: chr(int(m.group(1)) % 65536), source)
+    source = re.sub(r"\\\\(par|line|row|page)\\b", "\\n", source)
+    source = re.sub(r"\\\\tab\\b", " ", source)
+    source = re.sub(r"\\\\[a-zA-Z]+-?\\d* ?", " ", source)
+    source = source.replace("{", " ").replace("}", " ")
+    source = re.sub(r"\\\\[{}\\\\]", " ", source)
+    source = re.sub(r"[ \\t]+", " ", source)
+    source = re.sub(r"\\n[ \\t]+", "\\n", source)
+    return source.strip()
+
+
 def recognize_document(path_value: str | Path) -> dict[str, Any]:
     """Recognize one approved document stored locally on the MAJESTIC VDS."""
     path = Path(path_value)
@@ -286,6 +313,9 @@ def recognize_document(path_value: str | Path) -> dict[str, Any]:
             pages_processed += 1
     elif extension == ".doc":
         text = _read_legacy_doc(path)
+        pages_processed = 1
+    elif extension == ".rtf":
+        text = _read_rtf(path)
         pages_processed = 1
     elif extension in {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff"}:
         import cv2
