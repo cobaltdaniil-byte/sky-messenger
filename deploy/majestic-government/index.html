@@ -2283,7 +2283,7 @@
 
         // Keep the proven noon browser OCR for images, scanned PDFs and text files.
         // Office formats continue through the existing private VDS extractor.
-        const browserReadable = /\\.(?:pdf|png|jpe?g|webp|bmp|tiff?)$/i.test(name) || /\\.txt$/i.test(name);
+        const browserReadable = /\.(?:pdf|png|jpe?g|webp|bmp|tiff?)$/i.test(name) || /\.txt$/i.test(name);
         if (!browserReadable) {
           const ocrRoute = item.id
             ? "/api/tasks/" + encodeURIComponent(task.id) + "/documents/" + encodeURIComponent(item.id) + "/ocr"
