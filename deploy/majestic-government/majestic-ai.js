@@ -113,7 +113,7 @@ function normalizeOcrIdentifierDigits(value) {
   // OCR confuses 8/0 and 1 with visually similar letters inside SC identifiers.
   // Normalize only the numeric part of an SC identifier, never ordinary prose.
   return String(value ?? "").replace(
-    /\bS[CС]\s*[-/]?\s*([0-9ВвBbОоOoIl|]{1,8})(?:\s*[/.-]\s*([0-9ВвBbОоOoIl|]{1,4}))?(?![0-9ВвBbОоOoIl|])/giu,
+    /\bS[CС]\s*\/?\s*([0-9ВвBbОоOoIl|]{1,8})(?:\s*\/\s*([0-9ВвBbОоOoIl|]{1,3}))?(?![0-9ВвBbОоOoIl|])/giu,
     (_match, mainNumber, suffix) => {
       const normalizeDigits = part => part
         .replace(/[ВвBb]/g, "8")
@@ -192,7 +192,7 @@ function extractCaseNumber(text, dcDocumentMatch, scDocumentMatch) {
   const patterns = [
     [/(?:номер\s+дела)\s*(?:№|No\.?)?\s*[:#]?\s*((?:SC\s*)?[A-ZА-ЯЁ0-9]{2,}(?:\s*[-/]\s*[A-ZА-ЯЁ0-9]{1,12})*)/giu, 75, ""],
     [/\b(?:case|docket)\s*(?:no\.?|number|#)\s*\/?\s*[:#]?\s*((?:SC\s*)?[A-ZА-ЯЁ0-9]{2,}(?:\s*[-/]\s*[A-ZА-ЯЁ0-9]{1,12})*)/giu, 75, ""],
-    [/(?:по\s+делу|(?:^|[^а-яё])дел[оуае](?=$|[^а-яё]))\s*(?:№|No\.?)?\s*((?:SC\s*)?\d{2,8}(?:\s*\/\s*\d{1,4})?)/giu, 70, ""],
+    [/(?:по\s+делу|(?:^|[^а-яё])дел[оуае](?=$|[^а-яё]))\s*(?:№|No\.?)?\s*((?:SC\s*[-/]?\s*)?\d{2,8}(?:\s*[-/]\s*\d{1,8}){0,4})/giu, 70, ""],
     [/\bSC\s*[-/]?\s*(\d{2,8})(?:\s*\/\s*\d{1,4})?/giu, 65, "SC "],
     [/\bD[CС]\s*[-/]\s*(\d{2,8})(?:\s*[-/]\s*\d{1,8})?/giu, 65, "DC-"]
   ];
@@ -201,8 +201,9 @@ function extractCaseNumber(text, dcDocumentMatch, scDocumentMatch) {
       const raw = match[1];
       if (prefix) {
         add(prefix + raw, weight);
-      } else if (/^SC\s*\d+[/.]\d+$/iu.test(raw)) {
-        add(raw.replace(/(\d{2,8})\s*[/].*$/, "$1"), weight);
+      } else if (/^SC\s*[-/]?\s*\d{2,8}\s*\/\s*\d{1,4}$/iu.test(raw)) {
+        const parts = raw.match(/^SC\s*[-/]?\s*(\d{2,8})\s*\/\s*(\d{1,4})$/iu);
+        add(parts[2].length === 4 ? "SC " + parts[1] + "/" + parts[2] : "SC " + parts[1], weight);
       } else if (/^D[CС]\s*[-/]\s*\d+/iu.test(raw)) {
         add(raw.replace(/^(D[CС]\s*[-/]\s*\d+).*$/iu, "$1"), weight);
       } else {
