@@ -3883,7 +3883,7 @@ class Handler(BaseHTTPRequestHandler):
             "requiresManualReview": requires_manual_review,
         }
 
-    def recognize_manual_document:(self, data: dict) -> dict:
+    def recognize_manual_document(self, data: dict) -> dict:
         """Recognize one manually uploaded file; bytes remain on this private VDS."""
         name = Path(str(data.get("documentName") or "document")).name
         extension = Path(name).suffix.lower()
