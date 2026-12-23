@@ -857,7 +857,7 @@ test("staff portal wires local PP-OCRv5 first and keeps Tesseract as fallback", 
   assert.match(page, /textDetectionModelName: "PP-OCRv5_mobile_det"/);
   assert.match(page, /recognizeCanvasWithPreferredEngine/);
   assert.match(page, /recognizeCanvasWithFallback\(worker, source\)/);
-  assert.match(page, /20261223-ppocrv5-browser-v3/);
+  assert.match(page, /20261223-ppocrv5-browser-v4/);
 });
 
 test("PaddleOCR model installer pins upstream weights and emits uncompressed ustar archives", () => {
@@ -888,9 +888,20 @@ test("task analysis explicitly drains queued cards after the module becomes read
   assert.ok(!page.includes("formatPaddleOcrItems } from"));
 });
 
+test("ES module loading failures are caught and reported to every pending task card", () => {
+  const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
+  assert.ok(page.includes('window.__majesticModuleInitStage = "Ожидаем запуска модуля анализа документов"'));
+  assert.ok(page.includes('await import("./majestic-ai.js?v=20261223-ppocrv5-browser-v4")'));
+  assert.ok(page.includes('window.addEventListener("majestic:task-analysis-error"'));
+  assert.ok(page.includes("Ошибка загрузки majestic-ai.js"));
+  assert.ok(page.includes("Ошибка инициализации модуля"));
+  assert.ok(page.includes("...document.querySelectorAll(\".task-notice-panel\")"));
+  assert.ok(page.includes("modulePending"));
+});
+
 test("incomplete saved OCR analyses are reprocessed after the task OCR version changes", () => {
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
-  assert.match(page, /const TASK_OCR_VERSION = "20261223-ppocrv5-browser-v3"/);
+  assert.match(page, /const TASK_OCR_VERSION = "20261223-ppocrv5-browser-v4"/);
   assert.match(page, /saved\.analysis\.ocrVersion !== TASK_OCR_VERSION/);
   assert.match(page, /rebuildFromSources: true/);
 });
