@@ -3771,8 +3771,27 @@ class Handler(BaseHTTPRequestHandler):
             documents.setdefault(int(row["task_id"]), []).append(dict(row))
         return documents
 
+    def sync_shared_task_completion(self, db):
+        # Older records may contain a completion for only one assignee.
+        # The task is shared: the earliest completion closes every assignment.
+        db.execute(
+            """UPDATE staff_task_assignments
+               SET completed_at = (
+                   SELECT MIN(done.completed_at)
+                   FROM staff_task_assignments AS done
+                   WHERE done.task_id = staff_task_assignments.task_id
+                     AND done.completed_at IS NOT NULL
+               )
+               WHERE completed_at IS NULL
+                 AND task_id IN (
+                     SELECT task_id FROM staff_task_assignments
+                     WHERE completed_at IS NOT NULL
+                 )"""
+        )
+
     def user_task_rows(self, user_id: int):
         with connect_db() as db:
+            self.sync_shared_task_completion(db)
             rows = db.execute(
                 """SELECT t.id, t.title, t.description, t.document_name,
                           t.document_mime_type, t.document_size, t.created_at,
@@ -3794,6 +3813,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def admin_task_rows(self):
         with connect_db() as db:
+            self.sync_shared_task_completion(db)
             rows = db.execute(
                 """SELECT t.id, t.title, t.description, t.document_name,
                           t.document_mime_type, t.document_size, t.created_at,
@@ -3807,6 +3827,10 @@ class Handler(BaseHTTPRequestHandler):
                    ORDER BY t.created_at DESC, t.id DESC"""
             ).fetchall()
             tasks = [dict(row) for row in rows]
+            for task in tasks:
+                assigned_count = int(task["assigned_count"] or 0)
+                completed_count = int(task["completed_count"] or 0)
+                task["is_closed"] = assigned_count > 0 and completed_count >= assigned_count
             documents = self.task_documents_for_ids(db, [int(task["id"]) for task in tasks])
             for task in tasks:
                 task["documents"] = documents.get(int(task["id"]), [])
@@ -4631,21 +4655,21 @@ class Handler(BaseHTTPRequestHandler):
                 if not assignment:
                     self.send_json(404, {"error": "Задание не найдено или не назначено вам."})
                     return
-                # A task is shared by everyone it was assigned to. The first
-                # assigned employee who marks it complete closes every assignment.
-                # Preserve earlier completion timestamps for legacy partially-completed tasks.
+                # The earliest recorded completion is authoritative for the shared task.
+                # Normalize every assignment to that timestamp so nobody can complete it again.
+                first_completion = db.execute(
+                    "SELECT MIN(completed_at) FROM staff_task_assignments WHERE task_id = ? AND completed_at IS NOT NULL",
+                    (task_id,),
+                ).fetchone()[0]
+                completed_at = int(first_completion or now)
                 db.execute(
-                    "UPDATE staff_task_assignments SET completed_at = COALESCE(completed_at, ?) WHERE task_id = ?",
-                    (now, task_id),
+                    "UPDATE staff_task_assignments SET completed_at = ? WHERE task_id = ?",
+                    (completed_at, task_id),
                 )
                 completed_count = int(db.execute(
                     "SELECT COUNT(*) FROM staff_task_assignments WHERE task_id = ? AND completed_at IS NOT NULL",
                     (task_id,),
                 ).fetchone()[0])
-                completed_at = db.execute(
-                    "SELECT MAX(completed_at) FROM staff_task_assignments WHERE task_id = ?",
-                    (task_id,),
-                ).fetchone()[0] or now
             self.send_json(200, {
                 "ok": True,
                 "task_id": task_id,
