@@ -2364,6 +2364,69 @@ if __name__ == "__main__":
         self.assertIn("TASK_ANALYSIS_LOCAL_STATUS", installer)
         self.assertIn("TASK_ANALYSIS_PUBLIC_STATUS", installer)
 
+    def test_task_analysis_save_db_lock_returns_json_instead_of_dropping_upstream_connection(self):
+        employee, _ = self.register()
+        self.assertEqual(self.bootstrap()[0], 201)
+        user_id = self.approve_registered_user(employee)
+        status, created = self.call("/api/admin/tasks", {
+            "title": "Сбой базы анализа",
+            "description": "Проверка безопасной ошибки.",
+            "files": [{
+                "documentName": "court.txt",
+                "fileBase64": base64.b64encode("ОПРЕДЕЛЕНИЕ SC 811/02".encode()).decode("ascii"),
+            }],
+            "assignToAll": False,
+            "userIds": [user_id],
+        })
+        self.assertEqual(status, 201, created)
+        task_id = created["task"]["id"]
+        self.cookies = {}
+        login_status, login = self.call("/api/auth/login", {
+            "username": employee["username"], "password": employee["password"]
+        })
+        self.assertEqual(login_status, 200, login)
+        analysis = {
+            "documentsRead": 1, "documentsTotal": 1,
+            "parsed": {"caseNumber": "SC 811", "actNumber": "SC 811/02"},
+            "recipients": [], "officeContacts": [], "sourceDocuments": [],
+        }
+        with mock.patch.object(service.Handler, "save_task_notice_analysis",
+                               side_effect=sqlite3.OperationalError("database is locked")):
+            status, failed = self.call(f"/api/tasks/{task_id}/analysis", {"analysis": analysis})
+        self.assertEqual(status, 503, failed)
+        self.assertIn("База данных", failed.get("error", ""))
+
+    def test_task_analysis_save_unexpected_error_returns_json_500(self):
+        employee, _ = self.register()
+        self.assertEqual(self.bootstrap()[0], 201)
+        user_id = self.approve_registered_user(employee)
+        status, created = self.call("/api/admin/tasks", {
+            "title": "Сбой обработчика анализа",
+            "description": "Проверка JSON ошибки.",
+            "files": [{
+                "documentName": "court.txt",
+                "fileBase64": base64.b64encode("ОПРЕДЕЛЕНИЕ SC 811/02".encode()).decode("ascii"),
+            }],
+            "assignToAll": False,
+            "userIds": [user_id],
+        })
+        self.assertEqual(status, 201, created)
+        self.cookies = {}
+        login_status, login = self.call("/api/auth/login", {
+            "username": employee["username"], "password": employee["password"]
+        })
+        self.assertEqual(login_status, 200, login)
+        analysis = {
+            "documentsRead": 1, "documentsTotal": 1,
+            "parsed": {"caseNumber": "SC 811", "actNumber": "SC 811/02"},
+            "recipients": [], "officeContacts": [], "sourceDocuments": [],
+        }
+        with mock.patch.object(service.Handler, "save_task_notice_analysis",
+                               side_effect=RuntimeError("test-only failure")):
+            status, failed = self.call(f"/api/tasks/{created['task']['id']}/analysis", {"analysis": analysis})
+        self.assertEqual(status, 500, failed)
+        self.assertIn("Внутренняя ошибка", failed.get("error", ""))
+
     def test_task_notice_analysis_is_saved_reused_and_invalidated_on_file_edit(self):
         employee, _ = self.register()
         self.assertEqual(self.bootstrap()[0], 201)
