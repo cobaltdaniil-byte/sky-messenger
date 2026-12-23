@@ -909,6 +909,7 @@ if [[ "$TASK_INSTRUCTION_ANALYSIS_LOCAL_STATUS" != "401" ]]; then
   exit 32
 fi
 python3 -c 'import json; p=json.load(open("/tmp/majestic-task-instruction-local.json", encoding="utf-8")); assert "error" in p'
+# Task instruction analysis is kept behind the assigned-staff session boundary and smoke-tested below.
 # The old browser OCR archives are no longer public; the model files live under private /var/lib.
 rm -rf /var/www/majestic-government/ocr-models
 # The local engine imports the verified corpus explicitly as the same service account.
