@@ -240,8 +240,13 @@ def _read_pdf(path: Path) -> tuple[str, int, int]:
                 if _looks_like_valid_pdf_text(native_text):
                     sections.append(native_text)
                 else:
-                    # Render only pages that do not contain a reliable selectable text layer.
-                    bitmap = page.render(scale=PDF_RENDER_SCALE, rotation=0)
+                    # Cap raster dimensions before rendering to protect the small VDS from huge page allocations.
+                    page_width, page_height = page.get_size()
+                    render_scale = min(
+                        PDF_RENDER_SCALE,
+                        MAX_IMAGE_SIDE / max(1.0, float(page_width), float(page_height)),
+                    )
+                    bitmap = page.render(scale=render_scale, rotation=0)
                     try:
                         rgb = np.asarray(bitmap.to_pil().convert("RGB"))
                         image = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
@@ -275,6 +280,10 @@ def _extract_office_xml(path: Path, extension: str) -> tuple[str, list[bytes]]:
     text_parts: list[str] = []
     images: list[bytes] = []
     with zipfile.ZipFile(path, "r") as archive:
+        archive_entries = archive.infolist()
+        expanded_size = sum(item.file_size for item in archive_entries if not item.is_dir())
+        if expanded_size > 80 * 1024 * 1024:
+            raise ValueError("Распакованный офисный документ превышает безопасный лимит 80 МБ.")
         if extension == ".docx":
             xml_name = "word/document.xml"
             image_prefix = "word/media/"
@@ -397,19 +406,21 @@ def _recognize_document_unlocked(path_value: str | Path) -> dict[str, Any]:
         pages_processed = 1
     elif extension in {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff"}:
         import cv2
-        ok, frames = cv2.imreadmulti(str(path), flags=cv2.IMREAD_COLOR)
-        if ok and frames:
-            pages = frames[:MAX_PDF_PAGES]
-        else:
-            image = cv2.imread(str(path), cv2.IMREAD_COLOR)
-            pages = [image] if image is not None else []
+        import numpy as np
+        from PIL import Image
+
         parts = []
-        for image in pages:
-            recognized = _ocr_array(image)
-            if recognized:
-                parts.append(recognized)
-                pages_ocr += 1
-            pages_processed += 1
+        with Image.open(path) as source:
+            frame_count = min(int(getattr(source, "n_frames", 1) or 1), MAX_PDF_PAGES)
+            for frame_index in range(frame_count):
+                source.seek(frame_index)
+                rgb = np.asarray(source.convert("RGB"), dtype=np.uint8)
+                image = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+                recognized = _ocr_array(image)
+                if recognized:
+                    parts.append(recognized)
+                    pages_ocr += 1
+                pages_processed += 1
         text = "\n\n".join(parts).strip()
     else:
         raise ValueError("Этот формат пока не поддерживается.")
