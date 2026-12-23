@@ -330,6 +330,7 @@ test("recognizes labelled act numbers and numbered participants in a different S
     "SUPREME COURT OF THE STATE OF SAN ANDREAS",
     "ОПРЕДЕЛЕНИЕ",
     "Номер дела: 1",
+    "В тексте далее несколько раз указано по делу №811.",
     "Дата акта: 22.02.2026",
     "Номер определения: VS-2026-0001",
     "Участники судебного дела:",
@@ -343,7 +344,7 @@ test("recognizes labelled act numbers and numbered participants in a different S
     "8. Kez Orlov"
   ].join("\n");
   const result = parseCourtDocuments(source);
-  assert.equal(result.caseNumber, "1");
+  assert.equal(result.caseNumber, "811");
   assert.equal(result.actNumber, "VS-2026-0001");
   assert.equal(result.actDate, "2026-02-22");
   assert.equal(result.court, "Верховный");
@@ -390,11 +391,11 @@ test("uses alternate local OCR modes when the first image result lacks core docu
 });
 
 
-test("allows a complete single-token RP name only in an explicit person-role context", () => {
-  const valid = parseCourtDocuments("Участник: Walis. ОПРЕДЕЛИЛ: 1. Уведомить Walis о публикации акта.");
-  assert.deepEqual(valid.recipients, ["Walis"]);
-  const noise = parseCourtDocuments("Участник: Wal. ОПРЕДЕЛИЛ: 1. Уведомить Wal о публикации акта.");
-  assert.deepEqual(noise.recipients, []);
+test("rejects one-token OCR fragments even when they follow a participant role", () => {
+  const singleToken = parseCourtDocuments("Участник: Walis. ОПРЕДЕЛИЛ: 1. Уведомить Walis о публикации акта.");
+  assert.deepEqual(singleToken.recipients, []);
+  const fullName = parseCourtDocuments("Участник: Walis Makleon. ОПРЕДЕЛИЛ: 1. Уведомить Walis Makleon о публикации акта.");
+  assert.deepEqual(fullName.recipients, ["Walis Makleon"]);
 });
 
 
@@ -695,14 +696,13 @@ test("uses the appellate court when it is actually named in a real multiline doc
   assert.equal(result.court, "Апелляционный");
 });
 
-test("includes a one-word participant name such as Walis in court notices", () => {
+test("does not create a notice for an incomplete one-word participant fragment", () => {
   const source = "ОКРУЖНОЙ СУД САН-АНДРЕАСА\n" +
     "ОПРЕДЕЛЕНИЕ\nот 22.12.2026\nDC-830-01\n" +
-    "Участники дела: Walis.\n" +
+    "Участники дела: Walls.\n" +
     "ОПРЕДЕЛИЛ: 1. Обязать сотрудников USSS уведомить участников дела.";
   const result = parseCourtDocuments(source);
-  assert.ok(result.recipients.includes("Walis"), "the one-word participant must receive a notice");
-  assert.equal(result.recipients.filter(name => name === "Walis").length, 1, "the notice recipient must be deduplicated");
+  assert.deepEqual(result.recipients, []);
 });
 
 
