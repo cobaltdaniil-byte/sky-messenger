@@ -10,10 +10,11 @@ LEGAL_CORPUS_SOURCE="/tmp/majestic-government-legal-corpus.json"
 LEXICON_SOURCE="/tmp/majestic-government-recognition-lexicon.json"
 OCR_ENGINE_SOURCE="/tmp/majestic-government-ocr-engine.py"
 OCR_CONFIG_SOURCE="/tmp/majestic-government-rapidocr-config.yaml"
+OCR_EN_CONFIG_SOURCE="/tmp/majestic-government-rapidocr-config-en.yaml"
 PAGE_DIR="/var/www/majestic-government"
 SNIPPET="/etc/nginx/snippets/majestic-government-cobaltinc.conf"
 
-if [[ ! -s "$PAGE_SOURCE" || ! -s "$ADMIN_SOURCE" || ! -s "$AI_SOURCE" || ! -s "$API_SOURCE" || ! -s "$LEGAL_CORPUS_SOURCE" || ! -s "$LEXICON_SOURCE" || ! -s "$OCR_ENGINE_SOURCE" || ! -s "$OCR_CONFIG_SOURCE" ]]; then
+if [[ ! -s "$PAGE_SOURCE" || ! -s "$ADMIN_SOURCE" || ! -s "$AI_SOURCE" || ! -s "$API_SOURCE" || ! -s "$LEGAL_CORPUS_SOURCE" || ! -s "$LEXICON_SOURCE" || ! -s "$OCR_ENGINE_SOURCE" || ! -s "$OCR_CONFIG_SOURCE" || ! -s "$OCR_EN_CONFIG_SOURCE" ]]; then
   echo "Deployment stopped: staff/admin HTML, parser, private API, legal corpus, recognition lexicon, or local OCR engine/configuration is missing." >&2
   exit 2
 fi
@@ -433,6 +434,7 @@ chmod 0750 "$API_ENV_DIR"
 install -o root -g root -m 0644 "$API_SOURCE" "$API_DIR/api.py"
 install -o root -g majestic-government -m 0640 "$OCR_ENGINE_SOURCE" "$API_DIR/ocr_engine.py"
 install -o root -g majestic-government -m 0640 "$OCR_CONFIG_SOURCE" "$API_DIR/rapidocr-config.yaml"
+install -o root -g majestic-government -m 0640 "$OCR_EN_CONFIG_SOURCE" "$API_DIR/rapidocr-config-en.yaml"
 python3 - "$LEXICON_SOURCE" "$API_DIR/recognition-lexicon.json" <<'PY'
 import json, os, sys, tempfile
 source_path, target_path = sys.argv[1:]
@@ -469,17 +471,22 @@ python3 -m venv "$API_DIR/venv"
 # Download only the selected small PP-OCRv5 model set into the private data directory.
 OCR_MODEL_ROOT="$API_DATA/ocr-models"
 install -d -m 0750 -o majestic-government -g majestic-government "$OCR_MODEL_ROOT"
-chown root:majestic-government "$API_DIR/ocr_engine.py" "$API_DIR/rapidocr-config.yaml"
-chmod 0640 "$API_DIR/ocr_engine.py" "$API_DIR/rapidocr-config.yaml"
+chown root:majestic-government "$API_DIR/ocr_engine.py" "$API_DIR/rapidocr-config.yaml" "$API_DIR/rapidocr-config-en.yaml"
+chmod 0640 "$API_DIR/ocr_engine.py" "$API_DIR/rapidocr-config.yaml" "$API_DIR/rapidocr-config-en.yaml"
 runuser -u majestic-government -- env \
   HOME="$API_DATA" \
   MAJESTIC_RAPIDOCR_CONFIG="$API_DIR/rapidocr-config.yaml" \
   "$API_DIR/venv/bin/rapidocr" download_models --config "$API_DIR/rapidocr-config.yaml"
+runuser -u majestic-government -- env \
+  HOME="$API_DATA" \
+  MAJESTIC_RAPIDOCR_CONFIG="$API_DIR/rapidocr-config-en.yaml" \
+  "$API_DIR/venv/bin/rapidocr" download_models --config "$API_DIR/rapidocr-config-en.yaml"
 # Run one real ONNX inference before restarting the API; do not publish a half-working engine.
 runuser -u majestic-government -- env \
   HOME="$API_DATA" \
   PYTHONPATH="$API_DIR" \
   MAJESTIC_RAPIDOCR_CONFIG="$API_DIR/rapidocr-config.yaml" \
+  MAJESTIC_RAPIDOCR_EN_CONFIG="$API_DIR/rapidocr-config-en.yaml" \
   OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 \
   "$API_DIR/venv/bin/python" -c 'from ocr_engine import warmup_ocr; import json; result = warmup_ocr(); print("MAJESTIC_LOCAL_OCR_SMOKE=" + json.dumps(result, ensure_ascii=False)); assert result["modelLoaded"] is True and result["russianSmoke"] and result["englishSmoke"], "Russian-English OCR smoke test failed"'
 PROXY_KEY_FILE="$API_ENV_DIR/proxy-credentials.key"
@@ -839,6 +846,7 @@ EnvironmentFile=-/etc/majestic-government/environment
 EnvironmentFile=-/etc/majestic-government/groq.env
 Environment=MAJESTIC_VOSK_MODEL_PATH=/var/lib/majestic-government/models/vosk-model-small-ru-0.22
 Environment=MAJESTIC_RAPIDOCR_CONFIG=/opt/majestic-government/rapidocr-config.yaml
+Environment=MAJESTIC_RAPIDOCR_EN_CONFIG=/opt/majestic-government/rapidocr-config-en.yaml
 Environment=MAJESTIC_OCR_MODEL_ROOT=/var/lib/majestic-government/ocr-models
 Environment=OMP_NUM_THREADS=1
 Environment=OPENBLAS_NUM_THREADS=1
