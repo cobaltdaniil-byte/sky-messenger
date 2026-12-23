@@ -26,31 +26,17 @@ The workflow stages the HTML at `/tmp/majestic-government-index.html` and the in
 
 ## Document reader
 
-- Up to four local files can be selected at once.
-- Supported formats: PDF, JPG/JPEG, PNG, WEBP, BMP and TXT; each file is limited to 20 MB.
-- Text-based PDFs use their embedded text. Image scans and pictures use browser-local
-  PaddleOCR PP-OCRv5 first, with Tesseract as a fallback; PDF pages are rendered locally
-  with PDF.js before recognition.
-- If the first OCR pass misses an act number or participant list, the reader runs
-  additional local passes with adaptive black/white preprocessing and alternate page
-  segmentation. Russian and English labels for case and act numbers are supported.
-- Participant lists may be numbered line-by-line or grouped by a participant/party
-  heading. Incomplete one-word OCR fragments are excluded from automatic notices.
-- The current implementation processes up to the first eight pages of each PDF.
-- The browser extracts the case number, underlying case type, court, date, act code,
-  and explicitly named participants. It creates a separate editable notice for each
-  recipient and offers copy-one/copy-all actions.
-- Uploaded documents stay in the browser and are not posted to this VDS. OCR libraries
-  and language data are downloaded from public CDNs when the user starts recognition.
-- Recognition is assistive, not a legal review: all extracted fields and recipients
-  should be checked before using the RP notice.
+- Up to ten files can be attached to a staff task.
+- PNG, JPG/JPEG, WEBP, BMP and TIFF images are recognized in the browser with Tesseract.js 5.1.1 using Russian and English language data.
+- PDFs are read through PDF.js: the embedded text layer is preferred, and scanned/image pages are rendered locally and passed to Tesseract.js.
+- Tall, narrow image scans use the proven browser preparation path: proportional enlargement up to 3×, grayscale/contrast enhancement and up to six overlapping vertical OCR strips. The current reader does not force a 2000 px width or twelve fixed slices.
+- TXT is read directly. DOC/DOCX, ODT and RTF use the private VDS document extractor as a compatibility fallback; no external OCR provider receives documents.
+- Task attachments remain in the authenticated VDS file store. For image/PDF recognition the browser fetches the original attachment and performs OCR locally; the OCR script and language data are loaded from jsDelivr.
+- Browser PDF processing reads up to the first eight pages. The VDS compatibility extractor supports the additional office formats and its own file/page limits.
+- The browser extracts the case number, underlying case type, court, date, act code, and explicitly named participants. It creates a separate editable notice for each recipient and offers copy-one/copy-all actions.
+- Recognition is assistive, not a legal review: all extracted fields and recipients should be checked before using the RP notice.
 
-Task-card analysis bootstrap v3: cards created before the recognition module loads are
-placed in a pending queue and explicitly started when the module registers. This avoids
-relying on a one-time event listener and gives a visible module-load error if startup
-fails. Saved OCR results from v2 are reread from the original attachments once under
-the v3 cache key.
-
+Task-card analysis uses cache key `20261223-tesseract-browser-restore-v1`. Existing saved analyses with an older OCR version are rebuilt from the original attachments using the restored browser path; an incomplete retry does not overwrite the previous saved result.
 
 The document reader separately detects the published document type from its heading
 (for example, `ОПРЕДЕЛЕНИЕ` becomes `определение`) and places that exact type in the
