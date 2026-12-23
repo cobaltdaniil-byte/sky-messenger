@@ -236,6 +236,8 @@ def _extract_office_xml(path: Path, extension: str) -> tuple[str, list[bytes]]:
                         words.append("\\n")
                     elif item.text:
                         words.append(item.text)
+                    if item.tail:
+                        words.append(item.tail)
                 line = "".join(words).strip()
                 if line:
                     text_parts.append(line)
