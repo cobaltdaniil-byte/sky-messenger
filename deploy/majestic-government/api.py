@@ -580,7 +580,8 @@ def init_db() -> None:
                 document_mime_type TEXT NOT NULL,
                 document_size INTEGER NOT NULL,
                 created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
-                created_at INTEGER NOT NULL
+                created_at INTEGER NOT NULL,
+                completed_by INTEGER REFERENCES users(id) ON DELETE SET NULL
             );
             CREATE TABLE IF NOT EXISTS staff_task_assignments (
                 task_id INTEGER NOT NULL REFERENCES staff_tasks(id) ON DELETE CASCADE,
@@ -640,6 +641,11 @@ def init_db() -> None:
         for column, definition in additions.items():
             if column not in existing:
                 db.execute(f"ALTER TABLE users ADD COLUMN {column} {definition}")
+        task_columns = {row["name"] for row in db.execute("PRAGMA table_info(staff_tasks)").fetchall()}
+        if "completed_by" not in task_columns:
+            db.execute(
+                "ALTER TABLE staff_tasks ADD COLUMN completed_by INTEGER REFERENCES users(id) ON DELETE SET NULL"
+            )
         db.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS users_static_id_unique "
             "ON users(static_id) WHERE static_id <> ''"
@@ -3772,8 +3778,32 @@ class Handler(BaseHTTPRequestHandler):
         return documents
 
     def sync_shared_task_completion(self, db):
-        # Older records may contain a completion for only one assignee.
-        # The task is shared: the earliest completion closes every assignment.
+        # Capture the original performer only when older rows still identify one.
+        # If a previous bulk update stamped everyone at once, do not guess a name.
+        db.execute(
+            """UPDATE staff_tasks
+               SET completed_by = (
+                   SELECT CASE
+                       WHEN COUNT(*) = 1 OR MIN(completed_at) <> MAX(completed_at)
+                       THEN (
+                           SELECT first_done.user_id
+                           FROM staff_task_assignments AS first_done
+                           WHERE first_done.task_id = staff_tasks.id
+                             AND first_done.completed_at IS NOT NULL
+                           ORDER BY first_done.completed_at ASC, first_done.user_id ASC
+                           LIMIT 1
+                       )
+                       ELSE NULL
+                   END
+                   FROM staff_task_assignments
+                   WHERE task_id = staff_tasks.id AND completed_at IS NOT NULL
+               )
+               WHERE completed_by IS NULL
+                 AND EXISTS (
+                     SELECT 1 FROM staff_task_assignments
+                     WHERE task_id = staff_tasks.id AND completed_at IS NOT NULL
+                 )"""
+        )
         db.execute(
             """UPDATE staff_task_assignments
                SET completed_at = (
@@ -3788,6 +3818,31 @@ class Handler(BaseHTTPRequestHandler):
                      WHERE completed_at IS NOT NULL
                  )"""
         )
+
+    def task_notice_summaries(self, db, task_ids: list[int]) -> dict[int, dict]:
+        if not task_ids:
+            return {}
+        placeholders = ",".join("?" for _ in task_ids)
+        rows = db.execute(
+            "SELECT task_id, analysis_json FROM staff_task_notice_analyses "
+            "WHERE task_id IN (" + placeholders + ")",
+            task_ids,
+        ).fetchall()
+        summaries = {}
+        for row in rows:
+            try:
+                analysis = json.loads(row["analysis_json"])
+            except (TypeError, json.JSONDecodeError):
+                continue
+            parsed = analysis.get("parsed") if isinstance(analysis, dict) else {}
+            recipients = analysis.get("recipients") if isinstance(analysis, dict) else None
+            if not isinstance(parsed, dict):
+                parsed = {}
+            summaries[int(row["task_id"])] = {
+                "notice_number": str(parsed.get("actNumber") or "").strip(),
+                "notice_count": len(recipients) if isinstance(recipients, list) else None,
+            }
+        return summaries
 
     def user_task_rows(self, user_id: int):
         with connect_db() as db:
@@ -3806,9 +3861,14 @@ class Handler(BaseHTTPRequestHandler):
                 (user_id,),
             ).fetchall()
             tasks = [dict(row) for row in rows]
-            documents = self.task_documents_for_ids(db, [int(task["id"]) for task in tasks])
+            task_ids = [int(task["id"]) for task in tasks]
+            documents = self.task_documents_for_ids(db, task_ids)
+            notice_summaries = self.task_notice_summaries(db, task_ids)
             for task in tasks:
                 task["documents"] = documents.get(int(task["id"]), [])
+                task.update(notice_summaries.get(int(task["id"]), {
+                    "notice_number": "", "notice_count": None
+                }))
         return tasks, sum(1 for task in tasks if task["completed_at"] is None)
 
     def admin_task_rows(self):
@@ -3818,22 +3878,29 @@ class Handler(BaseHTTPRequestHandler):
                 """SELECT t.id, t.title, t.description, t.document_name,
                           t.document_mime_type, t.document_size, t.created_at,
                           creator.display_name AS created_by_name,
+                          closer.display_name AS completed_by_name,
+                          MIN(a.completed_at) AS completed_at,
                           COUNT(a.user_id) AS assigned_count,
                           SUM(CASE WHEN a.completed_at IS NOT NULL THEN 1 ELSE 0 END) AS completed_count
                    FROM staff_tasks t
                    LEFT JOIN staff_task_assignments a ON a.task_id = t.id
                    LEFT JOIN users creator ON creator.id = t.created_by
+                   LEFT JOIN users closer ON closer.id = t.completed_by
                    GROUP BY t.id
                    ORDER BY t.created_at DESC, t.id DESC"""
             ).fetchall()
             tasks = [dict(row) for row in rows]
+            task_ids = [int(task["id"]) for task in tasks]
+            documents = self.task_documents_for_ids(db, task_ids)
+            notice_summaries = self.task_notice_summaries(db, task_ids)
             for task in tasks:
+                task["documents"] = documents.get(int(task["id"]), [])
+                task.update(notice_summaries.get(int(task["id"]), {
+                    "notice_number": "", "notice_count": None
+                }))
                 assigned_count = int(task["assigned_count"] or 0)
                 completed_count = int(task["completed_count"] or 0)
                 task["is_closed"] = assigned_count > 0 and completed_count >= assigned_count
-            documents = self.task_documents_for_ids(db, [int(task["id"]) for task in tasks])
-            for task in tasks:
-                task["documents"] = documents.get(int(task["id"]), [])
         return tasks
 
     def create_staff_task(self, admin: dict, data: dict):
@@ -4655,13 +4722,27 @@ class Handler(BaseHTTPRequestHandler):
                 if not assignment:
                     self.send_json(404, {"error": "Задание не найдено или не назначено вам."})
                     return
-                # The earliest recorded completion is authoritative for the shared task.
-                # Normalize every assignment to that timestamp so nobody can complete it again.
-                first_completion = db.execute(
-                    "SELECT MIN(completed_at) FROM staff_task_assignments WHERE task_id = ? AND completed_at IS NOT NULL",
+                # Record the first employee who closed the shared task.
+                # Preserve a known legacy performer; if an older bulk write erased identity,
+                # leave it blank rather than attributing completion to the next click.
+                existing_done = db.execute(
+                    """SELECT user_id, completed_at FROM staff_task_assignments
+                       WHERE task_id = ? AND completed_at IS NOT NULL
+                       ORDER BY completed_at ASC, user_id ASC""",
                     (task_id,),
-                ).fetchone()[0]
-                completed_at = int(first_completion or now)
+                ).fetchall()
+                if not existing_done:
+                    first_performer = int(user["id"])
+                    completed_at = now
+                else:
+                    first_completion = min(int(row["completed_at"]) for row in existing_done)
+                    completed_at = first_completion
+                    same_time_count = sum(1 for row in existing_done if int(row["completed_at"]) == first_completion)
+                    first_performer = int(existing_done[0]["user_id"]) if len(existing_done) == 1 or same_time_count == 1 else None
+                db.execute(
+                    "UPDATE staff_tasks SET completed_by = COALESCE(completed_by, ?) WHERE id = ?",
+                    (first_performer, task_id),
+                )
                 db.execute(
                     "UPDATE staff_task_assignments SET completed_at = ? WHERE task_id = ?",
                     (completed_at, task_id),
