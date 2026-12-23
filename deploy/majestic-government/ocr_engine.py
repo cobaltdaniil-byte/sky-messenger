@@ -33,6 +33,7 @@ MAX_IMAGE_SIDE = 2200
 PDF_RENDER_SCALE = 2.45
 
 ENGINE_LOCK = threading.Lock()
+DOCUMENT_LOCK = threading.Lock()
 _ENGINE = None
 
 
@@ -286,7 +287,7 @@ def _read_rtf(path: Path) -> str:
         raise ValueError("Не удалось извлечь текст из файла RTF.") from exc
 
 
-def recognize_document(path_value: str | Path) -> dict[str, Any]:
+def _recognize_document_unlocked(path_value: str | Path) -> dict[str, Any]:
     """Recognize one approved document stored locally on the MAJESTIC VDS."""
     path = Path(path_value)
     if not path.is_file():
@@ -313,6 +314,8 @@ def recognize_document(path_value: str | Path) -> dict[str, Any]:
                 text = (text + "\n" + recognized).strip()
                 pages_ocr += 1
             pages_processed += 1
+        if text.strip() and pages_processed == 0:
+            pages_processed = 1
     elif extension == ".doc":
         text = _read_legacy_doc(path)
         pages_processed = 1
@@ -346,15 +349,43 @@ def recognize_document(path_value: str | Path) -> dict[str, Any]:
     }
 
 
-def warmup_ocr() -> dict[str, Any]:
-    """Load both models and execute one tiny local inference for deployment checks."""
-    import numpy as np
+def recognize_document(path_value: str | Path) -> dict[str, Any]:
+    """Serialize whole-document jobs so page rendering cannot exhaust VDS memory."""
+    with DOCUMENT_LOCK:
+        return _recognize_document_unlocked(path_value)
 
-    image = np.full((96, 320, 3), 255, dtype=np.uint8)
-    text = _ocr_array(image)
+
+def warmup_ocr() -> dict[str, Any]:
+    """Load both models and verify one English and one Russian phrase on CPU."""
+    import cv2
+    import numpy as np
+    from PIL import Image, ImageDraw, ImageFont
+
+    font_path = os.environ.get(
+        "MAJESTIC_OCR_TEST_FONT",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    )
+    if not Path(font_path).is_file():
+        raise RuntimeError("Не найден шрифт для двуязычного теста RapidOCR.")
+
+    canvas = Image.new("RGB", (1700, 340), "white")
+    draw = ImageDraw.Draw(canvas)
+    font = ImageFont.truetype(font_path, 74)
+    draw.text((55, 35), "СУДЕБНОЕ ПОСТАНОВЛЕНИЕ", fill="black", font=font)
+    draw.text((55, 190), "COURT ORDER SC 813/01", fill="black", font=font)
+    rgb = np.asarray(canvas, dtype=np.uint8)
+    bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+    recognized = _ocr_array(bgr)
+    normalized = re.sub(r"\s+", " ", recognized).casefold()
+
+    russian_ok = "судебное" in normalized and "постановление" in normalized
+    english_ok = "court" in normalized and "order" in normalized
     return {
         "engine": ENGINE_NAME,
-        "runtime": "onnxruntime",
+        "runtime": "onnxruntime-cpu",
         "modelLoaded": _ENGINE is not None,
-        "smokeText": text,
+        "russianSmoke": russian_ok,
+        "englishSmoke": english_ok,
+        "recognizedText": recognized,
+        "smokePassed": russian_ok and english_ok,
     }
