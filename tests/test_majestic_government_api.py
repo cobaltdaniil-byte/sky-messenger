@@ -1952,6 +1952,19 @@ class Tests(unittest.TestCase):
         self.assertIn('descriptionToggle.setAttribute("aria-expanded", String(expanded));', page)
         self.assertIn("card.append(head,description,descriptionToggle,meta,taskMain,cardActions);", page)
 
+    def test_task_analysis_and_notifications_panel_can_expand_and_collapse(self):
+        page = (pathlib.Path(__file__).resolve().parents[1]
+                / "deploy" / "majestic-government" / "index.html").read_text(encoding="utf-8")
+        self.assertIn(".task-notice-content.is-collapsed", page)
+        self.assertIn(".task-notice-content.is-expanded", page)
+        self.assertIn(".task-notice-expand-toggle", page)
+        self.assertIn('noticeExpandToggle.textContent = "Показать всё";', page)
+        self.assertIn('noticeExpandToggle.textContent = expanded ? "Свернуть" : "Показать всё";', page)
+        self.assertIn('noticeExpandToggle.setAttribute("aria-controls", noticeContent.id);', page)
+        self.assertIn("syncTaskNoticeExpansion(panel, content);", page)
+        self.assertIn("noticePanel.append(noticeHeading,noticeStatus,noticeContent,noticeExpandToggle);", page)
+        self.assertIn('const needsToggle = content.scrollHeight > 222;', page)
+
     def test_task_completion_uses_pink_button_and_refreshes_for_all_assignees(self):
         page = (pathlib.Path(__file__).resolve().parents[1] / "deploy" / "majestic-government" / "index.html").read_text(encoding="utf-8")
         self.assertIn("task-complete-button", page)
