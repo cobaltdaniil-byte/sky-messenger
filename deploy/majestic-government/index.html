@@ -2728,10 +2728,24 @@
           options.headers["Content-Type"] = "application/json";
           options.body = JSON.stringify({ analysis });
         }
-        const response = await fetch("/api/tasks/" + encodeURIComponent(taskId) + "/analysis", options);
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(data.error || "Не удалось получить сохранённый анализ задания.");
-        return data;
+        const controller = new AbortController();
+        const timeout = window.setTimeout(() => controller.abort(), 30000);
+        try {
+          const response = await fetch("/api/tasks/" + encodeURIComponent(taskId) + "/analysis", {
+            ...options,
+            signal: controller.signal
+          });
+          const data = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error(data.error || "Не удалось получить сохранённый анализ задания.");
+          return data;
+        } catch (error) {
+          if (controller.signal.aborted) {
+            throw new Error("Сервер не ответил за 30 секунд при загрузке результатов задания. Обновите карточку позже.");
+          }
+          throw error;
+        } finally {
+          window.clearTimeout(timeout);
+        }
       }
 
       function courtFromPrimaryDocument(sourceDocuments) {

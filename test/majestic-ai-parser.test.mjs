@@ -864,3 +864,12 @@ test("incomplete saved OCR analyses are reprocessed after the task OCR version c
   assert.match(page, /saved\.analysis\.ocrVersion !== TASK_OCR_VERSION/);
   assert.match(page, /rebuildFromSources: true/);
 });
+
+
+test("saved task-analysis API requests time out instead of leaving task cards loading forever", () => {
+  const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
+  assert.match(page, /const controller = new AbortController\(\)/);
+  assert.match(page, /controller\.abort\(\), 30000/);
+  assert.match(page, /window\.clearTimeout\(timeout\)/);
+  assert.match(page, /Сервер не ответил за 30 секунд при загрузке результатов задания/);
+});
