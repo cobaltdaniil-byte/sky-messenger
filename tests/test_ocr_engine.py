@@ -128,6 +128,8 @@ class RapidOcrDeploymentContractTests(unittest.TestCase):
         self.assertEqual(english_config.count("ocr_version: PP-OCRv5"), 3)
         self.assertIn("lang_type: eslav", config)
         self.assertIn("lang_type: en", english_config)
+        self.assertIn("PP-OCRv5", english_config)
+        self.assertIn("en_PP-OCRv5_rec_mobile", engine)
         self.assertIn("engine_type: onnxruntime", config)
         self.assertIn("intra_op_num_threads: 1", config)
         self.assertIn("inter_op_num_threads: 1", config)
@@ -153,6 +155,7 @@ class RapidOcrDeploymentContractTests(unittest.TestCase):
         self.assertIn("user = self.require_user()", api)
         self.assertIn("OCR_MODEL_ROOT", installer)
         self.assertIn('download_models --config', installer)
+        self.assertIn("rapidocr-config-en.yaml", installer)
         self.assertIn("Russian-English OCR smoke test failed", installer)
         self.assertIn("rm -rf /var/www/majestic-government/ocr-models", installer)
 
