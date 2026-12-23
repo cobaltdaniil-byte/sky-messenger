@@ -149,13 +149,15 @@
     .person-number-editor { display:flex; align-items:center; gap:5px; min-width:0; }
     .person-number-input { width:104px; min-height:29px; padding:0 8px; border:1px solid #e3dce2; border-radius:8px; outline:none; background:#fff; color:#37313a; font:700 10px Inter,"Segoe UI",Arial,sans-serif; }
     .person-number-input:focus { border-color:#d9004b; box-shadow:0 0 0 3px rgba(217,0,75,.08); }
-    .person-number-save { min-height:29px; padding:0 8px; border-radius:8px; background:#ffe1ea; color:#c90048; font-size:9px; }
+    .person-number-save,.person-number-copy { min-height:29px; padding:0 9px; border:1px solid #f0c5d2; border-radius:8px; background:#ffe1ea; color:#c90048; font-size:9px; font-weight:850; cursor:pointer; box-shadow:0 2px 6px rgba(201,0,72,.07); }
+    .person-number-save:hover,.person-number-copy:hover { background:#ffd0dc; border-color:#eaa8bb; box-shadow:0 4px 10px rgba(201,0,72,.11); }
     .person-number-save:disabled { opacity:.55; cursor:wait; }
     .person-number-status { color:#858993; font-size:9px; white-space:nowrap; }
     .person-number-control { display:inline-flex; align-items:center; flex-wrap:wrap; gap:5px; min-width:0; }
-    .person-number-value { color:#514653; font-size:10px; font-weight:850; letter-spacing:.02em; white-space:nowrap; }
-    .person-number-copy,.person-number-edit,.person-number-cancel { min-height:27px; padding:0 8px; border:1px solid #f0c5d2; border-radius:8px; background:#fff4f7; color:#c90048; font-size:9px; font-weight:850; cursor:pointer; }
-    .person-number-copy:hover,.person-number-edit:hover,.person-number-cancel:hover { background:#ffe3eb; }
+    .person-number-value { display:inline-flex; align-items:center; gap:5px; color:#514653; font-size:10px; font-weight:850; letter-spacing:.02em; white-space:nowrap; }
+    .person-number-value svg { flex:0 0 auto; color:#c90048; }
+    .person-number-edit,.person-number-cancel { min-height:27px; padding:0 8px; border:1px solid #f0c5d2; border-radius:8px; background:#fff4f7; color:#c90048; font-size:9px; font-weight:850; cursor:pointer; }
+    .person-number-edit:hover,.person-number-cancel:hover { background:#ffe3eb; }
     .person-number-edit { width:27px; padding:0; font-size:16px; line-height:1; }
     .person-number-cancel { background:#f7f5f7; border-color:#e4dfe5; color:#6c6470; }
     .task-notice-phone-control { justify-content:flex-end; max-width:100%; }
@@ -1557,7 +1559,22 @@
         if (number && !isEditing) {
           const display = document.createElement("span");
           display.className = "person-number-value";
-          display.textContent = "№ " + number;
+          const phoneIcon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+          phoneIcon.setAttribute("viewBox", "0 0 24 24");
+          phoneIcon.setAttribute("width", "14");
+          phoneIcon.setAttribute("height", "14");
+          phoneIcon.setAttribute("fill", "none");
+          phoneIcon.setAttribute("stroke", "currentColor");
+          phoneIcon.setAttribute("stroke-width", "2");
+          phoneIcon.setAttribute("stroke-linecap", "round");
+          phoneIcon.setAttribute("stroke-linejoin", "round");
+          phoneIcon.setAttribute("aria-hidden", "true");
+          const phonePath = document.createElementNS("http://www.w3.org/2000/svg", "path");
+          phonePath.setAttribute("d", "M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.79 19.79 0 0 1 2.12 4.2 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.12.96.35 1.9.69 2.8a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.9.34 1.84.57 2.8.69A2 2 0 0 1 22 16.92z");
+          phoneIcon.append(phonePath);
+          const phoneText = document.createElement("span");
+          phoneText.textContent = number;
+          display.append(phoneIcon, phoneText);
           const copy = document.createElement("button");
           copy.type = "button";
           copy.className = "person-number-copy";
