@@ -292,7 +292,7 @@ jobs:
               "browser_ai_source = re.sub", "atomic_write(browser_ai_path, browser_ai)",
               "/api/ocr", "task_document_ocr_match", "recognize_manual_document",
               "recognize_task_documents", "RapidOCR 3.10.1", "PP-OCRv5 eslav",
-              "ocr_engine.py", "rapidocr-config.yaml", "rapidocr download_models --config",
+              "ocr_engine.py", "rapidocr-config.yaml", "download_models --config",
               "local_ocr_ready", "Russian-English OCR smoke test failed",
           ]
           missing_task_attachments = [
