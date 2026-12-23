@@ -160,3 +160,5 @@ The account page now imports the parser with cache version `20261223-format-v3`;
 The public deployment smoke test verifies the v3 queue declaration using literal-string matching.
 
 Task module diagnostics additionally record the module startup stage and write captured runtime or import errors directly into pending task cards; the bootstrap watchdog reports a missing module registration after five seconds.
+
+Staff task cards now include "Обновить распознавание": it bypasses cached analysis, downloads the original attachments with cache disabled, runs browser-local OCR again, and replaces the shared saved analysis only after every attachment is read successfully. A failed or partial retry leaves the previous saved result intact.
