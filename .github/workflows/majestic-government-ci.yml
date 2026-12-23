@@ -276,6 +276,8 @@ jobs:
               'result.persisted ? "Сохранено в базе · "',
               "Обновить распознавание", "window.__majesticAnalyzeTaskCard(task,noticePanel,{force:true})",
               "generated.documentsRead === generated.documentsTotal", "rebuildFromSources: true",
+              "majestic:task-analysis-error", "Ошибка загрузки majestic-ai.js",
+              "20261223-ppocrv5-browser-v4", "Ожидаем запуска модуля анализа документов",
           ]
           missing_task_attachments = [
               marker for marker in required_task_attachments
