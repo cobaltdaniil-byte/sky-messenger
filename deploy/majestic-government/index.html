@@ -870,7 +870,6 @@
         const requestedView = decodeURIComponent(location.hash.replace(/^#/, ""));
         const availableViews = new Set([...document.querySelectorAll("[data-view]")].map(item => item.dataset.view));
         setView(availableViews.has(requestedView) ? requestedView : "builder", true);
-        loadTaskCenter();
         // Keep the separately loaded notice builder synchronized with the active staff account.
         window.__majesticCurrentStaffProfile = user || {};
         window.dispatchEvent(new CustomEvent("majestic:staff-session-ready", { detail: window.__majesticCurrentStaffProfile }));
@@ -893,7 +892,7 @@
         if(view==="tasks")loadTaskCenter();
         else if(view!=="builder"&&view!=="assistant")loadLibrary(view);
       }
-      window.__majesticModuleInitStage = "Ожидаем запуска модуля анализа документов";
+      window.__majesticModuleInitStage = "Ожидаем загрузки классического парсера документов";
       function reportTaskModuleFailure(message) {
         const detail = String(message || "Браузер не сообщил подробности ошибки.").slice(0, 360);
         window.__majesticModuleLoadError = detail;
@@ -1221,7 +1220,13 @@
       }
 
 
-      async function loadTaskCenter() {
+      let taskCenterLoadPromise = null;
+      function loadTaskCenter() {
+        if (taskCenterLoadPromise) return taskCenterLoadPromise;
+        taskCenterLoadPromise = loadTaskCenterOnce().finally(() => { taskCenterLoadPromise = null; });
+        return taskCenterLoadPromise;
+      }
+      async function loadTaskCenterOnce() {
         const pendingList = $("taskPendingList");
         const historyList = $("taskHistoryList");
         if (!pendingList || !historyList || !document.body.classList.contains("has-session")) return;
@@ -1531,22 +1536,19 @@
     })();
   </script>
 
-  <script type="module">
-    window.__majesticModuleInitStage = "ES-модуль запущен; загружаем модуль распознавания";
-    let majesticParserExports;
-    try {
-      majesticParserExports = await import("./majestic-ai.js?v=20261223-ppocrv5-browser-v4");
-    } catch (error) {
-      const detail = String(error?.message || error || "Не удалось загрузить majestic-ai.js").slice(0, 360);
-      window.__majesticModuleInitStage = "Ошибка загрузки majestic-ai.js";
+  <script src="./majestic-ai.browser.js?v=20261223-classic-v1"></script>
+  <script id="majesticTaskAnalyzer">
+    const majesticParserExports = window.MajesticAI;
+    if (!majesticParserExports) {
+      const detail = String(window.__majesticModuleLoadError || "Классический парсер majestic-ai.browser.js не загрузился.").slice(0, 360);
+      window.__majesticModuleInitStage = "Ошибка загрузки классического парсера";
       window.__majesticModuleLoadError = detail;
       window.dispatchEvent(new CustomEvent("majestic:task-analysis-error", { detail }));
-      throw error;
-    }
-    const { parseCourtDocuments, deduplicateRecipients, splitRecipientInput, extractNamedRecipients } = majesticParserExports;
-    window.__majesticModuleInitStage = "Парсер загружен; инициализируем форму и анализ заданий";
-    try {
-      (() => {
+    } else {
+      const { parseCourtDocuments, deduplicateRecipients, splitRecipientInput, extractNamedRecipients } = majesticParserExports;
+      window.__majesticModuleInitStage = "Классический парсер загружен; запускаем анализ заданий";
+      try {
+        (() => {
       const ids = ['recipient', 'caseType', 'caseNumber', 'court', 'documentType', 'actDate', 'actNumber', 'usssInstructions', 'participantClarifications', 'agent', 'staticId'];
       const $ = id => document.getElementById(id);
       const value = id => $(id).value.trim();
@@ -1708,7 +1710,7 @@
       }
 
 
-      const TASK_OCR_VERSION = "20261223-ppocrv5-browser-v4";
+      const TASK_OCR_VERSION = "20261223-ppocrv5-browser-classic-v1";
       const taskAnalysisCache = new Map();
       const taskAnalysisDataByPanel = new WeakMap();
       const taskAnalysisRunTokenByPanel = new WeakMap();
@@ -3118,6 +3120,7 @@
         }
       });
       window.__majesticModuleInitStage = "Анализатор заданий зарегистрирован";
+      window.dispatchEvent(new Event("majestic:task-analysis-ready"));
 
       function renderFiles() {
         const list = $('fileList');
@@ -3283,11 +3286,12 @@
       render();
       hydrateStaffProfile();
       })();
-    } catch (error) {
-      const detail = String(error?.message || error || "Ошибка инициализации анализатора.").slice(0, 360);
-      window.__majesticModuleInitStage = "Ошибка инициализации модуля";
-      window.__majesticModuleLoadError = detail;
-      window.dispatchEvent(new CustomEvent("majestic:task-analysis-error", { detail }));
+      } catch (error) {
+        const detail = String(error?.message || error || "Ошибка инициализации анализатора.").slice(0, 360);
+        window.__majesticModuleInitStage = "Ошибка инициализации анализатора";
+        window.__majesticModuleLoadError = detail;
+        window.dispatchEvent(new CustomEvent("majestic:task-analysis-error", { detail }));
+      }
     }
   </script>
 </body>
