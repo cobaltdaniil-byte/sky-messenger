@@ -1891,6 +1891,9 @@ class Tests(unittest.TestCase):
         self.assertIn("setInterval(refreshTaskBadge, 5000);", page)
         self.assertIn("taskBadgeRefreshInFlight", page)
         self.assertIn('"/api/tasks/" + encodeURIComponent(task.id) + "/complete"', page)
+        self.assertIn("await window.__majesticAnalyzeTaskCard(task, noticePanel)", page)
+        self.assertIn("if (typeof window.__majesticAnalyzeTaskCard === \"function\") startTaskAnalysis();", page)
+        self.assertIn("updateTaskCompletionSummary(task,panel,result)", page)
 
     def test_one_assignee_completes_shared_task_for_all_assignees(self):
         employee_one, _ = self.register()
@@ -2410,6 +2413,82 @@ if __name__ == "__main__":
         status, invalidated = self.call(endpoint)
         self.assertEqual(status, 200, invalidated)
         self.assertIsNone(invalidated["analysis"])
+
+    def test_completed_task_history_backfills_missing_decree_number_and_recipient_count(self):
+        employee, _ = self.register()
+        self.assertEqual(self.bootstrap()[0], 201)
+        admin_cookie = self.cookies.get("mg_admin_session")
+        user_id = self.approve_registered_user(employee)
+
+        status, created = self.call("/api/admin/tasks", {
+            "title": "Старое выполненное поручение",
+            "description": "Восстановить реквизиты постановления и число уведомлений.",
+            "files": [{
+                "documentName": "old-court.txt",
+                "fileBase64": base64.b64encode("old court text".encode()).decode("ascii"),
+            }],
+            "assignToAll": False,
+            "userIds": [user_id],
+        })
+        self.assertEqual(status, 201, created)
+        task_id = created["task"]["id"]
+
+        self.cookies = {}
+        status, login = self.call("/api/auth/login", {
+            "username": employee["username"], "password": employee["password"]
+        })
+        self.assertEqual(status, 200, login)
+        endpoint = f"/api/tasks/{task_id}/analysis"
+
+        incomplete = {
+            "documentsRead": 1,
+            "documentsTotal": 1,
+            "failures": [],
+            "parsed": {
+                "caseType": "", "documentType": "", "usssInstructions": "",
+                "participantClarifications": "", "caseNumber": "", "court": "",
+                "actDate": "", "actNumber": "", "instructionRecipients": [],
+            },
+            "officeContacts": [],
+            "recipients": [],
+            "sourceDocuments": [],
+        }
+        status, first = self.call(endpoint, {"analysis": incomplete})
+        self.assertEqual(status, 200, first)
+        self.assertTrue(first["saved"])
+
+        recovered = {
+            **incomplete,
+            "parsed": {
+                **incomplete["parsed"],
+                "caseNumber": "DC-830",
+                "court": "Окружной",
+                "actDate": "2026-12-22",
+                "actNumber": "DC-830/12",
+            },
+            "recipients": ["Alex Cobalt", "Jane Smith", "John Smith"],
+        }
+        status, repaired = self.call(endpoint, {"analysis": recovered})
+        self.assertEqual(status, 200, repaired)
+        self.assertTrue(repaired["saved"])
+        self.assertEqual(repaired["analysis"]["parsed"]["actNumber"], "DC-830/12")
+        self.assertEqual(repaired["analysis"]["recipients"], ["Alex Cobalt", "Jane Smith", "John Smith"])
+
+        status, completed = self.call(f"/api/tasks/{task_id}/complete", {})
+        self.assertEqual(status, 200, completed)
+        status, inbox = self.call("/api/tasks")
+        self.assertEqual(status, 200, inbox)
+        self.assertEqual(inbox["tasks"][0]["notice_number"], "DC-830/12")
+        self.assertEqual(inbox["tasks"][0]["notice_count"], 3)
+        self.assertIsNotNone(inbox["tasks"][0]["completed_at"])
+
+        self.cookies = {"mg_admin_session": admin_cookie}
+        status, admin_tasks = self.call("/api/admin/tasks")
+        self.assertEqual(status, 200, admin_tasks)
+        self.assertEqual(admin_tasks["tasks"][0]["notice_number"], "DC-830/12")
+        self.assertEqual(admin_tasks["tasks"][0]["notice_count"], 3)
+        self.assertEqual(admin_tasks["tasks"][0]["completed_by_name"], employee["rpName"])
+        self.assertTrue(admin_tasks["tasks"][0]["is_closed"])
 
     def test_staff_task_rejects_more_than_ten_attachments(self):
         self.assertEqual(self.bootstrap()[0], 201)
