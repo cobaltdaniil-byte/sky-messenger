@@ -416,7 +416,7 @@ test("rebuilds cached recipients from current OCR and removes rejected legacy OC
 
 test("marks restored cached OCR analyses as authoritative rebuilds for the server", () => {
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
-  assert.ok(page.includes("rebuildFromSources: sourceDocuments.some(item => String(item?.text || "").trim())"));
+  assert.ok(page.includes('rebuildFromSources: sourceDocuments.some(item => String(item?.text || "").trim())'));
   assert.ok(page.includes("extractedFromPrimary.actNumber || savedParsed.actNumber"));
   assert.ok(page.includes("extractedFromPrimary.caseNumber || savedParsed.caseNumber"));
 });
