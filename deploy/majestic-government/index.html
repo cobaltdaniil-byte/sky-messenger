@@ -2572,10 +2572,13 @@
               });
               const restoredParsed = {
                 ...savedParsed,
-                caseNumber: savedParsed.caseNumber || extractedFromPrimary.caseNumber || "",
-                actNumber: savedParsed.actNumber || extractedFromPrimary.actNumber || "",
-                actDate: savedParsed.actDate || extractedFromPrimary.actDate || "",
-                documentType: savedParsed.documentType || extractedFromPrimary.documentType || "",
+                caseType: extractedFromPrimary.caseType || savedParsed.caseType || "",
+                caseNumber: extractedFromPrimary.caseNumber || savedParsed.caseNumber || "",
+                actNumber: extractedFromPrimary.actNumber || savedParsed.actNumber || "",
+                actDate: extractedFromPrimary.actDate || savedParsed.actDate || "",
+                documentType: extractedFromPrimary.documentType || savedParsed.documentType || "",
+                usssInstructions: extractedFromPrimary.usssInstructions || savedParsed.usssInstructions || "",
+                participantClarifications: extractedFromPrimary.participantClarifications || savedParsed.participantClarifications || "",
                 recipients: restoredDocumentRecipients,
                 // The court label is rebuilt from the primary OCR source, not a
                 // potentially incorrect cached classification.
@@ -2598,6 +2601,7 @@
               if (restoredRecipients.length) await lookupPersonNumbers(restoredRecipients);
               const restoredAnalysis = {
                 ...saved.analysis,
+                rebuildFromSources: sourceDocuments.some(item => String(item?.text || "").trim()),
                 parsed: restoredParsed,
                 officeContacts: restoredOfficeContacts,
                 recipients: restoredRecipients,

@@ -413,6 +413,14 @@ test("rebuilds cached recipients from current OCR and removes rejected legacy OC
   assert.ok(page.includes("JSON.stringify(restoredOfficeContacts)"));
 });
 
+
+test("marks restored cached OCR analyses as authoritative rebuilds for the server", () => {
+  const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
+  assert.ok(page.includes("rebuildFromSources: sourceDocuments.some(item => String(item?.text || "").trim())"));
+  assert.ok(page.includes("extractedFromPrimary.actNumber || savedParsed.actNumber"));
+  assert.ok(page.includes("extractedFromPrimary.caseNumber || savedParsed.caseNumber"));
+});
+
 test("defines a pink-red M favicon matching the Majestic brand mark", () => {
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
   assert.ok(page.includes('rel="icon" type="image/svg+xml"'));

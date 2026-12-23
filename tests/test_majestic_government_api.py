@@ -2528,6 +2528,83 @@ if __name__ == "__main__":
         self.assertEqual(admin_tasks["tasks"][0]["completed_by_name"], employee["rpName"])
         self.assertTrue(admin_tasks["tasks"][0]["is_closed"])
 
+
+    def test_task_notice_analysis_rebuild_replaces_stale_ocr_recipients_and_fields(self):
+        employee, _ = self.register()
+        self.assertEqual(self.bootstrap()[0], 201)
+        user_id = self.approve_registered_user(employee)
+
+        status, created = self.call("/api/admin/tasks", {
+            "title": "Пересборка OCR",
+            "description": "Проверить обновление адресатов.",
+            "files": [{
+                "documentName": "court.txt",
+                "fileBase64": base64.b64encode("court source".encode()).decode("ascii"),
+            }],
+            "assignToAll": False,
+            "userIds": [user_id],
+        })
+        self.assertEqual(status, 201, created)
+        task_id = created["task"]["id"]
+        endpoint = f"/api/tasks/{task_id}/analysis"
+
+        self.cookies = {}
+        login_status, login = self.call("/api/auth/login", {
+            "username": employee["username"], "password": employee["password"]
+        })
+        self.assertEqual(login_status, 200, login)
+
+        original = {
+            "documentsRead": 1,
+            "documentsTotal": 1,
+            "failures": [],
+            "parsed": {
+                "caseType": "иск", "documentType": "решение",
+                "usssInstructions": "", "participantClarifications": "",
+                "caseNumber": "1", "court": "Окружной",
+                "actDate": "2026-12-22", "actNumber": "1",
+                "instructionRecipients": [],
+            },
+            "officeContacts": [],
+            "recipients": ["Wal", "YI", "SLAG", "Rd Oly", "Walls", "TH TCT EIT", "Kez Orlov"],
+            "sourceDocuments": [{"name": "court.txt", "text": "old text"}],
+        }
+        status, saved = self.call(endpoint, {"analysis": original})
+        self.assertEqual(status, 200, saved)
+        # Existing GET repairs obvious legacy fragments even before browser rebuild.
+        status, loaded = self.call(endpoint)
+        self.assertEqual(status, 200, loaded)
+        self.assertEqual(loaded["analysis"]["recipients"], ["Walls", "Kez Orlov"])
+
+        rebuilt = {
+            "rebuildFromSources": True,
+            "documentsRead": 1,
+            "documentsTotal": 1,
+            "failures": [],
+            "parsed": {
+                "caseType": "иск", "documentType": "определение",
+                "usssInstructions": "Обязать USSS уведомить Newd Ove.",
+                "participantClarifications": "",
+                "caseNumber": "DC-830", "court": "Окружной",
+                "actDate": "2026-12-23", "actNumber": "VS-2026-0001",
+                "instructionRecipients": ["Newd Ove"],
+            },
+            "officeContacts": [],
+            "recipients": ["Newd Ove", "Kez Orlov"],
+            "sourceDocuments": [{"name": "court.txt", "text": "new OCR source"}],
+        }
+        status, result = self.call(endpoint, {"analysis": rebuilt})
+        self.assertEqual(status, 200, result)
+        self.assertTrue(result["saved"])
+        self.assertEqual(result["analysis"]["parsed"]["actNumber"], "VS-2026-0001")
+        self.assertEqual(result["analysis"]["recipients"], ["Newd Ove", "Kez Orlov"])
+        self.assertEqual(result["analysis"]["sourceDocuments"][0]["text"], "new OCR source")
+
+        status, tasks = self.call("/api/tasks")
+        self.assertEqual(status, 200, tasks)
+        self.assertEqual(tasks["tasks"][0]["notice_number"], "VS-2026-0001")
+        self.assertEqual(tasks["tasks"][0]["notice_count"], 2)
+
     def test_staff_task_rejects_more_than_ten_attachments(self):
         self.assertEqual(self.bootstrap()[0], 201)
         files = [

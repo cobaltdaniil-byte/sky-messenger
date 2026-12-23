@@ -4071,6 +4071,14 @@ class Handler(BaseHTTPRequestHandler):
                 return False
             if any(not re.fullmatch(r"[A-Za-z][A-Za-z'-]{1,}", word) for word in words):
                 return False
+            # A single-token RP character name is allowed only when it is a
+            # complete name (e.g. Walis), not a 2-3 letter OCR shard.
+            if len(words) == 1 and (len(words[0]) < 4 or words[0].isupper()):
+                return False
+            # For multi-part names, reject clipped tokens and all-caps OCR noise
+            # such as "Rd Oly" or "TH TCT EIT".
+            if len(words) > 1 and (any(len(word) < 3 for word in words) or all(word.isupper() for word in words)):
+                return False
             institutional_words = {
                 "united", "states", "america", "american", "secret", "service",
                 "supreme", "district", "court", "state", "san", "andreas", "of",
@@ -4210,6 +4218,14 @@ class Handler(BaseHTTPRequestHandler):
         return {"analysis": analysis, "created_at": int(row["created_at"])}
 
     def save_task_notice_analysis(self, task_id: int, user_id: int, raw_analysis: dict):
+        rebuild_from_sources = (
+            isinstance(raw_analysis, dict)
+            and raw_analysis.get("rebuildFromSources") is True
+            and any(
+                isinstance(item, dict) and str(item.get("text") or "").strip()
+                for item in raw_analysis.get("sourceDocuments", [])
+            )
+        )
         analysis = self.normalize_task_notice_analysis(raw_analysis)
         encoded = json.dumps(analysis, ensure_ascii=False, separators=(",", ":"))
         if len(encoded.encode("utf-8")) > MAX_TASK_ANALYSIS_BYTES:
@@ -4239,37 +4255,55 @@ class Handler(BaseHTTPRequestHandler):
                 previous_parsed = previous_analysis.get("parsed")
                 if not isinstance(previous_parsed, dict):
                     previous_parsed = {}
-                merged_parsed = dict(analysis["parsed"])
-                for key, previous_value in previous_parsed.items():
-                    if key == "court":
-                        # Court classification is re-derived from the primary
-                        # document text and must be allowed to correct old OCR.
-                        continue
-                    if str(previous_value or "").strip():
-                        merged_parsed[key] = previous_value
-                if analysis["parsed"].get("court"):
-                    merged_parsed["court"] = analysis["parsed"]["court"]
 
-                previous_recipients = previous_analysis.get("recipients")
-                merged_recipients = list(previous_recipients) if isinstance(previous_recipients, list) else []
-                merged_recipients.extend(analysis["recipients"])
-                previous_contacts = previous_analysis.get("officeContacts")
-                merged_contacts = list(previous_contacts) if isinstance(previous_contacts, list) else []
-                merged_contacts.extend(analysis["officeContacts"])
                 previous_sources = previous_analysis.get("sourceDocuments")
                 merged_sources = (
-                    previous_sources if isinstance(previous_sources, list) and previous_sources
-                    else analysis["sourceDocuments"]
+                    analysis["sourceDocuments"]
+                    if rebuild_from_sources
+                    else (
+                        previous_sources if isinstance(previous_sources, list) and previous_sources
+                        else analysis["sourceDocuments"]
+                    )
                 )
-                merged_analysis = self.normalize_task_notice_analysis({
-                    **analysis,
-                    "parsed": merged_parsed,
-                    "recipients": merged_recipients,
-                    "officeContacts": merged_contacts,
-                    "sourceDocuments": merged_sources,
-                    "documentsRead": max(int(previous_analysis.get("documentsRead") or 0), analysis["documentsRead"]),
-                    "documentsTotal": max(int(previous_analysis.get("documentsTotal") or 0), analysis["documentsTotal"]),
-                })
+                if rebuild_from_sources:
+                    # Reprocessing archived OCR is authoritative: replace stale
+                    # parsed fields, OCR-derived recipients, and office contacts.
+                    # Keep archive/count metadata when the older entry is fuller.
+                    merged_analysis = self.normalize_task_notice_analysis({
+                        **analysis,
+                        "sourceDocuments": merged_sources,
+                        "documentsRead": max(int(previous_analysis.get("documentsRead") or 0), analysis["documentsRead"]),
+                        "documentsTotal": max(int(previous_analysis.get("documentsTotal") or 0), analysis["documentsTotal"]),
+                    })
+                else:
+                    # Incremental saves still merge across the ordinary document
+                    # analysis flow so partial/legacy clients remain compatible.
+                    merged_parsed = dict(analysis["parsed"])
+                    for key, previous_value in previous_parsed.items():
+                        if key == "court":
+                            # Court classification is re-derived from the primary
+                            # document text and must be allowed to correct old OCR.
+                            continue
+                        if str(previous_value or "").strip():
+                            merged_parsed[key] = previous_value
+                    if analysis["parsed"].get("court"):
+                        merged_parsed["court"] = analysis["parsed"]["court"]
+
+                    previous_recipients = previous_analysis.get("recipients")
+                    merged_recipients = list(previous_recipients) if isinstance(previous_recipients, list) else []
+                    merged_recipients.extend(analysis["recipients"])
+                    previous_contacts = previous_analysis.get("officeContacts")
+                    merged_contacts = list(previous_contacts) if isinstance(previous_contacts, list) else []
+                    merged_contacts.extend(analysis["officeContacts"])
+                    merged_analysis = self.normalize_task_notice_analysis({
+                        **analysis,
+                        "parsed": merged_parsed,
+                        "recipients": merged_recipients,
+                        "officeContacts": merged_contacts,
+                        "sourceDocuments": merged_sources,
+                        "documentsRead": max(int(previous_analysis.get("documentsRead") or 0), analysis["documentsRead"]),
+                        "documentsTotal": max(int(previous_analysis.get("documentsTotal") or 0), analysis["documentsTotal"]),
+                    })
                 merged_encoded = json.dumps(
                     merged_analysis, ensure_ascii=False, separators=(",", ":")
                 )
