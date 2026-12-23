@@ -467,7 +467,7 @@ test("uses alternate local OCR modes when the first image result lacks core docu
   assert.ok(page.includes("recognizeCanvasWithFallback(worker, source)"));
   assert.ok(page.includes("majestic-ai.browser.js?v=20261223-classic-v1"));
   assert.ok(page.includes("function formatPaddleOcrItems(items)"));
-  assert.ok(page.includes("TASK_OCR_VERSION = \"20261223-ppocrv5-browser-classic-v2\""));
+  assert.ok(page.includes("TASK_OCR_VERSION = \"20261223-ppocrv5-browser-classic-v3-serialized\""));
   assert.ok(page.includes("window.setTimeout(() =>"));
   assert.ok(page.includes("Модуль анализа документов не запустился"));
   assert.ok(page.includes("window.__majesticModuleLoadError"));
@@ -909,7 +909,7 @@ test("staff portal wires local PP-OCRv5 first and keeps Tesseract as fallback", 
   assert.match(page, /textDetectionModelName: "PP-OCRv5_mobile_det"/);
   assert.match(page, /recognizeCanvasWithPreferredEngine/);
   assert.match(page, /recognizeCanvasWithFallback\(worker, source\)/);
-  assert.match(page, /20261223-ppocrv5-browser-classic-v2/);
+  assert.match(page, /20261223-ppocrv5-browser-classic-v3-serialized/);
 });
 
 test("PaddleOCR model installer pins upstream weights and emits uncompressed ustar archives", () => {
@@ -954,7 +954,7 @@ test("classic parser bootstrap reports missing bundle and deduplicates task-list
 
 test("incomplete saved OCR analyses are reprocessed after the task OCR version changes", () => {
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
-  assert.match(page, /const TASK_OCR_VERSION = "20261223-ppocrv5-browser-classic-v2"/);
+  assert.match(page, /const TASK_OCR_VERSION = "20261223-ppocrv5-browser-classic-v3-serialized"/);
   assert.match(page, /saved\.analysis\.ocrVersion !== TASK_OCR_VERSION/);
   assert.match(page, /rebuildFromSources: true/);
 });
@@ -971,7 +971,7 @@ test("each task card can force a complete re-recognition from original attachmen
   assert.ok(start >= 0 && end > start, "task analyzer must be present");
   const analyzer = page.slice(start,end);
   assert.ok(analyzer.includes("if (forceRecognition) taskAnalysisCache.delete(cacheKey)"));
-  assert.ok(analyzer.includes("buildTaskAnalysis(task,status)"));
+  assert.ok(analyzer.includes("queueTaskAnalysis(task,status)"));
   assert.ok(analyzer.includes("generated.documentsRead === generated.documentsTotal"));
   assert.ok(analyzer.includes("rebuildFromSources: true"));
   assert.ok(analyzer.includes("ocrVersion: TASK_OCR_VERSION"));
