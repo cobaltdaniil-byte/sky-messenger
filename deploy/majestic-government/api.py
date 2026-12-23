@@ -4233,16 +4233,49 @@ class Handler(BaseHTTPRequestHandler):
                     previous_analysis = json.loads(existing["analysis_json"])
                 except (TypeError, json.JSONDecodeError):
                     previous_analysis = {}
-                # Backfill only the OCR text archive for legacy rows. Do not replace
-                # their already reviewed recipients, identifiers, or notice wording.
-                if analysis["sourceDocuments"] and not previous_analysis.get("sourceDocuments"):
-                    previous_analysis["sourceDocuments"] = analysis["sourceDocuments"]
-                    merged_analysis = self.normalize_task_notice_analysis(previous_analysis)
-                    merged_encoded = json.dumps(
-                        merged_analysis, ensure_ascii=False, separators=(",", ":")
-                    )
-                    if len(merged_encoded.encode("utf-8")) > MAX_TASK_ANALYSIS_BYTES:
-                        raise ValueError("Архив распознанных документов превышает допустимый размер.")
+                if not isinstance(previous_analysis, dict):
+                    previous_analysis = {}
+
+                previous_parsed = previous_analysis.get("parsed")
+                if not isinstance(previous_parsed, dict):
+                    previous_parsed = {}
+                merged_parsed = dict(analysis["parsed"])
+                for key, previous_value in previous_parsed.items():
+                    if key == "court":
+                        # Court classification is re-derived from the primary
+                        # document text and must be allowed to correct old OCR.
+                        continue
+                    if str(previous_value or "").strip():
+                        merged_parsed[key] = previous_value
+                if analysis["parsed"].get("court"):
+                    merged_parsed["court"] = analysis["parsed"]["court"]
+
+                previous_recipients = previous_analysis.get("recipients")
+                merged_recipients = list(previous_recipients) if isinstance(previous_recipients, list) else []
+                merged_recipients.extend(analysis["recipients"])
+                previous_contacts = previous_analysis.get("officeContacts")
+                merged_contacts = list(previous_contacts) if isinstance(previous_contacts, list) else []
+                merged_contacts.extend(analysis["officeContacts"])
+                previous_sources = previous_analysis.get("sourceDocuments")
+                merged_sources = (
+                    previous_sources if isinstance(previous_sources, list) and previous_sources
+                    else analysis["sourceDocuments"]
+                )
+                merged_analysis = self.normalize_task_notice_analysis({
+                    **analysis,
+                    "parsed": merged_parsed,
+                    "recipients": merged_recipients,
+                    "officeContacts": merged_contacts,
+                    "sourceDocuments": merged_sources,
+                    "documentsRead": max(int(previous_analysis.get("documentsRead") or 0), analysis["documentsRead"]),
+                    "documentsTotal": max(int(previous_analysis.get("documentsTotal") or 0), analysis["documentsTotal"]),
+                })
+                merged_encoded = json.dumps(
+                    merged_analysis, ensure_ascii=False, separators=(",", ":")
+                )
+                if len(merged_encoded.encode("utf-8")) > MAX_TASK_ANALYSIS_BYTES:
+                    raise ValueError("Архив распознанных документов превышает допустимый размер.")
+                if merged_encoded != existing["analysis_json"]:
                     db.execute(
                         "UPDATE staff_task_notice_analyses SET analysis_json = ? WHERE task_id = ?",
                         (merged_encoded, task_id),
