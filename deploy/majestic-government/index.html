@@ -1531,6 +1531,7 @@
         }
       }
 
+      // Shared number widget: saved phones are shown with copy/edit actions; empty entries can be added in place.
       function createPersonNumberControl(name, options = {}) {
         const key = normalizePersonKey(name);
         const initialNumber = String(options.initialNumber || "").trim();
