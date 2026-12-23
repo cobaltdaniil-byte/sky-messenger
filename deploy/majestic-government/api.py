@@ -1424,7 +1424,16 @@ def _validate_task_instruction_analysis(raw: dict, source_text: str) -> dict | N
             evidence = clean(item.get("evidence"), 280)
             if not name or kind not in {"person", "organization", "department", "group"}:
                 continue
-            if _normalized_task_source_text(name) not in source or not quote_is_grounded(evidence):
+            normalized_name = _normalized_task_source_text(name)
+            normalized_evidence = _normalized_task_source_text(evidence)
+            if normalized_name not in source or not quote_is_grounded(evidence):
+                continue
+            # The quoted evidence itself must name the recipient and contain a
+            # concrete notification/dispatch verb. Merely naming someone nearby
+            # (for example, in the signature) is not sufficient.
+            if normalized_name not in normalized_evidence or not re.search(
+                r"(?:уведом|извест|направ|отправ|вруч|сообщ|переда)", normalized_evidence
+            ):
                 continue
             if kind == "person":
                 words = name.split()
