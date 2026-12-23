@@ -1884,6 +1884,19 @@ class Tests(unittest.TestCase):
 
 
 
+    def test_task_history_uses_case_number_and_minimal_admin_summary(self):
+        root = pathlib.Path(__file__).resolve().parents[1] / "deploy" / "majestic-government"
+        staff_page = (root / "index.html").read_text(encoding="utf-8")
+        admin_page = (root / "admin.html").read_text(encoding="utf-8")
+
+        self.assertIn("title.textContent = task.notice_number || task.title;", staff_page)
+        self.assertIn("cardTitle.textContent = parsed.actNumber;", staff_page)
+        self.assertNotIn("taskDate(task.completed_at)", staff_page)
+        self.assertIn("title.textContent = task.notice_number || task.title;", admin_page)
+        self.assertIn("card.append(title,meta);", admin_page)
+        self.assertNotIn("card.append(title,meta,description,attachments,actions);", admin_page)
+        self.assertIn("ЗАКРЫТО ДЛЯ ВСЕХ ПОСЛЕ ПЕРВОГО ВЫПОЛНЕНИЯ", admin_page)
+
     def test_completed_task_summaries_are_attached_to_visible_metadata_blocks(self):
         root = pathlib.Path(__file__).resolve().parents[1] / "deploy" / "majestic-government"
         staff_page = (root / "index.html").read_text(encoding="utf-8")
