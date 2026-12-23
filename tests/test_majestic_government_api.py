@@ -2535,7 +2535,7 @@ if __name__ == "__main__":
             "username": employee["username"], "password": employee["password"]
         })
         self.assertEqual(status, 200)
-        valid_model_result = {
+        valid_model_result = service._validate_task_instruction_analysis({
             "summary": "Уведомить Nero Cardero о заседании и подготовить копию решения.",
             "actions": [{
                 "title": "Подготовить копию решения",
@@ -2549,6 +2549,7 @@ if __name__ == "__main__":
                 "kind": "person",
                 "reason": "Текст прямо поручает USSS уведомить этого человека.",
                 "evidence": "USSS обязан уведомить Nero Cardero о заседании",
+                "explicit_notice": True,
             }, {
                 "name": "John Smith",
                 "kind": "person",
@@ -2557,9 +2558,8 @@ if __name__ == "__main__":
                 "explicit_notice": True,
             }],
             "uncertainties": [],
-        }
-        refreshed_model_result = {
-            **valid_model_result,
+        }, "Описание и инструкция:\n" + description)
+        refreshed_model_result = service._validate_task_instruction_analysis({
             "summary": "Уведомить Nero Cardero и передать ему копию решения.",
             "actions": [{
                 "title": "Передать копию решения",
@@ -2568,7 +2568,15 @@ if __name__ == "__main__":
                 "timing": "",
                 "evidence": "Сотрудник USSS обязан передать копию решения",
             }],
-        }
+            "recipients": [{
+                "name": "Nero Cardero",
+                "kind": "person",
+                "reason": "Текст прямо поручает USSS уведомить этого человека.",
+                "evidence": "USSS обязан уведомить Nero Cardero о заседании",
+                "explicit_notice": True,
+            }],
+            "uncertainties": [],
+        }, "Описание и инструкция:\n" + updated_description)
         with mock.patch.object(
             service,
             "_call_task_instruction_model",
