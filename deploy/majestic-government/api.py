@@ -4849,7 +4849,7 @@ class Handler(BaseHTTPRequestHandler):
                 "message": "Документ обработан локально на сервере MAJESTIC GOVERNMENT.",
             })
             return
-        task_ocr_match = re.fullmatch(r"/api/tasks/(\\d+)/ocr", path)
+        task_ocr_match = re.fullmatch(r"/api/tasks/(\d+)/ocr", path)
         if task_ocr_match:
             user = self.require_user()
             if not user:
