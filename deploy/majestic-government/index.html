@@ -1579,14 +1579,6 @@
           return;
         }
 
-        if (!number && personNumberLookupPending.has(key) && !isEditing) {
-          const pending = document.createElement("span");
-          pending.className = "person-number-status";
-          pending.textContent = "Проверяем базу…";
-          control.append(pending);
-          return;
-        }
-
         const input = document.createElement("input");
         input.type = "text";
         input.className = "person-number-input";
@@ -1639,6 +1631,8 @@
         status.dataset.lookupFor = key;
         if (control.dataset.lookupError === "true") {
           status.textContent = "Не удалось загрузить из базы";
+        } else if (personNumberLookupPending.has(key)) {
+          status.textContent = "Проверяем базу…";
         } else if (personNumberLookupDone.has(key)) {
           status.textContent = "В базе номера нет";
         } else if (isEditing) {
