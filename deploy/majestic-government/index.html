@@ -1893,13 +1893,23 @@
         if (!recognitionWorkerPromise) {
           recognitionWorkerPromise = (async () => {
             await loadScript('tesseractScript', 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js', () => Boolean(window.Tesseract));
-            return window.Tesseract.createWorker('rus+eng', 1, {
+            // Use Google's most accurate official LSTM language models instead of
+            // the smaller fast defaults. The document image itself stays in-browser.
+            const worker = await window.Tesseract.createWorker('rus+eng', 1, {
+              langPath: 'https://cdn.jsdelivr.net/gh/tesseract-ocr/tessdata_best@main',
+              gzip: false,
               logger: message => {
                 if (message.status === 'recognizing text' && Number.isFinite(message.progress)) {
                   $('aiStatus').textContent = 'Распознавание текста: ' + Math.round(message.progress * 100) + '%';
                 }
               }
             });
+            await worker.setParameters({
+              preserve_interword_spaces: '1',
+              user_defined_dpi: '300',
+              tessedit_pageseg_mode: '3'
+            });
+            return worker;
           })().catch(error => {
             recognitionWorkerPromise = null;
             throw error;
@@ -1984,6 +1994,49 @@
         return canvas;
       }
 
+      function normalizeOcrOverlapLine(value) {
+        return String(value || "")
+          .toLocaleLowerCase("ru-RU")
+          .replace(/[^a-zа-яё0-9]/giu, "");
+      }
+
+      function similarOcrOverlapLines(left, right) {
+        const a = normalizeOcrOverlapLine(left);
+        const b = normalizeOcrOverlapLine(right);
+        if (!a || !b) return false;
+        if (a === b) return true;
+        if (Math.min(a.length, b.length) < 10 ||
+            Math.min(a.length, b.length) / Math.max(a.length, b.length) < 0.78) return false;
+        const grams = value => {
+          const result = new Set();
+          for (let index = 0; index < value.length - 1; index += 1) {
+            result.add(value.slice(index, index + 2));
+          }
+          return result;
+        };
+        const leftGrams = grams(a);
+        const rightGrams = grams(b);
+        let shared = 0;
+        for (const gram of leftGrams) if (rightGrams.has(gram)) shared += 1;
+        return (2 * shared) / (leftGrams.size + rightGrams.size) >= 0.9;
+      }
+
+      // Overlapping strips protect small print, but duplicated border lines must
+      // be removed before the document parser sees them.
+      function mergeOverlappingOcrSections(sections) {
+        const output = [];
+        for (const section of sections) {
+          for (const line of String(section || "").split(/\r?\n/u)) {
+            const trimmed = line.trim();
+            if (!trimmed) continue;
+            const duplicate = trimmed.length >= 8 &&
+              output.slice(-36).some(previous => similarOcrOverlapLines(previous, trimmed));
+            if (!duplicate) output.push(trimmed);
+          }
+        }
+        return output.join("\n");
+      }
+
       // Tall, narrow scans are OCRed in overlapping strips so each line occupies
       // more of the recognition viewport instead of shrinking into a full-page image.
       async function recognizeCanvasInSections(worker, source) {
@@ -2037,7 +2090,7 @@
             header.height = 1;
           }
         }
-        return recognized.join('\n');
+        return mergeOverlappingOcrSections(recognized);
       }
 
       function scoreCourtOcrCandidate(value) {
@@ -2064,8 +2117,11 @@
           // Retry both the enhanced grayscale image and its thresholded
           // copy. Sparse captions and dense participant blocks often need
           // different Tesseract segmentation modes.
-          for (const canvas of [source, binaryCanvas]) {
-            for (const mode of ['6', '11']) {
+          for (const [canvas, modes] of [
+            [source, ['4', '6', '11', '12']],
+            [binaryCanvas, ['6', '11']]
+          ]) {
+            for (const mode of modes) {
               try {
                 await worker.setParameters({ tessedit_pageseg_mode: mode });
                 const result = await worker.recognize(canvas);
