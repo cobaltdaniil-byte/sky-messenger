@@ -8,6 +8,7 @@ on:
       - "docs/majestic-legal-corpus.json"
       - "docs/administrative-code.md"
       - "tests/test_majestic_government_api.py"
+      - "tests/test_ocr_engine.py"
       - "test/majestic-ai-parser.test.mjs"
       - ".github/workflows/majestic-government-ci.yml"
   pull_request:
@@ -18,6 +19,7 @@ on:
       - "docs/majestic-legal-corpus.json"
       - "docs/administrative-code.md"
       - "tests/test_majestic_government_api.py"
+      - "tests/test_ocr_engine.py"
       - "test/majestic-ai-parser.test.mjs"
 
 permissions:
@@ -151,7 +153,7 @@ jobs:
               subprocess.run(["node", "--check", script_file.name], check=True)
           parser_text = Path("deploy/majestic-government/majestic-ai.js").read_text(encoding="utf-8")
           browser_parser = re.sub(r"\bexport\s+(?=(?:const|function)\b)", "", parser_text)
-          browser_parser += "\n;window.MajesticAI = Object.freeze({ splitRecipientInput, deduplicateRecipients, extractNamedRecipients, formatPaddleOcrItems, parseCourtDocuments });\n"
+          browser_parser += "\n;window.MajesticAI = Object.freeze({ splitRecipientInput, deduplicateRecipients, extractNamedRecipients, parseCourtDocuments });\n"
           with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8") as browser_file:
               browser_file.write(browser_parser)
               browser_file.flush()
@@ -261,7 +263,7 @@ jobs:
               raise SystemExit("Missing: " + ", ".join(missing) + "; forbidden in staff page/API: " + ", ".join(forbidden))
           if 'location = /admin' not in installer or 'admin.html' not in installer:
               raise SystemExit("Nginx installer does not publish /admin.")
-          if 'client_max_body_size 60m' not in installer or 'proxy_read_timeout 120s' not in installer:
+          if 'client_max_body_size 60m' not in installer or 'proxy_read_timeout 600s' not in installer:
               raise SystemExit("Nginx API route upload limits are missing.")
           required_task_attachments = [
               "MAX_TASK_FILES = 10", "MAX_TASK_TOTAL_BYTES = 40 * 1024 * 1024",
@@ -271,7 +273,7 @@ jobs:
               'task.documents', '/documents/',
               'От: Директор USSS', 'task-notice-panel',
               'window.__majesticAnalyzeTaskCard', 'parseCourtDocuments(sourceText)',
-              'Копировать все уведомления', 'taskAnalysisQueue', 'paddleOcrInferenceQueue', 'predictWithPaddleOcr', 'queueTaskAnalysis',
+              'Копировать все уведомления', 'taskAnalysisQueue', 'queueTaskAnalysis',
               'def edit_staff_task', 'admin-task-edit:', 'removeDocumentIds',
               'openTaskEditor', 'Сохранить изменения', 'instructionRecipients',
               'A named person mentioned in an operative USSS assignment',
@@ -284,9 +286,13 @@ jobs:
               "Обновить распознавание", "window.__majesticAnalyzeTaskCard(task,noticePanel,{force:true})",
               "generated.documentsRead === generated.documentsTotal", "rebuildFromSources: true",
               "majestic:task-analysis-error", "majestic-ai.browser.js", "window.MajesticAI",
-              "20261223-ppocrv5-browser-classic-v3-serialized", "Ожидаем загрузки классического парсера документов",
+              "20261223-rapidocr-server-v1", "Ожидаем загрузки классического парсера документов",
               "taskCenterLoadPromise", "loadTaskCenterOnce()",
               "browser_ai_source = re.sub", "atomic_write(browser_ai_path, browser_ai)",
+              "/api/ocr", "task_document_ocr_match", "recognize_manual_document",
+              "recognize_task_documents", "RapidOCR 3.10.1", "PP-OCRv5 eslav",
+              "ocr_engine.py", "rapidocr-config.yaml", "rapidocr download_models --config",
+              "local_ocr_ready", "Russian-English OCR smoke test failed",
           ]
           missing_task_attachments = [
               marker for marker in required_task_attachments
