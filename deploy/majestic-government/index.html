@@ -429,7 +429,21 @@
     .task-card-title{color:#302833;font-size:13px;font-weight:850;line-height:1.45}
     .task-status{flex:0 0 auto;padding:5px 8px;border-radius:999px;background:#fff0f4;color:#c90048;font-size:8px;font-weight:900;letter-spacing:.08em}
     .task-card.completed .task-status{background:#e8f4ec;color:#39734c}
-    .task-card-description{margin:9px 0 0;color:#5f5962;font-size:11px;line-height:1.65;white-space:pre-wrap}
+        .task-instruction-summary{margin:0 0 13px;padding:13px;border:1px solid #efc3d1;border-radius:12px;background:linear-gradient(145deg,#fff8fa,#fff)}
+    .task-instruction-summary-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:9px}
+    .task-instruction-summary-title{color:#9e1745;font-size:12px;font-weight:900}
+    .task-instruction-refresh{min-height:31px;padding:0 9px;border:1px solid #e8b6c7;border-radius:8px;background:#fff;color:#b9154d;font-size:10px;font-weight:800}
+    .task-instruction-refresh:disabled{opacity:.6;cursor:wait}
+    .task-instruction-summary-text{color:#39323a;font-size:12px;line-height:1.65;white-space:pre-wrap}
+    .task-instruction-list{display:grid;gap:8px;margin-top:10px}
+    .task-instruction-item{padding:9px;border:1px solid #eee5e9;border-radius:9px;background:#fff}
+    .task-instruction-item-title{color:#38313a;font-size:11px;font-weight:850}
+    .task-instruction-item-detail{margin-top:4px;color:#625b64;font-size:11px;line-height:1.6;white-space:pre-wrap}
+    .task-instruction-item-meta{margin-top:5px;color:#8b6575;font-size:10px;line-height:1.5}
+    .task-instruction-evidence{margin-top:5px;padding-left:8px;border-left:2px solid #e8b6c7;color:#81747c;font-size:10px;line-height:1.5}
+    .task-instruction-subhead{margin-top:12px;color:#8e2149;font-size:11px;font-weight:900}
+    .task-instruction-empty{margin-top:7px;padding:9px;border-radius:9px;background:#fff4f7;color:#85556a;font-size:10px;line-height:1.55}
+.task-card-description{margin:9px 0 0;color:#5f5962;font-size:11px;line-height:1.65;white-space:pre-wrap}
     .task-card-meta{margin-top:8px;color:#9296a0;font-size:9px;line-height:1.5}
     .task-card-meta>.task-completion-summary{margin-top:7px;color:#c90048;font-size:10px;font-weight:850}
     .task-card-actions{display:flex;align-items:center;flex-wrap:wrap;gap:9px;margin-top:12px}
@@ -1112,7 +1126,7 @@
         noticePanel.dataset.taskId = String(task.id);
         const noticeHeading = document.createElement("div");
         noticeHeading.className = "task-notice-heading";
-        noticeHeading.textContent = "Уведомления по документам";
+        noticeHeading.textContent = "Анализ задания и уведомления";
         const noticeStatus = document.createElement("div");
         noticeStatus.className = "task-notice-status";
         noticeStatus.textContent = completed
@@ -2495,6 +2509,146 @@
         };
       }
 
+      function renderTaskInstructionSummary(panel, result, content) {
+        const section = document.createElement("section");
+        section.className = "task-instruction-summary";
+        const head = document.createElement("div");
+        head.className = "task-instruction-summary-head";
+        const title = document.createElement("div");
+        title.className = "task-instruction-summary-title";
+        title.textContent = "Суть задания и инструкция";
+        const refresh = document.createElement("button");
+        refresh.type = "button";
+        refresh.className = "task-instruction-refresh";
+        refresh.textContent = "Обновить разбор";
+        refresh.title = "Повторно проанализировать описание, инструкцию и сохранённый текст документов.";
+        refresh.addEventListener("click", async () => {
+          refresh.disabled = true;
+          refresh.textContent = "Анализируем…";
+          try {
+            const refreshed = await taskInstructionApi(panel.dataset.taskId, true);
+            renderTaskNoticePanel(panel, {
+              ...result,
+              instructionAnalysis: refreshed.analysis,
+              instructionAnalysisError: ""
+            });
+          } catch (error) {
+            const warning = section.querySelector(".task-instruction-empty") || document.createElement("div");
+            warning.className = "task-instruction-empty";
+            warning.textContent = error?.message || "Не удалось обновить разбор.";
+            if (!warning.parentElement) section.append(warning);
+          } finally {
+            refresh.disabled = false;
+            refresh.textContent = "Обновить разбор";
+          }
+        });
+        head.append(title, refresh);
+        section.append(head);
+
+        if (result.instructionAnalysisError) {
+          const warning = document.createElement("div");
+          warning.className = "task-instruction-empty";
+          warning.textContent = result.instructionAnalysisError;
+          section.append(warning);
+          content.append(section);
+          return;
+        }
+        const analysis = result.instructionAnalysis;
+        if (!analysis || typeof analysis !== "object") {
+          const waiting = document.createElement("div");
+          waiting.className = "task-instruction-empty";
+          waiting.textContent = "Разбор описания и инструкции пока не готов.";
+          section.append(waiting);
+          content.append(section);
+          return;
+        }
+        const summary = document.createElement("div");
+        summary.className = "task-instruction-summary-text";
+        summary.textContent = analysis.summary || "Краткую суть не удалось сформулировать.";
+        section.append(summary);
+
+        const actions = Array.isArray(analysis.actions) ? analysis.actions : [];
+        if (actions.length) {
+          const actionHeading = document.createElement("div");
+          actionHeading.className = "task-instruction-subhead";
+          actionHeading.textContent = "Что необходимо сделать";
+          const list = document.createElement("div");
+          list.className = "task-instruction-list";
+          actions.forEach((action, index) => {
+            const item = document.createElement("article");
+            item.className = "task-instruction-item";
+            const itemTitle = document.createElement("div");
+            itemTitle.className = "task-instruction-item-title";
+            itemTitle.textContent = (index + 1) + ". " + (action.title || "Действие");
+            const detail = document.createElement("div");
+            detail.className = "task-instruction-item-detail";
+            detail.textContent = action.detail || "";
+            item.append(itemTitle, detail);
+            const metaParts = [];
+            if (action.responsible) metaParts.push("Ответственный: " + action.responsible);
+            if (action.timing) metaParts.push("Срок/условие: " + action.timing);
+            if (metaParts.length) {
+              const meta = document.createElement("div");
+              meta.className = "task-instruction-item-meta";
+              meta.textContent = metaParts.join(" · ");
+              item.append(meta);
+            }
+            if (action.evidence) {
+              const evidence = document.createElement("div");
+              evidence.className = "task-instruction-evidence";
+              evidence.textContent = "Основание в тексте: «" + action.evidence + "»";
+              item.append(evidence);
+            }
+            list.append(item);
+          });
+          section.append(actionHeading, list);
+        }
+
+        const recipients = Array.isArray(analysis.recipients) ? analysis.recipients : [];
+        const recipientHeading = document.createElement("div");
+        recipientHeading.className = "task-instruction-subhead";
+        recipientHeading.textContent = "Кому направить уведомление";
+        section.append(recipientHeading);
+        if (recipients.length) {
+          const list = document.createElement("div");
+          list.className = "task-instruction-list";
+          recipients.forEach((recipient, index) => {
+            const item = document.createElement("article");
+            item.className = "task-instruction-item";
+            const name = document.createElement("div");
+            name.className = "task-instruction-item-title";
+            name.textContent = (index + 1) + ". " + recipient.name;
+            const reason = document.createElement("div");
+            reason.className = "task-instruction-item-detail";
+            reason.textContent = recipient.reason || "В тексте прямо указан как адресат.";
+            const evidence = document.createElement("div");
+            evidence.className = "task-instruction-evidence";
+            evidence.textContent = "Основание: «" + (recipient.evidence || "") + "»";
+            item.append(name, reason, evidence);
+            list.append(item);
+          });
+          section.append(list);
+        } else {
+          const empty = document.createElement("div");
+          empty.className = "task-instruction-empty";
+          empty.textContent = "В тексте не подтверждено, кому направлять уведомление. Просто упомянутые имена не включены в список адресатов.";
+          section.append(empty);
+        }
+
+        const uncertainties = Array.isArray(analysis.uncertainties) ? analysis.uncertainties : [];
+        if (uncertainties.length) {
+          const note = document.createElement("div");
+          note.className = "task-instruction-empty";
+          note.textContent = "Нужно проверить вручную: " + uncertainties.join("; ");
+          section.append(note);
+        }
+        const disclaimer = document.createElement("div");
+        disclaimer.className = "task-instruction-item-meta";
+        disclaimer.textContent = "Это подготовленный разбор текста, а не отправка уведомлений. Перед отправкой проверьте адресатов.";
+        section.append(disclaimer);
+        content.append(section);
+      }
+
       function renderTaskNoticePanel(panel, result) {
         const status = panel.querySelector(".task-notice-status");
         const content = panel.querySelector(".task-notice-content");
@@ -2502,6 +2656,7 @@
         taskAnalysisDataByPanel.set(panel, result);
         panel.dataset.analysisReady = "true";
         content.replaceChildren();
+        renderTaskInstructionSummary(panel, result, content);
         if (result.error) {
           status.textContent = "Не удалось подготовить уведомления.";
           if (result.ocrWarnings?.length) {
@@ -2728,6 +2883,49 @@
         }
       }
 
+      async function taskInstructionApi(taskId, refresh = false) {
+        const controller = new AbortController();
+        const timeout = window.setTimeout(() => controller.abort(), 100000);
+        try {
+          const response = await fetch(
+            "/api/tasks/" + encodeURIComponent(taskId) + "/instruction-analysis",
+            {
+              method: "POST",
+              credentials: "same-origin",
+              cache: "no-store",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ refresh: refresh === true }),
+              signal: controller.signal
+            }
+          );
+          const responseText = await response.text();
+          const contentType = response.headers.get("content-type") || "не указан";
+          let data = {};
+          if (responseText) {
+            try { data = JSON.parse(responseText); } catch { data = {}; }
+          }
+          if (!response.ok) {
+            throw new Error(
+              (typeof data.error === "string" && data.error.trim()) ||
+              "Анализ описания и инструкции вернул HTTP " + response.status + " (" + contentType + ")."
+            );
+          }
+          if (!contentType.toLowerCase().includes("application/json") ||
+              !data || typeof data !== "object" || Array.isArray(data) ||
+              !data.analysis || typeof data.analysis !== "object") {
+            throw new Error("Сервер вернул некорректный результат анализа задания.");
+          }
+          return data;
+        } catch (error) {
+          if (controller.signal.aborted) {
+            throw new Error("ИИ не ответил вовремя. Повторите анализ текста задания.");
+          }
+          throw error;
+        } finally {
+          window.clearTimeout(timeout);
+        }
+      }
+
       function courtFromPrimaryDocument(sourceDocuments) {
         const primary = Array.isArray(sourceDocuments)
           ? sourceDocuments.find(item => String(item?.text || "").trim())
@@ -2943,11 +3141,24 @@
         }
         try {
           const result = await analysis;
-          if (taskAnalysisRunTokenByPanel.get(panel) !== runToken) return result;
-          renderTaskNoticePanel(panel,result);
-          updateTaskCompletionSummary(task,panel,result);
+          let instructionAnalysis = null;
+          let instructionAnalysisError = "";
+          try {
+            const instructionResult = await taskInstructionApi(task.id, false);
+            instructionAnalysis = instructionResult.analysis;
+          } catch (instructionError) {
+            instructionAnalysisError = instructionError?.message || "Не удалось проанализировать описание и инструкцию.";
+          }
+          const displayedResult = {
+            ...result,
+            instructionAnalysis,
+            instructionAnalysisError
+          };
+          if (taskAnalysisRunTokenByPanel.get(panel) !== runToken) return displayedResult;
+          renderTaskNoticePanel(panel,displayedResult);
+          updateTaskCompletionSummary(task,panel,displayedResult);
           if (result.error || result.saveError) taskAnalysisCache.delete(cacheKey);
-          return result;
+          return displayedResult;
         } catch (error) {
           const failed = {
             error: error?.message || "Не удалось разобрать документы задания.",
