@@ -406,7 +406,7 @@ export function formatPaddleOcrItems(items) {
   if (!Array.isArray(items)) return "";
   const boxes = items.map((item, index) => {
     const text = String(item?.text || "")
-      .normalize("NFKC")
+      .normalize("NFC")
       .replace(/\u00a0/g, " ")
       .replace(/\s+/g, " ")
       .trim();
