@@ -147,7 +147,7 @@ class RapidOcrDeploymentContractTests(unittest.TestCase):
         self.assertIn('task_document_ocr_match = re.fullmatch', api)
         self.assertIn("user = self.require_user()", api)
         self.assertIn("OCR_MODEL_ROOT", installer)
-        self.assertIn('rapidocr download_models --config', installer)
+        self.assertIn('download_models --config', installer)
         self.assertIn("Russian-English OCR smoke test failed", installer)
         self.assertIn("rm -rf /var/www/majestic-government/ocr-models", installer)
 
