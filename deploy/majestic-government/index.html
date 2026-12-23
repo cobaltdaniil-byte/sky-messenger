@@ -444,6 +444,10 @@
     .task-instruction-subhead{margin-top:12px;color:#8e2149;font-size:11px;font-weight:900}
     .task-instruction-empty{margin-top:7px;padding:9px;border-radius:9px;background:#fff4f7;color:#85556a;font-size:10px;line-height:1.55}
 .task-card-description{margin:9px 0 0;color:#5f5962;font-size:11px;line-height:1.65;white-space:pre-wrap}
+.task-card-description.is-collapsed{max-height:8.75em;overflow:hidden}
+.task-card-description.is-expanded{max-height:none;overflow:visible}
+.task-card-description-toggle{display:inline-flex;align-items:center;margin-top:5px;padding:2px 0;border:0;background:transparent;color:#b9154d;font-size:11px;font-weight:850;cursor:pointer}
+.task-card-description-toggle:hover{text-decoration:underline}
     .task-card-meta{margin-top:8px;color:#9296a0;font-size:9px;line-height:1.5}
     .task-card-meta>.task-completion-summary{margin-top:7px;color:#c90048;font-size:10px;font-weight:850}
     .task-card-actions{display:flex;align-items:center;flex-wrap:wrap;gap:9px;margin-top:12px}
@@ -982,6 +986,30 @@
         const description = document.createElement("div");
         description.className = "task-card-description";
         description.textContent = task.description || "Дополнительных инструкций нет. Ознакомьтесь с приложенными документами.";
+        const descriptionToggle = document.createElement("button");
+        descriptionToggle.type = "button";
+        descriptionToggle.className = "task-card-description-toggle";
+        descriptionToggle.textContent = "Развернуть";
+        descriptionToggle.setAttribute("aria-expanded", "false");
+        const descriptionMayNeedCollapse = description.textContent.length > 180;
+        description.classList.toggle("is-collapsed", descriptionMayNeedCollapse);
+        descriptionToggle.hidden = !descriptionMayNeedCollapse;
+        descriptionToggle.addEventListener("click", () => {
+          const expanded = description.classList.toggle("is-expanded");
+          description.classList.toggle("is-collapsed", !expanded);
+          descriptionToggle.textContent = expanded ? "Свернуть" : "Развернуть";
+          descriptionToggle.setAttribute("aria-expanded", String(expanded));
+        });
+        requestAnimationFrame(() => {
+          if (!description.isConnected || description.clientHeight === 0) return;
+          const hasOverflow = description.scrollHeight > description.clientHeight + 2;
+          if (!hasOverflow) {
+            description.classList.remove("is-collapsed");
+            descriptionToggle.hidden = true;
+          } else {
+            descriptionToggle.hidden = false;
+          }
+        });
         const documents = Array.isArray(task.documents) && task.documents.length
           ? task.documents
           : [{
@@ -1183,7 +1211,7 @@
         });
         cardActions.prepend(refreshRecognitionButton);
 
-        card.append(head,description,meta,taskMain,cardActions);
+        card.append(head,description,descriptionToggle,meta,taskMain,cardActions);
         let analysisBootstrapTimer = 0;
         const startTaskAnalysis = () => {
           if (typeof window.__majesticAnalyzeTaskCard === "function") {
