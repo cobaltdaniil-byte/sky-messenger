@@ -949,5 +949,5 @@ test("saved task-analysis failures expose HTTP status and response content type"
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
   assert.match(page, /const responseText = await response\.text\(\)/);
   assert.match(page, /response\.headers\.get\(["']content-type["']\)/i);
-  assert.match(page, /HTTP \\?\$\{response\.status\}/);
+  assert.ok(page.includes('response.status + " (" + contentType + ").'));
 });
