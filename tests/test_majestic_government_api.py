@@ -2020,6 +2020,14 @@ class Tests(unittest.TestCase):
         self.assertIn(".task-notice-summary { grid-template-columns: 1fr 1fr; }", page)
 
 
+    def test_task_document_attachment_sender_label_is_d_usss(self):
+        page = (pathlib.Path(__file__).resolve().parents[1]
+                / "deploy" / "majestic-government" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('receivedMeta.textContent = (receivedDate ? "Получили " + receivedDate : "Получили") +', page)
+        self.assertIn('" · D.USSS";', page)
+        self.assertNotIn('" · " + (task.created_by_name || "USSS")', page)
+
+
     def test_task_rows_include_the_original_discord_instruction(self):
         source = (pathlib.Path(__file__).resolve().parents[1]
                   / "deploy" / "majestic-government" / "api.py").read_text(encoding="utf-8")
