@@ -893,6 +893,33 @@ test("rebuilds the issuing court from all saved OCR pages when the caption is on
 });
 
 
+test("UI fallback resolves generic applicant and opposing-party instructions from a named claim caption", () => {
+  const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
+  const start = page.indexOf("function isConfirmedTaskNoticeRecipient(item)");
+  const end = page.indexOf("function getConfirmedTaskNoticeRecipientRecords(result)", start);
+  assert.ok(start >= 0 && end > start, "recipient confirmation and OCR fallback helpers must be present");
+  const context = {};
+  runInNewContext(
+    page.slice(start, end) + "\nthis.resolveRecipients = getOcrGroundedTaskNoticeRecipients;",
+    context
+  );
+  const evidence =
+    "уведомить об настоящем ходатайстве, о настоящем определении и о дальнейших процессуальных действиях " +
+    "всех участников, указанных в настоящем определении, включая заявителя, противоположную сторону, " +
+    "а также иных лиц";
+  const caption =
+    "Исковое заявление в Окружной суд №828 Lin Fox (211225) против (VS) Jared Orlov (249239)";
+  const result = context.resolveRecipients({
+    instructionAnalysis: {
+      actions: [{ evidence, responsible: "USSS employees" }],
+      recipients: []
+    },
+    sourceDocuments: [{ name: "document-EA9CC1.jpeg", text: caption }]
+  });
+  const names = JSON.parse(JSON.stringify(result.map(item => item.name)));
+  assert.deepEqual(names, ["Lin Fox", "Jared Orlov"]);
+});
+
 test("shows saved recipient phone numbers with copy and inline edit controls", () => {
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
   assert.match(page, /function createPersonNumberControl\(name, options = \{\}\)/);
