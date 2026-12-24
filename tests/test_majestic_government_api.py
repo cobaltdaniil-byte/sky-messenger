@@ -3119,5 +3119,16 @@ class Tests(unittest.TestCase):
         self.assertEqual(first_get_status, 200, first_get)
         self.assertEqual(first_get["analysis"]["parsed"]["actNumber"], "SC 811/03")
 
+
+class TestMajesticEagleWatermark(unittest.TestCase):
+    def test_task_header_uses_supplied_eagle_emblem_as_transparent_visual_watermark(self):
+        page = (pathlib.Path(__file__).resolve().parents[1]
+                / "deploy" / "majestic-government" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("background-image: url(\"data:image/webp;base64,", page)
+        self.assertIn("mix-blend-mode: screen;", page)
+        self.assertIn("background-size: auto 148%;", page)
+        self.assertIn("body.has-session #view-tasks .task-page-head::after", page)
+
+
 if __name__ == "__main__":
     unittest.main()
