@@ -1697,12 +1697,13 @@ def _validate_task_instruction_analysis(raw: dict, source_text: str) -> dict | N
 
 
 def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> list[dict]:
-    """Recover explicitly assigned notice recipients from OCR using role-bound, quoted evidence.
+    """Recover the complete unique person-name roster from the attached judicial text.
 
-    This deterministic pass complements the language model. It never turns every
-    name in a case caption into a recipient: a person must be linked to a role in
-    an operative notification clause, and cross-page OCR recovery requires one
-    unique, separately quoted identity for the same role.
+    Explicit instruction/role rules still supply stronger evidence and Discord
+    spellings remain authoritative for conflicting OCR variants. In addition,
+    every full English first-name + surname in the attached judicial documents
+    is included, without requiring a nearby notice verb; explicitly labelled
+    judges and institutional labels are excluded.
     """
     source_items = [
         item for item in source_documents
@@ -1718,15 +1719,40 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
         return []
 
     person_pattern = r"[A-Z][A-Za-z'-]{2,}\s+[A-Z][A-Za-z'-]{2,}"
-    judge_names_global = {
-        " ".join(match.group("name").split()).casefold()
-        for document in documents
-        for match in re.finditer(
-            rf"(?:судья|judge)\s+(?P<name>{person_pattern})",
-            document,
-            re.IGNORECASE,
-        )
+    person_name_stop_words = {
+        "united", "states", "america", "american", "secret", "service",
+        "supreme", "district", "court", "state", "san", "san-andreas",
+        "andreas", "of", "office", "general", "prosecutor", "prosecution",
+        "attorney", "bureau", "administration", "governor", "government",
+        "federal", "plaintiff", "defendant", "applicant", "claimant",
+        "respondent", "judge", "clerk", "secretary", "president",
+        "director", "agent", "officer", "department", "police", "sheriff",
+        "united", "states", "usa", "us", "usss", "fib", "fbi", "lspd",
+        "majestic", "forum", "roleplay", "rp", "order", "sheet", "the",
+        "case", "number", "decision", "judgment", "ruling", "document",
+        "act", "page", "part", "volume", "section", "file", "report",
+        "date", "dated", "revision", "rev", "and",
     }
+    full_name_candidate_re = re.compile(
+        rf"(?<![A-Za-z'-])(?=(?P<name>{person_pattern})(?![A-Za-z'-]))"
+    )
+    judge_names_global = set()
+    judge_label_re = re.compile(
+        r"(?:суд(?:ья|ьи|ью|ьей|ье)|judge)\\b",
+        re.IGNORECASE,
+    )
+    for document in documents:
+        for judge_label in judge_label_re.finditer(document):
+            tail = document[judge_label.end():judge_label.end() + 220]
+            for candidate_match in full_name_candidate_re.finditer(tail):
+                candidate = " ".join(candidate_match.group("name").split())
+                if any(
+                    word.casefold() in person_name_stop_words
+                    for word in candidate.split()
+                ):
+                    continue
+                judge_names_global.add(candidate.casefold())
+                break
     person_re = re.compile(person_pattern)
     notification_re = re.compile(
         r"(?:увед\w*|извест\w*|извещ\w*|оповест\w*|оповещ\w*|информир\w*|предупрежд\w*|сообщ\w*|направ\w*|вруч\w*|"
@@ -2226,16 +2252,6 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
     # or the language model's shortened recipient list. Explicit judges remain
     # excluded, and the dedicated Discord roster remains authoritative when an
     # OCR spelling conflicts with the same named party/office role.
-    document_name_stop_words = {
-        "united", "states", "america", "american", "secret", "service",
-        "supreme", "district", "court", "state", "san", "andreas", "of",
-        "office", "general", "prosecutor", "prosecution", "attorney", "bureau",
-        "administration", "governor", "government", "federal", "plaintiff",
-        "defendant", "applicant", "claimant", "respondent", "judge", "clerk",
-        "secretary", "president", "director", "agent", "officer", "department",
-        "police", "sheriff", "united", "states", "usa", "us", "usss", "fib",
-        "fbi", "lspd", "majestic", "forum", "roleplay", "rp",
-    }
     primary_role_patterns = {
         "plaintiff": re.compile(
             r"(?:ист(?:ец|ца|цу|це|цом|цы|цов|цам|цами)|plaintiff)\b",
@@ -2255,6 +2271,28 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
             if pattern.search(evidence):
                 primary_role_names[role].add(str(item.get("name") or "").casefold())
 
+    # Rebuild the primary role roster directly from the Discord text as well.
+    # This preserves its spelling even if the earlier narrow role extractor
+    # found a person but did not retain the role marker in its evidence.
+    for primary_index in primary_instruction_indexes:
+        primary_text = documents[primary_index]
+        for role, pattern in primary_role_patterns.items():
+            role_matches = list(pattern.finditer(primary_text))
+            for role_index, role_match in enumerate(role_matches):
+                segment_end = min(len(primary_text), role_match.end() + 100)
+                if role_index + 1 < len(role_matches):
+                    segment_end = min(segment_end, role_matches[role_index + 1].start())
+                segment = primary_text[role_match.end():segment_end]
+                for candidate_match in full_name_candidate_re.finditer(segment):
+                    candidate = " ".join(candidate_match.group("name").split())
+                    if any(
+                        word.casefold() in person_name_stop_words
+                        for word in candidate.split()
+                    ):
+                        continue
+                    primary_role_names[role].add(candidate.casefold())
+                    break
+
     primary_instruction_name_set = {
         str(item.get("name") or "").casefold()
         for item in raw_recipients
@@ -2266,18 +2304,21 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
             continue
         # A look-ahead allows overlapping candidates. Thus "Governor Sergi
         # Cardero" skips the label and still recognizes "Sergi Cardero".
-        full_name_pattern = re.compile(
-            rf"(?<![A-Za-z'-])(?=(?P<name>{person_pattern})(?![A-Za-z'-]))"
-        )
-        for name_match in full_name_pattern.finditer(document):
+        last_accepted_name_end = -1
+        for name_match in full_name_candidate_re.finditer(document):
+            start = name_match.start("name")
+            end = name_match.end("name")
+            # In OCR text, two adjacent names may lose their comma. The
+            # overlapping pair "Fox Jared" between "Lin Fox" and "Jared Orlov"
+            # is not a third person; keep non-overlapping complete name pairs.
+            if start < last_accepted_name_end:
+                continue
             name = " ".join(name_match.group("name").split())
             words = [word.casefold() for word in name.split()]
-            if any(word in document_name_stop_words for word in words):
+            if any(word in person_name_stop_words for word in words):
                 continue
             if name.casefold() in judge_names_global or name.casefold() in primary_instruction_name_set:
                 continue
-            start = name_match.start("name")
-            end = name_match.end("name")
             context = document[max(0, start - 95):min(len(document), end + 95)].strip()
             if not context:
                 context = name
@@ -2300,6 +2341,7 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
                 "document_full_text_name",
                 context,
             )
+            last_accepted_name_end = end
 
     if not raw_recipients:
         return []
