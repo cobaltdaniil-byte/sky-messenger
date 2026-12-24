@@ -2136,6 +2136,41 @@ class Tests(unittest.TestCase):
         self.assertIn("defendant", by_name["Michael Immortal"]["identityEvidence"].lower())
         self.assertNotIn("Mikhail Cobra", by_name, "The judge is not a notice recipient")
 
+
+    def test_document_full_text_roster_collects_every_unique_name_across_pages(self):
+        documents = [
+            {
+                "name": "DC-900-01_page_1.png",
+                "text": (
+                    "ОПРЕДЕЛЕНИЕ № DC-900-01. UNITED STATES DISTRICT COURT. "
+                    "Plaintiff Lin Fox (211225) против Defendant Jared Orlov (249239). "
+                    "Окружной судья Mikhail Cobra рассмотрел ходатайство прокурора "
+                    "Nero Cardero и вынес настоящее определение."
+                ),
+            },
+            {
+                "name": "DC-900-01_page_2.png",
+                "text": (
+                    "Дополнительные участники и должностные лица: "
+                    "Governor Sergi Cardero, Director Nik Morn. "
+                    "Ходатайство Nero Cardero приобщено к материалам дела."
+                ),
+            },
+        ]
+        recipients = service._extract_grounded_task_notice_recipients(documents)
+        names = [item["name"] for item in recipients]
+        self.assertEqual(
+            set(names),
+            {"Lin Fox", "Jared Orlov", "Nero Cardero", "Sergi Cardero", "Nik Morn"},
+        )
+        self.assertEqual(len(names), len(set(name.casefold() for name in names)))
+        self.assertNotIn("Mikhail Cobra", names)
+        self.assertTrue(all(item.get("role") == "document_full_text_name" for item in recipients))
+        self.assertTrue(all(
+            item["name"].casefold() in item["evidence"].casefold()
+            for item in recipients
+        ))
+
     def test_grounded_notice_resolves_generic_applicant_and_opposing_party_from_case_caption(self):
         documents = [
             {
@@ -2186,14 +2221,14 @@ class Tests(unittest.TestCase):
             validation_inputs,
             "The document-wide generic notice fallback did not identify a grounded applicant/opposing-party caption.",
         )
-        self.assertEqual(set(by_name), {"Lin Fox", "Jared Orlov"}, validation_inputs[0]["recipients"])
+        self.assertEqual(set(by_name), {"Lin Fox", "Jared Orlov", "Nero Cardero"}, validation_inputs[0]["recipients"])
         self.assertIn("заявителя", by_name["Lin Fox"]["evidence"].lower())
         self.assertIn("противоположную сторону", by_name["Jared Orlov"]["evidence"].lower())
         self.assertIn("Исковое заявление", by_name["Lin Fox"]["identityEvidence"])
         self.assertIn("Lin Fox", by_name["Jared Orlov"]["identityEvidence"])
         self.assertIn("против", by_name["Jared Orlov"]["identityEvidence"])
-        self.assertNotIn("Nero Cardero", by_name, "A motion author is not automatically a notice recipient")
-        self.assertNotIn("Dobrynya Hatred", by_name, "A judge is not a notice recipient")
+        self.assertIn("Nero Cardero", by_name, "Every full name in the determination is included")
+        self.assertNotIn("Dobrynya Hatred", by_name, "An explicitly labelled judge is excluded")
 
     def test_generic_applicant_and_opposing_party_order_requires_a_grounded_case_caption(self):
         documents = [{
@@ -2396,7 +2431,7 @@ class Tests(unittest.TestCase):
         self.assertIn("ответчика", michael["evidence"].lower())
         self.assertIn("defendant", michael["identityEvidence"].lower())
 
-    def test_dc828_04_does_not_infer_notice_recipient_from_motion_author(self):
+    def test_dc828_04_includes_every_full_name_even_without_a_nearby_notice_verb(self):
         source_text = (
             "ОПРЕДЕЛЕНИЕ № DC-828-04. Дело № DC-828. "
             "Ходатайство федерального прокурора Nero Cardero от 23 декабря 2026 года "
@@ -2410,11 +2445,13 @@ class Tests(unittest.TestCase):
             "исполненным."
         )
 
-        # A prosecutor named as the author of a motion is not a notice recipient.
+        # The complete determination is the global name roster. A full English
+        # first-name + surname is included even without a nearby notice verb.
         grounded = service._extract_grounded_task_notice_recipients([
             {"name": "DC-828-04.png", "text": source_text},
         ])
-        self.assertEqual(grounded, [])
+        self.assertEqual([item["name"] for item in grounded], ["Nero Cardero"])
+        self.assertEqual(grounded[0]["role"], "document_full_text_name")
 
         # Even a model candidate with a perfectly quoted name must be rejected
         # when its evidence quote contains no explicit notice/delivery direction.
@@ -2528,7 +2565,7 @@ class Tests(unittest.TestCase):
             )
         )
 
-    def test_ocr_only_party_mentions_do_not_create_recipients_without_primary_names_or_notice(self):
+    def test_ocr_document_full_text_supplies_all_names_without_primary_discord_roster(self):
         discord_text = (
             "Задание по делу №829. Изучить приложенный судебный акт и подготовить отчёт."
         )
@@ -2547,7 +2584,10 @@ class Tests(unittest.TestCase):
                 ),
             },
         ])
-        self.assertEqual(recipients, [])
+        names = {item["name"] for item in recipients}
+        self.assertEqual(names, {"Itto Divine", "Kez Orlov", "Valery Leontiev"})
+        self.assertNotIn("Mark Stone", names, "An explicitly labelled judge is excluded")
+        self.assertTrue(all(item.get("role") == "document_full_text_name" for item in recipients))
 
     def test_sc811_03_discord_short_uwedy_includes_director_and_governor_names(self):
         discord_text = (
