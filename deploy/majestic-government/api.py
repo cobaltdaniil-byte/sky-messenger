@@ -1551,26 +1551,26 @@ def _validate_task_instruction_analysis(raw: dict, source_text: str) -> dict | N
                     # plaintiff only when the case caption independently places
                     # this exact name before "против".
                     claim_applicant_pattern = (
-                        rf"(?:иск[а-яё]*\\s+заявлен[а-яё]*|claim\\s+(?:statement|petition))"
-                        rf"[\\s\\S]{{0,220}}?{re.escape(name)}"
-                        rf"\\s*\\(\\s*\\d{{3,}}\\s*\\)\\s*против"
+                        rf"(?:иск[а-яё]*\s+заявлен[а-яё]*|claim\s+(?:statement|petition))"
+                        rf"[\s\S]{0,220}?{re.escape(name)}"
+                        rf"\s*\(\s*\d{{3,}}\s*\)\s*против"
                     )
                     same_role_is_grounded = bool(re.search(
                         claim_applicant_pattern, normalized_identity_evidence, re.IGNORECASE
                     ))
                 if not same_role_is_grounded and re.search(
-                    r"(?:противоположн[а-яё]*\\s+сторон[а-яё]*|opposing\\s+party)",
+                    r"(?:противоположн[а-яё]*\s+сторон[а-яё]*|opposing\s+party)",
                     normalized_evidence, re.IGNORECASE
                 ):
                     # The exact opposite party must occupy the defendant position
                     # after the explicit plaintiff-vs-defendant separator.
-                    identity_person_pattern = r"[A-Z][A-Za-z'-]{2,}\\s+[A-Z][A-Za-z'-]{2,}"
+                    identity_person_pattern = r"[A-Z][A-Za-z'-]{2,}\s+[A-Z][A-Za-z'-]{2,}"
                     claim_opposing_pattern = (
-                        rf"(?:иск[а-яё]*\\s+заявлен[а-яё]*|claim\\s+(?:statement|petition))"
-                        rf"[\\s\\S]{{0,220}}?{identity_person_pattern}"
-                        rf"\\s*\\(\\s*\\d{{3,}}\\s*\\)\\s*"
-                        rf"(?:против\\s*(?:\\(\\s*VS\\s*\\)\\s*)?|vs\\.?)"
-                        rf"{re.escape(name)}\\s*\\(\\s*\\d{{3,}}\\s*\\)"
+                        rf"(?:иск[а-яё]*\s+заявлен[а-яё]*|claim\s+(?:statement|petition))"
+                        rf"[\s\S]{0,220}?{identity_person_pattern}"
+                        rf"\s*\(\s*\d{{3,}}\s*\)\s*"
+                        rf"(?:против\s*(?:\(\s*VS\s*\)\s*)?|vs\.?)"
+                        rf"{re.escape(name)}\s*\(\s*\d{{3,}}\s*\)"
                     )
                     same_role_is_grounded = bool(re.search(
                         claim_opposing_pattern, normalized_identity_evidence, re.IGNORECASE
@@ -1821,21 +1821,21 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
             # and independent numeric IDs. Do not treat motion authors or judges
             # mentioned elsewhere as notice recipients.
             generic_party_scope = re.search(
-                r"(?:всех\\s+)?участник[а-яё]*[\\s\\S]{0,180}?"
-                r"(?:включая|в\\s+том\\s+числе)[\\s\\S]{0,70}?"
+                r"(?:всех\s+)?участник[а-яё]*[\s\S]{0,180}?"
+                r"(?:включая|в\s+том\s+числе)[\s\S]{0,70}?"
                 r"(?:заявител[а-яё]*|applicant|claimant)"
-                r"[\\s\\S]{0,70}?"
-                r"(?:противоположн[а-яё]*\\s+сторон[а-яё]*|opposing\\s+party)",
+                r"[\s\S]{0,70}?"
+                r"(?:противоположн[а-яё]*\s+сторон[а-яё]*|opposing\s+party)",
                 clause,
                 re.IGNORECASE,
             )
             if generic_party_scope:
                 caption_pattern = re.compile(
-                    rf"(?:иск[а-яё]*\\s+заявлен[а-яё]*|claim\\s+(?:statement|petition))"
-                    rf"[\\s\\S]{{0,220}}?(?P<plaintiff>{person_pattern})"
-                    rf"\\s*\\(\\s*\\d{{3,}}\\s*\\)\\s*"
-                    rf"(?:против\\s*(?:\\(\\s*VS\\s*\\)\\s*)?|vs\\.?)"
-                    rf"(?P<defendant>{person_pattern})\\s*\\(\\s*\\d{{3,}}\\s*\\)",
+                    rf"(?:иск[а-яё]*\s+заявлен[а-яё]*|claim\s+(?:statement|petition))"
+                    rf"[\s\S]{0,220}?(?P<plaintiff>{person_pattern})"
+                    rf"\s*\(\s*\d{{3,}}\s*\)\s*"
+                    rf"(?:против\s*(?:\(\s*VS\s*\)\s*)?|vs\.?)"
+                    rf"(?P<defendant>{person_pattern})\s*\(\s*\d{{3,}}\s*\)",
                     re.IGNORECASE,
                 )
                 party_pairs = {}
