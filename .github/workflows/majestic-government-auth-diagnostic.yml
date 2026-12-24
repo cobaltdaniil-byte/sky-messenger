@@ -74,6 +74,21 @@ jobs:
             | grep -Ei 'out of memory|oom-kill|killed process' | tail -n 40 || true
           echo "-- MEMORY AND SWAP --"
           free -m
+          echo "-- DATABASE DIRECTORY, MOUNT AND FILESYSTEM --"
+          namei -l /var/lib/majestic-government/app.sqlite3 || true
+          stat -c 'DB_DIR=%A %a %U:%G uid=%u gid=%g path=%n' /var/lib /var/lib/majestic-government 2>&1 || true
+          findmnt -T /var/lib/majestic-government -o TARGET,SOURCE,FSTYPE,OPTIONS 2>/dev/null || true
+          df -hP /var/lib/majestic-government 2>&1 || true
+          df -iP /var/lib/majestic-government 2>&1 || true
+          ls -la /var/lib/majestic-government 2>&1 | head -n 40 || true
+          echo "-- PROCESS LIMITS AND OPEN FILES --"
+          PID="$(systemctl show majestic-government.service -p MainPID --value)"
+          if [[ -n "$PID" && "$PID" != "0" && -r "/proc/$PID/limits" ]]; then
+            grep -E 'Max open files|Max processes' "/proc/$PID/limits" || true
+            printf 'API_OPEN_FD_COUNT='; find "/proc/$PID/fd" -maxdepth 1 -type l 2>/dev/null | wc -l
+            ps -o pid,ppid,rss,vsz,nlwp,stat,etime,cmd -p "$PID" || true
+          fi
+          systemctl show majestic-government.service -p ProtectSystem -p ReadWritePaths -p ReadOnlyPaths -p PrivateUsers -p RootDirectory -p RootImage --no-pager
           echo "-- DATABASE READ-ONLY CHECK --"
           runuser -u majestic-government -- python3 - <<'PY'
           import os, sqlite3, stat
