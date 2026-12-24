@@ -315,13 +315,22 @@ def transcribe_recording(audio_path: Path) -> tuple[str, str]:
         raise ValueError("Распознанный текст слишком длинный. Разделите сообщение на несколько частей.")
     return transcript, engine
 
-def connect_db() -> sqlite3.Connection:
+@contextmanager
+def connect_db():
+    """
+    Own each SQLite connection for exactly one transaction.
+    sqlite3.Connection.__exit__ commits or rolls back; it does not close the file handles.
+    """
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(DB_PATH, timeout=15)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA busy_timeout = 15000")
-    return conn
+    try:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("PRAGMA busy_timeout = 15000")
+        with conn:
+            yield conn
+    finally:
+        conn.close()
 
 
 def _proxy_key_file() -> Path:
@@ -365,12 +374,8 @@ def _proxy_fernet(create: bool = False):
 
 @contextmanager
 def _managed_proxy_connection():
-    db = connect_db()
-    try:
-        with db:
-            yield db
-    finally:
-        db.close()
+    with connect_db() as db:
+        yield db
 
 
 def _read_proxy_row():

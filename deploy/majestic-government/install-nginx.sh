@@ -865,6 +865,7 @@ Environment=MAJESTIC_LLM_TIMEOUT=100
 Environment=MAJESTIC_LLM_ENABLED=${LLM_ENABLED}
 # These paths are owned by this deployment; ignore stale overrides from the private env file.
 UnsetEnvironment=MAJESTIC_DB_PATH MAJESTIC_KNOWLEDGE_PATH
+LimitNOFILE=8192
 ExecStart=/opt/majestic-government/venv/bin/python /opt/majestic-government/api.py
 Restart=on-failure
 RestartSec=3

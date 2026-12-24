@@ -1148,6 +1148,15 @@ class Tests(unittest.TestCase):
             "Пределы осмотра и обыска транспорта",
         )
 
+    def test_connect_db_closes_file_handles_when_transaction_scope_ends(self):
+        connection = None
+        with service.connect_db() as db:
+            connection = db
+            self.assertEqual(db.execute("SELECT 1").fetchone()[0], 1)
+        self.assertIsNotNone(connection)
+        with self.assertRaises(service.sqlite3.ProgrammingError):
+            connection.execute("SELECT 1")
+
     def test_password_hash(self):
         hashed = service.password_hash("CorrectHorseBattery9!")
         self.assertNotEqual(hashed, "CorrectHorseBattery9!")
