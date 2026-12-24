@@ -34,27 +34,30 @@ test("the task analyzer is a classic script and the browser parser bundle expose
 });
 
 
-test("restores the noon browser OCR for images and scanned PDFs", () => {
+test("task recognition submits a file set once to Gemini and reuses the saved response", () => {
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
-  assert.ok(page.includes('const TASK_OCR_VERSION = "20261224-ac-act-number-precedence-v1"'));
-  assert.ok(page.includes("tesseract.js@5.1.1"));
-  assert.ok(page.includes("createWorker('rus+eng', 1"));
-  assert.ok(page.includes("pdfjs-dist@3.11.174"));
-  assert.ok(page.includes("function prepareOcrCanvas(source)"));
-  assert.ok(page.includes("async function recognizeCanvasInSections(worker, source)"));
-  assert.ok(page.includes("const sectionCount = Math.min(6"));
-  assert.ok(page.includes("Tesseract.js в браузере"));
-  assert.ok(page.includes("readTaskDocument(task, item"));
-  assert.ok(!page.includes('requestOcrJson("/api/ocr"'));
-  assert.ok(!page.includes("LONG_DOCUMENT_PARTS = 12"));
-  assert.ok(page.includes("Tesseract.js 5.1.1 rus+eng · browser"));
+  const api = readFileSync(new URL("../deploy/majestic-government/api.py", import.meta.url), "utf8");
+  assert.ok(page.includes('const TASK_OCR_VERSION = "20261224-gemini-single-response-v1"'));
+  assert.ok(page.includes("function taskGeminiDocumentsApi(taskId)"));
+  assert.ok(page.includes('"/gemini-documents"'));
+  assert.ok(page.includes("const sourceDocuments = Array.isArray(saved.sourceDocuments)"));
+  assert.ok(page.includes("Gemini API · один запрос на комплект файлов"));
+  assert.ok(api.includes("get_or_create_gemini_document_analysis"));
+  assert.ok(api.includes("GEMINI_DOCUMENT_ANALYSIS_LOCK"));
+  assert.ok(api.includes('":generateContent"'));
+  assert.ok(api.includes('"sourceFilesHash": source_files_hash') || api.includes('"sourceFilesHash": source_files_hash'));
+  assert.ok(api.includes('"sourceDocuments": source_documents'));
+  assert.ok(api.includes("cached_analysis.get(\"sourceFilesHash\") == source_files_hash"));
+  assert.ok(!page.includes("tesseract.js@5.1.1"));
+  assert.ok(!page.includes("pdfjs-dist@3.11.174"));
+  assert.ok(!api.includes("from rapidocr import"));
+  assert.ok(!api.includes("onnxruntime"));
 });
 
-test("supports PNG, JPEG, TIFF, PDF and common office document formats through one OCR service", () => {
+test("supports image, PDF and office task attachments for a single Gemini request", () => {
   const api = readFileSync(new URL("../deploy/majestic-government/api.py", import.meta.url), "utf8");
   const admin = readFileSync(new URL("../deploy/majestic-government/admin.html", import.meta.url), "utf8");
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
-  const engine = readFileSync(new URL("../deploy/majestic-government/ocr_engine.py", import.meta.url), "utf8");
   for (const extension of [".pdf", ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".doc", ".docx", ".odt", ".rtf", ".txt"]) {
     assert.ok(api.includes('"' + extension + '"'), "API must accept " + extension);
   }
@@ -62,12 +65,10 @@ test("supports PNG, JPEG, TIFF, PDF and common office document formats through o
   assert.ok(admin.includes(".tiff"));
   assert.ok(page.includes(".jpeg"));
   assert.ok(page.includes(".png"));
-  for (const marker of ['".pdf"', '".jpg"', '".jpeg"', '".png"', '".webp"', '".bmp"', '".tif"', '".tiff"', '".docx"', '".odt"', '".rtf"', '".txt"']) {
-    assert.ok(engine.includes(marker) || marker === '".odt"' || marker === '".docx"', "OCR engine must route " + marker);
-  }
-  assert.ok(engine.includes("pypdfium2"));
-  assert.ok(engine.includes("_extract_office_xml"));
-  assert.ok(engine.includes("_read_rtf"));
+  assert.ok(api.includes('{"inlineData": {"mimeType": actual_mime') || api.includes('"inlineData": {"mimeType": actual_mime'));
+  assert.ok(api.includes("_document_text_from_bytes"));
+  assert.ok(api.includes("striprtf.striprtf"));
+  assert.ok(!api.includes("pypdfium2"));
 });
 
 const pageOne =
@@ -499,15 +500,16 @@ test("supports common Russian and English act-number caption labels and excludes
   assert.equal(parseCourtDocuments("Номер акта: 22.02.2026").actNumber, "");
 });
 
-test("task analysis uses restored browser Tesseract OCR and preserves classic parser bootstrap", () => {
+test("task analysis uses Gemini document intake and preserves classic parser bootstrap", () => {
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
-  assert.ok(page.includes('const TASK_OCR_VERSION = "20261224-ac-act-number-precedence-v1"'));
+  assert.ok(page.includes('const TASK_OCR_VERSION = "20261224-gemini-single-response-v1"'));
   assert.ok(page.includes("window.__majesticModuleLoadError"));
   assert.ok(page.includes("Модуль анализа документов не запустился"));
   assert.ok(page.includes("majestic-ai.browser.js?v=20261224-ac-act-number-precedence-v1"));
-  assert.ok(!page.includes("@paddleocr/paddleocr-js"));
-  assert.ok(page.includes("tesseract.js@5.1.1"));
-  assert.ok(page.includes("pdfjs-dist@3.11.174"));
+  assert.ok(page.includes("function taskGeminiDocumentsApi(taskId)"));
+  assert.ok(page.includes("/gemini-documents"));
+  assert.ok(!page.includes("tesseract.js@5.1.1"));
+  assert.ok(!page.includes("pdfjs-dist@3.11.174"));
 });
 test("rejects one-token OCR fragments even when they follow a participant role", () => {
   const singleToken = parseCourtDocuments("Участник: Walis. ОПРЕДЕЛИЛ: 1. Уведомить Walis о публикации акта.");
@@ -885,9 +887,9 @@ test("rebuilds the issuing court from all saved OCR pages when the caption is on
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
   assert.match(page, /function courtFromSourceDocuments\(sourceDocuments\)/);
   assert.match(page, /const authoritativeCourt = courtFromSourceDocuments\(sourceDocuments\) \|\| extractedFromPrimary\.court \|\| ""/);
-  assert.match(page, /parsed\.court = courtFromSourceDocuments\(sourceDocuments\)/);
-  assert.match(page, /archiveOnly: true/);
-  assert.match(page, /Однократно восстанавливаем архив текста документа/);
+  assert.match(page, /parsed\.court = courtFromSourceDocuments\(usableDocuments\)/);
+  assert.match(page, /sourceDocuments\.map\(item => String\(item\.text \|\| \"\)\)/);
+  assert.match(page, /taskGeminiDocumentsApi\(task\.id\)/);
 });
 
 
@@ -926,7 +928,8 @@ test("task analysis explicitly drains queued cards after the module becomes read
   assert.ok(page.includes('window.addEventListener("unhandledrejection"'));
   assert.ok(!page.includes('window.addEventListener("majestic:task-analysis-ready", startTaskAnalysis'));
   assert.equal((page.match(/window.addEventListener\("unhandledrejection"/g) || []).length, 1);
-  assert.ok(page.includes("tesseract.js@5.1.1"));
+  assert.ok(page.includes("function taskGeminiDocumentsApi(taskId)"));
+  assert.ok(page.includes("/gemini-documents"));
 });
 
 test("classic parser bootstrap reports missing bundle and deduplicates task-list loads", () => {
@@ -943,7 +946,7 @@ test("classic parser bootstrap reports missing bundle and deduplicates task-list
 
 test("incomplete saved OCR analyses are reprocessed after the task OCR version changes", () => {
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
-  assert.match(page, /const TASK_OCR_VERSION = "20261224-ac-act-number-precedence-v1"/);
+  assert.match(page, /const TASK_OCR_VERSION = "20261224-gemini-single-response-v1"/);
   assert.match(page, /saved\.analysis\.ocrVersion !== TASK_OCR_VERSION/);
   assert.match(page, /rebuildFromSources: true/);
 });
