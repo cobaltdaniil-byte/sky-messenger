@@ -1540,7 +1540,7 @@ def _validate_task_instruction_analysis(raw: dict, source_text: str) -> dict | N
             ))
             has_negated_notice = bool(re.search(
                 r"\bне\s+(?:(?:нужно|надо|требуется|следует|должен|должна|должно)\s+)?"
-                r"(?:увед|извест|извещ|оповест|информ|предупреж|сообщ)",
+                r"(?:увед|извест|извещ|оповест|информ|предупреж|сообщ|направ|вруч)",
                 normalized_evidence,
             ))
             if not has_notice_verb or has_negated_notice:
@@ -1550,70 +1550,99 @@ def _validate_task_instruction_analysis(raw: dict, source_text: str) -> dict | N
             # cross-page match only when a second exact quote contains that name
             # and both quotes carry the same explicit party/office role.
             if normalized_name not in normalized_evidence:
-                if (
-                    not identity_evidence
-                    or not quote_is_grounded(identity_evidence)
-                    or normalized_name not in normalized_identity_evidence
-                ):
-                    continue
-                cross_reference_roles = (
-                    # A civil/administrative claim caption can identify the
-                    # plaintiff through the conventional "иск ... заявление NAME"
-                    # construction even when OCR drops the explicit Plaintiff label.
-                    r"(?:plaintiff|ист(?:ец|ца|цу|це|цом|цы|цов|цам|цами)|иск[а-яё]*\s+заявлен[а-яё]*)",
-                    r"(?:defendant|ответчик[а-яё]*)",
-                    r"(?:governor|губернатор[а-яё]*)",
-                    r"(?:director|директор[а-яё]*)",
-                    r"(?:prosecutor|прокурор[а-яё]*)",
-                )
-                same_role_is_grounded = any(
-                    re.search(role_pattern, normalized_identity_evidence, re.IGNORECASE)
-                    and re.search(role_pattern, normalized_evidence, re.IGNORECASE)
-                    for role_pattern in cross_reference_roles
-                )
-                if not same_role_is_grounded and re.search(
-                    r"(?:ответчик[а-яё]*|defendant)", normalized_evidence, re.IGNORECASE
-                ):
-                    # Validate a defendant's identity by the explicit plaintiff-to-
-                    # defendant direction in the claim title, not by fuzzy proximity.
-                    claim_defendant_pattern = (
-                        rf"(?:по\s+)?иск[а-яё]*\s+заявлен[а-яё]*\s+{person_pattern}"
-                        rf"[^\n]{{0,220}}?\bк\b[^\n]{{0,180}}?{re.escape(name)}"
+                source_role = clean(item.get("role"), 40)
+                if source_role == "case_party_notice":
+                    # The primary Discord task contains a complete, explicitly
+                    # role-labelled plaintiff/defendant roster. Use it only when
+                    # a separate court quote proves an actual USSS notice/copy
+                    # delivery instruction; never turn a caption alone into notice.
+                    party_identity_is_grounded = bool(
+                        identity_evidence
+                        and quote_is_grounded(identity_evidence)
+                        and normalized_name in normalized_identity_evidence
+                        and re.search(
+                            r"(?:plaintiff|defendant|ист(?:ец|ца|цу|це|цом|цы|цов|цам|цами)|ответчик[а-яё]*)\b",
+                            normalized_identity_evidence,
+                            re.IGNORECASE,
+                        )
                     )
-                    same_role_is_grounded = bool(re.search(
-                        claim_defendant_pattern, normalized_identity_evidence, re.IGNORECASE
-                    ))
-                if not same_role_is_grounded and re.search(
-                    r"(?:заявител[а-яё]*|applicant|claimant)", normalized_evidence, re.IGNORECASE
-                ):
-                    # In a paired generic order, "applicant" maps to the named
-                    # plaintiff only when the case caption independently places
-                    # this exact name before "против".
-                    claim_applicant_pattern = (
-                        rf"(?:иск[а-яё]*\s+заявлен[а-яё]*|claim\s+(?:statement|petition))"
-                        rf"[\s\S]{{0,220}}?{re.escape(name)}"
-                        rf"\s*\(\s*\d{{3,}}\s*\)\s*против"
+                    assignment_and_notice_are_grounded = bool(
+                        re.search(
+                            r"\bUSSS\b|секретн[а-яё]*\s+служб[а-яё]*|судебн[а-яё]*\s+пристав[а-яё]*",
+                            normalized_evidence,
+                            re.IGNORECASE,
+                        )
+                        and has_notice_verb
+                        and not has_negated_notice
                     )
-                    same_role_is_grounded = bool(re.search(
-                        claim_applicant_pattern, normalized_identity_evidence, re.IGNORECASE
-                    ))
-                if not same_role_is_grounded and re.search(
-                    r"(?:противоположн[а-яё]*\s+сторон[а-яё]*|opposing\s+party)",
-                    normalized_evidence, re.IGNORECASE
-                ):
-                    # The exact opposite party must occupy the defendant position
-                    # after the explicit plaintiff-vs-defendant separator.
-                    identity_person_pattern = r"[A-Z][A-Za-z'-]{2,}\s+[A-Z][A-Za-z'-]{2,}"
-                    claim_opposing_pattern = (
-                        rf"(?:иск[а-яё]*\s+заявлен[а-яё]*|claim\s+(?:statement|petition))"
-                        rf"[\s\S]{{0,220}}?{identity_person_pattern}"
-                        rf"\s*\(\s*\d{{3,}}\s*\)\s*"
-                        rf"(?:против\s*(?:\(\s*VS\s*\)\s*)?|vs\.?)"
-                        rf"{re.escape(name)}\s*\(\s*\d{{3,}}\s*\)"
+                    same_role_is_grounded = (
+                        party_identity_is_grounded and assignment_and_notice_are_grounded
                     )
-                    same_role_is_grounded = bool(re.search(
-                        claim_opposing_pattern, normalized_identity_evidence, re.IGNORECASE
-                    ))
+                else:
+                    if (
+                        not identity_evidence
+                        or not quote_is_grounded(identity_evidence)
+                        or normalized_name not in normalized_identity_evidence
+                    ):
+                        continue
+                    cross_reference_roles = (
+                        # A civil/administrative claim caption can identify the
+                        # plaintiff through the conventional "иск ... заявление NAME"
+                        # construction even when OCR drops the explicit Plaintiff label.
+                        r"(?:plaintiff|ист(?:ец|ца|цу|це|цом|цы|цов|цам|цами)|иск[а-яё]*\s+заявлен[а-яё]*)",
+                        r"(?:defendant|ответчик[а-яё]*)",
+                        r"(?:governor|губернатор[а-яё]*)",
+                        r"(?:director|директор[а-яё]*)",
+                        r"(?:prosecutor|прокурор[а-яё]*)",
+                    )
+                    same_role_is_grounded = any(
+                        re.search(role_pattern, normalized_identity_evidence, re.IGNORECASE)
+                        and re.search(role_pattern, normalized_evidence, re.IGNORECASE)
+                        for role_pattern in cross_reference_roles
+                    )
+                    if not same_role_is_grounded and re.search(
+                        r"(?:ответчик[а-яё]*|defendant)", normalized_evidence, re.IGNORECASE
+                    ):
+                        # Validate a defendant's identity by the explicit plaintiff-to-
+                        # defendant direction in the claim title, not by fuzzy proximity.
+                        claim_defendant_pattern = (
+                            rf"(?:по\s+)?иск[а-яё]*\s+заявлен[а-яё]*\s+{person_pattern}"
+                            rf"[^\n]{{0,220}}?\bк\b[^\n]{{0,180}}?{re.escape(name)}"
+                        )
+                        same_role_is_grounded = bool(re.search(
+                            claim_defendant_pattern, normalized_identity_evidence, re.IGNORECASE
+                        ))
+                    if not same_role_is_grounded and re.search(
+                        r"(?:заявител[а-яё]*|applicant|claimant)", normalized_evidence, re.IGNORECASE
+                    ):
+                        # In a paired generic order, "applicant" maps to the named
+                        # plaintiff only when the case caption independently places
+                        # this exact name before "против".
+                        claim_applicant_pattern = (
+                            rf"(?:иск[а-яё]*\s+заявлен[а-яё]*|claim\s+(?:statement|petition))"
+                            rf"[\s\S]{{0,220}}?{re.escape(name)}"
+                            rf"\s*\(\s*\d{{3,}}\s*\)\s*против"
+                        )
+                        same_role_is_grounded = bool(re.search(
+                            claim_applicant_pattern, normalized_identity_evidence, re.IGNORECASE
+                        ))
+                    if not same_role_is_grounded and re.search(
+                        r"(?:противоположн[а-яё]*\s+сторон[а-яё]*|opposing\s+party)",
+                        normalized_evidence, re.IGNORECASE
+                    ):
+                        # The exact opposite party must occupy the defendant position
+                        # after the explicit plaintiff-vs-defendant separator.
+                        identity_person_pattern = r"[A-Z][A-Za-z'-]{2,}\s+[A-Z][A-Za-z'-]{2,}"
+                        claim_opposing_pattern = (
+                            rf"(?:иск[а-яё]*\s+заявлен[а-яё]*|claim\s+(?:statement|petition))"
+                            rf"[\s\S]{{0,220}}?{identity_person_pattern}"
+                            rf"\s*\(\s*\d{{3,}}\s*\)\s*"
+                            rf"(?:против\s*(?:\(\s*VS\s*\)\s*)?|vs\.?)"
+                            rf"{re.escape(name)}\s*\(\s*\d{{3,}}\s*\)"
+                        )
+                        same_role_is_grounded = bool(re.search(
+                            claim_opposing_pattern, normalized_identity_evidence, re.IGNORECASE
+                        ))
                 if not same_role_is_grounded:
                     continue
             if kind == "person":
@@ -1684,7 +1713,7 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
     person_pattern = r"[A-Z][A-Za-z'-]{2,}\s+[A-Z][A-Za-z'-]{2,}"
     person_re = re.compile(person_pattern)
     notification_re = re.compile(
-        r"(?:увед\w*|извест\w*|извещ\w*|оповест\w*|информир\w*|предупрежд\w*|сообщ\w*|"
+        r"(?:увед\w*|извест\w*|извещ\w*|оповест\w*|информир\w*|предупрежд\w*|сообщ\w*|направ\w*|вруч\w*|"
         r"довести\s+до\s+сведени[яе]|направить\s+уведомление|поставить\s+в\s+известность|"
         r"notify|inform|serve\s+notice)\b",
         re.IGNORECASE,
@@ -2088,6 +2117,53 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
                 pair["defendant"], evidence, len(evidence),
                 "defendant", pair["evidence"]
             )
+
+    # If the court explicitly orders USSS to notify, deliver, serve or send
+    # copies to case participants, include the complete role-labelled party
+    # roster from the original Discord task: the plaintiff and every defendant.
+    # This covers partially enumerated operative clauses without inventing parties
+    # from arbitrary mentions elsewhere in the OCR. Judges are not party roles.
+    for primary_index in primary_instruction_indexes:
+        primary_text = documents[primary_index]
+        party_role_re = re.compile(
+            rf"(?P<role>ист(?:ец|ца|цу|це|цом|цы|цов|цам|цами)|ответчик[а-яё]*|plaintiff|defendant)"
+            rf"\s*(?:№\s*\d+\s*)?(?:[:—-]\s*)?(?P<name>{person_pattern})",
+            re.IGNORECASE,
+        )
+        parties = []
+        for party_match in party_role_re.finditer(primary_text):
+            name = " ".join(party_match.group("name").split())
+            identity_evidence = party_match.group(0).strip()
+            parties.append((name, identity_evidence))
+
+        if not parties:
+            continue
+
+        for document_index, document in enumerate(documents):
+            if document_index in primary_instruction_indexes:
+                continue
+            for notice_match in notification_re.finditer(document):
+                start = max(0, notice_match.start() - 180)
+                end = min(len(document), notice_match.start() + 320)
+                notice_evidence = document[start:end].strip()
+                if not assignment_context_re.search(notice_evidence):
+                    continue
+                negated_prefix = document[max(0, notice_match.start() - 100):notice_match.start()]
+                if re.search(
+                    r"\bне\s+(?:(?:нужно|надо|требуется|следует|должен|должна|должно)\s+)?$",
+                    negated_prefix,
+                    re.IGNORECASE,
+                ):
+                    continue
+                for name, identity_evidence in parties:
+                    add_person(
+                        name,
+                        notice_evidence,
+                        len(notice_evidence),
+                        "case_party_notice",
+                        identity_evidence,
+                    )
+                break
 
     if not raw_recipients:
         return []
