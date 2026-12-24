@@ -587,10 +587,16 @@ class Tests(unittest.TestCase):
                 self.assertFalse(service._local_model_ready())
 
     def test_local_model_is_disabled_without_local_runtime_configuration(self):
-        with mock.patch.object(service, "LOCAL_LLM_ENABLED", False):
+        with (
+            mock.patch.object(service, "LOCAL_LLM_ENABLED", False),
+            mock.patch.object(service, "GEMINI_ENABLED", False),
+            mock.patch.object(service, "GEMINI_API_KEY", ""),
+            mock.patch.object(service, "SAMBANOVA_API_KEY", ""),
+            mock.patch.object(service, "GROQ_API_KEY", ""),
+        ):
             self.assertFalse(service._local_model_ready())
             self.assertIsNone(service._call_local_language_model(
-                "Сотрудник LSPD находится на месте.", 
+                "Сотрудник LSPD находится на месте.",
                 service.interpret_situation_context("Сотрудник LSPD находится на месте."),
                 [],
             ))
@@ -1219,7 +1225,13 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.call("/api/admin/review", {"userId": uid, "action": "approve"})[0], 200)
         self.cookies.clear()
         self.assertEqual(self.call("/api/auth/login", {"username": data["username"], "password": data["password"]})[0], 200)
-        status, answer = self.call("/api/assistant", {"situation": "Во время сопровождения гражданин дважды ударил другого человека."})
+        with (
+            mock.patch.object(service, "GEMINI_ENABLED", False),
+            mock.patch.object(service, "GEMINI_API_KEY", ""),
+            mock.patch.object(service, "SAMBANOVA_API_KEY", ""),
+            mock.patch.object(service, "GROQ_API_KEY", ""),
+        ):
+            status, answer = self.call("/api/assistant", {"situation": "Во время сопровождения гражданин дважды ударил другого человека."})
         self.assertEqual(status, 200, answer)
         self.assertEqual(answer["engine"], "local-legal-rules-v4-lexicon-context")
         self.assertTrue(answer["quick_reply"])
