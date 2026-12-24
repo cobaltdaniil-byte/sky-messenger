@@ -67,6 +67,7 @@ LOCAL_LLM_LOCK = threading.Lock()
 TASK_ANALYSIS_SAVE_LOCK = threading.Lock()
 TASK_INSTRUCTION_ANALYSIS_LOCK = threading.Lock()
 GEMINI_DOCUMENT_ANALYSIS_LOCK = threading.Lock()
+DISCORD_INTAKE_LOCK = threading.Lock()
 _RECOGNITION_LEXICON_CACHE: dict | None = None
 SESSION_TTL = 7 * 24 * 60 * 60
 MAX_BODY = 64 * 1024
@@ -76,6 +77,8 @@ MAX_TASK_FILES = 10
 MAX_TASK_ANALYSIS_BYTES = 5 * 1024 * 1024
 TASK_NOTICE_PARSER_VERSION = "20261224-shared-task-analysis-v1"
 MAX_TASK_REQUEST_BODY = 56 * 1024 * 1024
+DISCORD_INTAKE_CHANNEL_ID = os.environ.get("MAJESTIC_DISCORD_CHANNEL_ID", "").strip()
+DISCORD_INTAKE_TOKEN = os.environ.get("MAJESTIC_DISCORD_INTAKE_TOKEN", "").strip()
 TASK_DOCUMENTS_PATH = Path(os.environ.get("MAJESTIC_TASK_DOCUMENTS_PATH", "/var/lib/majestic-government/task-documents"))
 TASK_FILE_TYPES = {
     ".pdf": ("application/pdf", True),
@@ -642,6 +645,18 @@ def init_db() -> None:
                 created_at INTEGER NOT NULL,
                 created_by INTEGER NOT NULL REFERENCES users(id)
             );
+            CREATE TABLE IF NOT EXISTS discord_intake_events (
+                channel_id TEXT NOT NULL,
+                message_id TEXT NOT NULL,
+                task_id INTEGER,
+                status TEXT NOT NULL,
+                error_message TEXT NOT NULL DEFAULT '',
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY(channel_id, message_id)
+            );
+            CREATE INDEX IF NOT EXISTS discord_intake_events_status
+                ON discord_intake_events(status, updated_at);
             """
         )
         # Migrate attachments from the original single-file task format without changing
@@ -5022,6 +5037,254 @@ class Handler(BaseHTTPRequestHandler):
         }
 
 
+
+
+    def handle_discord_intake(self):
+        """Create one staff task per accepted Discord message and save its Gemini OCR once."""
+        expected_channel = DISCORD_INTAKE_CHANNEL_ID
+        expected_token = DISCORD_INTAKE_TOKEN
+        if not expected_channel or not expected_token:
+            self.send_json(503, {"error": "Discord intake is not configured on this server."})
+            return
+
+        try:
+            remote_ip = ipaddress.ip_address(self.client_address[0])
+        except ValueError:
+            self.send_json(403, {"error": "Discord intake is available only through the local server."})
+            return
+        if not remote_ip.is_loopback:
+            self.send_json(403, {"error": "Discord intake is available only through the local server."})
+            return
+
+        authorization = self.headers.get("Authorization", "")
+        supplied_token = authorization[7:].strip() if authorization.lower().startswith("bearer ") else ""
+        if not supplied_token or not hmac.compare_digest(supplied_token, expected_token):
+            self.send_json(401, {"error": "Invalid Discord intake credentials."})
+            return
+
+        try:
+            data = self.read_json(MAX_TASK_REQUEST_BODY)
+        except ValueError as exc:
+            self.send_json(400, {"error": str(exc)})
+            return
+
+        channel_id = str(data.get("channelId") or "").strip()
+        message_id = str(data.get("messageId") or "").strip()
+        if not re.fullmatch(r"[0-9]{5,25}", channel_id) or not re.fullmatch(r"[0-9]{5,25}", message_id):
+            self.send_json(400, {"error": "Discord channel/message ID is invalid."})
+            return
+        if not hmac.compare_digest(channel_id, expected_channel):
+            self.send_json(403, {"error": "This Discord channel is not authorized for intake."})
+            return
+
+        created_new_task = False
+        duplicate = False
+        task_id = None
+        task_result = None
+        user_id = None
+        now = int(time.time())
+
+        with DISCORD_INTAKE_LOCK:
+            with connect_db() as db:
+                cursor = db.execute(
+                    """INSERT OR IGNORE INTO discord_intake_events
+                       (channel_id, message_id, task_id, status, error_message, created_at, updated_at)
+                       VALUES (?, ?, NULL, 'processing', '', ?, ?)""",
+                    (channel_id, message_id, now, now),
+                )
+                inserted = cursor.rowcount == 1
+                event = db.execute(
+                    """SELECT task_id, status FROM discord_intake_events
+                       WHERE channel_id = ? AND message_id = ?""",
+                    (channel_id, message_id),
+                ).fetchone()
+
+            if not event:
+                self.send_json(500, {"error": "Could not register the Discord intake event."})
+                return
+
+            if event["task_id"] is not None:
+                duplicate = True
+                task_id = int(event["task_id"])
+                with connect_db() as db:
+                    existing_task = db.execute(
+                        "SELECT id, title FROM staff_tasks WHERE id = ?", (task_id,)
+                    ).fetchone()
+                    if not existing_task:
+                        self.send_json(410, {"error": "This Discord message was already imported; its original task was deleted."})
+                        return
+                    task_result = {"id": task_id, "title": existing_task["title"]}
+                    assignment = db.execute(
+                        """SELECT user_id FROM staff_task_assignments
+                           WHERE task_id = ? ORDER BY user_id LIMIT 1""",
+                        (task_id,),
+                    ).fetchone()
+                    analysis_row = db.execute(
+                        "SELECT analysis_json FROM staff_task_notice_analyses WHERE task_id = ?",
+                        (task_id,),
+                    ).fetchone()
+                if assignment:
+                    user_id = int(assignment["user_id"])
+                ocr_ready = bool(analysis_row)
+            else:
+                status = str(event["status"] or "")
+                if not inserted and status == "processing":
+                    self.send_json(202, {"ok": True, "processing": True, "message": "This Discord message is already being imported."})
+                    return
+                if not inserted and status not in {"failed"}:
+                    self.send_json(409, {"error": "This Discord intake event is already registered."})
+                    return
+
+                with connect_db() as db:
+                    admin_row = db.execute(
+                        "SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1"
+                    ).fetchone()
+                if not admin_row:
+                    with connect_db() as db:
+                        db.execute(
+                            """UPDATE discord_intake_events SET status = 'failed',
+                               error_message = 'No administrator account is configured.', updated_at = ?
+                               WHERE channel_id = ? AND message_id = ?""",
+                            (int(time.time()), channel_id, message_id),
+                        )
+                    self.send_json(503, {"error": "No MAJESTIC administrator account is configured."})
+                    return
+
+                description = str(data.get("description") or "").strip()
+                title = str(data.get("title") or "").strip()
+                if not title:
+                    title = "Входящее заявление из Discord"
+                if len(description) > 10000:
+                    self.send_json(400, {"error": "Discord message description exceeds the task limit."})
+                    return
+
+                try:
+                    task_result = self.create_staff_task(
+                        dict(admin_row),
+                        {
+                            "title": title[:160],
+                            "description": description,
+                            "files": data.get("files"),
+                            "assignToAll": True,
+                            "userIds": [],
+                        },
+                    )
+                    task_id = int(task_result["id"])
+                    created_new_task = True
+                    with connect_db() as db:
+                        assignment = db.execute(
+                            """SELECT user_id FROM staff_task_assignments
+                               WHERE task_id = ? ORDER BY user_id LIMIT 1""",
+                            (task_id,),
+                        ).fetchone()
+                        db.execute(
+                            """UPDATE discord_intake_events SET task_id = ?, status = 'created_pending_ocr',
+                               error_message = '', updated_at = ?
+                               WHERE channel_id = ? AND message_id = ?""",
+                            (task_id, int(time.time()), channel_id, message_id),
+                        )
+                    if assignment:
+                        user_id = int(assignment["user_id"])
+                    ocr_ready = False
+                except ValueError as exc:
+                    with connect_db() as db:
+                        db.execute(
+                            """UPDATE discord_intake_events SET status = 'failed',
+                               error_message = ?, updated_at = ?
+                               WHERE channel_id = ? AND message_id = ?""",
+                            (str(exc)[:240], int(time.time()), channel_id, message_id),
+                        )
+                    self.send_json(400, {"error": str(exc)})
+                    return
+                except OSError:
+                    with connect_db() as db:
+                        db.execute(
+                            """UPDATE discord_intake_events SET status = 'failed',
+                               error_message = 'Could not save source attachment.', updated_at = ?
+                               WHERE channel_id = ? AND message_id = ?""",
+                            (int(time.time()), channel_id, message_id),
+                        )
+                    self.send_json(500, {"error": "Could not save Discord attachments on the server."})
+                    return
+                except Exception as exc:
+                    print("MAJESTIC_DISCORD_TASK_CREATE_ERROR=" + type(exc).__name__, flush=True)
+                    with connect_db() as db:
+                        db.execute(
+                            """UPDATE discord_intake_events SET status = 'failed',
+                               error_message = 'Task creation failed.', updated_at = ?
+                               WHERE channel_id = ? AND message_id = ?""",
+                            (int(time.time()), channel_id, message_id),
+                        )
+                    self.send_json(500, {"error": "Could not create the Discord task."})
+                    return
+
+            if ocr_ready:
+                try:
+                    saved = json.loads(analysis_row["analysis_json"])
+                except (TypeError, json.JSONDecodeError):
+                    saved = {}
+                document_count = int(saved.get("documentsRead") or 0) if isinstance(saved, dict) else 0
+                with connect_db() as db:
+                    db.execute(
+                        """UPDATE discord_intake_events SET status = 'ready', error_message = '',
+                           updated_at = ? WHERE channel_id = ? AND message_id = ?""",
+                        (int(time.time()), channel_id, message_id),
+                    )
+                self.send_json(200, {
+                    "ok": True, "duplicate": True, "ocr_status": "ready",
+                    "documents_read": document_count, "task": task_result,
+                    "message": "This Discord message was already imported.",
+                })
+                return
+
+            if not task_id or not user_id:
+                with connect_db() as db:
+                    db.execute(
+                        """UPDATE discord_intake_events SET status = 'created_pending_ocr',
+                           error_message = 'No assigned staff user is available for OCR.', updated_at = ?
+                           WHERE channel_id = ? AND message_id = ?""",
+                        (int(time.time()), channel_id, message_id),
+                    )
+                self.send_json(201 if created_new_task else 200, {
+                    "ok": True, "duplicate": duplicate, "ocr_status": "pending",
+                    "task": task_result,
+                    "message": "Task was created; Gemini OCR is pending staff assignment.",
+                })
+                return
+
+            try:
+                with GEMINI_DOCUMENT_ANALYSIS_LOCK:
+                    ocr_result = self.get_or_create_gemini_document_analysis(task_id, user_id)
+                analysis = ocr_result.get("analysis", {}) if isinstance(ocr_result, dict) else {}
+                documents_read = int(analysis.get("documentsRead") or 0) if isinstance(analysis, dict) else 0
+                with connect_db() as db:
+                    db.execute(
+                        """UPDATE discord_intake_events SET status = 'ready', error_message = '',
+                           updated_at = ? WHERE channel_id = ? AND message_id = ?""",
+                        (int(time.time()), channel_id, message_id),
+                    )
+                ocr_status = "ready"
+            except Exception as exc:
+                print("MAJESTIC_DISCORD_GEMINI_INTAKE_ERROR=" + type(exc).__name__, flush=True)
+                documents_read = 0
+                ocr_status = "pending"
+                with connect_db() as db:
+                    db.execute(
+                        """UPDATE discord_intake_events SET status = 'created_pending_ocr',
+                           error_message = 'Gemini OCR is pending retry.', updated_at = ?
+                           WHERE channel_id = ? AND message_id = ?""",
+                        (int(time.time()), channel_id, message_id),
+                    )
+
+        self.send_json(201 if created_new_task else 200, {
+            "ok": True,
+            "duplicate": duplicate,
+            "ocr_status": ocr_status,
+            "documents_read": documents_read,
+            "task": task_result,
+            "message": "Discord task created; source documents were preserved.",
+        })
+
     @staticmethod
     def normalize_task_notice_analysis(raw: dict) -> dict:
         if not isinstance(raw, dict):
@@ -6136,6 +6399,9 @@ class Handler(BaseHTTPRequestHandler):
         path = urllib.parse.urlparse(self.path).path
         if not self.request_origin_valid():
             self.send_json(403, {"error": "Запрос отклонён проверкой источника."})
+            return
+        if path == "/api/internal/discord/intake":
+            self.handle_discord_intake()
             return
         delete_task_match = re.fullmatch(r"/api/admin/tasks/(\d+)/delete", path)
         if delete_task_match:

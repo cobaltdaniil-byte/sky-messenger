@@ -28,6 +28,8 @@ jobs:
       MAJESTIC_GEMINI_API_KEY: ${{ secrets.MAJESTIC_GEMINI_API_KEY }}
       MAJESTIC_GROQ_API_KEY: ${{ secrets.MAJESTIC_GROQ_API_KEY }}
       MAJESTIC_SAMBANOVA_API_KEY: ${{ secrets.MAJESTIC_SAMBANOVA_API_KEY }}
+      MAJESTIC_DISCORD_BOT_TOKEN: ${{ secrets.MAJESTIC_DISCORD_BOT_TOKEN }}
+      MAJESTIC_DISCORD_CHANNEL_ID: "1585660264290717726"
     steps:
       - uses: actions/checkout@v4
 
@@ -39,7 +41,7 @@ jobs:
           node --test test/majestic-ai-parser.test.mjs
           python3 -m pip install --disable-pip-version-check --no-cache-dir "cryptography==51.0.0" "urllib3[socks]==2.8.1" "striprtf==0.0.35" "Pillow>=11,<13"
           bash -n deploy/majestic-government/install-nginx.sh
-          python3 -m py_compile deploy/majestic-government/api.py
+          python3 -m py_compile deploy/majestic-government/api.py deploy/majestic-government/discord_intake.py
           python3 -m unittest discover -s tests -p "test_*.py" -v
 
       - name: Validate credentials and install sshpass
@@ -65,9 +67,12 @@ jobs:
           set -Eeuo pipefail
           umask 077
           printf '%s\n' "MAJESTIC_GEMINI_API_KEY=$MAJESTIC_GEMINI_API_KEY" "MAJESTIC_GEMINI_ENABLED=1" "MAJESTIC_GROQ_API_KEY=$MAJESTIC_GROQ_API_KEY" "MAJESTIC_SAMBANOVA_API_KEY=$MAJESTIC_SAMBANOVA_API_KEY" > "$RUNNER_TEMP/provider.env"
+          printf '%s\n' "MAJESTIC_DISCORD_BOT_TOKEN=$MAJESTIC_DISCORD_BOT_TOKEN" "MAJESTIC_DISCORD_CHANNEL_ID=$MAJESTIC_DISCORD_CHANNEL_ID" > "$RUNNER_TEMP/discord-bot.env"
           export SSHPASS="$VPS_ROOT_PASSWORD"
           ship() { sshpass -e scp -P "$VPS_SSH_PORT" -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" -o PreferredAuthentications=password -o PubkeyAuthentication=no -o ConnectTimeout=10 -o LogLevel=ERROR "$1" "root@$VPS_HOST:$2"; }
           ship "$RUNNER_TEMP/provider.env" /tmp/majestic-groq.env
+          ship "$RUNNER_TEMP/discord-bot.env" /tmp/majestic-discord-bot.env
+          ship deploy/majestic-government/discord_intake.py /tmp/majestic-government-discord-intake.py
           ship deploy/majestic-government/index.html /tmp/majestic-government-index.html
           ship deploy/majestic-government/admin.html /tmp/majestic-government-admin.html
           ship deploy/majestic-government/majestic-ai.js /tmp/majestic-government-ai.js
@@ -88,7 +93,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           export SSHPASS="$VPS_ROOT_PASSWORD"
-          sshpass -e ssh -p "$VPS_SSH_PORT" -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" -o PreferredAuthentications=password -o PubkeyAuthentication=no -o ConnectTimeout=10 -o LogLevel=ERROR "root@$VPS_HOST" 'set -Eeuo pipefail; test ! -e /opt/majestic-government/ocr_engine.py; test ! -d /var/lib/majestic-government/ocr-models; test -x /opt/majestic-government/venv/bin/python; ! /opt/majestic-government/venv/bin/python -c "import rapidocr, onnxruntime, cv2"; HEALTH="$(curl --fail --silent --max-time 10 http://127.0.0.1:8765/api/health)"; grep -Fq "\"document_ai_enabled\":true" <<<"$HEALTH"; test "$(curl --silent --max-time 8 -o /tmp/gemini-auth.json -w "%{http_code}" -X POST -H "Content-Type: application/json" --data "{}" http://127.0.0.1:8765/api/tasks/0/gemini-documents)" = "401"; echo "MAJESTIC_GEMINI_API=enabled"; echo "MAJESTIC_LOCAL_RAPIDOCR=removed"'
+          sshpass -e ssh -p "$VPS_SSH_PORT" -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" -o PreferredAuthentications=password -o PubkeyAuthentication=no -o ConnectTimeout=10 -o LogLevel=ERROR "root@$VPS_HOST" 'set -Eeuo pipefail; test ! -e /opt/majestic-government/ocr_engine.py; test ! -d /var/lib/majestic-government/ocr-models; test -x /opt/majestic-government/venv/bin/python; /opt/majestic-government/venv/bin/python -c "import discord"; ! /opt/majestic-government/venv/bin/python -c "import rapidocr, onnxruntime, cv2"; HEALTH="$(curl --fail --silent --max-time 10 http://127.0.0.1:8765/api/health)"; grep -Fq "\"document_ai_enabled\":true" <<<"$HEALTH"; test "$(curl --silent --max-time 8 -o /tmp/gemini-auth.json -w "%{http_code}" -X POST -H "Content-Type: application/json" --data "{}" http://127.0.0.1:8765/api/tasks/0/gemini-documents)" = "401"; test "$(curl --silent --max-time 8 -o /tmp/discord-intake-auth.json -w "%{http_code}" -X POST -H "Content-Type: application/json" --data "{}" http://127.0.0.1:8765/api/internal/discord/intake)" = "401"; echo "MAJESTIC_GEMINI_API=enabled"; echo "MAJESTIC_DISCORD_INTAKE_API=protected"; echo "MAJESTIC_LOCAL_RAPIDOCR=removed"'
 
       - name: Smoke-test real user and administrator sign-in sessions
         shell: bash

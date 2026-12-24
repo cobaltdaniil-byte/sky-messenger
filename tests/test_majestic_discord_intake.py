@@ -1,0 +1,116 @@
+import asyncio
+import base64
+import sys
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "deploy" / "majestic-government"))
+import discord_intake
+
+
+class FakeAttachment:
+    def __init__(self, filename, payload, attachment_id="1"):
+        self.filename = filename
+        self.size = len(payload)
+        self.id = attachment_id
+        self.url = "https://cdn.discordapp.com/attachments/" + attachment_id
+        self._payload = payload
+
+    async def read(self):
+        return self._payload
+
+
+class DiscordIntakeTests(unittest.TestCase):
+    def test_forward_snapshot_text_and_attachments_are_used(self):
+        original_file = FakeAttachment("claim.pdf", b"%PDF-1.7", "20")
+        duplicate_file = FakeAttachment("claim.pdf", b"%PDF-1.7", "20")
+        snapshot = SimpleNamespace(
+            content="Original court filing",
+            attachments=[original_file],
+            embeds=[],
+            created_at=datetime(2026, 12, 24, tzinfo=timezone.utc),
+        )
+        message = SimpleNamespace(
+            message_snapshots=[snapshot],
+            content="",
+            attachments=[duplicate_file],
+            embeds=[],
+            created_at=datetime(2026, 12, 24, tzinfo=timezone.utc),
+            reference=SimpleNamespace(type=1),
+        )
+
+        collected = discord_intake.collect_message_parts(message)
+
+        self.assertEqual(collected["text"], "Original court filing")
+        self.assertEqual(len(collected["attachments"]), 1)
+        self.assertTrue(collected["is_forwarded"])
+        self.assertIn("2026-12-24", collected["source_timestamp"])
+
+    def test_payload_downloads_forwarded_attachment_and_preserves_metadata(self):
+        attachment = FakeAttachment("court-order.pdf", b"%PDF-1.7", "21")
+        snapshot = SimpleNamespace(
+            content="Case SC 811/03",
+            attachments=[attachment],
+            embeds=[],
+            created_at=datetime(2026, 12, 24, tzinfo=timezone.utc),
+        )
+        author = SimpleNamespace(id=123456789, display_name="Officer One")
+        guild = SimpleNamespace(id=987654321)
+        channel = SimpleNamespace(id=1585660264290717726)
+        message = SimpleNamespace(
+            id=111111111111111111,
+            guild=guild,
+            channel=channel,
+            author=author,
+            message_snapshots=[snapshot],
+            content="",
+            attachments=[],
+            embeds=[],
+            created_at=datetime(2026, 12, 24, tzinfo=timezone.utc),
+            reference=SimpleNamespace(type=1),
+            jump_url="https://discord.com/channels/1/2/3",
+        )
+
+        payload = asyncio.run(discord_intake.build_intake_payload(message))
+
+        self.assertEqual(payload["channelId"], "1585660264290717726")
+        self.assertEqual(payload["messageId"], "111111111111111111")
+        self.assertEqual(payload["forwarderName"], "Officer One")
+        self.assertEqual(len(payload["files"]), 1)
+        self.assertEqual(payload["files"][0]["documentName"], "court-order.pdf")
+        self.assertEqual(base64.b64decode(payload["files"][0]["fileBase64"]), b"%PDF-1.7")
+        self.assertIn("Case SC 811/03", payload["description"])
+
+    def test_text_only_message_becomes_a_txt_source_document(self):
+        message = SimpleNamespace(
+            id=111111111111111111,
+            guild=SimpleNamespace(id=987654321),
+            channel=SimpleNamespace(id=1585660264290717726),
+            author=SimpleNamespace(id=123456789, display_name="Officer One"),
+            message_snapshots=[],
+            content="Новый иск. Дело SC 811/03.",
+            attachments=[],
+            embeds=[],
+            created_at=datetime(2026, 12, 24, tzinfo=timezone.utc),
+            reference=None,
+            jump_url="",
+        )
+
+        payload = asyncio.run(discord_intake.build_intake_payload(message))
+
+        self.assertEqual(payload["files"][0]["documentName"], "discord-message.txt")
+        self.assertEqual(
+            base64.b64decode(payload["files"][0]["fileBase64"]).decode("utf-8"),
+            "Новый иск. Дело SC 811/03.",
+        )
+
+    def test_safe_filename_rejects_unsupported_extensions_and_paths(self):
+        self.assertEqual(discord_intake.safe_filename("../../case image.jpg"), "case image.jpg")
+        with self.assertRaises(ValueError):
+            discord_intake.safe_filename("payload.exe")
+
+
+if __name__ == "__main__":
+    unittest.main()

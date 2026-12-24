@@ -6,13 +6,15 @@ PAGE_SOURCE="/tmp/majestic-government-index.html"
 ADMIN_SOURCE="/tmp/majestic-government-admin.html"
 AI_SOURCE="/tmp/majestic-government-ai.js"
 API_SOURCE="/tmp/majestic-government-api.py"
+DISCORD_SOURCE="/tmp/majestic-government-discord-intake.py"
+DISCORD_BOT_ENV_SOURCE="/tmp/majestic-discord-bot.env"
 LEGAL_CORPUS_SOURCE="/tmp/majestic-government-legal-corpus.json"
 LEXICON_SOURCE="/tmp/majestic-government-recognition-lexicon.json"
 PAGE_DIR="/var/www/majestic-government"
 SNIPPET="/etc/nginx/snippets/majestic-government-cobaltinc.conf"
 
-if [[ ! -s "$PAGE_SOURCE" || ! -s "$ADMIN_SOURCE" || ! -s "$AI_SOURCE" || ! -s "$API_SOURCE" || ! -s "$LEGAL_CORPUS_SOURCE" || ! -s "$LEXICON_SOURCE" ]]; then
-  echo "Deployment stopped: staff/admin HTML, parser, private API, legal corpus, or recognition lexicon is missing." >&2
+if [[ ! -s "$PAGE_SOURCE" || ! -s "$ADMIN_SOURCE" || ! -s "$AI_SOURCE" || ! -s "$API_SOURCE" || ! -s "$DISCORD_SOURCE" || ! -s "$DISCORD_BOT_ENV_SOURCE" || ! -s "$LEGAL_CORPUS_SOURCE" || ! -s "$LEXICON_SOURCE" ]]; then
+  echo "Deployment stopped: staff/admin HTML, parser, private API, Discord intake worker/config, legal corpus, or recognition lexicon is missing." >&2
   exit 2
 fi
 if [[ "$(id -u)" -ne 0 ]]; then
@@ -467,6 +469,27 @@ fi
 chown root:majestic-government "$API_ENV_DIR"
 chmod 0750 "$API_ENV_DIR"
 install -o root -g root -m 0644 "$API_SOURCE" "$API_DIR/api.py"
+install -o root -g root -m 0644 "$DISCORD_SOURCE" "$API_DIR/discord_intake.py"
+install -o root -g majestic-government -m 0640 "$DISCORD_BOT_ENV_SOURCE" "$API_ENV_DIR/discord-bot.env"
+DISCORD_CHANNEL_ID="$(sed -n 's/^MAJESTIC_DISCORD_CHANNEL_ID=//p' "$API_ENV_DIR/discord-bot.env" | head -n 1)"
+if [[ ! "$DISCORD_CHANNEL_ID" =~ ^[0-9]{5,25}$ ]]; then
+  echo "Deployment stopped: MAJESTIC_DISCORD_CHANNEL_ID is missing or invalid." >&2
+  exit 5
+fi
+DISCORD_INTAKE_TOKEN=""
+if [[ -s "$API_ENV_DIR/discord-api.env" ]]; then
+  DISCORD_INTAKE_TOKEN="$(sed -n 's/^MAJESTIC_DISCORD_INTAKE_TOKEN=//p' "$API_ENV_DIR/discord-api.env" | head -n 1)"
+fi
+if [[ -z "$DISCORD_INTAKE_TOKEN" ]]; then
+  DISCORD_INTAKE_TOKEN="$(openssl rand -hex 32)"
+fi
+umask 077
+cat > "$API_ENV_DIR/discord-api.env.new" <<ENV
+MAJESTIC_DISCORD_CHANNEL_ID=$DISCORD_CHANNEL_ID
+MAJESTIC_DISCORD_INTAKE_TOKEN=$DISCORD_INTAKE_TOKEN
+ENV
+install -o root -g majestic-government -m 0640 "$API_ENV_DIR/discord-api.env.new" "$API_ENV_DIR/discord-api.env"
+rm -f "$API_ENV_DIR/discord-api.env.new"
 python3 - "$LEXICON_SOURCE" "$API_DIR/recognition-lexicon.json" <<'PY'
 import json, os, sys, tempfile
 source_path, target_path = sys.argv[1:]
@@ -501,7 +524,8 @@ rm -rf "$API_DIR/venv"
 python3 -m venv "$API_DIR/venv"
 "$API_DIR/venv/bin/python" -m pip install --disable-pip-version-check --no-cache-dir \
   "vosk==0.3.45" "cryptography==51.0.0" "urllib3[socks]==2.8.1" \
-  "striprtf==0.0.35" "Pillow>=11,<13"
+  "striprtf==0.0.35" "Pillow>=11,<13" "discord.py==2.6.4"
+"$API_DIR/venv/bin/python" -c 'import discord; print("MAJESTIC_DISCORD_LIBRARY=ready")'
 
 PROXY_KEY_FILE="$API_ENV_DIR/proxy-credentials.key"
 "$API_DIR/venv/bin/python" - "$PROXY_KEY_FILE" "$API_DATA/app.sqlite3" <<'PY'
@@ -858,6 +882,7 @@ Environment=MAJESTIC_PROXY_KEY_PATH=/etc/majestic-government/proxy-credentials.k
 Environment=MAJESTIC_KNOWLEDGE_PATH=/var/lib/majestic-government/legal-corpus.json
 EnvironmentFile=-/etc/majestic-government/environment
 EnvironmentFile=-/etc/majestic-government/groq.env
+EnvironmentFile=-/etc/majestic-government/discord-api.env
 Environment=MAJESTIC_VOSK_MODEL_PATH=/var/lib/majestic-government/models/vosk-model-small-ru-0.22
 Environment=MAJESTIC_LLM_URL=http://127.0.0.1:9931/v1/chat/completions
 Environment=MAJESTIC_LLM_MODEL=majestic-gov
@@ -890,6 +915,53 @@ systemctl is-active --quiet majestic-government.service || {
   systemctl status majestic-government.service --no-pager -l || true
   exit 30
 }
+DISCORD_UNIT="/etc/systemd/system/majestic-government-discord.service"
+cat > "$DISCORD_UNIT.new" <<'UNIT'
+[Unit]
+Description=MAJESTIC GOVERNMENT Discord document intake
+Wants=network-online.target
+After=network-online.target majestic-government.service
+Requires=majestic-government.service
+
+[Service]
+Type=simple
+User=majestic-government
+Group=majestic-government
+WorkingDirectory=/opt/majestic-government
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=/etc/majestic-government/discord-api.env
+EnvironmentFile=/etc/majestic-government/discord-bot.env
+ExecStart=/opt/majestic-government/venv/bin/python /opt/majestic-government/discord_intake.py
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=20
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+chmod 0644 "$DISCORD_UNIT.new"
+mv -f "$DISCORD_UNIT.new" "$DISCORD_UNIT"
+systemctl daemon-reload
+if grep -q '^MAJESTIC_DISCORD_BOT_TOKEN=.' "$API_ENV_DIR/discord-bot.env"; then
+  systemctl enable --now majestic-government-discord.service
+  systemctl restart majestic-government-discord.service
+  systemctl is-active --quiet majestic-government-discord.service || {
+    echo "Deployment stopped: Discord intake worker is not active." >&2
+    systemctl status majestic-government-discord.service --no-pager -l || true
+    journalctl -u majestic-government-discord.service -n 40 --no-pager || true
+    exit 32
+  }
+  echo "MAJESTIC_DISCORD_BOT=enabled"
+else
+  systemctl disable --now majestic-government-discord.service 2>/dev/null || true
+  echo "MAJESTIC_DISCORD_BOT=awaiting_secret"
+fi
 TASK_ANALYSIS_LOCAL_READY=0
 TASK_ANALYSIS_LOCAL_STATUS="000"
 for attempt in $(seq 1 60); do
