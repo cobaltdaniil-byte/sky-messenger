@@ -715,7 +715,7 @@ export function parseCourtDocuments(sourceText) {
     "секретная служба", "secret service", "united states", "state of", "san andreas"
   ]);
   const instructionRecipients = extractNamedRecipients(usssInstructions).filter(name => {
-    const key = name.toLocaleLowerCase("en-US").replace(/[-\\s]+/gu, " ").trim();
+    const key = name.toLocaleLowerCase("en-US").replace(/[-\s]+/gu, " ").trim();
     return !excludedInstructionNames.has(key);
   });
 
