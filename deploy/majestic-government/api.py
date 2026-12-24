@@ -1917,6 +1917,55 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
                         })
                         seen.add(key)
 
+    # Independent document-wide pass for generic participant scope. This is
+    # intentionally separate from the numbered-clause parser above because OCR
+    # can append an operative instruction after a page heading or split it oddly.
+    generic_notice_re = re.compile(
+        r"(?:уведомить|уведомлять|известить|извещать|оповестить|сообщить|"
+        r"направить\s+уведомление|notify|inform|serve\s+notice)\b"
+        r"[\s\S]{0,320}?(?:всех\s+)?участник[а-яё]*"
+        r"[\s\S]{0,180}?(?:включая|в\s+том\s+числе)"
+        r"[\s\S]{0,70}?(?:заявител[а-яё]*|applicant|claimant)"
+        r"[\s\S]{0,70}?(?:противоположн[а-яё]*\s+сторон[а-яё]*|opposing\s+party)",
+        re.IGNORECASE,
+    )
+    caption_pair_re = re.compile(
+        rf"(?:иск[а-яё]*\s+заявлен[а-яё]*|claim\s+(?:statement|petition))"
+        rf"[\s\S]{{0,220}}?(?P<plaintiff>{person_pattern})"
+        rf"\s*\(\s*\d{{3,}}\s*\)\s*"
+        rf"(?:против\s*(?:\(\s*VS\s*\)\s*)?|vs\.?)"
+        rf"(?P<defendant>{person_pattern})\s*\(\s*\d{{3,}}\s*\)",
+        re.IGNORECASE,
+    )
+    for source_document in documents:
+        for generic_notice in generic_notice_re.finditer(source_document):
+            context = source_document[max(0, generic_notice.start() - 300):generic_notice.end()]
+            if not assignment_context_re.search(context):
+                continue
+            party_pairs = {}
+            for identity_document in documents:
+                for caption in caption_pair_re.finditer(identity_document):
+                    plaintiff_name = " ".join(caption.group("plaintiff").split())
+                    defendant_name = " ".join(caption.group("defendant").split())
+                    pair_key = (plaintiff_name.casefold(), defendant_name.casefold())
+                    party_pairs.setdefault(pair_key, {
+                        "plaintiff": plaintiff_name,
+                        "defendant": defendant_name,
+                        "evidence": caption.group(0).strip(),
+                    })
+            if len(party_pairs) != 1:
+                continue
+            pair = next(iter(party_pairs.values()))
+            evidence = generic_notice.group(0).strip()
+            add_person(
+                pair["plaintiff"], evidence, len(evidence),
+                "plaintiff", pair["evidence"]
+            )
+            add_person(
+                pair["defendant"], evidence, len(evidence),
+                "defendant", pair["evidence"]
+            )
+
     if not raw_recipients:
         return []
     source_text = "\n".join(documents)
