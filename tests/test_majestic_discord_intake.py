@@ -83,7 +83,7 @@ class DiscordIntakeTests(unittest.TestCase):
         self.assertEqual(base64.b64decode(payload["files"][0]["fileBase64"]), b"%PDF-1.7")
         self.assertEqual(
             payload["instructionText"],
-            "Case SC 811/03\\n\\nЧто требуется выполнить: проверить реквизиты постановления и выделить прямые поручения USSS.",
+            "Case SC 811/03\n\nЧто требуется выполнить: проверить реквизиты постановления и выделить прямые поручения USSS.",
         )
         self.assertIn("Источник: Discord", payload["description"])
         self.assertNotIn("Что требуется выполнить:", payload["description"])
