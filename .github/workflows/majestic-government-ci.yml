@@ -38,10 +38,10 @@ jobs:
         run: |
           node --check deploy/majestic-government/majestic-ai.js
           node --test test/majestic-ai-parser.test.mjs
-          python3 -m pip install --disable-pip-version-check --no-cache-dir "cryptography==51.0.0" "urllib3[socks]==2.8.1" "striprtf==0.0.35" "numpy" "opencv-python-headless>=4.10,<5" "Pillow>=11,<13"
+          python3 -m pip install --disable-pip-version-check --no-cache-dir "cryptography==51.0.0" "urllib3[socks]==2.8.1" "striprtf==0.0.35" "Pillow>=11,<13"
       - name: Check authenticated API and access boundaries
         run: |
-          python3 -m py_compile deploy/majestic-government/api.py deploy/majestic-government/ocr_engine.py
+          python3 -m py_compile deploy/majestic-government/api.py
           python3 -m unittest discover -s tests -p "test_majestic_government_api.py" -v
           python3 -m unittest discover -s tests -p "test_ocr_engine.py" -v
       - name: Diagnose Groq API access and GPT-OSS model
@@ -162,9 +162,11 @@ jobs:
           api_source = Path("deploy/majestic-government/api.py").read_text(encoding="utf-8")
           parser_source = Path("deploy/majestic-government/majestic-ai.js").read_text(encoding="utf-8")
           installer = Path("deploy/majestic-government/install-nginx.sh").read_text(encoding="utf-8")
-          english_ocr_config = Path("deploy/majestic-government/rapidocr-config-en.yaml").read_text(encoding="utf-8")
-          if "lang_type: en" not in english_ocr_config or "ocr_version: PP-OCRv5" not in english_ocr_config:
-              raise SystemExit("English PP-OCRv5 model route is missing from rapidocr-config-en.yaml.")
+          gemini_contract = ("GEMINI_DOCUMENT_ANALYSIS_LOCK", "responseJsonSchema", "sourceFilesHash", "generateContent")
+          if any(marker not in api_source for marker in gemini_contract):
+              raise SystemExit("Gemini single-response document intake contract is incomplete.")
+          if "function taskGeminiDocumentsApi(taskId)" not in page or "20261224-gemini-single-response-v1" not in page:
+              raise SystemExit("Staff page is not using the saved Gemini document response.")
           corpus = json.loads(Path("docs/majestic-legal-corpus.json").read_text(encoding="utf-8"))
           lexicon = json.loads(Path("deploy/majestic-government/recognition-lexicon.json").read_text(encoding="utf-8"))
           required_concepts = {"government_building", "refusal_to_leave", "lawful_demand", "actual_obstruction", "explicit_non_interference", "department_lspd", "department_pd", "department_fib", "department_fbi", "department_lscsd", "department_usss", "shift_leadership", "officer_roles", "physical_assault", "injury", "noncompliance", "obstruction", "public_disorder", "property_damage", "weapon_threat", "search_and_seizure", "detention", "controlled_substances", "official_documents", "vehicle_incident"}
@@ -306,15 +308,15 @@ jobs:
               "20261224-ac-act-number-precedence-v1", "Ожидаем загрузки классического парсера документов",
               "taskCenterLoadPromise", "loadTaskCenterOnce()",
               "browser_ai_source = re.sub", "atomic_write(browser_ai_path, browser_ai)",
-              "/api/ocr", "task_document_ocr_match", "recognize_manual_document",
-              "recognize_task_documents", "RapidOCR 3.10.1", "PP-OCRv5 eslav",
-              "LONG_DOCUMENT_TARGET_WIDTH = 2000", "LONG_DOCUMENT_PARTS = 12", "def _find_line_aware_cut_positions",
-              "ocr_engine.py", "rapidocr-config.yaml", "rapidocr-config-en.yaml", "download_models --config", "eslav+en",
-              "local_ocr_ready", "Russian-English OCR smoke test failed",
+              "/gemini-documents", "get_or_create_gemini_document_analysis",
+              "_gemini_document_parts", "_document_text_from_bytes",
+              "GEMINI_DOCUMENT_ANALYSIS_LOCK", "responseJsonSchema",
+              "sourceFilesHash", "sourceDocuments", "generateContent",
+              "function taskGeminiDocumentsApi(taskId)", "20261224-gemini-single-response-v1",
           ]
           missing_task_attachments = [
               marker for marker in required_task_attachments
-              if marker not in api_source + admin + page + parser_source + installer + Path("deploy/majestic-government/ocr_engine.py").read_text(encoding="utf-8")
+              if marker not in api_source + admin + page + parser_source + installer
           ]
           if missing_task_attachments:
               raise SystemExit("Task attachment workflow is incomplete: " + ", ".join(missing_task_attachments))
