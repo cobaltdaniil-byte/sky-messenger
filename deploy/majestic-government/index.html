@@ -745,6 +745,476 @@
       body.has-session .task-notice-recipient-grid { grid-template-columns: 1fr; }
     }
 
+
+    /* Full task card is intentionally composed as one compact dark workspace. */
+    body.has-session #view-tasks { color: #eef1f7; }
+    body.has-session #view-tasks .task-group {
+      padding: 0;
+      border: 0;
+      border-radius: 0;
+      background: transparent;
+      box-shadow: none;
+    }
+    body.has-session #view-tasks .task-group-title {
+      margin: 0 0 16px;
+      color: #f0f2f7;
+      font-size: 19px;
+      font-weight: 850;
+    }
+    body.has-session #view-tasks .task-group-count {
+      min-width: 29px;
+      padding: 4px 8px;
+      border: 1px solid #3b4355;
+      background: #202636;
+      color: #b6bfd0;
+      font-size: 12px;
+    }
+    body.has-session #view-tasks .task-list { gap: 16px; }
+    body.has-session #view-tasks .task-card {
+      overflow: hidden;
+      padding: 0;
+      border: 1px solid #343a4b;
+      border-radius: 14px;
+      background: #171b27;
+      color: #eef1f7;
+      box-shadow: 0 14px 34px rgba(0,0,0,.2);
+    }
+    body.has-session #view-tasks .task-card.pending,
+    body.has-session #view-tasks .task-card.completed {
+      border-color: #343a4b;
+      background: #171b27;
+    }
+    body.has-session #view-tasks .task-card-overview {
+      display: grid;
+      grid-template-columns: 150px minmax(0,1fr);
+      align-items: center;
+      gap: 0;
+      padding: 18px 20px;
+      border-bottom: 1px solid #343a4b;
+      background: linear-gradient(110deg, #1d2230 0%, #171b27 100%);
+    }
+    body.has-session #view-tasks .task-card-head {
+      min-width: 0;
+      min-height: 52px;
+      flex-direction: column;
+      align-items: flex-start;
+      justify-content: center;
+      gap: 8px;
+      padding: 0 18px 0 0;
+      border-right: 1px solid #41485a;
+    }
+    body.has-session #view-tasks .task-card-title {
+      color: #f5f6fa;
+      font-size: 20px;
+      line-height: 1.15;
+      letter-spacing: -.025em;
+    }
+    body.has-session #view-tasks .task-status {
+      padding: 4px 9px;
+      border-radius: 6px;
+      background: #d82c73;
+      color: #fff;
+      font-size: 9px;
+      letter-spacing: .03em;
+    }
+    body.has-session #view-tasks .task-card.completed .task-status {
+      background: #315b49;
+      color: #bce6ce;
+    }
+    body.has-session #view-tasks .task-card-source-strip {
+      display: flex;
+      min-width: 0;
+      align-items: stretch;
+      flex-wrap: wrap;
+      gap: 0;
+      padding-left: 18px;
+    }
+    body.has-session #view-tasks .task-source-field {
+      display: flex;
+      min-width: 108px;
+      max-width: 220px;
+      flex: 1 1 120px;
+      flex-direction: column;
+      justify-content: center;
+      gap: 4px;
+      margin: 2px 14px 2px 0;
+      padding-right: 14px;
+      border-right: 1px solid #343b4d;
+    }
+    body.has-session #view-tasks .task-source-origin { flex-basis: 185px; }
+    body.has-session #view-tasks .task-source-date { flex-basis: 145px; }
+    body.has-session #view-tasks .task-source-forwarder { flex-basis: 175px; }
+    body.has-session #view-tasks .task-source-link-field { flex-basis: 175px; }
+    body.has-session #view-tasks .task-source-label {
+      color: #9099ab;
+      font-size: 10px;
+      font-weight: 600;
+    }
+    body.has-session #view-tasks .task-source-value,
+    body.has-session #view-tasks .task-source-link {
+      overflow: hidden;
+      color: #eef1f7;
+      font-size: 11px;
+      line-height: 1.4;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    body.has-session #view-tasks .task-source-link {
+      display: inline-block;
+      color: #a9c5f7;
+      text-decoration: none;
+    }
+    body.has-session #view-tasks .task-source-link:hover { color: #d2e1ff; text-decoration: underline; }
+    body.has-session #view-tasks .task-card-documents {
+      display: block;
+      min-width: 210px;
+      flex: 1 1 230px;
+    }
+    body.has-session #view-tasks .task-attachment-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+      margin: 0;
+    }
+    body.has-session #view-tasks .task-attachment-item {
+      display: flex;
+      min-width: 185px;
+      max-width: 320px;
+      flex: 1 1 210px;
+      flex-direction: column;
+      gap: 3px;
+      padding: 7px 9px;
+      border: 1px solid #41495d;
+      border-radius: 8px;
+      background: #252b3b;
+    }
+    body.has-session #view-tasks .task-attachment-head {
+      align-items: center;
+      gap: 8px;
+      flex-wrap: nowrap;
+    }
+    body.has-session #view-tasks .task-attachment-info { min-width: 0; }
+    body.has-session #view-tasks .task-attachment-name {
+      overflow: hidden;
+      max-width: 220px;
+      color: #f0f2f8;
+      font-size: 10px;
+      line-height: 1.35;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    body.has-session #view-tasks .task-attachment-meta {
+      margin-top: 3px;
+      color: #9da7b9;
+      font-size: 9px;
+      line-height: 1.3;
+    }
+    body.has-session #view-tasks .task-open-document {
+      min-height: 30px;
+      padding: 0 10px;
+      border: 0;
+      border-radius: 7px;
+      background: #d82c73;
+      color: #fff;
+      font-size: 10px;
+      white-space: nowrap;
+    }
+    body.has-session #view-tasks .task-open-document:hover { background: #ee3c86; }
+    body.has-session #view-tasks .task-card-description {
+      margin: 0;
+      padding: 14px 20px 0;
+      color: #c4cad6;
+    }
+    body.has-session #view-tasks .task-card-description-toggle { margin: 5px 20px 0; }
+    body.has-session #view-tasks .task-card-meta:not(.task-completion-summary) { display: none; }
+    body.has-session #view-tasks .task-card-meta.task-completion-summary {
+      margin: 0;
+      padding: 10px 20px;
+      border-top: 1px solid #343a4b;
+      background: #1d2230;
+      color: #d5dbea;
+      font-size: 11px;
+    }
+    body.has-session #view-tasks .task-card-main {
+      display: block;
+      margin: 0;
+      padding: 0;
+    }
+    body.has-session #view-tasks .task-notice-panel {
+      width: 100%;
+      min-width: 0;
+      padding: 17px 20px 16px;
+      border: 0;
+      border-radius: 0;
+      background: transparent;
+      box-shadow: none;
+    }
+    body.has-session #view-tasks .task-notice-heading { display: none; }
+    body.has-session #view-tasks .task-notice-status {
+      min-width: 0;
+      margin: 0;
+      color: #aab3c3;
+      font-size: 11px;
+      line-height: 1.4;
+    }
+    body.has-session #view-tasks .task-notice-content {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    body.has-session #view-tasks .task-notice-generated-block {
+      display: grid;
+      gap: 12px;
+      padding: 0;
+      border: 0;
+      background: transparent;
+    }
+    body.has-session #view-tasks .task-notice-generated-head {
+      display: flex;
+      min-width: 0;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    body.has-session #view-tasks .task-notice-generated-title {
+      color: #f0f2f8;
+      font-size: 15px;
+      font-weight: 800;
+    }
+    body.has-session #view-tasks .task-notice-copy {
+      min-height: 31px;
+      padding: 0 10px;
+      border: 1px solid #434c60;
+      border-radius: 7px;
+      background: #242b3a;
+      color: #e7ebf4;
+      font-size: 10px;
+      white-space: nowrap;
+    }
+    body.has-session #view-tasks .task-notice-copy:hover { border-color: #67738c; background: #30394c; }
+    body.has-session #view-tasks .task-notice-recipient-grid {
+      grid-template-columns: repeat(4, minmax(0,1fr));
+      gap: 16px;
+      align-items: stretch;
+    }
+    body.has-session #view-tasks .task-notice-recipient {
+      display: flex;
+      min-width: 0;
+      min-height: 100%;
+      flex-direction: column;
+      padding: 15px 15px 13px;
+      border: 1px solid #343b4d;
+      border-radius: 11px;
+      background: linear-gradient(150deg,#1d2231 0%,#191e2c 100%);
+      box-shadow: 0 7px 18px rgba(0,0,0,.15);
+    }
+    body.has-session #view-tasks .task-notice-recipient-head {
+      align-items: flex-start;
+      gap: 8px;
+    }
+    body.has-session #view-tasks .task-notice-recipient-name {
+      color: #f2f4f9;
+      font-size: 14px;
+      line-height: 1.35;
+    }
+    body.has-session #view-tasks .task-notice-recipient-role {
+      margin-top: 3px;
+      color: #a1aabc;
+      font-size: 11px;
+    }
+    body.has-session #view-tasks .task-notice-phone-box { align-items: flex-start; }
+    body.has-session #view-tasks .task-notice-phone-control { justify-content: flex-start; gap: 5px; }
+    body.has-session #view-tasks .task-notice-phone-control .person-number-value {
+      min-height: 24px;
+      padding: 3px 7px;
+      border-radius: 5px;
+      background: #d82c73;
+      color: #fff;
+      font-size: 10px;
+    }
+    body.has-session #view-tasks .task-notice-phone-control .person-number-value svg { display: none; }
+    body.has-session #view-tasks .task-notice-phone-control .person-number-copy,
+    body.has-session #view-tasks .task-notice-phone-control .person-number-edit {
+      display: inline-grid;
+      width: 27px;
+      min-width: 27px;
+      min-height: 27px;
+      padding: 0;
+      place-items: center;
+      border: 1px solid #414a60;
+      border-radius: 6px;
+      background: #252c3d;
+      color: #e8edf7;
+      box-shadow: none;
+      cursor: pointer;
+    }
+    body.has-session #view-tasks .task-notice-phone-control .person-number-copy { font-size: 0; }
+    body.has-session #view-tasks .task-notice-phone-control .person-number-copy::before {
+      content: "⧉";
+      font-size: 14px;
+      line-height: 1;
+    }
+    body.has-session #view-tasks .task-notice-phone-control .person-number-edit { font-size: 16px; line-height: 1; }
+    body.has-session #view-tasks .task-notice-phone-control .person-number-status { color: #9ba4b6; }
+    body.has-session #view-tasks .task-notice-phone-control .person-number-input {
+      width: 125px;
+      border-color: #414a60;
+      background: #111622;
+      color: #f0f3f9;
+    }
+    body.has-session #view-tasks .task-notice-phone-control .person-number-save {
+      border-color: #d83278;
+      background: #d82c73;
+      color: #fff;
+    }
+    body.has-session #view-tasks .task-notice-phone-control .person-number-cancel {
+      border-color: #414a60;
+      background: #252c3d;
+      color: #e3e8f2;
+    }
+    body.has-session #view-tasks .task-notice-message {
+      flex: 1 1 auto;
+      margin-top: 10px;
+      padding: 10px;
+      border: 1px solid #30384a;
+      border-radius: 8px;
+      background: #171c29;
+      color: #e4e8f0;
+      font-size: 11px;
+      line-height: 1.6;
+    }
+    body.has-session #view-tasks .task-notice-actions {
+      margin-top: 9px;
+    }
+    body.has-session #view-tasks .task-notice-actions .task-notice-copy {
+      width: 100%;
+      min-height: 32px;
+    }
+    body.has-session #view-tasks .task-notice-analysis-bar {
+      display: flex;
+      min-height: 43px;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 6px 11px;
+      border: 1px solid #343b4d;
+      border-radius: 9px;
+      background: #202636;
+    }
+    body.has-session #view-tasks .task-notice-analysis-bar .task-notice-expand-toggle {
+      min-height: 30px;
+      margin: 0;
+      padding: 0 10px;
+      border: 1px solid #434c60;
+      background: #252c3d;
+      color: #e9edf5;
+      font-size: 10px;
+      white-space: nowrap;
+    }
+    body.has-session #view-tasks .task-notice-analysis-details {
+      gap: 9px;
+      padding-top: 2px;
+    }
+    body.has-session #view-tasks .task-notice-generated-block ~ .task-notice-analysis-details.is-collapsed {
+      max-height: 0;
+    }
+    body.has-session #view-tasks .task-notice-analysis-details.is-collapsed::after {
+      background: linear-gradient(180deg,rgba(23,27,39,0),rgba(23,27,39,.98));
+    }
+    body.has-session #view-tasks .task-notice-summary,
+    body.has-session #view-tasks .task-notice-section,
+    body.has-session #view-tasks .task-notice-generated-block,
+    body.has-session #view-tasks .task-notice-ocr-archive {
+      border-color: #343b4d;
+      background: #1b2030;
+    }
+    body.has-session #view-tasks .task-notice-section-text,
+    body.has-session #view-tasks .task-notice-field-value { color: #e0e5ef; }
+    body.has-session #view-tasks .task-notice-field-label { color: #8d98ad; }
+    body.has-session #view-tasks .task-notice-warning {
+      border-color: #675237;
+      background: #292319;
+      color: #e5c58b;
+    }
+    body.has-session #view-tasks .task-notice-file-errors { color: #a9aebe; }
+    body.has-session #view-tasks .task-card-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 10px;
+      margin: 0;
+      padding: 0 20px 18px;
+      border-top: 0;
+      background: transparent;
+    }
+    body.has-session #view-tasks .task-recognition-refresh {
+      min-height: 36px;
+      padding: 0 12px;
+      border: 1px solid #414a60;
+      border-radius: 8px;
+      background: #202636;
+      color: #e5eaf4;
+      font-size: 10px;
+    }
+    body.has-session #view-tasks .task-recognition-refresh:hover:not(:disabled) {
+      border-color: #68758f;
+      background: #2a3244;
+    }
+    body.has-session #view-tasks .task-complete-button {
+      min-height: 36px;
+      padding: 0 15px;
+      border-radius: 8px;
+      background: linear-gradient(110deg,#f04791,#d72473);
+      font-size: 11px;
+      box-shadow: none;
+    }
+    body.has-session #view-tasks .task-page-head {
+      border-color: #343a4b;
+      background: linear-gradient(120deg,#1c2230,#171b27);
+      color: #eef1f7;
+      box-shadow: none;
+    }
+    body.has-session #view-tasks .task-page-head .library-kicker { color: #e34b8a; }
+    body.has-session #view-tasks .task-page-title { color: #f2f4f9; }
+    body.has-session #view-tasks .task-page-description { color: #a8b1c2; }
+    body.has-session #view-tasks .task-refresh {
+      border-color: #414a60;
+      background: #252c3d;
+      color: #e7ebf4;
+    }
+    body.has-session #view-tasks .task-empty {
+      border-color: #343b4d;
+      color: #a8b1c2;
+      background: #171b27;
+    }
+    @media (max-width: 1120px) {
+      body.has-session #view-tasks .task-notice-recipient-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+    }
+    @media (max-width: 800px) {
+      body.has-session #view-tasks .task-card-overview {
+        grid-template-columns: 1fr;
+        gap: 13px;
+      }
+      body.has-session #view-tasks .task-card-head {
+        min-height: 0;
+        padding: 0 0 11px;
+        border-right: 0;
+        border-bottom: 1px solid #41485a;
+      }
+      body.has-session #view-tasks .task-card-source-strip { padding-left: 0; }
+      body.has-session #view-tasks .task-source-field { flex-basis: 150px; }
+      body.has-session #view-tasks .task-card-actions { flex-wrap: wrap; }
+    }
+    @media (max-width: 620px) {
+      body.has-session #view-tasks .task-notice-recipient-grid { grid-template-columns: 1fr; }
+      body.has-session #view-tasks .task-notice-panel { padding: 14px; }
+      body.has-session #view-tasks .task-card-overview { padding: 14px; }
+      body.has-session #view-tasks .task-card-actions { padding: 0 14px 14px; flex-direction: column; }
+      body.has-session #view-tasks .task-card-actions button { width: 100%; }
+      body.has-session #view-tasks .task-notice-generated-head { align-items: flex-start; }
+      body.has-session #view-tasks .task-notice-generated-title { font-size: 14px; }
+      body.has-session #view-tasks .task-notice-analysis-bar { align-items: flex-start; flex-direction: column; }
+    }
+
   </style>
 </head>
 <body>
@@ -1145,9 +1615,31 @@
         status.textContent = completed ? "ВЫПОЛНЕНО" : "НОВОЕ ЗАДАНИЕ";
         head.append(title,status);
 
+        const taskDescriptionText = String(task.description || "");
+        const taskDescriptionLines = taskDescriptionText.split(/\r?\n/);
+        const readTaskSourceField = prefix => {
+          const line = taskDescriptionLines.find(value => value.trim().toLocaleLowerCase("ru").startsWith(prefix.toLocaleLowerCase("ru")));
+          return line ? line.trim().slice(prefix.length).trim().replace(/[.\s]+$/u, "") : "";
+        };
+        const taskSourceName = readTaskSourceField("Источник:");
+        const taskSourceDate = readTaskSourceField("Дата исходного сообщения:");
+        const taskForwardedBy = readTaskSourceField("Переслал:");
+        const sourceLinkLine = taskDescriptionLines.find(value => /^\s*Ссылка на сообщение приёма:/iu.test(value));
+        const taskSourceUrl = sourceLinkLine
+          ? (sourceLinkLine.match(/https?:\/\/[^\s]+/iu)?.[0] || "").replace(/[).,]+$/u, "")
+          : "";
+        const hasDiscordSourceMetadata = Boolean(taskSourceName || taskSourceDate || taskForwardedBy || taskSourceUrl);
+        const formatSourceDate = value => {
+          const date = new Date(value);
+          return Number.isNaN(date.getTime()) ? value : date.toLocaleString("ru-RU", {
+            day: "2-digit", month: "2-digit", year: "numeric",
+            hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23"
+          });
+        };
         const description = document.createElement("div");
         description.className = "task-card-description";
-        description.textContent = task.description || "Дополнительных инструкций нет. Ознакомьтесь с приложенными документами.";
+        description.textContent = taskDescriptionText || "Дополнительных инструкций нет. Ознакомьтесь с приложенными документами.";
+        description.hidden = hasDiscordSourceMetadata;
         const descriptionToggle = document.createElement("button");
         descriptionToggle.type = "button";
         descriptionToggle.className = "task-card-description-toggle";
@@ -1155,7 +1647,7 @@
         descriptionToggle.setAttribute("aria-expanded", "false");
         const descriptionMayNeedCollapse = description.textContent.length > 180;
         description.classList.toggle("is-collapsed", descriptionMayNeedCollapse);
-        descriptionToggle.hidden = !descriptionMayNeedCollapse;
+        descriptionToggle.hidden = !descriptionMayNeedCollapse || hasDiscordSourceMetadata;
         descriptionToggle.addEventListener("click", () => {
           const expanded = description.classList.toggle("is-expanded");
           description.classList.toggle("is-collapsed", !expanded);
@@ -1163,7 +1655,7 @@
           descriptionToggle.setAttribute("aria-expanded", String(expanded));
         });
         requestAnimationFrame(() => {
-          if (!description.isConnected || description.clientHeight === 0) return;
+          if (!description.isConnected || description.clientHeight === 0 || hasDiscordSourceMetadata) return;
           const hasOverflow = description.scrollHeight > description.clientHeight + 2;
           if (!hasOverflow) {
             description.classList.remove("is-collapsed");
@@ -1210,6 +1702,19 @@
           const name = document.createElement("div");
           name.className = "task-attachment-name";
           name.textContent = (index + 1) + ". " + documentInfo.document_name;
+          const attachmentInfo = document.createElement("div");
+          attachmentInfo.className = "task-attachment-info";
+          const receivedMeta = document.createElement("div");
+          receivedMeta.className = "task-attachment-meta";
+          const receivedDate = task.assigned_at
+            ? new Date(Number(task.assigned_at) * 1000).toLocaleString("ru-RU", {
+                day: "2-digit", month: "2-digit", year: "numeric",
+                hour: "2-digit", minute: "2-digit", hourCycle: "h23"
+              })
+            : "";
+          receivedMeta.textContent = (receivedDate ? "Получили " + receivedDate : "Получили") +
+            " · " + (task.created_by_name || "USSS");
+          attachmentInfo.append(name, receivedMeta);
           const actions = document.createElement("div");
           actions.className = "task-card-actions";
           const open = document.createElement("button");
@@ -1267,7 +1772,7 @@
             }
           });
           actions.append(open);
-          attachmentHead.append(name,actions);
+          attachmentHead.append(attachmentInfo,actions);
           item.append(attachmentHead,preview);
           attachmentList.append(item);
         });
@@ -1311,6 +1816,41 @@
         }
         documentsColumn.append(attachmentList);
 
+        const sourceStrip = document.createElement("div");
+        sourceStrip.className = "task-card-source-strip";
+        const addSourceField = (labelText, valueText, className = "") => {
+          if (!String(valueText || "").trim()) return null;
+          const field = document.createElement("div");
+          field.className = "task-source-field" + (className ? " " + className : "");
+          const label = document.createElement("div");
+          label.className = "task-source-label";
+          label.textContent = labelText;
+          const value = document.createElement("div");
+          value.className = "task-source-value";
+          value.textContent = valueText;
+          field.append(label,value);
+          sourceStrip.append(field);
+          return { field, value };
+        };
+        if (taskSourceName) addSourceField("Источник", taskSourceName, "task-source-origin");
+        if (taskSourceDate) addSourceField("Дата", formatSourceDate(taskSourceDate), "task-source-date");
+        if (taskForwardedBy) addSourceField("Переслал", taskForwardedBy, "task-source-forwarder");
+        if (taskSourceUrl) {
+          const sourceField = addSourceField("Ссылка на сообщение", "", "task-source-link-field");
+          const sourceLink = document.createElement("a");
+          sourceLink.className = "task-source-link";
+          sourceLink.href = taskSourceUrl;
+          sourceLink.target = "_blank";
+          sourceLink.rel = "noopener noreferrer";
+          sourceLink.title = taskSourceUrl;
+          sourceLink.textContent = taskSourceUrl.replace(/^https?:\/\//iu, "").replace(/\/$/u, "");
+          sourceField.value.replaceWith(sourceLink);
+        }
+        sourceStrip.append(documentsColumn);
+        const cardOverview = document.createElement("div");
+        cardOverview.className = "task-card-overview";
+        cardOverview.append(head,sourceStrip);
+
         const noticePanel = document.createElement("aside");
         noticePanel.className = "task-notice-panel";
         noticePanel.dataset.taskId = String(task.id);
@@ -1343,10 +1883,13 @@
             noticeExpandToggle.setAttribute("aria-expanded", String(expanded));
           }
         });
-        noticeContent.append(noticeExpandToggle);
-        noticePanel.append(noticeHeading,noticeStatus,noticeContent);
+        const initialAnalysisBar = document.createElement("div");
+        initialAnalysisBar.className = "task-notice-analysis-bar";
+        initialAnalysisBar.append(noticeStatus,noticeExpandToggle);
+        noticeContent.append(initialAnalysisBar);
+        noticePanel.append(noticeHeading,noticeContent);
         noticePanel.hidden = completed;
-        taskMain.append(documentsColumn,noticePanel);
+        taskMain.append(noticePanel);
 
         const refreshRecognitionButton = document.createElement("button");
         refreshRecognitionButton.type = "button";
@@ -1359,7 +1902,7 @@
           noticePanel.hidden = false;
           noticePanel.dataset.analysisReady = "false";
           noticeStatus.textContent = "Подготавливаем повторное чтение оригинальных файлов…";
-          noticeContent.replaceChildren();
+          noticeContent.replaceChildren(initialAnalysisBar);
           try {
             if (typeof window.__majesticAnalyzeTaskCard !== "function") {
               await new Promise((resolve,reject) => {
@@ -1393,7 +1936,7 @@
         });
         cardActions.prepend(refreshRecognitionButton);
 
-        card.append(head,description,descriptionToggle,meta,taskMain,cardActions);
+        card.append(cardOverview,description,descriptionToggle,meta,taskMain,cardActions);
         let analysisBootstrapTimer = 0;
         const startTaskAnalysis = () => {
           if (typeof window.__majesticAnalyzeTaskCard === "function") {
@@ -2770,8 +3313,14 @@
         const notificationsTitle = document.createElement("div");
         notificationsTitle.className = "task-notice-generated-title";
         notificationsTitle.textContent = "Подготовленные уведомления";
-        notificationsBlock.append(notificationsTitle);
-        content.append(analysisDetails, toggle, notificationsBlock);
+        const notificationsHead = document.createElement("div");
+        notificationsHead.className = "task-notice-generated-head";
+        notificationsHead.append(notificationsTitle);
+        notificationsBlock.append(notificationsHead);
+        const analysisBar = document.createElement("div");
+        analysisBar.className = "task-notice-analysis-bar";
+        analysisBar.append(status,toggle);
+        content.append(notificationsBlock, analysisBar, analysisDetails);
         syncTaskNoticeExpansion(panel, analysisDetails);
         renderTaskInstructionSummary(panel, result, analysisDetails);
         if (result.error) {
@@ -2796,13 +3345,8 @@
         const instructionAnalysisReady = !!result.instructionAnalysis && !result.instructionAnalysisError;
         const noticeRecipients = getConfirmedTaskNoticeRecipients(result);
         const unresolvedNoticeGroups = getUnresolvedTaskNoticeGroups(result);
-        status.textContent = (result.persisted ? "Сохранено в базе · " : "") +
-          "Прочитано файлов: " + result.documentsRead + " из " + result.documentsTotal +
-          " · Подтверждённых адресатов: " + (instructionAnalysisReady ? noticeRecipients.length : "анализ не готов") + "." +
-          (result.saveError ? " Не удалось сохранить анализ: " + result.saveError : "") +
-          (result.ocrEngine ? " · OCR: " + result.ocrEngine : "") +
-          (result.ocrFallbackReason ? " · " + result.ocrFallbackReason : "") +
-          (result.ocrParts ? " · OCR-фрагментов: " + result.ocrParts : "");
+        status.textContent = (result.persisted ? "Сохранено в базе" : "Анализ готов") +
+          " · Прочитано файлов: " + result.documentsRead + " из " + result.documentsTotal;
         if (result.ocrWarnings?.length) {
           const qualityWarning = document.createElement("div");
           qualityWarning.className = "task-notice-warning";
@@ -2960,7 +3504,8 @@
         copyAll.className = "task-notice-copy";
         copyAll.textContent = "Копировать все уведомления";
         copyAll.addEventListener("click", () => copyText(allMessages.join("\n\n——————————\n\n"),copyAll));
-        notificationsBlock.append(copyAll, recipientGrid);
+        notificationsHead.append(copyAll);
+        notificationsBlock.append(recipientGrid);
       }
 
       function refreshTaskNoticePanels() {
