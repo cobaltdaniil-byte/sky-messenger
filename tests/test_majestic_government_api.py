@@ -2109,6 +2109,61 @@ class Tests(unittest.TestCase):
         self.assertIn("defendant", by_name["Michael Immortal"]["identityEvidence"].lower())
         self.assertNotIn("Mikhail Cobra", by_name, "The judge is not a notice recipient")
 
+    def test_grounded_notice_resolves_generic_applicant_and_opposing_party_from_case_caption(self):
+        documents = [
+            {
+                "name": "document-BA9DC8.jpeg",
+                "text": (
+                    "3.1 Указанные материалы приобщены к ходатайству и подлежат оценке судом "
+                    "в совокупности с изложенными в нём доводами и иными обстоятельствами дела. "
+                    "Представленные документы подтверждают сведения о заявителе и его участии "
+                    "в исполнении поручения суда, а контактная информация позволяет обеспечить "
+                    "направление ему судебных извещений и процессуальных документов."
+                ),
+            },
+            {
+                "name": "document-EA9CC1.jpeg",
+                "text": (
+                    "UNITED STATES OF AMERICA SAN-ANDREAS DISTRICT COURT "
+                    "ОКРУЖНОЙ СУД ШТАТА САН-АНДРЕАС ОПРЕДЕЛЕНИЕ от 21.12.2026 DC-828-03. "
+                    "Окружной суд штата San Andreas в лице Окружного судьи Dobrynya Hatred, "
+                    "удостоверение №231112, рассмотрев ходатайство ответственного Прокурора "
+                    "Nero Cardero по делу № 828 Исковое заявление в Окружной суд №828 "
+                    "Lin Fox (211225) против (VS) Jared Orlov (249239). "
+                    "ОПРЕДЕЛИЛ: 1. Ходатайство ответственного Прокурора Nero Cardero "
+                    "удовлетворить. 2. Продлить срок проведения проверки по делу №828. "
+                    "3. Обязать сотрудников USSS уведомить об настоящем ходатайстве, "
+                    "о настоящем определении и о дальнейших процессуальных действиях "
+                    "всех участников, указанных в настоящем определении, включая заявителя, "
+                    "противоположную сторону, а также иных лиц, если их уведомление необходимо "
+                    "для исполнения настоящего определения и дальнейшего движения дела. "
+                    "Dobrynya Hatred Окружной Судья D. Hatred."
+                ),
+            },
+        ]
+
+        recipients = service._extract_grounded_task_notice_recipients(documents)
+        by_name = {item["name"]: item for item in recipients}
+
+        self.assertEqual(set(by_name), {"Lin Fox", "Jared Orlov"})
+        self.assertIn("заявителя", by_name["Lin Fox"]["evidence"].lower())
+        self.assertIn("противоположную сторону", by_name["Jared Orlov"]["evidence"].lower())
+        self.assertIn("Исковое заявление", by_name["Lin Fox"]["identityEvidence"])
+        self.assertIn("Lin Fox", by_name["Jared Orlov"]["identityEvidence"])
+        self.assertIn("против", by_name["Jared Orlov"]["identityEvidence"])
+        self.assertNotIn("Nero Cardero", by_name, "A motion author is not automatically a notice recipient")
+        self.assertNotIn("Dobrynya Hatred", by_name, "A judge is not a notice recipient")
+
+    def test_generic_applicant_and_opposing_party_order_requires_a_grounded_case_caption(self):
+        documents = [{
+            "name": "notice-without-case-caption.jpeg",
+            "text": (
+                "Обязать сотрудников USSS уведомить всех участников дела, "
+                "включая заявителя, противоположную сторону и иных лиц."
+            ),
+        }]
+        self.assertEqual(service._extract_grounded_task_notice_recipients(documents), [])
+
     def test_grounded_notice_recovers_defendant_from_claim_party_order_when_caption_ocr_is_missing(self):
         documents = [
             {
