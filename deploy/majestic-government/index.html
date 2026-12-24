@@ -3128,8 +3128,12 @@
           identityEvidence.toLocaleLowerCase("en-US").includes(keyName);
         const explicitTaskField = item.explicitTaskField === true &&
           evidence.toLocaleLowerCase("en-US").includes(keyName);
+        const fullDocumentName = item.role === "document_full_text_name" &&
+          evidence.toLocaleLowerCase("en-US").includes(keyName) &&
+          identityEvidence.toLocaleLowerCase("en-US").includes(keyName);
         return namePattern.test(name) && nameIsGrounded &&
-          (explicitTaskField || /(?:уведом|извест|извещ|оповест|информ|предупреж|направ|отправ|вруч|сообщ|переда|довести\s+до\s+сведени)/iu.test(evidence));
+          (explicitTaskField || fullDocumentName ||
+            /(?:уведом|извест|извещ|оповест|информ|предупреж|направ|отправ|вруч|сообщ|переда|довести\s+до\s+сведени)/iu.test(evidence));
       }
 
       function getOcrGroundedTaskNoticeRecipients(result) {
