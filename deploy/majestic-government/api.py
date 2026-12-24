@@ -5034,6 +5034,8 @@ class Handler(BaseHTTPRequestHandler):
                     existing_recipients = analysis.get("recipients", [])
                     if not isinstance(existing_recipients, list):
                         existing_recipients = []
+                    # Do not let an older same-name model entry suppress a newly
+                    # grounded recipient: replace it unless its own evidence is UI-confirmed.
                     merged_recipients = _merge_grounded_task_notice_recipients(
                         existing_recipients, grounded_recipients
                     )
