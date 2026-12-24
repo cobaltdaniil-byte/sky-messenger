@@ -1905,6 +1905,17 @@ class Tests(unittest.TestCase):
 
 
 
+    def test_admin_can_delete_more_than_ten_tasks_without_false_rate_limit(self):
+        status, admin = self.bootstrap()
+        self.assertEqual(status, 201, admin)
+
+        # Missing task IDs should return 404, not exhaust the administrator's
+        # delete budget after the old 20-request threshold.
+        for task_id in range(990000, 990025):
+            status, result = self.call(f"/api/admin/tasks/{task_id}/delete", {})
+            self.assertEqual(status, 404, result)
+            self.assertEqual(result.get("error"), "Задание не найдено.")
+
     def test_task_history_uses_case_number_and_minimal_admin_summary(self):
         root = pathlib.Path(__file__).resolve().parents[1] / "deploy" / "majestic-government"
         staff_page = (root / "index.html").read_text(encoding="utf-8")

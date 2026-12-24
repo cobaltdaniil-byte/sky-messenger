@@ -6899,7 +6899,8 @@ class Handler(BaseHTTPRequestHandler):
             admin = self.require_admin()
             if not admin:
                 return
-            if not limited("admin-task-delete:" + str(admin["id"]), 20):
+            # Allow a normal admin archive cleanup session while still guarding against runaway delete bursts.
+            if not limited("admin-task-delete:" + str(admin["id"]), 120, 60):
                 self.send_json(429, {"error": "Слишком много удалений заданий. Повторите позже."})
                 return
             deleted = self.delete_staff_task(int(delete_task_match.group(1)))
