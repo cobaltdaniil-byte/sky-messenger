@@ -1842,8 +1842,8 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
                 # parentheses is metadata, never part of the person's name.
                 notice_tail = clause[len(notification_match.group(0)):]
                 direct_notice_list = re.match(
-                    rf"\\s*(?P<names>{person_pattern}(?:\\s*\\(\\s*\\d{{3,}}\\s*\\))?"
-                    rf"(?:\\s*(?:,|;|и|and)\\s*{person_pattern}(?:\\s*\\(\\s*\\d{{3,}}\\s*\\))?)*)",
+                    rf"\s*(?P<names>{person_pattern}(?:\s*\(\s*\d{{3,}}\s*\))?"
+                    rf"(?:\s*(?:,|;|и|and)\s*{person_pattern}(?:\s*\(\s*\d{{3,}}\s*\))?)*)",
                     notice_tail,
                     re.IGNORECASE,
                 )
