@@ -2458,7 +2458,9 @@ class Tests(unittest.TestCase):
                 "text": court_text,
             },
         ])
-        by_name = {item["name"]: item for item in recipients}
+        by_name = {
+            item["name"]: item for item in recipients if item["kind"] == "person"
+        }
         self.assertEqual(
             set(by_name),
             {"Lin Fox", "Jared Orlov", "Nero Cardero"},
