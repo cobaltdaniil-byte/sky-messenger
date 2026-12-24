@@ -191,6 +191,8 @@ jobs:
           grep -q "MAJESTIC GOVERNMENT" "$RUNNER_TEMP/majestic-gov-public.html"
           grep -q "function taskGeminiDocumentsApi(taskId)" "$RUNNER_TEMP/majestic-gov-public.html"
           grep -q "TASK_OCR_VERSION = \"20261224-gemini-single-response-v1\"" "$RUNNER_TEMP/majestic-gov-public.html"
+          grep -q "TASK_PARSER_VERSION = \"20261224-shared-task-analysis-v1\"" "$RUNNER_TEMP/majestic-gov-public.html"
+          grep -Fq '<script src="./majestic-ai.browser.js?v=20261224-shared-task-analysis-v1"></script>' "$RUNNER_TEMP/majestic-gov-public.html"
           if grep -q "tesseract.js@5.1.1" "$RUNNER_TEMP/majestic-gov-public.html"; then echo "::error::Legacy browser OCR remains."; exit 1; fi
           HEALTH_JSON="$(curl --noproxy '*' -4 -fsS --max-time 15 https://gov.cobaltinc.ru/api/health)"
           python3 -c 'import json,sys; p=json.load(sys.stdin); assert p.get("ok") is True and p.get("document_ai_enabled") is True' <<<"$HEALTH_JSON"

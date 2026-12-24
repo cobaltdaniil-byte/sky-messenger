@@ -487,7 +487,7 @@ jobs:
           grep -q "window.MajesticAI = Object.freeze" "$RUNNER_TEMP/majestic-gov-browser-parser.js"
           grep -q "extractParticipantSectionNames" "$RUNNER_TEMP/majestic-gov-public.js"
           grep -Fq '<script src="./majestic-ai.browser.js?v=20261224-shared-task-analysis-v1"></script>' "$RUNNER_TEMP/majestic-gov-public.html"
-          grep -q "TASK_OCR_VERSION = \"20261224-shared-task-analysis-v1\"" "$RUNNER_TEMP/majestic-gov-public.html"
+          grep -q "TASK_OCR_VERSION = \"20261224-gemini-single-response-v1\"" "$RUNNER_TEMP/majestic-gov-public.html"; grep -q "TASK_PARSER_VERSION = \"20261224-shared-task-analysis-v1\"" "$RUNNER_TEMP/majestic-gov-public.html"
           grep -Fq '<script id="majesticTaskAnalyzer">' "$RUNNER_TEMP/majestic-gov-public.html"
           if grep -Fq '<script type="module">' "$RUNNER_TEMP/majestic-gov-public.html"; then echo "::error::Staff page still depends on an ES module."; exit 1; fi
           grep -q "Модуль анализа документов не запустился" "$RUNNER_TEMP/majestic-gov-public.html"
