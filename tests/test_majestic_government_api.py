@@ -2781,6 +2781,26 @@ class Tests(unittest.TestCase):
         ])
         self.assertEqual(negative_instruction, [])
 
+    def test_discord_instruction_roster_keeps_all_named_parties_with_static_ids(self):
+        documents = [{
+            "name": "Основное поручение сотруднику из Discord",
+            "text": (
+                "1. Исковое заявление в Окружной суд №829 Itto Divine (206724) против (VS) Прокуратура\\n"
+                "2. https://forum.example/case/829\\n"
+                "<@&1334978630291292200> <@&1334976245984657509> <@&1334976328927154238>\\n"
+                "Истец Itto Divine 206724\\n"
+                "Ответчик Kez Orlov 181441\\n"
+                "Ответчик Valery Leontiev 213395\\n"
+                "Ответчик Walis Makleon 47831"
+            ),
+        }]
+        recipients = service._extract_grounded_task_notice_recipients(documents)
+        self.assertEqual(
+            {item["name"] for item in recipients},
+            {"Itto Divine", "Kez Orlov", "Valery Leontiev", "Walis Makleon"},
+        )
+        self.assertEqual(len(recipients), 4)
+
     def test_discord_message_is_saved_as_the_primary_instruction_for_task_analysis(self):
         employee, _ = self.register()
         bootstrap_status, _ = self.bootstrap()
