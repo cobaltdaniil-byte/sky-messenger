@@ -295,7 +295,7 @@ jobs:
               'INSERT OR IGNORE INTO staff_task_notice_analyses',
               'DELETE FROM staff_task_notice_analyses WHERE task_id = ?',
               'taskNoticeApi(task.id, "GET")', 'taskNoticeApi(task.id, "POST", generated)',
-              'result.persisted ? "Сохранено в базе · "',
+              'result.persisted ? "Сохранено в базе" : "Анализ готов"',
               "CREATE TABLE IF NOT EXISTS staff_task_instruction_analyses",
               "def get_or_create_task_instruction_analysis", "def _call_task_instruction_model",
               "def _validate_task_instruction_analysis", "/instruction-analysis",
