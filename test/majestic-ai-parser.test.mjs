@@ -505,7 +505,7 @@ test("task analysis uses Gemini document intake and preserves classic parser boo
   assert.ok(page.includes('const TASK_OCR_VERSION = "20261224-gemini-single-response-v1"'));
   assert.ok(page.includes("window.__majesticModuleLoadError"));
   assert.ok(page.includes("Модуль анализа документов не запустился"));
-  assert.ok(page.includes("majestic-ai.browser.js?v=20261224-sc-heading-act-number-v1"));
+  assert.ok(page.includes("majestic-ai.browser.js?v=20261224-shared-task-analysis-v1"));
   assert.ok(page.includes("function taskGeminiDocumentsApi(taskId)"));
   assert.ok(page.includes("/gemini-documents"));
   assert.ok(!page.includes("tesseract.js@5.1.1"));
