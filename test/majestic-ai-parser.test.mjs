@@ -437,6 +437,37 @@ test("recognizes labelled act numbers and numbered participants in a different S
   assert.deepEqual(result.recipients, ["Newd Ove", "Kez Orlov"]);
 });
 
+
+test("recognizes SC 811/02 and the operative Supreme Court notice template across two scanned pages", () => {
+  const captionPage = [
+    "SC/811/02 (Rev. 23/12/2026) / Order SUPREME COURT R= for the State of San Andreas",
+    "Itto Divine ) Plaintiff ) v ) Case No. SC/811/02",
+    "Walis Makleon, Ismail Immortal ) Defendants )",
+    "ОПРЕДЕЛЕНИЕ О ПРИОБЩЕНИИ ОБЪЯСНЕНИЙ И МАТЕРИАЛОВ",
+    "Верховный суд штата San-Andreas в лице Верховного судьи Cosmo Sirius",
+    "рассмотрев письменные объяснения Губернатора штата San-Andreas Sergi Cardero",
+    "и материалы Директора Federal Investigation Bureau Nik Morn."
+  ].join("\n");
+  const operativePage = [
+    "8. Поручить судебным приставам (агентам Секретной службы США) незамедлительно",
+    "уведомить о вынесении настоящего определения истца Мю Divine, ответчиков",
+    "Walis Makleon и Ismail Immortal, Губернатора штата San-Andreas Sergi Cardero,",
+    "Директора FIB Nik Mom и Офис Генерального прокурора (статьи 1.7.4, 1.7.18)."
+  ].join("\n");
+  const caption = parseCourtDocuments(captionPage);
+  const operative = parseCourtDocuments(operativePage);
+  assert.equal(caption.caseNumber, "SC 811");
+  assert.equal(caption.actNumber, "SC 811/02");
+  assert.equal(caption.actDate, "2026-12-23");
+  assert.equal(caption.court, "Верховный");
+  assert.equal(operative.documentType, "определение");
+  assert.match(operative.usssInstructions, /уведомить о вынесении настоящего определения/i);
+  assert.deepEqual(
+    operative.instructionRecipients,
+    ["Walis Makleon", "Ismail Immortal", "Sergi Cardero", "Nik Mom"]
+  );
+});
+
 test("rejects short OCR fragments and incomplete one-token names in participant lists", () => {
   const source = [
     "Участники дела:",
@@ -846,11 +877,11 @@ test("recognizes the court when it appears after the first line but within the f
   assert.equal(parseCourtDocuments(source).court, "Апелляционный");
 });
 
-test("rebuilds the court shown for saved task analyses from the primary OCR document", () => {
+test("rebuilds the issuing court from all saved OCR pages when the caption is on a later image", () => {
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
-  assert.match(page, /function courtFromPrimaryDocument\(sourceDocuments\)/);
-  assert.match(page, /const authoritativeCourt = extractedFromPrimary\.court \|\| ""/);
-  assert.match(page, /parsed\.court = courtFromPrimaryDocument\(sourceDocuments\)/);
+  assert.match(page, /function courtFromSourceDocuments\(sourceDocuments\)/);
+  assert.match(page, /const authoritativeCourt = courtFromSourceDocuments\(sourceDocuments\) \|\| extractedFromPrimary\.court \|\| ""/);
+  assert.match(page, /parsed\.court = courtFromSourceDocuments\(sourceDocuments\)/);
   assert.match(page, /archiveOnly: true/);
   assert.match(page, /Однократно восстанавливаем архив текста документа/);
 });
