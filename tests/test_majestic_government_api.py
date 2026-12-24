@@ -2006,6 +2006,13 @@ class Tests(unittest.TestCase):
         self.assertIn("noticePanel.append(noticeHeading,noticeStatus,noticeContent);", page)
         self.assertNotIn("noticePanel.hidden = completed;", page)
 
+    def test_task_notice_analysis_omits_usss_orders_block(self):
+        page = (pathlib.Path(__file__).resolve().parents[1]
+                / "deploy" / "majestic-government" / "index.html").read_text(encoding="utf-8")
+        self.assertNotIn('[["Поручения USSS", parsed.usssInstructions],', page)
+        self.assertIn('["Разъяснения участникам", parsed.participantClarifications]', page)
+
+
     def test_task_case_metadata_is_horizontal_and_precedes_notification_cards(self):
         page = (pathlib.Path(__file__).resolve().parents[1]
                 / "deploy" / "majestic-government" / "index.html").read_text(encoding="utf-8")

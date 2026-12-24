@@ -3391,7 +3391,6 @@
           analysisDetails.append(errors);
         }
         [
-          ["Поручения USSS", parsed.usssInstructions],
           ["Разъяснения участникам", parsed.participantClarifications]
         ].filter(([,text]) => String(text || "").trim()).forEach(([labelText,textValue]) => {
           const section = document.createElement("section");
