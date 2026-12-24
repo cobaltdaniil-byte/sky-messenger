@@ -2434,6 +2434,35 @@ class Tests(unittest.TestCase):
         self.assertEqual(candidate["recipients"], [])
 
 
+    def test_discord_primary_instruction_extracts_notice_names_without_usss_acronym(self):
+        message_text = (
+            "Оповестить John Smith, Michael Brown и остальных участников "
+            "о вынесенном постановлении."
+        )
+        grounded = service._extract_grounded_task_notice_recipients([
+            {
+                "name": "Основное поручение сотруднику из Discord",
+                "text": message_text,
+            },
+            {
+                "name": "court-order.jpg",
+                "text": "SUPREME COURT. Case No. SC 811/03. Order dated 24.12.2026.",
+            },
+        ])
+        self.assertEqual(
+            [item["name"] for item in grounded],
+            ["John Smith", "Michael Brown"],
+        )
+        self.assertTrue(all(item["role"] == "discord_instruction" for item in grounded))
+        self.assertTrue(all("Оповестить" in item["evidence"] for item in grounded))
+
+        # The same sentence in an attached document is not enough on its own:
+        # only the dedicated Discord task-instruction field gets this context.
+        untrusted_ocr = service._extract_grounded_task_notice_recipients([
+            {"name": "court-order.jpg", "text": message_text},
+        ])
+        self.assertEqual(untrusted_ocr, [])
+
     def test_discord_message_is_saved_as_the_primary_instruction_for_task_analysis(self):
         employee, _ = self.register()
         bootstrap_status, _ = self.bootstrap()
