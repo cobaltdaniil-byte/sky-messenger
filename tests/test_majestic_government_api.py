@@ -2013,6 +2013,17 @@ class Tests(unittest.TestCase):
         self.assertIn('["Разъяснения участникам", parsed.participantClarifications]', page)
 
 
+    def test_task_instruction_summary_uses_dark_notification_card_theme(self):
+        page = (pathlib.Path(__file__).resolve().parents[1]
+                / "deploy" / "majestic-government" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("body.has-session #view-tasks .task-instruction-summary {", page)
+        self.assertIn("background: #1b2030;", page)
+        self.assertIn("border: 1px solid #343b4d;", page)
+        self.assertIn("body.has-session #view-tasks .task-instruction-item {", page)
+        self.assertIn("background: linear-gradient(150deg,#1d2232,#191e2c);", page)
+        self.assertIn("body.has-session #view-tasks .task-instruction-summary-text {", page)
+
+
     def test_task_case_metadata_is_horizontal_and_precedes_notification_cards(self):
         page = (pathlib.Path(__file__).resolve().parents[1]
                 / "deploy" / "majestic-government" / "index.html").read_text(encoding="utf-8")
