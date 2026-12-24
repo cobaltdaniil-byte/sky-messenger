@@ -5591,7 +5591,7 @@ class Handler(BaseHTTPRequestHandler):
         # Names listed in the dedicated task field are authoritative recipients,
         # even when the attached court document contains no notification clause.
         task_field_recipients = _extract_task_field_notice_recipients(
-            "\\n".join(filter(None, [discord_instruction, str(task["description"] or "")]))
+            "\n".join(filter(None, [discord_instruction, str(task["description"] or "")]))
         )
         if task_field_recipients:
             analysis = {
