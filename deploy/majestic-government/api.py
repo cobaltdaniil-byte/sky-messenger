@@ -1382,7 +1382,7 @@ def _task_instruction_recipient_has_confirmed_identity(item: dict) -> bool:
     name = str(item.get("name") or "").strip()
     evidence = str(item.get("evidence") or "").strip()
     identity_evidence = str(item.get("identityEvidence", item.get("identity_evidence", "")) or "").strip()
-    name_pattern = r"[A-Za-z][A-Za-z'-]{2,}(?:\s+[A-Za-z][A-Za-z'-]{2,}){1,2}
+    name_pattern = r"[A-Za-z][A-Za-z'-]{2,}(?:\s+[A-Za-z][A-Za-z'-]{2,}){1,2}"
     if not re.fullmatch(name_pattern, name):
         return False
     name_key = name.casefold()
