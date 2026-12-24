@@ -2470,6 +2470,51 @@ class Tests(unittest.TestCase):
         self.assertNotIn("211225", repr(recipients))
         self.assertNotIn("249239", repr(recipients))
 
+    def test_sc811_03_discord_short_uwedy_includes_director_and_governor_names(self):
+        discord_text = (
+            "Исковое заявление в Верховный суд: №811 Itto Divine против (VS) "
+            "Walis Makleon, Ismail Immortal. "
+            "SC-811-03 уведы: Генеральному прокурору "
+            "(руководству Офиса Генерального прокурора) "
+            "<@&1334854392263741522> <@&1334975899279298591> "
+            "Ответчику Ismail Immortal <@727666041504923738> "
+            "Истцу Itto Divine - соо Ответчику Walis Makleon "
+            "<@368770151736279041> Губернатору штата San-Andreas "
+            "Sergi Cardero <@&1334978630291292200> "
+            "<@&1334976328927154238> Директору FIB Nik Morn - соо "
+            "на руководство ОГП."
+        )
+        grounded = service._extract_grounded_task_notice_recipients([
+            {
+                "name": "Основное поручение сотруднику из Discord",
+                "text": discord_text,
+            },
+            {
+                "name": "SC-811-03.png",
+                "text": (
+                    "Верховный суд. Определение SC 811/03. "
+                    "Директор FIB Nik Moen."
+                ),
+            },
+        ])
+        by_name = {
+            item["name"]: item for item in grounded if item["kind"] == "person"
+        }
+        self.assertEqual(
+            set(by_name),
+            {
+                "Ismail Immortal",
+                "Itto Divine",
+                "Walis Makleon",
+                "Sergi Cardero",
+                "Nik Morn",
+            },
+        )
+        self.assertTrue(all(item["role"] == "discord_instruction" for item in by_name.values()))
+        self.assertTrue(all("уведы" in item["evidence"].lower() for item in by_name.values()))
+        self.assertNotIn("FIB Nik", by_name)
+        self.assertNotIn("San-Andreas Sergi", by_name)
+
     def test_discord_primary_instruction_extracts_notice_names_without_usss_acronym(self):
         message_text = (
             "Оповестить John Smith, Michael Brown и остальных участников "
