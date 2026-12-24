@@ -4,7 +4,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="theme-color" content="#626b7c" />
+  <meta name="theme-color" content="#0b1421" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop stop-color='%23ff2a73'/%3E%3Cstop offset='1' stop-color='%23d9004b'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='17' fill='url(%23g)'/%3E%3Ctext x='32' y='46' text-anchor='middle' font-family='Arial,sans-serif' font-size='43' font-weight='800' fill='white'%3EM%3C/text%3E%3C/svg%3E" />
   <meta name="description" content="MAJESTIC GOVERNMENT — закрытый рабочий кабинет USSS: законодательная база, кодексы, конструктор документов и ИИ-помощник." />
   <meta name="robots" content="noindex, nofollow" />
@@ -1275,6 +1275,456 @@
     }
     body :is(.brand-sub,.lead,.section-label,.live,.footer) { color: #e2e6ee; }
 
+
+    /* MAJESTIC GOVERNMENT visual reference: navy atmosphere, glass surfaces and restrained gold/cyan accents. */
+    :root {
+      color-scheme: dark;
+      --bg: #0b1421;
+      --page-ink: #edf3fa;
+      --page-muted: #9eacbf;
+      --page-border: rgba(138, 164, 190, .28);
+      --page-glass: rgba(34, 51, 70, .72);
+      --page-glass-deep: rgba(22, 35, 52, .94);
+      --page-gold: #d7c491;
+      --page-cyan: #7db8d0;
+    }
+    body {
+      color: var(--page-ink);
+      background:
+        radial-gradient(850px 600px at 2% 36%, rgba(10, 112, 132, .23), transparent 68%),
+        radial-gradient(980px 720px at 99% 7%, rgba(92, 48, 108, .22), transparent 67%),
+        linear-gradient(180deg, #101a2a 0%, #0b1421 58%, #0a111d 100%);
+      background-color: var(--bg);
+      isolation: isolate;
+    }
+    body::before {
+      content: "";
+      position: fixed;
+      z-index: -1;
+      inset: 0;
+      pointer-events: none;
+      background-image:
+        linear-gradient(rgba(139, 166, 193, .045) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(139, 166, 193, .045) 1px, transparent 1px);
+      background-size: 64px 64px;
+      background-position: 0 0;
+      mask-image: linear-gradient(to bottom, rgba(0,0,0,.95), rgba(0,0,0,.72) 78%, transparent);
+    }
+    body > .shell,
+    body > .auth-screen { position: relative; z-index: 1; }
+    body.has-session .shell {
+      width: min(1536px, calc(100% - 64px));
+      padding: 28px 0 58px;
+    }
+
+    /* Header and brand */
+    .topbar { gap: 20px; margin-bottom: 30px; }
+    .brand { gap: 14px; }
+    .brand-mark {
+      width: 50px; height: 50px; flex: 0 0 50px;
+      border-radius: 15px;
+      color: #fff;
+      background: linear-gradient(145deg, #ff3b83 0%, #e40055 78%);
+      box-shadow: 0 10px 28px rgba(230, 0, 83, .3), inset 0 1px 0 rgba(255,255,255,.25);
+    }
+    .brand-name { color: #f3f6fb; font-size: 13px; letter-spacing: .065em; }
+    .brand-sub { color: #9aa9bd; font-size: 10px; letter-spacing: .16em; }
+    .topbar-right { gap: 10px; }
+    .rp-pill {
+      min-height: 40px;
+      padding: 0 14px;
+      border: 1px solid rgba(135, 157, 181, .28);
+      border-radius: 999px;
+      background: rgba(31, 45, 63, .78);
+      color: #d8c99e;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,.04), 0 8px 22px rgba(0,0,0,.12);
+      backdrop-filter: blur(14px);
+    }
+    .rp-dot { background: #d8bd83; box-shadow: 0 0 0 4px rgba(216,189,131,.11); }
+    .task-bell {
+      width: 44px; height: 44px; flex-basis: 44px;
+      border: 1px solid rgba(137, 159, 184, .32);
+      border-radius: 50%;
+      background: rgba(31, 45, 63, .76);
+      color: #d8c99e;
+      box-shadow: 0 8px 20px rgba(0,0,0,.14);
+    }
+    .task-bell:hover { background: rgba(66, 83, 104, .88); }
+    .task-bell-badge { border-color: #1a2636; }
+    .account-box {
+      min-height: 42px;
+      padding: 4px 5px 4px 13px;
+      border-color: rgba(137, 159, 184, .3);
+      background: rgba(31, 45, 63, .78);
+      box-shadow: 0 8px 20px rgba(0,0,0,.12);
+      backdrop-filter: blur(14px);
+    }
+    .account-name { color: #e2e8f1; font-size: 11px; }
+    .logout-btn {
+      min-height: 30px;
+      border-color: rgba(157, 173, 194, .22);
+      background: rgba(144, 158, 177, .13);
+      color: #d3dbe7;
+    }
+    .logout-btn:hover { background: rgba(159, 175, 196, .23); }
+
+    /* Single-row translucent section navigation with an icon for every destination. */
+    .member-nav {
+      display: flex;
+      flex-wrap: nowrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+      margin: 0 0 28px;
+      padding: 7px;
+      overflow-x: auto;
+      border: 1px solid rgba(137, 164, 190, .3);
+      border-radius: 15px;
+      background: rgba(45, 62, 81, .68);
+      box-shadow: 0 12px 30px rgba(0,0,0,.13), inset 0 1px 0 rgba(255,255,255,.055);
+      backdrop-filter: blur(18px);
+      scrollbar-width: none;
+    }
+    .member-nav::-webkit-scrollbar { display: none; }
+    .member-nav button {
+      display: inline-flex;
+      flex: 0 0 auto;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      min-height: 44px;
+      padding: 0 11px;
+      border: 1px solid transparent;
+      border-radius: 10px;
+      color: #c1ccda;
+      background: transparent;
+      font-size: 13px;
+      font-weight: 650;
+      white-space: nowrap;
+      transition: color .16s ease, background .16s ease, border-color .16s ease;
+    }
+    .member-nav button .nav-icon {
+      display: block;
+      width: 17px;
+      height: 17px;
+      flex: 0 0 17px;
+      color: #aabbd0;
+    }
+    .member-nav button:hover {
+      border-color: rgba(151, 177, 201, .16);
+      color: #f2f6fb;
+      background: rgba(159, 185, 210, .11);
+    }
+    .member-nav button:hover .nav-icon { color: #d6e0ec; }
+    .member-nav button.active {
+      border-color: rgba(205, 184, 133, .4);
+      color: #f0dfb0;
+      background: linear-gradient(145deg, rgba(160, 137, 87, .28), rgba(102, 91, 67, .24));
+      box-shadow: inset 0 1px 0 rgba(255,255,255,.08), 0 4px 15px rgba(0,0,0,.12);
+    }
+    .member-nav button.active .nav-icon { color: #e0cc98; }
+
+    /* Glass panels used across the builder, legal library, assistant and admin areas. */
+    body.has-session .panel,
+    body.has-session .notice,
+    body.has-session .ai-box,
+    body.has-session .shared-actions,
+    body.has-session .library-head,
+    body.has-session .assistant-panel,
+    body.has-session .admin-card,
+    body.has-session .admin-user,
+    body.has-session .article-card,
+    body.has-session .assistant-result-window,
+    body.has-session .assistant-answer,
+    body.has-session .assistant-action-plan,
+    body.has-session .assistant-checks,
+    body.has-session .assistant-legal-article,
+    body.has-session .assistant-legal-relationship {
+      border-color: var(--page-border);
+      background: linear-gradient(145deg, rgba(34, 51, 70, .94), rgba(22, 35, 52, .96));
+      color: #edf3fa;
+      box-shadow: 0 15px 40px rgba(0,0,0,.17), inset 0 1px 0 rgba(255,255,255,.045);
+      backdrop-filter: blur(16px);
+    }
+    body.has-session .panel-head { border-bottom-color: rgba(137, 164, 190, .2); }
+    body.has-session .panel-title,
+    body.has-session .ai-title,
+    body.has-session .shared-actions-title,
+    body.has-session .admin-card h3,
+    body.has-session .article-card h3 { color: #eef3fa; }
+    body.has-session .panel-caption,
+    body.has-session .ai-description,
+    body.has-session .ai-status,
+    body.has-session .privacy-note,
+    body.has-session .shared-actions-footer,
+    body.has-session .admin-user-meta,
+    body.has-session .article-card p,
+    body.has-session .library-description { color: #aab7c8; }
+    body.has-session .library-kicker,
+    body.has-session .ai-kicker,
+    body.has-session .shared-actions-kicker { color: var(--page-gold); }
+    body.has-session .section-label { color: #b7c4d4; }
+    body.has-session .section-label:after { background: rgba(142, 166, 190, .22); }
+    body.has-session :is(.section-title,.section-description) { color: #edf3fa; }
+    body.has-session .section-description { color: #aab7c8; }
+    body.has-session label,
+    body.has-session .field label { color: #c4cfdd; }
+    body.has-session input,
+    body.has-session select,
+    body.has-session textarea {
+      border-color: rgba(139, 163, 187, .32);
+      background-color: rgba(13, 25, 40, .78);
+      color: #edf3fa;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,.025);
+    }
+    body.has-session input::placeholder,
+    body.has-session textarea::placeholder { color: #8796aa; }
+    body.has-session input:focus,
+    body.has-session select:focus,
+    body.has-session textarea:focus {
+      border-color: #79b4cf;
+      box-shadow: 0 0 0 3px rgba(121, 180, 207, .15);
+      background-color: rgba(15, 29, 46, .96);
+    }
+    body.has-session .hint,
+    body.has-session .auth-footnote { color: #91a0b4; }
+    body.has-session .notice { color: #d5deea; }
+    body.has-session .notice-icon { background: rgba(121, 180, 207, .15); color: #8fc5dc; }
+    body.has-session .ai-box { border-color: rgba(147, 171, 197, .3); }
+    body.has-session .upload-guide-bubble {
+      border-color: rgba(137, 164, 190, .32);
+      background: #1a293b;
+      color: #d5dfed;
+      box-shadow: 0 8px 20px rgba(0,0,0,.2);
+    }
+    body.has-session .upload-guide-bubble:after { background: #1a293b; border-color: rgba(137, 164, 190, .32); }
+    body.has-session .upload-zone {
+      border-color: rgba(133, 174, 197, .48);
+      background: rgba(16, 31, 48, .7);
+      color: #e4ecf5;
+    }
+    body.has-session .upload-zone b { color: #eef3fa; }
+    body.has-session .upload-zone small { color: #9cabc0; }
+    body.has-session .upload-icon { background: rgba(121, 180, 207, .15); color: #8ec5dd; }
+    body.has-session .file-item { background: rgba(13, 25, 40, .7); color: #d2dbe8; }
+    body.has-session .file-item span:last-child { color: #92a2b6; }
+    body.has-session .message-card {
+      border-color: rgba(137, 164, 190, .26);
+      background: rgba(22, 35, 52, .94);
+      color: #e9eff7;
+    }
+    body.has-session .message-card-head {
+      border-bottom-color: rgba(137, 164, 190, .2);
+      background: rgba(47, 64, 83, .72);
+    }
+    body.has-session .message-text { color: #e3eaf3; }
+    body.has-session .message-number { color: #91a0b4; }
+    body.has-session .message-copy,
+    body.has-session .btn-quiet,
+    body.has-session .person-number-save,
+    body.has-session .person-number-copy {
+      border-color: rgba(137, 164, 190, .28);
+      background: rgba(91, 111, 134, .23);
+      color: #e0e8f2;
+    }
+    body.has-session .btn-quiet:hover,
+    body.has-session .message-copy:hover { background: rgba(117, 145, 172, .3); }
+    body.has-session .shared-action-item {
+      border-color: rgba(137, 164, 190, .25);
+      background: rgba(18, 31, 47, .78);
+    }
+    body.has-session .shared-action-label { color: #a9b7c9; }
+    body.has-session .shared-action-text { color: #e2e9f2; }
+    body.has-session .library-title { color: #f1f5fa; }
+    body.has-session .library-empty {
+      border-color: rgba(137, 164, 190, .3);
+      background: rgba(23, 37, 54, .72);
+      color: #aebbd0;
+    }
+    body.has-session .admin-user-title { color: #edf3fa; }
+    body.has-session .assistant-recorder,
+    body.has-session .assistant-preview,
+    body.has-session .assistant-legal-article,
+    body.has-session .assistant-legal-relationship {
+      border-color: rgba(137, 164, 190, .25);
+      background: rgba(17, 30, 47, .72);
+      color: #e8eef6;
+    }
+    body.has-session .assistant-recorder-top,
+    body.has-session .assistant-status,
+    body.has-session .assistant-references { color: #a6b4c6; }
+    body.has-session .assistant-answer,
+    body.has-session .assistant-quick-reply,
+    body.has-session .assistant-action-plan,
+    body.has-session .assistant-checks { color: #e8eef6; }
+    body.has-session .assistant-quick-text,
+    body.has-session .assistant-plan-list b,
+    body.has-session .assistant-plan-list p,
+    body.has-session .assistant-checks-list,
+    body.has-session .assistant-legal-article h4,
+    body.has-session .assistant-legal-article p,
+    body.has-session .assistant-legal-relationship b,
+    body.has-session .assistant-legal-relationship p { color: #dbe4ef; }
+
+    /* The tasks header matches the supplied glass-panel reference, including its subdued crest. */
+    body.has-session #view-tasks .task-page-head {
+      position: relative;
+      isolation: isolate;
+      overflow: hidden;
+      min-height: 166px;
+      padding: 25px 27px;
+      border: 1px solid rgba(142, 169, 194, .34);
+      border-radius: 16px;
+      background:
+        radial-gradient(500px 220px at 100% 50%, rgba(68, 105, 130, .25), transparent 70%),
+        linear-gradient(112deg, rgba(31, 50, 70, .96), rgba(29, 43, 62, .88));
+      box-shadow: 0 18px 42px rgba(0,0,0,.2), inset 0 1px 0 rgba(255,255,255,.055);
+      backdrop-filter: blur(18px);
+    }
+    body.has-session #view-tasks .task-page-head::after {
+      content: "";
+      position: absolute;
+      z-index: -1;
+      top: -20px;
+      right: 3px;
+      bottom: -28px;
+      width: min(440px, 42%);
+      pointer-events: none;
+      background-image: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20520%20300%22%3E%3Cg%20fill%3D%22none%22%20stroke%3D%22%239aafc9%22%20stroke-width%3D%222.1%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20opacity%3D%22.8%22%3E%3Cpath%20d%3D%22M260%2086c-43-42-94-48-157-38%2025%208%2045%2021%2059%2039-41-12-79-9-123%2010%2041%204%2074%2017%20102%2039-34-3-64%204-96%2021%2047%200%2090%208%20127%2026%22%2F%3E%3Cpath%20d%3D%22M260%2086c43-42%2094-48%20157-38-25%208-45%2021-59%2039%2041-12%2079-9%20123%2010-41%204-74%2017-102%2039%2034-3%2064%204%2096%2021-47%200-90%208-127%2026%22%2F%3E%3Cpath%20d%3D%22M105%2099c44%2011%2076%2031%2099%2058M76%20137c50%200%2091%2013%20123%2039M415%2099c-44%2011-76%2031-99%2058M444%20137c-50%200-91%2013-123%2039%22%2F%3E%3Cpath%20d%3D%22M260%2096c-20%2018-31%2038-31%2062%200%2024%2011%2046%2031%2065%2020-19%2031-41%2031-65%200-24-11-44-31-62Z%22%2F%3E%3Cpath%20d%3D%22M229%20155c-19-9-37-12-55-8%2012%2014%2029%2024%2055%2027M291%20155c19-9%2037-12%2055-8-12%2014-29%2024-55%2027%22%2F%3E%3Cpath%20d%3D%22M260%20223v28M236%20251h48M246%20264h28%22%2F%3E%3Cpath%20d%3D%22M215%20177c-15%2017-20%2038-15%2062%2017-5%2032-16%2045-33M305%20177c15%2017%2020%2038%2015%2062-17-5-32-16-45-33%22%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E");
+      background-repeat: no-repeat;
+      background-position: right center;
+      background-size: contain;
+      opacity: .28;
+      mask-image: linear-gradient(to right, transparent, #000 28%, #000);
+    }
+    body.has-session #view-tasks .task-page-head > div,
+    body.has-session #view-tasks .task-page-head > button { position: relative; z-index: 1; }
+    body.has-session #view-tasks .task-page-head .library-kicker {
+      margin-bottom: 9px;
+      color: #d7c491;
+      font-size: 10px;
+      letter-spacing: .13em;
+    }
+    body.has-session #view-tasks .task-page-title {
+      margin: 0;
+      color: #f4f6fb;
+      font-size: clamp(28px, 2.5vw, 35px);
+      line-height: 1.1;
+      letter-spacing: -.04em;
+    }
+    body.has-session #view-tasks .task-page-description {
+      max-width: 840px;
+      margin-top: 9px;
+      color: #aebbd0;
+      font-size: 14px;
+      line-height: 1.65;
+    }
+    body.has-session #view-tasks .task-refresh {
+      min-height: 44px;
+      padding: 0 15px;
+      border: 1px solid rgba(139, 196, 218, .35);
+      border-radius: 10px;
+      background: linear-gradient(145deg, rgba(82, 145, 171, .9), rgba(54, 111, 139, .92));
+      color: #f4f8fc;
+      font-size: 12px;
+      font-weight: 750;
+      box-shadow: 0 8px 18px rgba(17, 77, 104, .22), inset 0 1px 0 rgba(255,255,255,.13);
+    }
+    body.has-session #view-tasks .task-refresh:hover { filter: brightness(1.08); }
+    body.has-session #view-tasks .task-group-title {
+      align-items: center;
+      margin: 0 0 16px;
+      color: #f0f3f8;
+      font-size: 20px;
+      letter-spacing: -.025em;
+    }
+    body.has-session #view-tasks .task-group-count {
+      display: inline-grid;
+      min-width: 31px;
+      min-height: 31px;
+      place-items: center;
+      border: 1px solid rgba(140, 164, 190, .24);
+      border-radius: 50%;
+      background: rgba(89, 108, 132, .25);
+      color: #d7e0eb;
+      font-size: 12px;
+      font-weight: 800;
+    }
+    body.has-session #view-tasks .task-card {
+      border-color: rgba(118, 144, 171, .27);
+      background: linear-gradient(145deg, rgba(24, 38, 56, .96), rgba(17, 28, 43, .97));
+      box-shadow: 0 14px 34px rgba(0,0,0,.2), inset 0 1px 0 rgba(255,255,255,.035);
+    }
+    body.has-session #view-tasks .task-card-overview {
+      border-bottom-color: rgba(139, 164, 190, .2);
+      background: linear-gradient(110deg, rgba(39, 57, 77, .9), rgba(24, 38, 56, .86));
+    }
+    body.has-session #view-tasks .task-card-head { border-right-color: rgba(139, 164, 190, .22); }
+    body.has-session #view-tasks .task-source-field { border-right-color: rgba(139, 164, 190, .19); }
+    body.has-session #view-tasks .task-source-label { color: #99a9bd; }
+    body.has-session #view-tasks .task-source-value,
+    body.has-session #view-tasks .task-source-link { color: #e7edf5; }
+    body.has-session #view-tasks .task-card-description { color: #c0ccda; }
+    body.has-session #view-tasks .task-card-meta { color: #93a3b8; }
+    body.has-session #view-tasks .task-empty {
+      border-color: rgba(139, 164, 190, .28);
+      color: #9eacc0;
+    }
+
+    /* Login keeps the same visual identity as the signed-in workspace. */
+    body:not(.has-session) .auth-screen { max-width: 480px; }
+    body:not(.has-session) .auth-card {
+      border-color: rgba(137, 164, 190, .32);
+      border-radius: 22px;
+      background: linear-gradient(145deg, rgba(34, 51, 70, .97), rgba(20, 32, 48, .97));
+      color: #edf3fa;
+      box-shadow: 0 24px 70px rgba(0,0,0,.36), inset 0 1px 0 rgba(255,255,255,.06);
+      backdrop-filter: blur(18px);
+    }
+    body:not(.has-session) .auth-heading { color: #f2f5fa; }
+    body:not(.has-session) .auth-lead,
+    body:not(.has-session) .auth-footnote { color: #a4b2c5; }
+    body:not(.has-session) .auth-tabs { background: rgba(10, 21, 34, .6); }
+    body:not(.has-session) .auth-tabs button { color: #aab7c8; }
+    body:not(.has-session) .auth-tabs button.active {
+      background: rgba(112, 152, 177, .2);
+      color: #e5d19b;
+      box-shadow: inset 0 0 0 1px rgba(211, 190, 143, .25);
+    }
+    body:not(.has-session) .auth-form label { color: #c5cfdd; }
+    body:not(.has-session) .auth-form input {
+      border-color: rgba(137, 164, 190, .32);
+      background: rgba(12, 24, 39, .82);
+      color: #eef3fa;
+    }
+    body:not(.has-session) .auth-feedback { color: #ff9fbd; }
+
+    @media (max-width: 1100px) {
+      body.has-session .shell { width: calc(100% - 40px); }
+      .member-nav { justify-content: flex-start; }
+    }
+    @media (max-width: 700px) {
+      body.has-session .shell { width: calc(100% - 22px); padding-top: 20px; }
+      .topbar { align-items: flex-start; flex-direction: column; margin-bottom: 20px; }
+      .topbar-right { width: 100%; justify-content: flex-start; }
+      .member-nav {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0,1fr));
+        gap: 5px;
+        overflow: visible;
+        padding: 6px;
+        margin-bottom: 20px;
+      }
+      .member-nav button { justify-content: flex-start; padding: 0 8px; font-size: 11px; }
+      body.has-session #view-tasks .task-page-head { align-items: flex-start; flex-direction: column; padding: 20px; }
+      body.has-session #view-tasks .task-page-head::after { width: 58%; opacity: .16; }
+      body.has-session #view-tasks .task-page-head > button { width: 100%; }
+      body.has-session #view-tasks .task-page-description { font-size: 12px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .member-nav button { transition: none; }
+    }
+
   </style>
 </head>
 <body>
@@ -1312,7 +1762,7 @@
     </header>
 
       <nav class="member-nav" aria-label="Разделы кабинета">
-        <button type="button" class="active" data-view="builder">Конструктор</button><button type="button" data-view="constitution">Конституция</button><button type="button" data-view="procedural">Процессуальный кодекс</button><button type="button" data-view="ethics">Этический кодекс</button><button type="button" data-view="usss">Закон о USSS</button><button type="button" data-view="criminal">Уголовный кодекс</button><button type="button" data-view="administrative">Административный кодекс</button><button type="button" data-view="assistant">ИИ-помощник</button><button type="button" data-view="tasks">Задания</button>
+        <button type="button" class="active" data-view="builder"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14.7 6.3 3-3a5 5 0 0 1-6.5 6.5L5 16l3 3 6.2-6.2a5 5 0 0 1 6.5-6.5l-3 3-3-3Z"/><path d="m5 16-2 2 3 3 2-2"/></svg><span>Конструктор</span></button><button type="button" data-view="constitution"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v17H6.5A2.5 2.5 0 0 0 4 22V5.5Z"/><path d="M4 6h13M8 8.5v6M11 8.5v6"/></svg><span>Конституция</span></button><button type="button" data-view="procedural"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5h9l3 3v14H6z"/><path d="M15 3.5v4h3M9 12h6M9 16h6"/></svg><span>Процессуальный кодекс</span></button><button type="button" data-view="ethics"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 19 6v5c0 4.5-3 7.7-7 10-4-2.3-7-5.5-7-10V6z"/><path d="m9 12 2 2 4-4"/></svg><span>Этический кодекс</span></button><button type="button" data-view="usss"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v18M5 6h14M5 6l-3 7h6L5 6Zm14 0-3 7h6l-3-7ZM8 21h8"/></svg><span>Закон о USSS</span></button><button type="button" data-view="criminal"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v17H6.5A2.5 2.5 0 0 0 4 22V5.5Z"/><path d="M4 6h13M8 10h8M8 14h8"/></svg><span>Уголовный кодекс</span></button><button type="button" data-view="administrative"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h14v17H5z"/><path d="M8 8h8M8 12h8M8 16h5"/></svg><span>Административный кодекс</span></button><button type="button" data-view="assistant"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 4 5 5M4 20l5.5-1.2L20 8.3 15.7 4 5.2 14.5 4 20Z"/><path d="m13 6 5 5M4 4v3M2.5 5.5h3M19 16v4M17 18h4"/></svg><span>ИИ-помощник</span></button><button type="button" data-view="tasks"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 2.5 2.5L16 9"/></svg><span>Задания</span></button>
       </nav>
 
     <div class="view-panel" id="view-tasks" data-view-panel="tasks" hidden>
