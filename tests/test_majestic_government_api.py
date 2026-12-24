@@ -2508,6 +2508,15 @@ class Tests(unittest.TestCase):
             "test-court-photo.jpg",
         )
 
+    def test_discord_instruction_is_rendered_in_the_required_actions_panel(self):
+        page = (pathlib.Path(__file__).resolve().parents[1]
+                / "deploy" / "majestic-government" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('title.textContent = "Что требуется выполнить";', page)
+        self.assertIn('analysis.originalInstruction', page)
+        self.assertIn('originalHeading.textContent = "Исходный текст поручения из Discord";', page)
+        self.assertIn('originalText.textContent = originalInstruction;', page)
+        self.assertIn('summaryHeading.textContent = "Как ИИ понял поручение";', page)
+
     def test_explicit_names_in_task_field_are_recipients_without_document_notice_clause(self):
         employee, _ = self.register()
         bootstrap_status, _ = self.bootstrap()
