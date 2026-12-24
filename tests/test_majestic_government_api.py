@@ -2066,10 +2066,6 @@ class Tests(unittest.TestCase):
 
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
     def test_admin_task_upload_assigns_to_staff_and_completion_moves_to_history(self):
         employee_one, _ = self.register()
         employee_two, _ = self.register()
@@ -3202,3 +3198,6 @@ if __name__ == "__main__":
         self.assertEqual(row["document_name"], "existing.txt")
         self.assertEqual(row["document_storage_name"], storage_name)
 
+
+if __name__ == "__main__":
+    unittest.main()
