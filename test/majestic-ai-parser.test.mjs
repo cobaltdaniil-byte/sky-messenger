@@ -466,6 +466,10 @@ test("recognizes SC 811/02 and the operative Supreme Court notice template acros
     operative.instructionRecipients,
     ["Walis Makleon", "Ismail Immortal", "Sergi Cardero", "Nik Mom"]
   );
+  assert.ok(
+    !operative.instructionRecipients.some(name => name.includes("San-Andreas")),
+    "state name must not be joined to the governor's personal name"
+  );
 });
 
 test("rejects short OCR fragments and incomplete one-token names in participant lists", () => {
