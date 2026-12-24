@@ -1536,11 +1536,11 @@ def _validate_task_instruction_analysis(raw: dict, source_text: str) -> dict | N
             if normalized_name not in source or not quote_is_grounded(evidence):
                 continue
             has_notice_verb = bool(re.search(
-                r"(?:уведом|извест|извещ|оповест|информ|предупреж|направ|отправ|вруч|сообщ|переда|довести\s+до\s+сведени)", normalized_evidence
+                r"(?:увед|извест|извещ|оповест|информ|предупреж|направ|отправ|вруч|сообщ|переда|довести\s+до\s+сведени)", normalized_evidence
             ))
             has_negated_notice = bool(re.search(
                 r"\bне\s+(?:(?:нужно|надо|требуется|следует|должен|должна|должно)\s+)?"
-                r"(?:уведом|извест|извещ|оповест|информ|предупреж|сообщ)",
+                r"(?:увед|извест|извещ|оповест|информ|предупреж|сообщ)",
                 normalized_evidence,
             ))
             if not has_notice_verb or has_negated_notice:
@@ -2044,7 +2044,7 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
     # intentionally separate from the numbered-clause parser above because OCR
     # can append an operative instruction after a page heading or split it oddly.
     generic_notice_re = re.compile(
-        r"(?:уведомить|уведомлять|известить|извещать|оповестить|сообщить|"
+        r"(?:увед\w*|известить|извещать|оповестить|сообщить|"
         r"направить\s+уведомление|notify|inform|serve\s+notice)\b"
         r"[\s\S]{0,320}?(?:всех\s+)?участник[а-яё]*"
         r"[\s\S]{0,180}?(?:включая|в\s+том\s+числе)"
@@ -2120,8 +2120,8 @@ def _repair_task_instruction_analysis(analysis: dict, source_documents: list[dic
 
     negative_notice = re.compile(
         r"(?:отсутств\w*|нет\b|не\s+(?:содерж\w*|предусмотр\w*|указ\w*)).{0,180}"
-        r"(?:поруч\w*|уведом\w*|извещ\w*|коп\w*)|"
-        r"(?:поруч\w*|уведом\w*|извещ\w*|коп\w*)[^.]{0,180}"
+        r"(?:поруч\w*|увед\w*|извещ\w*|коп\w*)|"
+        r"(?:поруч\w*|увед\w*|извещ\w*|коп\w*)[^.]{0,180}"
         r"(?:отсутств\w*|нет\b)",
         re.IGNORECASE,
     )
@@ -2289,7 +2289,7 @@ def _call_task_instruction_model(
         "sources": sources,
         "rules": [
             "Если есть источник «Основное поручение сотруднику из Discord», он задаёт главную задачу; покажи его полный смысл.",
-            "Не требуй слова USSS в сообщении из рабочего канала: прямые слова «оповестить/уведомить» вместе с ФИО в основном тексте определяют адресатов.",
+            "Не требуй слова USSS в сообщении из рабочего канала: прямые слова «оповестить/уведомить/уведы» вместе с ФИО в основном тексте определяют адресатов.",
             "Не делай адресатами простые упоминания имён без прямого указания оповестить или уведомить.",
             "Используй фотографию судебного документа как основание и контекст, не заменяя ею текст прямого поручения.",
             "Сначала отдели общую цель задания от конкретных действий сотрудника USSS.",
