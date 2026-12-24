@@ -57,6 +57,11 @@ class GeminiDocumentIntakeTests(unittest.TestCase):
         self.assertIn('"responseJsonSchema"', source)
         self.assertIn('"propertyOrdering": ["name", "text"]', source)
         self.assertIn("request_data = self.read_json()", source)
+        cache_guard_start = source.index('        if (\\n            cached_row\\n            and cached_analysis.get("sourceProvider") == "gemini"')
+        cache_guard_end = source.index("        if not limited(", cache_guard_start)
+        cache_guard = source[cache_guard_start:cache_guard_end]
+        self.assertIn('cached_analysis.get("sourceFilesHash") == source_files_hash', cache_guard)
+        self.assertNotIn('cached_analysis.get("sourceDocuments")', cache_guard)
 
     def test_no_local_rapidocr_or_onnx_runtime_dependency_remains(self):
         source = (APP_DIR / "api.py").read_text(encoding="utf-8").lower()
