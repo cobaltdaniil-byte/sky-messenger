@@ -1719,7 +1719,7 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
     person_pattern = r"[A-Z][A-Za-z'-]{2,}\s+[A-Z][A-Za-z'-]{2,}"
     person_re = re.compile(person_pattern)
     notification_re = re.compile(
-        r"(?:увед\w*|извест\w*|извещ\w*|оповест\w*|информир\w*|предупрежд\w*|сообщ\w*|направ\w*|вруч\w*|"
+        r"(?:увед\w*|извест\w*|извещ\w*|оповест\w*|оповещ\w*|информир\w*|предупрежд\w*|сообщ\w*|направ\w*|вруч\w*|"
         r"довести\s+до\s+сведени[яе]|направить\s+уведомление|поставить\s+в\s+известность|"
         r"notify|inform|serve\s+notice)\b",
         re.IGNORECASE,
@@ -1886,7 +1886,7 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
                     preceding = notice_tail[max(0, name_match.start() - 120):name_match.start()]
                     if re.search(
                         r"\bне\s+(?:(?:нужно|надо|требуется|следует|должен|должна|должно)\s+)?"
-                        r"(?:увед\w*|извест\w*|извещ\w*|оповест\w*|информир\w*|предупрежд\w*|сообщ\w*)\s*$",
+                        r"(?:увед\w*|извест\w*|извещ\w*|оповест\w*|оповещ\w*|информир\w*|предупрежд\w*|сообщ\w*)\s*$",
                         preceding,
                         re.IGNORECASE,
                     ):
@@ -2165,7 +2165,7 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
             preceding = primary_text[max(0, role_match.start() - 100):role_match.start()]
             if re.search(
                 r"\bне\s+(?:(?:нужно|надо|требуется|следует|должен|должна|должно)\s+)?"
-                r"(?:увед\w*|извест\w*|извещ\w*|оповест\w*|информир\w*|предупрежд\w*|сообщ\w*)[\s\S]{0,80}$",
+                r"(?:увед\w*|извест\w*|извещ\w*|оповест\w*|оповещ\w*|информир\w*|предупрежд\w*|сообщ\w*)[\s\S]{0,80}$",
                 preceding,
                 re.IGNORECASE,
             ):
@@ -2179,14 +2179,18 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
                 "discord_instruction_party",
             )
 
-        for name_match in person_re.finditer(primary_text):
+        primary_person_re = re.compile(
+            rf"(?<![A-Za-z'-])(?!(?:San[-\s]?Andreas|FIB|FBI|USSS|LSPD|IB|Majestic|Government|Forum|RP)\b)"
+            rf"{person_pattern}\b"
+        )
+        for name_match in primary_person_re.finditer(primary_text):
             name = " ".join(name_match.group(0).split())
             if name.casefold() in judge_names or name.casefold() in role_names:
                 continue
             preceding = primary_text[max(0, name_match.start() - 100):name_match.start()]
             if re.search(
                 r"\bне\s+(?:(?:нужно|надо|требуется|следует|должен|должна|должно)\s+)?"
-                r"(?:увед\w*|извест\w*|извещ\w*|оповест\w*|информир\w*|предупрежд\w*|сообщ\w*)\s*$",
+                r"(?:увед\w*|извест\w*|извещ\w*|оповест\w*|оповещ\w*|информир\w*|предупрежд\w*|сообщ\w*)\s*$",
                 preceding,
                 re.IGNORECASE,
             ):
