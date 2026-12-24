@@ -4257,6 +4257,99 @@ def local_legal_analysis(situation: str, matches: list[sqlite3.Row]) -> str:
     lines.append("")
     return "\n".join(lines)
 
+def _document_text_from_bytes(payload: bytes, suffix: str) -> str:
+    """Extract editable office text without importing any OCR or ML runtime."""
+    if suffix == ".txt":
+        for encoding in ("utf-8-sig", "utf-16", "cp1251", "latin-1"):
+            try:
+                return payload.decode(encoding).strip()
+            except UnicodeDecodeError:
+                continue
+        return payload.decode("utf-8", errors="replace").strip()
+    if suffix in {".docx", ".odt"}:
+        xml_name = "word/document.xml" if suffix == ".docx" else "content.xml"
+        try:
+            with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+                root = ET.fromstring(archive.read(xml_name))
+        except (KeyError, OSError, zipfile.BadZipFile, ET.ParseError) as exc:
+            raise ValueError("Не удалось прочитать текстовый слой офисного документа.") from exc
+        paragraphs = []
+        for element in root.iter():
+            if element.tag.endswith("}p"):
+                value = "".join(element.itertext()).strip()
+                if value:
+                    paragraphs.append(value)
+        return "\n".join(paragraphs).strip()
+    if suffix == ".rtf":
+        if b"\x00" in payload[:4096]:
+            raise ValueError("RTF-файл имеет неподдерживаемую бинарную структуру.")
+        try:
+            from striprtf.striprtf import rtf_to_text
+            source = payload.decode("utf-8-sig", errors="replace")
+            return str(rtf_to_text(source, encoding="cp1251", errors="ignore") or "").strip()
+        except Exception as exc:
+            raise ValueError("Не удалось извлечь текст из файла RTF.") from exc
+    if suffix == ".doc":
+        antiword = shutil.which("antiword")
+        if not antiword:
+            raise ValueError("На сервере не установлен лёгкий конвертер текста DOC.")
+        with tempfile.NamedTemporaryFile(prefix="majestic-doc-", suffix=".doc", delete=False) as handle:
+            temp_path = Path(handle.name)
+            handle.write(payload)
+        try:
+            completed = subprocess.run(
+                [antiword, "-t", str(temp_path)], stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE, timeout=20, check=False, cwd="/tmp",
+            )
+            if completed.returncode != 0 and not completed.stdout:
+                raise ValueError("Не удалось извлечь текст из файла DOC.")
+            return completed.stdout.decode("utf-8", errors="replace").strip()
+        except subprocess.TimeoutExpired as exc:
+            raise ValueError("Преобразование DOC заняло слишком много времени.") from exc
+        finally:
+            temp_path.unlink(missing_ok=True)
+    raise ValueError("Формат файла не поддерживается обработчиком Gemini.")
+
+
+def _gemini_document_parts(path: Path, file_name: str, mime_type: str) -> list[dict]:
+    """Build multimodal parts for a single Gemini request; no local OCR is run."""
+    suffix = path.suffix.casefold()
+    payload = path.read_bytes()
+    if not payload:
+        raise ValueError("Файл «" + file_name + "» пуст.")
+    if suffix in {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"}:
+        actual_mime = {
+            ".pdf": "application/pdf",
+            ".png": "image/png",
+            ".jpg": "image/jpeg",
+            ".jpeg": "image/jpeg",
+            ".webp": "image/webp",
+        }.get(suffix)
+        if suffix in {".bmp", ".tif", ".tiff"}:
+            try:
+                from PIL import Image
+                with Image.open(io.BytesIO(payload)) as image:
+                    image.seek(0)
+                    output = io.BytesIO()
+                    image.convert("RGB").save(output, format="JPEG", quality=92, optimize=True)
+                    payload = output.getvalue()
+                actual_mime = "image/jpeg"
+            except Exception as exc:
+                raise ValueError("Не удалось преобразовать изображение «" + file_name + "» для Gemini.") from exc
+        if not actual_mime:
+            actual_mime = mime_type or "application/octet-stream"
+        return [
+            {"text": "ИСХОДНЫЙ ФАЙЛ: " + file_name + "\nПрочитай документ целиком, сохраняя исходный порядок страниц и строк."},
+            {"inlineData": {"mimeType": actual_mime, "data": base64.b64encode(payload).decode("ascii")}},
+        ]
+    text_value = _document_text_from_bytes(payload, suffix)
+    if not text_value:
+        raise ValueError("В текстовом слое файла «" + file_name + "» нет содержимого.")
+    return [{
+        "text": "ИСХОДНЫЙ ФАЙЛ: " + file_name + "\nТЕКСТОВОЙ СЛОЙ ДОКУМЕНТА (сверяйся с ним, не сокращай):\n" + text_value[:250_000]
+    }]
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "MajesticGovernmentAPI/1.0"
     protocol_version = "HTTP/1.1"
