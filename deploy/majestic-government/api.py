@@ -1443,11 +1443,11 @@ def _task_instruction_recipient_has_confirmed_identity(item: dict) -> bool:
     if item.get("explicitTaskField") is True:
         return bool(name_key in evidence.casefold())
     has_notice_verb = bool(re.search(
-        r"(?:уведом|извест|извещ|оповест|информ|предупреж|направ|отправ|вруч|сообщ|переда|довести\s+до\s+сведени)", evidence, re.IGNORECASE
+        r"(?:увед|извест|извещ|оповест|информ|предупреж|направ|отправ|вруч|сообщ|переда|довести\s+до\s+сведени)", evidence, re.IGNORECASE
     ))
     has_negated_notice = bool(re.search(
         r"\bне\s+(?:(?:нужно|надо|требуется|следует|должен|должна|должно)\s+)?"
-        r"(?:уведом|извест|извещ|оповест|информ|предупреж|сообщ)",
+        r"(?:увед|извест|извещ|оповест|информ|предупреж|сообщ)",
         evidence, re.IGNORECASE
     ))
     return bool(name_is_grounded and has_notice_verb and not has_negated_notice)
@@ -1524,7 +1524,7 @@ def _validate_task_instruction_analysis(raw: dict, source_text: str) -> dict | N
                 continue
             name = clean(item.get("name"), 150)
             kind = clean(item.get("kind"), 24).lower()
-            evidence = clean(item.get("evidence"), 280)
+            evidence = clean(item.get("evidence"), 500)
             if not name or kind not in {"person", "organization", "department", "group"}:
                 continue
             normalized_name = _normalized_task_source_text(name)
@@ -1684,7 +1684,7 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
     person_pattern = r"[A-Z][A-Za-z'-]{2,}\s+[A-Z][A-Za-z'-]{2,}"
     person_re = re.compile(person_pattern)
     notification_re = re.compile(
-        r"(?:уведом\w*|извест\w*|извещ\w*|оповест\w*|информир\w*|предупрежд\w*|сообщ\w*|"
+        r"(?:увед\w*|извест\w*|извещ\w*|оповест\w*|информир\w*|предупрежд\w*|сообщ\w*|"
         r"довести\s+до\s+сведени[яе]|направить\s+уведомление|поставить\s+в\s+известность|"
         r"notify|inform|serve\s+notice)\b",
         re.IGNORECASE,
@@ -1774,7 +1774,7 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
         if not re.fullmatch(person_pattern, name):
             return
         evidence = clause[:evidence_end].strip()
-        if not evidence or len(evidence) > 280:
+        if not evidence or len(evidence) > 500:
             return
         key = name.casefold()
         if key in seen:
@@ -1827,7 +1827,24 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
                 sentence_end = re.search(r"[.!?](?=\s|$)", notice_tail)
                 if sentence_end:
                     notice_tail = notice_tail[:sentence_end.start()]
-                for name_match in person_re.finditer(notice_tail):
+                # In the Discord instruction, office labels and agency acronyms
+                # can sit immediately before a person's name. Do not consume
+                # "FIB Nik" or "San-Andreas Sergi" as a two-word person name:
+                # skip those non-person tokens so the following real full name
+                # ("Nik Morn", "Sergi Cardero") remains visible to the scanner.
+                primary_person_re = re.compile(
+                    rf"(?<![A-Za-z'-])(?!(?:San[-\s]?Andreas|FIB|FBI|USSS|LSPD|IB)\b)"
+                    rf"{person_pattern}\b"
+                )
+                for name_match in primary_person_re.finditer(notice_tail):
+                    preceding = notice_tail[max(0, name_match.start() - 120):name_match.start()]
+                    if re.search(
+                        r"\bне\s+(?:(?:нужно|надо|требуется|следует|должен|должна|должно)\s+)?"
+                        r"(?:увед\w*|извест\w*|извещ\w*|оповест\w*|информир\w*|предупрежд\w*|сообщ\w*)\s*$",
+                        preceding,
+                        re.IGNORECASE,
+                    ):
+                        continue
                     add_person(
                         name_match.group(0),
                         clause,
@@ -2133,7 +2150,7 @@ def _repair_task_instruction_analysis(analysis: dict, source_documents: list[dic
     if not isinstance(actions, list):
         actions = []
     notice_action_pattern = re.compile(
-        r"(?:уведом\w*|извест\w*|извещ\w*|оповест\w*|информир\w*|предупрежд\w*|notify|inform|serve\s+notice)",
+        r"(?:увед\w*|извест\w*|извещ\w*|оповест\w*|информир\w*|предупрежд\w*|notify|inform|serve\s+notice)",
         re.IGNORECASE,
     )
     if not any(
