@@ -2530,7 +2530,7 @@
           };
         }
         const parsed = parseCourtDocuments(sourceText);
-        parsed.court = courtFromPrimaryDocument(sourceDocuments);
+        parsed.court = courtFromSourceDocuments(sourceDocuments);
         const officeContacts = extractCourtNoticeContacts(sourceText);
         officeContacts.forEach(contact => {
           const key = normalizePersonKey(contact.name);
@@ -2684,7 +2684,10 @@
             reason.textContent = recipient.reason || "В тексте прямо указан как адресат.";
             const evidence = document.createElement("div");
             evidence.className = "task-instruction-evidence";
-            evidence.textContent = "Основание: «" + (recipient.evidence || "") + "»";
+            const identityEvidence = String(recipient.identityEvidence || "").trim();
+            evidence.textContent = identityEvidence
+              ? "Поручение: «" + (recipient.evidence || "") + "». Имя и роль в шапке: «" + identityEvidence + "»."
+              : "Основание: «" + (recipient.evidence || "") + "»";
             item.append(name, reason, evidence);
             list.append(item);
           });
@@ -2744,8 +2747,12 @@
           if (!item || String(item.kind || "").toLowerCase() !== "person") return;
           const name = String(item.name || "").trim();
           const evidence = String(item.evidence || "").trim();
+          const identityEvidence = String(item.identityEvidence || "").trim();
           const namePattern = /^[A-Za-z][A-Za-z'-]{2,}(?:\s+[A-Za-z][A-Za-z'-]{2,}){1,2}$/;
-          if (!namePattern.test(name) || !evidence.toLocaleLowerCase("en-US").includes(name.toLocaleLowerCase("en-US"))) return;
+          const keyName = name.toLocaleLowerCase("en-US");
+          const nameIsGrounded = evidence.toLocaleLowerCase("en-US").includes(keyName) ||
+            identityEvidence.toLocaleLowerCase("en-US").includes(keyName);
+          if (!namePattern.test(name) || !nameIsGrounded) return;
           if (!/(?:уведом|извест|направ|отправ|вруч|сообщ|переда)/iu.test(evidence)) return;
           const key = name.toLocaleLowerCase("en-US");
           if (seen.has(key)) return;
@@ -3091,11 +3098,15 @@
         }
       }
 
-      function courtFromPrimaryDocument(sourceDocuments) {
-        const primary = Array.isArray(sourceDocuments)
-          ? sourceDocuments.find(item => String(item?.text || "").trim())
-          : null;
-        return primary ? (parseCourtDocuments(String(primary.text)).court || "") : "";
+      function courtFromSourceDocuments(sourceDocuments) {
+        const documents = Array.isArray(sourceDocuments) ? sourceDocuments : [];
+        for (const item of documents) {
+          const sourceText = String(item?.text || "").trim();
+          if (!sourceText) continue;
+          const court = parseCourtDocuments(sourceText).court || "";
+          if (court) return court;
+        }
+        return "";
       }
 
       function updateTaskCompletionSummary(task, panel, result) {
@@ -3213,7 +3224,7 @@
               const extractedFromPrimary = primarySource
                 ? parseCourtDocuments(String(primarySource.text))
                 : {};
-              const authoritativeCourt = extractedFromPrimary.court || "";
+              const authoritativeCourt = courtFromSourceDocuments(sourceDocuments) || extractedFromPrimary.court || "";
               const restoredDocumentParses = sourceDocuments
                 .map(item => String(item?.text || "").trim())
                 .filter(Boolean)
