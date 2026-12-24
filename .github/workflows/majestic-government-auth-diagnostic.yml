@@ -1,0 +1,125 @@
+name: MAJESTIC Government auth diagnostics
+
+on:
+  push:
+    branches: [majestic-government-auth-ai]
+    paths:
+      - ".github/workflows/majestic-government-auth-diagnostic.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: majestic-government-auth-diagnostic
+  cancel-in-progress: false
+
+jobs:
+  diagnose:
+    name: Read-only authentication and VDS diagnostics
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      VPS_HOST: "194.147.114.241"
+      VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT || '22' }}
+      VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+    steps:
+      - name: Install SSH password client
+        run: |
+          set -Eeuo pipefail
+          test -n "${VPS_ROOT_PASSWORD:-}" || { echo "::error::VDS credential is not configured."; exit 1; }
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+
+      - name: Verify pinned VDS host fingerprint
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          ssh-keyscan -T 15 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" > "$RUNNER_TEMP/vps_known_hosts" 2> "$RUNNER_TEMP/vps_keyscan_errors"
+          ACTUAL_FP="$(ssh-keygen -lf "$RUNNER_TEMP/vps_known_hosts" -E sha256 | awk '{print $2}' | sort -u)"
+          test "$ACTUAL_FP" = "SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8" || { echo "::error::VDS host fingerprint mismatch; no login attempted."; exit 1; }
+          echo "PINNED_VDS_HOST_FINGERPRINT=verified"
+
+      - name: Collect read-only auth, proxy, database and memory diagnostics
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e ssh -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            "root@$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -u
+          echo "DIAG_UTC=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "-- SERVICE --"
+          systemctl show majestic-government.service -p ActiveState -p SubState -p MainPID -p NRestarts -p ExecMainStatus --no-pager
+          echo "-- AUTH API JOURNAL (24H, FILTERED) --"
+          journalctl -u majestic-government.service --since "24 hours ago" -o short-iso --no-pager 2>/dev/null \
+            | grep -Ei 'Traceback|Exception|OperationalError|DatabaseError|sqlite|MAJESTIC_API .*(/api/auth/me|/api/auth/login|/api/admin/auth/me|/api/admin/auth/login)|failed|error' \
+            | tail -n 120 || true
+          echo "-- NGINX AUTH REQUESTS (RECENT) --"
+          for file in /var/log/nginx/access.log /var/log/nginx/access.log.1; do
+            if [ -f "$file" ]; then
+              grep -E '"(GET|POST) /api/(auth/me|auth/login|admin/auth/me|admin/auth/login)(\?| |")' "$file" 2>/dev/null || true
+            fi
+          done | tail -n 80 | sed -E 's/^.*\[([^]]+)\] "([^"]+)" ([0-9]{3}) .*/\1 \2 -> HTTP \3/'
+          echo "-- NGINX UPSTREAM ERRORS (RECENT) --"
+          if [ -f /var/log/nginx/error.log ]; then
+            tail -n 200 /var/log/nginx/error.log | grep -Ei 'upstream|timed out|connect\(\) failed|connection refused|prematurely closed|error' | tail -n 80 || true
+          fi
+          echo "-- KERNEL OOM EVENTS (24H) --"
+          journalctl -k --since "24 hours ago" -o short-iso --no-pager 2>/dev/null \
+            | grep -Ei 'out of memory|oom-kill|killed process' | tail -n 40 || true
+          echo "-- MEMORY AND SWAP --"
+          free -m
+          echo "-- DATABASE READ-ONLY CHECK --"
+          runuser -u majestic-government -- python3 - <<'PY'
+          import os, sqlite3, stat
+          path = "/var/lib/majestic-government/app.sqlite3"
+          print("DB_FILE_EXISTS=" + str(os.path.isfile(path)).lower())
+          if os.path.isfile(path):
+              info = os.stat(path)
+              print("DB_FILE_MODE=" + oct(stat.S_IMODE(info.st_mode)))
+              print("DB_FILE_OWNER=" + str(info.st_uid) + ":" + str(info.st_gid))
+              try:
+                  db = sqlite3.connect("file:" + path + "?mode=ro", uri=True, timeout=5)
+                  print("DB_QUICK_CHECK=" + str(db.execute("PRAGMA quick_check").fetchone()[0]))
+                  for role, status, count in db.execute("SELECT role, status, COUNT(*) FROM users GROUP BY role, status ORDER BY role, status"):
+                      print("DB_USERS role=" + str(role) + " status=" + str(status) + " count=" + str(count))
+                  active = db.execute("SELECT COUNT(*) FROM sessions WHERE expires_at > strftime('%s','now')").fetchone()[0]
+                  print("DB_ACTIVE_SESSIONS=" + str(active))
+                  db.close()
+              except Exception as exc:
+                  print("DB_READ_ONLY_ERROR=" + type(exc).__name__ + ":" + str(exc)[:180])
+          PY
+          echo "-- LOCAL AUTH ENDPOINT --"
+          status="$(curl --noproxy '*' --silent --show-error --connect-timeout 3 --max-time 10 -o /tmp/mg-auth-local.json -w '%{http_code}' http://127.0.0.1:8765/api/auth/me 2>/tmp/mg-auth-local.err || true)"
+          echo "LOCAL_AUTH_ME_HTTP=$status"
+          if [ -s /tmp/mg-auth-local.json ]; then
+            python3 - <<'PY'
+          import json
+          p="/tmp/mg-auth-local.json"
+          try:
+              d=json.load(open(p, encoding="utf-8"))
+              print("LOCAL_AUTH_ME_ERROR=" + str(d.get("error", ""))[:180])
+          except Exception:
+              print("LOCAL_AUTH_ME_BODY_TYPE=non-json")
+          PY
+          fi
+          echo "-- LOCAL NGINX AUTH ENDPOINT --"
+          status="$(curl --noproxy '*' --silent --show-error --connect-timeout 3 --max-time 10 --resolve gov.cobaltinc.ru:443:127.0.0.1 -o /tmp/mg-auth-nginx.json -w '%{http_code}' https://gov.cobaltinc.ru/api/auth/me 2>/tmp/mg-auth-nginx.err || true)"
+          echo "NGINX_AUTH_ME_HTTP=$status"
+          if [ -s /tmp/mg-auth-nginx.json ]; then
+            python3 - <<'PY'
+          import json
+          p="/tmp/mg-auth-nginx.json"
+          try:
+              d=json.load(open(p, encoding="utf-8"))
+              print("NGINX_AUTH_ME_ERROR=" + str(d.get("error", ""))[:180])
+          except Exception:
+              print("NGINX_AUTH_ME_BODY_TYPE=non-json")
+          PY
+          fi
+          REMOTE
