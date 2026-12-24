@@ -3081,11 +3081,17 @@
           identityEvidence.toLocaleLowerCase("en-US").includes(keyName);
         const explicitTaskField = item.explicitTaskField === true &&
           evidence.toLocaleLowerCase("en-US").includes(keyName);
+        const primaryDiscordInstruction = [
+          "discord_instruction",
+          "discord_instruction_party",
+          "discord_instruction_name"
+        ].includes(String(item.role || "")) &&
+          evidence.toLocaleLowerCase("en-US").includes(keyName);
         const fullDocumentName = item.role === "document_full_text_name" &&
           evidence.toLocaleLowerCase("en-US").includes(keyName) &&
           identityEvidence.toLocaleLowerCase("en-US").includes(keyName);
         return namePattern.test(name) && nameIsGrounded &&
-          (explicitTaskField || fullDocumentName ||
+          (explicitTaskField || primaryDiscordInstruction || fullDocumentName ||
             /(?:уведом|извест|извещ|оповест|информ|предупреж|направ|отправ|вруч|сообщ|переда|довести\s+до\s+сведени)/iu.test(evidence));
       }
 
