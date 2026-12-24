@@ -2120,11 +2120,11 @@ def _repair_task_instruction_analysis(analysis: dict, source_documents: list[dic
         # names a person for a role, do not retain an OCR/model spelling variant
         # for that same role as a second recipient (e.g. "Nik Morn" vs "Nik Moen").
         role_patterns = {
-            "plaintiff": r"(?:ист(?:ец|ца|цу|це|цом|цы|цов|цам|цами)|plaintiff)\\b",
-            "defendant": r"(?:ответчик[а-яё]*|defendant)\\b",
-            "governor": r"(?:губернатор[а-яё]*|governor)\\b",
-            "director": r"(?:директор[а-яё]*|director)\\b",
-            "prosecutor": r"(?:прокурор[а-яё]*|prosecutor)\\b",
+            "plaintiff": r"(?:ист(?:ец|ца|цу|це|цом|цы|цов|цам|цами)|plaintiff)\b",
+            "defendant": r"(?:ответчик[а-яё]*|defendant)\b",
+            "governor": r"(?:губернатор[а-яё]*|governor)\b",
+            "director": r"(?:директор[а-яё]*|director)\b",
+            "prosecutor": r"(?:прокурор[а-яё]*|prosecutor)\b",
         }
         primary_names = {
             _normalized_task_source_text(item.get("name"))
