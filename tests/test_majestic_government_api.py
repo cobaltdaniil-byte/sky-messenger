@@ -1968,6 +1968,14 @@ class Tests(unittest.TestCase):
         self.assertNotIn("result.recipients.forEach((name,index) =>", page)
         self.assertNotIn("void lookupPersonNumbers(result.recipients)", page)
 
+    def test_task_notice_cards_accept_names_grounded_in_primary_discord_instruction(self):
+        page = (pathlib.Path(__file__).resolve().parents[1]
+                / "deploy" / "majestic-government" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('const primaryDiscordInstruction = [', page)
+        self.assertIn('"discord_instruction_party"', page)
+        self.assertIn('"discord_instruction_name"', page)
+        self.assertIn('explicitTaskField || primaryDiscordInstruction || fullDocumentName', page)
+
     def test_personal_task_description_collapses_and_can_expand(self):
         page = (pathlib.Path(__file__).resolve().parents[1]
                 / "deploy" / "majestic-government" / "index.html").read_text(encoding="utf-8")
