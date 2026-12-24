@@ -721,7 +721,7 @@ export function parseCourtDocuments(sourceText) {
     .replace(/\b(?:FIB|FBI|USSS)\b/giu, " ")
     .replace(/\bSan[-\s]?Andreas\b/giu, " ");
   const instructionRecipientRolePattern =
-    /(?:ист(?:ец|ца|цу|це|цом|цы|цов|цам|цами)|ответчик[а-яё]*|губернатор[а-яё]*|директор[а-яё]*|прокурор[а-яё]*)\s+(?:(?:штата|state)\s+)?/giu;
+    /(?:ист(?:ец|ца|цу|це|цом|цы|цов|цам|цами)|ответчик[а-яё]*|губернатор[а-яё]*|директор[а-яё]*|прокурор[а-яё]*|гражданин[а-яё]*|гражданк[а-яё]*|судь[яиюеё][а-яё]*|секретар[а-яё]*|заявител[а-яё]*|свидетел[а-яё]*|потерпевш[а-яё]*|представител[а-яё]*|сопровожд[а-яё]*)\s+(?:(?:штата|state|дел[а-яё]*|процесс[а-яё]*)\s+)?/giu;
   const directInstructionNameListPattern = new RegExp("^(" + personListPattern + ")", "u");
   const instructionRecipients = [];
   for (const roleMatch of instructionNameSource.matchAll(instructionRecipientRolePattern)) {
