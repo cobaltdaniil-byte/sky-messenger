@@ -2466,7 +2466,7 @@
             );
             const caption = sourceText.match(captionPattern);
             if (caption) {
-              const names = [caption[1], caption[2]].map(value => value.split(/\\s+/)
+              const names = [caption[1], caption[2]].map(value => value.split(/\s+/)
                 .map(word => word.toUpperCase() === word ? word[0] + word.slice(1).toLowerCase() : word)
                 .join(" "));
               for (let index = 0; index < names.length; index += 1) {
