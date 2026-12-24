@@ -403,17 +403,10 @@
     .task-notice-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;color:#33283b;font-size:11px;font-weight:900}
     .task-notice-status{margin:7px 0 10px;color:#77717d;font-size:10px;line-height:1.55}
     .task-notice-content{display:grid;gap:9px}
-    .task-notice-content.is-collapsed{position:relative;max-height:220px;overflow:hidden}
-    .task-notice-content.is-collapsed::after{content:"";position:absolute;left:0;right:0;bottom:0;height:42px;background:linear-gradient(180deg,rgba(251,248,253,0),rgba(251,248,253,.98));pointer-events:none}
-    .task-notice-content.is-expanded{max-height:none;overflow:visible}
     .task-notice-analysis-details{display:grid;gap:9px}
-    .task-notice-expand-toggle{justify-self:start}
     .task-notice-generated-block{display:grid;gap:9px;padding:12px;border:1px solid #e4e8ef;border-radius:12px;background:#fff}
     .task-notice-generated-title{color:#344258;font-size:12px;font-weight:900}
     body.has-session .task-notice-generated-title{font-size:14px}
-    .task-notice-expand-toggle{display:inline-flex;align-items:center;justify-content:center;min-height:32px;margin-top:7px;padding:0 12px;border:1px solid #ded2e4;border-radius:9px;background:#fff;color:#5c4268;font-size:11px;font-weight:850;cursor:pointer}
-    .task-notice-expand-toggle:hover{background:#fbf8fd;border-color:#cdbbd5}
-    body.has-session .task-notice-expand-toggle{min-height:36px;font-size:13px}
     .task-notice-summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;padding:9px;border:1px solid #eee8f0;border-radius:10px;background:#fff}
     .task-notice-field{min-width:0}
     .task-notice-field-label{color:#96909a;font-size:8px;font-weight:800;text-transform:uppercase;letter-spacing:.04em}
@@ -459,6 +452,11 @@
 .task-card-description.is-expanded{max-height:none;overflow:visible}
 .task-card-description-toggle{display:inline-flex;align-items:center;margin-top:5px;padding:2px 0;border:0;background:transparent;color:#b9154d;font-size:11px;font-weight:850;cursor:pointer}
 .task-card-description-toggle:hover{text-decoration:underline}
+.task-discord-instruction-panel{padding:15px 20px;border-bottom:1px solid #343a4b;background:#141824}
+.task-discord-instruction-heading{margin:0 0 8px;color:#f1d7e1;font-size:11px;font-weight:850}
+.task-discord-instruction-text{margin:0;color:#e5e9f2;font:inherit;font-size:13px;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere}
+.task-discord-instruction-toggle{display:inline-flex;align-items:center;justify-content:flex-start;min-height:28px;padding:0;border:0;background:transparent;color:#f0a8c0;font-size:11px;font-weight:850;cursor:pointer;text-align:left}
+.task-discord-instruction-toggle:hover{text-decoration:underline}
     .task-card-meta{margin-top:8px;color:#9296a0;font-size:9px;line-height:1.5}
     .task-card-meta>.task-completion-summary{margin-top:7px;color:#c90048;font-size:10px;font-weight:850}
     .task-card-actions{display:flex;align-items:center;flex-wrap:wrap;gap:9px;margin-top:12px}
@@ -608,16 +606,6 @@
     body.has-session .task-notice-heading { color: #f3f5fa; font-size: 15px; }
     body.has-session .task-notice-status { color: #9ba4b6; font-size: 12px; }
     body.has-session .task-notice-content { gap: 12px; }
-    body.has-session .task-notice-content.is-collapsed::after {
-      background: linear-gradient(180deg, rgba(20,24,36,0), rgba(20,24,36,.98));
-    }
-    body.has-session .task-notice-expand-toggle {
-      min-height: 34px;
-      border-color: #3b4355;
-      background: #222838;
-      color: #e7ebf4;
-    }
-    body.has-session .task-notice-expand-toggle:hover { background: #2a3244; border-color: #515c74; }
     body.has-session .task-notice-generated-block,
     body.has-session .task-notice-summary,
     body.has-session .task-notice-section {
@@ -1090,36 +1078,9 @@
       width: 100%;
       min-height: 32px;
     }
-    body.has-session #view-tasks .task-notice-analysis-bar {
-      display: flex;
-      min-height: 43px;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      padding: 6px 11px;
-      border: 1px solid #343b4d;
-      border-radius: 9px;
-      background: #202636;
-    }
-    body.has-session #view-tasks .task-notice-analysis-bar .task-notice-expand-toggle {
-      min-height: 30px;
-      margin: 0;
-      padding: 0 10px;
-      border: 1px solid #434c60;
-      background: #252c3d;
-      color: #e9edf5;
-      font-size: 10px;
-      white-space: nowrap;
-    }
     body.has-session #view-tasks .task-notice-analysis-details {
       gap: 9px;
       padding-top: 2px;
-    }
-    body.has-session #view-tasks .task-notice-content.is-collapsed {
-      max-height: 220px;
-    }
-    body.has-session #view-tasks .task-notice-content.is-collapsed::after {
-      background: linear-gradient(180deg,rgba(23,27,39,0),rgba(23,27,39,.98));
     }
     body.has-session #view-tasks .task-notice-summary,
     body.has-session #view-tasks .task-notice-section,
@@ -1212,7 +1173,6 @@
       body.has-session #view-tasks .task-card-actions button { width: 100%; }
       body.has-session #view-tasks .task-notice-generated-head { align-items: flex-start; }
       body.has-session #view-tasks .task-notice-generated-title { font-size: 14px; }
-      body.has-session #view-tasks .task-notice-analysis-bar { align-items: flex-start; flex-direction: column; }
     }
 
   </style>
@@ -1846,6 +1806,34 @@
           sourceLink.textContent = taskSourceUrl.replace(/^https?:\/\//iu, "").replace(/\/$/u, "");
           sourceField.value.replaceWith(sourceLink);
         }
+        const discordInstruction = String(task.discord_instruction || "").trim();
+        const discordInstructionPanel = document.createElement("section");
+        discordInstructionPanel.className = "task-discord-instruction-panel";
+        discordInstructionPanel.id = "task-discord-instruction-" + String(task.id);
+        discordInstructionPanel.hidden = !discordInstruction;
+        const discordInstructionHeading = document.createElement("div");
+        discordInstructionHeading.className = "task-discord-instruction-heading";
+        discordInstructionHeading.textContent = "Исходное сообщение из Discord";
+        const discordInstructionText = document.createElement("pre");
+        discordInstructionText.className = "task-discord-instruction-text";
+        discordInstructionText.textContent = discordInstruction;
+        discordInstructionPanel.append(discordInstructionHeading,discordInstructionText);
+        if (discordInstruction) {
+          const instructionField = addSourceField("Текст сообщения", "Показать всё", "task-source-instruction");
+          const instructionToggle = document.createElement("button");
+          instructionToggle.type = "button";
+          instructionToggle.className = "task-discord-instruction-toggle";
+          instructionToggle.textContent = "Показать всё";
+          instructionToggle.setAttribute("aria-expanded", "false");
+          instructionToggle.setAttribute("aria-controls", discordInstructionPanel.id);
+          instructionToggle.addEventListener("click", () => {
+            const expanded = discordInstructionPanel.hidden;
+            discordInstructionPanel.hidden = !expanded;
+            instructionToggle.textContent = expanded ? "Свернуть" : "Показать всё";
+            instructionToggle.setAttribute("aria-expanded", String(expanded));
+          });
+          instructionField.value.replaceWith(instructionToggle);
+        }
         sourceStrip.append(documentsColumn);
         const cardOverview = document.createElement("div");
         cardOverview.className = "task-card-overview";
@@ -1854,7 +1842,6 @@
         const noticePanel = document.createElement("aside");
         noticePanel.className = "task-notice-panel";
         noticePanel.dataset.taskId = String(task.id);
-        noticePanel.dataset.noticeExpanded = "false";
         const noticeHeading = document.createElement("div");
         noticeHeading.className = "task-notice-heading";
         noticeHeading.textContent = "Анализ задания и уведомления";
@@ -1866,23 +1853,7 @@
         const noticeContent = document.createElement("div");
         noticeContent.className = "task-notice-content";
         noticeContent.id = "task-notice-content-" + String(task.id);
-        const noticeExpandToggle = document.createElement("button");
-        noticeExpandToggle.type = "button";
-        noticeExpandToggle.className = "task-notice-expand-toggle";
-        noticeExpandToggle.hidden = true;
-        noticeExpandToggle.textContent = "Показать всё";
-        noticeExpandToggle.setAttribute("aria-expanded", "false");
-        noticeExpandToggle.setAttribute("aria-controls", noticeContent.id);
-        noticeExpandToggle.addEventListener("click", () => {
-          const expanded = noticePanel.dataset.noticeExpanded !== "true";
-          noticePanel.dataset.noticeExpanded = String(expanded);
-          syncTaskNoticeExpansion(noticePanel, noticeContent);
-        });
-        const initialAnalysisBar = document.createElement("div");
-        initialAnalysisBar.className = "task-notice-analysis-bar";
-        initialAnalysisBar.append(noticeStatus,noticeExpandToggle);
-        noticePanel.append(noticeHeading,initialAnalysisBar,noticeContent);
-        noticePanel.hidden = completed;
+        noticePanel.append(noticeHeading,noticeStatus,noticeContent);
         taskMain.append(noticePanel);
 
         const refreshRecognitionButton = document.createElement("button");
@@ -1896,8 +1867,7 @@
           noticePanel.hidden = false;
           noticePanel.dataset.analysisReady = "false";
           noticeStatus.textContent = "Подготавливаем повторное чтение оригинальных файлов…";
-          initialAnalysisBar.replaceChildren(noticeStatus,noticeExpandToggle);
-          noticeContent.replaceChildren(initialAnalysisBar);
+          noticeContent.replaceChildren();
           try {
             if (typeof window.__majesticAnalyzeTaskCard !== "function") {
               await new Promise((resolve,reject) => {
@@ -1931,7 +1901,7 @@
         });
         cardActions.prepend(refreshRecognitionButton);
 
-        card.append(cardOverview,description,descriptionToggle,meta,taskMain,cardActions);
+        card.append(cardOverview,discordInstructionPanel,description,descriptionToggle,meta,taskMain,cardActions);
         let analysisBootstrapTimer = 0;
         const startTaskAnalysis = () => {
           if (typeof window.__majesticAnalyzeTaskCard === "function") {
@@ -2981,17 +2951,6 @@
           content.append(section);
           return;
         }
-        const originalInstruction = String(analysis.originalInstruction || "").trim();
-        if (originalInstruction) {
-          const originalHeading = document.createElement("div");
-          originalHeading.className = "task-instruction-subhead";
-          originalHeading.textContent = "Исходный текст поручения из Discord";
-          const originalText = document.createElement("div");
-          originalText.className = "task-instruction-summary-text";
-          originalText.textContent = originalInstruction;
-          section.append(originalHeading, originalText);
-        }
-
         const summaryHeading = document.createElement("div");
         summaryHeading.className = "task-instruction-subhead";
         summaryHeading.textContent = "Как ИИ понял поручение";
@@ -3279,28 +3238,10 @@
         );
       }
 
-      function syncTaskNoticeExpansion(panel, content) {
-        const toggle = panel.querySelector(".task-notice-expand-toggle");
-        if (!toggle) return;
-        const expanded = panel.dataset.noticeExpanded === "true";
-        content.classList.toggle("is-expanded", expanded);
-        content.classList.toggle("is-collapsed", !expanded);
-        toggle.textContent = expanded ? "Свернуть" : "Показать всё";
-        toggle.setAttribute("aria-controls", content.id);
-        toggle.setAttribute("aria-expanded", String(expanded));
-        requestAnimationFrame(() => {
-          if (!content.isConnected || panel.hidden) return;
-          const needsToggle = content.scrollHeight > 222;
-          toggle.hidden = !needsToggle;
-          if (!needsToggle && !expanded) content.classList.remove("is-collapsed");
-        });
-      }
-
       function renderTaskNoticePanel(panel, result) {
         const status = panel.querySelector(".task-notice-status");
         const content = panel.querySelector(".task-notice-content");
-        const toggle = panel.querySelector(".task-notice-expand-toggle");
-        if (!status || !content || !toggle) return;
+        if (!status || !content) return;
         taskAnalysisDataByPanel.set(panel, result);
         panel.dataset.analysisReady = "true";
         content.replaceChildren();
@@ -3317,7 +3258,6 @@
         notificationsHead.append(notificationsTitle);
         notificationsBlock.append(notificationsHead);
         content.append(notificationsBlock,analysisDetails);
-        syncTaskNoticeExpansion(panel,content);
         renderTaskInstructionSummary(panel, result, analysisDetails);
         if (result.error) {
           status.textContent = "Не удалось подготовить уведомления.";
