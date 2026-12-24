@@ -36,7 +36,7 @@ test("the task analyzer is a classic script and the browser parser bundle expose
 
 test("restores the noon browser OCR for images and scanned PDFs", () => {
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
-  assert.ok(page.includes('const TASK_OCR_VERSION = "20261223-tesseract-browser-restore-v1"'));
+  assert.ok(page.includes('const TASK_OCR_VERSION = "20261224-ac-act-number-precedence-v1"'));
   assert.ok(page.includes("tesseract.js@5.1.1"));
   assert.ok(page.includes("createWorker('rus+eng', 1"));
   assert.ok(page.includes("pdfjs-dist@3.11.174"));
@@ -501,10 +501,10 @@ test("supports common Russian and English act-number caption labels and excludes
 
 test("task analysis uses restored browser Tesseract OCR and preserves classic parser bootstrap", () => {
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
-  assert.ok(page.includes('const TASK_OCR_VERSION = "20261223-tesseract-browser-restore-v1"'));
+  assert.ok(page.includes('const TASK_OCR_VERSION = "20261224-ac-act-number-precedence-v1"'));
   assert.ok(page.includes("window.__majesticModuleLoadError"));
   assert.ok(page.includes("Модуль анализа документов не запустился"));
-  assert.ok(page.includes("majestic-ai.browser.js?v=20261223-classic-v2"));
+  assert.ok(page.includes("majestic-ai.browser.js?v=20261224-ac-act-number-precedence-v1"));
   assert.ok(!page.includes("@paddleocr/paddleocr-js"));
   assert.ok(page.includes("tesseract.js@5.1.1"));
   assert.ok(page.includes("pdfjs-dist@3.11.174"));
@@ -931,7 +931,7 @@ test("task analysis explicitly drains queued cards after the module becomes read
 
 test("classic parser bootstrap reports missing bundle and deduplicates task-list loads", () => {
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
-  assert.ok(page.includes('<script src="./majestic-ai.browser.js?v=20261223-classic-v2"></script>'));
+  assert.ok(page.includes('<script src="./majestic-ai.browser.js?v=20261224-ac-act-number-precedence-v1"></script>'));
   assert.ok(page.includes("const majesticParserExports = window.MajesticAI"));
   assert.ok(page.includes("Классический парсер majestic-ai.browser.js не загрузился"));
   assert.ok(page.includes('window.addEventListener("majestic:task-analysis-error"'));
@@ -943,7 +943,7 @@ test("classic parser bootstrap reports missing bundle and deduplicates task-list
 
 test("incomplete saved OCR analyses are reprocessed after the task OCR version changes", () => {
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
-  assert.match(page, /const TASK_OCR_VERSION = "20261223-tesseract-browser-restore-v1"/);
+  assert.match(page, /const TASK_OCR_VERSION = "20261224-ac-act-number-precedence-v1"/);
   assert.match(page, /saved\.analysis\.ocrVersion !== TASK_OCR_VERSION/);
   assert.match(page, /rebuildFromSources: true/);
 });
