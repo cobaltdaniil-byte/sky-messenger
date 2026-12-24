@@ -1930,6 +1930,7 @@
         const key = normalizePersonKey(name);
         const initialNumber = String(options.initialNumber || "").trim();
         if (initialNumber && !personNumberCache.has(key)) personNumberCache.set(key, initialNumber);
+        if (initialNumber) personNumberSaved.add(key);
         const control = document.createElement("div");
         control.className = "person-number-control" + (options.className ? " " + options.className : "");
         control.dataset.personKey = key;
@@ -1945,7 +1946,7 @@
         const name = control.dataset.personName || key;
         const fallbackNumber = String(control.dataset.fallbackNumber || "").trim();
         const number = String(personNumberCache.get(key) || fallbackNumber).trim();
-        const hasSavedNumber = Boolean(number);
+        const hasSavedNumber = personNumberSaved.has(key) && Boolean(String(personNumberCache.get(key) || "").trim());
         const isEditing = control.dataset.editing === "true";
         control.replaceChildren();
 
