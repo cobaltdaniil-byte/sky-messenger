@@ -2481,6 +2481,53 @@ if __name__ == "__main__":
         self.assertEqual(self.call("/api/admin/tasks")[1]["tasks"], [])
         self.assertEqual(self.call(f"/api/admin/tasks/{task_id}/delete", {})[0], 404)
 
+
+    def test_grounded_notice_fallback_recovers_named_recipients_across_two_ocr_pages(self):
+        documents = [
+            {
+                "name": "Скриншот-20261224-062935.jpg",
+                "text": (
+                    "8. Поручить судебным приставам (агентам Секретной службы США) незамедлительно "
+                    "уведомить © вынесении настоящего определения истца Мю Divine, ответчиков "
+                    "Walis Makleon и Ismail Immortal, Губернатора штата San-Andreas Sergi Cardero, "
+                    "Директора FIB Nik Mom и Офис Генерального прокурора "
+                    "(статьи 1.7.4, 1.7.18 Судебного кодекса)."
+                ),
+            },
+            {
+                "name": "Скриншот-20261224-062916.jpg",
+                "text": (
+                    "SC/811/02 (Rev. 23/12/2026) / Order SUPREME COURT State of San Andreas. "
+                    "Itto Divine ) ко i =” Plaintiff ) v ) Case No. SC/811/02. "
+                    "Walis Makleon, Ismail Immortal ) Defendants ). "
+                    "Верховный суд штата San-Andreas в лице Верховного судьи Cosmo Sirius, "
+                    "рассмотрев письменные объяснения Губернатора штата San-Andreas Sergi Cardero "
+                    "и материалы Директора Federal Investigation Bureau Nik Morn "
+                    "по исковому заявлению №811."
+                ),
+            },
+        ]
+
+        recipients = service._extract_grounded_task_notice_recipients(documents)
+        by_name = {item["name"]: item for item in recipients}
+
+        self.assertTrue({
+            "Itto Divine",
+            "Walis Makleon",
+            "Ismail Immortal",
+            "Sergi Cardero",
+            "Nik Morn",
+        }.issubset(by_name))
+        self.assertEqual(by_name["Itto Divine"]["kind"], "person")
+        self.assertIn("Plaintiff", by_name["Itto Divine"]["identityEvidence"])
+        self.assertIn("Директора Federal Investigation Bureau Nik Morn", by_name["Nik Morn"]["identityEvidence"])
+        self.assertIn("Nik Mom", by_name["Nik Morn"]["evidence"])
+        self.assertNotIn("Nik Mom", by_name, "OCR spelling must not become a separate recipient")
+        self.assertIn("Офис Генерального прокурора", by_name)
+        self.assertEqual(by_name["Офис Генерального прокурора"]["kind"], "department")
+        for name in ("Itto Divine", "Walis Makleon", "Ismail Immortal", "Sergi Cardero", "Nik Morn"):
+            self.assertIn("уведомить", by_name[name]["evidence"].lower(), name)
+
     def test_task_instruction_analysis_only_accepts_recipients_with_explicit_notice_quotes(self):
         source = (
             "Описание и инструкция:\n"
