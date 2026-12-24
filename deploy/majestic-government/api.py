@@ -1623,6 +1623,9 @@ def _validate_task_instruction_analysis(raw: dict, source_text: str) -> dict | N
                 "reason": clean(item.get("reason"), 240),
                 "evidence": evidence,
             }
+            source_role = clean(item.get("role"), 40)
+            if source_role:
+                recipient["role"] = source_role
             if identity_evidence:
                 recipient["identityEvidence"] = identity_evidence
             recipients.append(recipient)
