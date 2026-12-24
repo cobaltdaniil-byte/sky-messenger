@@ -608,7 +608,7 @@
     body.has-session .task-notice-heading { color: #f3f5fa; font-size: 15px; }
     body.has-session .task-notice-status { color: #9ba4b6; font-size: 12px; }
     body.has-session .task-notice-content { gap: 12px; }
-    body.has-session .task-notice-analysis-details.is-collapsed::after {
+    body.has-session .task-notice-content.is-collapsed::after {
       background: linear-gradient(180deg, rgba(20,24,36,0), rgba(20,24,36,.98));
     }
     body.has-session .task-notice-expand-toggle {
@@ -3353,6 +3353,12 @@
           qualityWarning.textContent = result.ocrWarnings.join(" ");
           analysisDetails.append(qualityWarning);
         }
+        if (result.archiveWarning) {
+          const archiveWarning = document.createElement("div");
+          archiveWarning.className = "task-notice-warning";
+          archiveWarning.textContent = result.archiveWarning;
+          analysisDetails.append(archiveWarning);
+        }
         const missing = [];
         if (!parsed.caseNumber) missing.push("номер дела");
         if (!parsed.actNumber) missing.push("номер акта");
@@ -3680,30 +3686,9 @@
             status.textContent = "Загружаем сохранённый результат уведомлений…";
             const saved = await taskNoticeApi(task.id, "GET");
             if (saved.analysis) {
-              // Parser improvements alone cannot recover words already lost in a
-              // saved OCR text archive. Re-read the original attachment once per
-              // OCR version, then replace the old archived text and analysis.
-              if (saved.analysis.ocrVersion !== TASK_OCR_VERSION) {
-                status.textContent = "Проверяем сохранённый ответ Gemini и архив исходного текста…";
-                try {
-                  const reprocessed = await queueTaskAnalysis(task, status);
-                  if (reprocessed.documentsRead > 0 &&
-                      reprocessed.sourceDocuments?.some(item => String(item?.text || "").trim())) {
-                    const stored = await taskNoticeApi(task.id, "POST", {
-                      ...reprocessed,
-                      rebuildFromSources: true,
-                      ocrVersion: TASK_OCR_VERSION
-                    });
-                    return {
-                      ...stored.analysis,
-                      persisted: true,
-                      persistedAt: stored.created_at
-                    };
-                  }
-                } catch (reprocessError) {
-                  status.dataset.reprocessWarning = reprocessError?.message || "Не удалось повторно прочитать исходный файл.";
-                }
-              }
+              // A saved Gemini response is immutable for the same source files.
+              // OCR/parser upgrades may reuse archived text, but must never trigger
+              // a second provider request for this task's unchanged attachments.
               // Every employee reads the same server-canonical parse. Do not derive it
               // again in each browser: stale bundles used to turn SC/811/03 into SK-103.
               if (saved.analysis.parserVersion === TASK_PARSER_VERSION) {
@@ -3717,26 +3702,15 @@
               let sourceDocuments = Array.isArray(saved.analysis.sourceDocuments)
                 ? saved.analysis.sourceDocuments : [];
 
-              // Legacy cached analyses may not contain the OCR archive. Read those
-              // source files once, save the archive, and use it for all later refreshes.
+              // Older saved rows can lack the full OCR archive. Never upload their
+              // original attachments again: keep the original saved analysis intact.
               if (!sourceDocuments.some(item => String(item?.text || "").trim())) {
-                status.textContent = "Однократно восстанавливаем архив текста документа…";
-                try {
-                  const refreshedArchive = await queueTaskAnalysis(task, status, { archiveOnly: true });
-                  if (refreshedArchive.documentsRead > 0 && refreshedArchive.sourceDocuments.length) {
-                    sourceDocuments = refreshedArchive.sourceDocuments;
-                    await taskNoticeApi(task.id, "POST", {
-                      ...saved.analysis,
-                      documentsRead: refreshedArchive.documentsRead,
-                      documentsTotal: Math.max(1, refreshedArchive.documentsTotal),
-                      failures: refreshedArchive.failures || [],
-                      sourceDocuments
-                    });
-                  }
-                } catch (archiveError) {
-                  // Keep the task usable, but never fall back to a possibly wrong cached court.
-                  status.dataset.archiveWarning = archiveError?.message || "Не удалось восстановить OCR-архив.";
-                }
+                return {
+                  ...saved.analysis,
+                  persisted: true,
+                  persistedAt: saved.created_at,
+                  archiveWarning: "Сохранённый текст исходного документа в этой старой записи отсутствует. Повторный запрос Gemini не выполнялся; исходный сохранённый разбор оставлен без изменений."
+                };
               }
 
               const primarySource = sourceDocuments.find(item => String(item?.text || "").trim());
