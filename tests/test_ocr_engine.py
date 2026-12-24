@@ -47,11 +47,11 @@ class GeminiDocumentIntakeTests(unittest.TestCase):
         self.assertEqual(parts[1]["inlineData"]["mimeType"], "application/pdf")
         self.assertEqual(parts[1]["inlineData"]["data"], "JVBERi0xLjQgdGVzdCBmaXh0dXJl")
 
-    def test_request_persists_hash_and_single_raw_model_response(self):
+    def test_request_persists_hash_and_single_text_response_per_source(self):
         source = (APP_DIR / "api.py").read_text(encoding="utf-8")
         self.assertIn('":generateContent"', source)
+        self.assertIn('"sourceDocuments": source_documents', source)
         self.assertIn('"sourceFilesHash": source_files_hash', source)
-        self.assertIn('"geminiResponse": response_text', source)
         self.assertIn("self.save_task_notice_analysis(task_id, user_id, raw_analysis)", source)
         self.assertIn("GEMINI_DOCUMENT_ANALYSIS_LOCK", source)
 
