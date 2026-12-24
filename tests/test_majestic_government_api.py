@@ -2476,5 +2476,105 @@ class Tests(unittest.TestCase):
             ["Lin Fox", "Jared Orlov", "Nero Cardero"],
         )
 
+    def test_instruction_analysis_repairs_false_negative_when_operative_notice_order_is_present(self):
+        source_text = (
+            "Поручить судебным приставам (агентам Секретной службы США) незамедлительно "
+            "уведомить о вынесении настоящего определения истца Itio Divine, "
+            "ответчиков Walis Makleon и Ismail Immortal, Заместителя Генерального "
+            "прокурора Valery Loontiev, Федерального прокурора Nero Cardero, "
+            "Генерального прокурора Офиса Генерального прокурора, Губернатора "
+            "Sergi Cardero и Директора FIB Nik Mora."
+        )
+        model_result = {
+            "summary": "В тексте документа отсутствуют прямые поручения о направлении уведомлений.",
+            "actions": [],
+            "recipients": [],
+            "uncertainties": [
+                "В тексте документа отсутствуют прямые поручения о направлении уведомлений, извещений или копий."
+            ],
+        }
+        repaired = service._repair_task_instruction_analysis(
+            model_result, [{"name": "zjbfdzP.jpeg", "text": source_text}]
+        )
+        self.assertIn("прямое поручение", repaired["summary"].lower())
+        self.assertEqual(repaired["uncertainties"], [])
+        self.assertTrue(repaired["actions"])
+        self.assertIn("уведомить", repaired["actions"][0]["evidence"].lower())
+        self.assertTrue(repaired["recipients"])
+
+    def test_shared_task_analysis_cannot_be_downgraded_by_a_stale_browser_parser(self):
+        employee_one, _ = self.register()
+        employee_two, _ = self.register()
+        bootstrap_status, _ = self.bootstrap()
+        self.assertEqual(bootstrap_status, 201)
+        user_one_id = self.approve_registered_user(employee_one)
+        user_two_id = self.approve_registered_user(employee_two)
+        source_text = (
+            "SC/811/03 / Order SUPREME COURT for the State of San Andreas. "
+            "Case No. SC/811/03. Определение Верховного суда от 23.12.2026."
+        )
+        status, created = self.call("/api/admin/tasks", {
+            "title": "SC 811/03",
+            "description": "Ismail Immortal  Itto Divine  Walis Makleon "
+                           "Sergi Cardero Turik Cardero  Nik Morn",
+            "files": [{
+                "documentName": "zjbfdzP.jpeg",
+                "fileBase64": base64.b64encode(source_text.encode("utf-8")).decode("ascii"),
+            }],
+            "assignToAll": False,
+            "userIds": [user_one_id, user_two_id],
+        })
+        self.assertEqual(status, 201, created)
+        task_id = created["task"]["id"]
+        canonical = {
+            "documentsRead": 1,
+            "documentsTotal": 1,
+            "parsed": {
+                "caseNumber": "SC 811",
+                "court": "Верховный",
+                "actDate": "23.12.2026",
+                "actNumber": "SC 811/03",
+                "documentType": "определение",
+            },
+            "recipients": [],
+            "officeContacts": [],
+            "sourceDocuments": [{"name": "zjbfdzP.jpeg", "text": source_text}],
+            "ocrVersion": "integration-test",
+            "parserVersion": service.TASK_NOTICE_PARSER_VERSION,
+        }
+
+        self.cookies = {}
+        login_status, login = self.call("/api/auth/login", {
+            "username": employee_one["username"], "password": employee_one["password"]
+        })
+        self.assertEqual(login_status, 200, login)
+        save_status, saved = self.call(
+            f"/api/tasks/{task_id}/analysis", {"analysis": canonical}
+        )
+        self.assertEqual(save_status, 200, saved)
+        self.assertEqual(saved["analysis"]["parsed"]["actNumber"], "SC 811/03")
+
+        self.cookies = {}
+        login_status, login = self.call("/api/auth/login", {
+            "username": employee_two["username"], "password": employee_two["password"]
+        })
+        self.assertEqual(login_status, 200, login)
+        stale = {
+            **canonical,
+            "parsed": {**canonical["parsed"], "actNumber": "SK-103"},
+            "parserVersion": "",
+            "rebuildFromSources": True,
+        }
+        stale_status, stale_saved = self.call(
+            f"/api/tasks/{task_id}/analysis", {"analysis": stale}
+        )
+        self.assertEqual(stale_status, 200, stale_saved)
+        self.assertEqual(stale_saved["analysis"]["parsed"]["actNumber"], "SC 811/03")
+        self.assertEqual(stale_saved["analysis"]["parserVersion"], service.TASK_NOTICE_PARSER_VERSION)
+
+        first_get_status, first_get = self.call(f"/api/tasks/{task_id}/analysis")
+        self.assertEqual(first_get_status, 200, first_get)
+        self.assertEqual(first_get["analysis"]["parsed"]["actNumber"], "SC 811/03")
+
 if __name__ == "__main__":
     unittest.main()

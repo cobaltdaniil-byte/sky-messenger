@@ -305,7 +305,7 @@ jobs:
               "Обновить распознавание", "window.__majesticAnalyzeTaskCard(task,noticePanel,{force:true})",
               "generated.documentsRead === generated.documentsTotal", "rebuildFromSources: true",
               "majestic:task-analysis-error", "majestic-ai.browser.js", "window.MajesticAI",
-              "20261224-sc-heading-act-number-v1", "Ожидаем загрузки классического парсера документов",
+              "20261224-shared-task-analysis-v1", "Ожидаем загрузки классического парсера документов",
               "taskCenterLoadPromise", "loadTaskCenterOnce()",
               "browser_ai_source = re.sub", "atomic_write(browser_ai_path, browser_ai)",
               "/gemini-documents", "get_or_create_gemini_document_analysis",
@@ -313,6 +313,7 @@ jobs:
               "GEMINI_DOCUMENT_ANALYSIS_LOCK", "responseJsonSchema",
               "sourceFilesHash", "sourceDocuments", "generateContent",
               "function taskGeminiDocumentsApi(taskId)", "20261224-gemini-single-response-v1",
+              "TASK_PARSER_VERSION", "_repair_task_instruction_analysis", "TASK_NOTICE_PARSER_VERSION",
           ]
           missing_task_attachments = [
               marker for marker in required_task_attachments

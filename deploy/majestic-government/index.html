@@ -1609,7 +1609,7 @@
     })();
   </script>
 
-  <script src="./majestic-ai.browser.js?v=20261224-sc-heading-act-number-v1"></script>
+  <script src="./majestic-ai.browser.js?v=20261224-shared-task-analysis-v1"></script>
   <script id="majesticTaskAnalyzer">
     const majesticParserExports = window.MajesticAI;
     if (!majesticParserExports) {
@@ -1631,6 +1631,7 @@
       const localIso = new Date(today.getTime() - today.getTimezoneOffset() * 60000).toISOString().slice(0,10);
       let selectedFiles = [];
       const TASK_OCR_VERSION = "20261224-gemini-single-response-v1";
+      const TASK_PARSER_VERSION = "20261224-shared-task-analysis-v1";
       const taskAnalysisCache = new Map();
       const taskAnalysisDataByPanel = new WeakMap();
       const taskAnalysisRunTokenByPanel = new WeakMap();
@@ -2231,6 +2232,7 @@
           recipients,
           sourceDocuments: usableDocuments,
           ocrVersion: TASK_OCR_VERSION,
+          parserVersion: TASK_PARSER_VERSION,
           sourceProvider: saved.sourceProvider || "legacy_archive",
           ocrEngine: saved.sourceProvider === "gemini" ? "Gemini API · один сохранённый ответ" : "Сохранённый архив распознанного текста"
         };
@@ -2991,6 +2993,15 @@
                   status.dataset.reprocessWarning = reprocessError?.message || "Не удалось повторно прочитать исходный файл.";
                 }
               }
+              // Every employee reads the same server-canonical parse. Do not derive it
+              // again in each browser: stale bundles used to turn SC/811/03 into SK-103.
+              if (saved.analysis.parserVersion === TASK_PARSER_VERSION) {
+                return {
+                  ...saved.analysis,
+                  persisted: true,
+                  persistedAt: saved.created_at
+                };
+              }
               const savedParsed = saved.analysis.parsed || {};
               let sourceDocuments = Array.isArray(saved.analysis.sourceDocuments)
                 ? saved.analysis.sourceDocuments : [];
@@ -3074,9 +3085,11 @@
                 parsed: restoredParsed,
                 officeContacts: restoredOfficeContacts,
                 recipients: restoredRecipients,
-                sourceDocuments
+                sourceDocuments,
+                parserVersion: TASK_PARSER_VERSION
               };
               const needsBackfill =
+                saved.analysis.parserVersion !== TASK_PARSER_VERSION ||
                 JSON.stringify(restoredParsed) !== JSON.stringify(savedParsed) ||
                 JSON.stringify(restoredRecipients) !== JSON.stringify(saved.analysis.recipients || []) ||
                 JSON.stringify(restoredOfficeContacts) !== JSON.stringify(saved.analysis.officeContacts || []);

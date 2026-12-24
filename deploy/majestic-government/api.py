@@ -74,6 +74,7 @@ MAX_TASK_FILE_BYTES = 12 * 1024 * 1024
 MAX_TASK_TOTAL_BYTES = 40 * 1024 * 1024
 MAX_TASK_FILES = 10
 MAX_TASK_ANALYSIS_BYTES = 5 * 1024 * 1024
+TASK_NOTICE_PARSER_VERSION = "20261224-shared-task-analysis-v1"
 MAX_TASK_REQUEST_BODY = 56 * 1024 * 1024
 TASK_DOCUMENTS_PATH = Path(os.environ.get("MAJESTIC_TASK_DOCUMENTS_PATH", "/var/lib/majestic-government/task-documents"))
 TASK_FILE_TYPES = {
@@ -1979,6 +1980,73 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
         source_text,
     )
     return validated.get("recipients", []) if validated else []
+
+
+def _repair_task_instruction_analysis(analysis: dict, source_documents: list[dict]) -> dict:
+    """Make an explicit OCR-grounded notification order outrank a contradictory model warning."""
+    if not isinstance(analysis, dict):
+        return analysis
+    grounded_recipients = _extract_grounded_task_notice_recipients(source_documents)
+    if not grounded_recipients:
+        return analysis
+
+    repaired = dict(analysis)
+    existing_recipients = repaired.get("recipients", [])
+    repaired["recipients"] = _merge_grounded_task_notice_recipients(
+        existing_recipients if isinstance(existing_recipients, list) else [],
+        grounded_recipients,
+    )
+
+    negative_notice = re.compile(
+        r"(?:отсутств\\w*|нет\\b|не\\s+(?:содерж\\w*|предусмотр\\w*|указ\\w*)).{0,180}"
+        r"(?:поруч\\w*|уведом\\w*|извещ\\w*|коп\\w*)|"
+        r"(?:поруч\\w*|уведом\\w*|извещ\\w*|коп\\w*)[^.]{0,180}"
+        r"(?:отсутств\\w*|нет\\b)",
+        re.IGNORECASE,
+    )
+    summary = str(repaired.get("summary") or "").strip()
+    if negative_notice.search(summary):
+        repaired["summary"] = (
+            "В распорядительной части документа содержится прямое поручение USSS "
+            "незамедлительно уведомить названных адресатов о вынесении судебного акта."
+        )
+
+    uncertainties = repaired.get("uncertainties", [])
+    if isinstance(uncertainties, list):
+        repaired["uncertainties"] = [
+            str(item).strip()
+            for item in uncertainties
+            if str(item or "").strip() and not negative_notice.search(str(item))
+        ]
+
+    actions = repaired.get("actions", [])
+    if not isinstance(actions, list):
+        actions = []
+    notice_action_pattern = re.compile(
+        r"(?:уведом\\w*|извест\\w*|извещ\\w*|notify|inform|serve\\s+notice)",
+        re.IGNORECASE,
+    )
+    if not any(
+        isinstance(item, dict)
+        and notice_action_pattern.search(" ".join(
+            str(item.get(key) or "") for key in ("title", "detail", "evidence")
+        ))
+        for item in actions
+    ):
+        evidence = str(grounded_recipients[0].get("evidence") or "").strip()[:280]
+        if evidence:
+            actions = actions[:7] + [{
+                "title": "Незамедлительно уведомить адресатов",
+                "detail": (
+                    "USSS должна уведомить лиц, прямо названных в распорядительном пункте, "
+                    "о вынесении настоящего определения."
+                ),
+                "responsible": "USSS",
+                "timing": "Незамедлительно",
+                "evidence": evidence,
+            }]
+    repaired["actions"] = actions[:8]
+    return repaired
 
 
 def _call_task_instruction_model(task_title: str, description: str, source_documents: list[dict]) -> dict | None:
@@ -5089,6 +5157,7 @@ class Handler(BaseHTTPRequestHandler):
             "recipients": recipients,
             "sourceDocuments": source_documents,
             "ocrVersion": clean_text(raw.get("ocrVersion"), "версия распознавания", 80),
+            "parserVersion": clean_text(raw.get("parserVersion"), "версия парсера", 80),
             "sourceProvider": clean_text(raw.get("sourceProvider"), "поставщик распознавания", 40),
             "sourceModel": clean_text(raw.get("sourceModel"), "модель распознавания", 100),
             "sourceFilesHash": clean_text(raw.get("sourceFilesHash"), "контрольная сумма файлов", 64),
@@ -5168,13 +5237,18 @@ class Handler(BaseHTTPRequestHandler):
                     )
                     if merged_recipients != existing_recipients:
                         analysis = {**analysis, "recipients": merged_recipients}
-                        encoded = json.dumps(analysis, ensure_ascii=False, separators=(",", ":"))
-                        if len(encoded.encode("utf-8")) <= 48_000:
-                            with connect_db() as db:
-                                db.execute(
-                                    "UPDATE staff_task_instruction_analyses SET analysis_json = ? WHERE task_id = ?",
-                                    (encoded, task_id),
-                                )
+                    analysis = _repair_task_instruction_analysis(analysis, fallback_documents)
+                    encoded = json.dumps(analysis, ensure_ascii=False, separators=(",", ":"))
+                    try:
+                        original_cached_analysis = json.loads(cached["analysis_json"])
+                    except (TypeError, ValueError, json.JSONDecodeError):
+                        original_cached_analysis = {}
+                    if analysis != original_cached_analysis and len(encoded.encode("utf-8")) <= 48_000:
+                        with connect_db() as db:
+                            db.execute(
+                                "UPDATE staff_task_instruction_analyses SET analysis_json = ? WHERE task_id = ?",
+                                (encoded, task_id),
+                            )
                     return {
                         "analysis": analysis,
                         "created_at": int(cached["created_at"]),
@@ -5210,6 +5284,11 @@ class Handler(BaseHTTPRequestHandler):
                     analysis.get("recipients", []), task_field_recipients
                 ),
             }
+        analysis_sources = [
+            {"name": "Описание и инструкция", "text": str(task["description"] or "")},
+            *source_documents,
+        ]
+        analysis = _repair_task_instruction_analysis(analysis, analysis_sources)
         encoded = json.dumps(analysis, ensure_ascii=False, separators=(",", ":"))
         if len(encoded.encode("utf-8")) > 48_000:
             raise ValueError("Результат анализа поручения превышает допустимый размер.")
@@ -5529,6 +5608,15 @@ class Handler(BaseHTTPRequestHandler):
                     previous_analysis = {}
                 if not isinstance(previous_analysis, dict):
                     previous_analysis = {}
+
+                # Once the current browser parser version is stored, older open tabs
+                # cannot overwrite it with stale OCR-derived fields (for example SK-103).
+                if (
+                    str(previous_analysis.get("parserVersion") or "") == TASK_NOTICE_PARSER_VERSION
+                    and str(analysis.get("parserVersion") or "") != TASK_NOTICE_PARSER_VERSION
+                ):
+                    analysis = self.normalize_task_notice_analysis(previous_analysis)
+                    rebuild_from_sources = False
 
                 previous_parsed = previous_analysis.get("parsed")
                 if not isinstance(previous_parsed, dict):
