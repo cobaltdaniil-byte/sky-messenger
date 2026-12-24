@@ -1810,7 +1810,7 @@
         const discordInstructionPanel = document.createElement("section");
         discordInstructionPanel.className = "task-discord-instruction-panel";
         discordInstructionPanel.id = "task-discord-instruction-" + String(task.id);
-        discordInstructionPanel.hidden = !discordInstruction;
+        discordInstructionPanel.hidden = true;
         const discordInstructionHeading = document.createElement("div");
         discordInstructionHeading.className = "task-discord-instruction-heading";
         discordInstructionHeading.textContent = "Исходное сообщение из Discord";
