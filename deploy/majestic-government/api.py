@@ -1786,6 +1786,8 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
             "reason": (
                 "ФИО прямо указано в основном тексте поручения как лицо, подлежащее оповещению."
                 if role == "discord_instruction"
+                else "ФИО прямо перечислено после глагола уведомления в распорядительном пункте."
+                if role == "direct_notice_list"
                 else "В прямом поручении USSS названа эта роль; ФИО подтверждено цитатой из исходного документа."
             ),
             "evidence": evidence,
@@ -1832,6 +1834,28 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
                         min(len(clause), len(notification_match.group(0)) + name_match.end()),
                         "discord_instruction",
                     )
+            else:
+                # Court orders often enumerate people immediately after the
+                # operative verb: "уведомить Lin Fox, Jared Orlov, Nero Cardero,
+                # участвующих в деле представителей...". Extract only this
+                # contiguous opening list. A trailing numeric static in
+                # parentheses is metadata, never part of the person's name.
+                notice_tail = clause[len(notification_match.group(0)):]
+                direct_notice_list = re.match(
+                    rf"\\s*(?P<names>{person_pattern}(?:\\s*\\(\\s*\\d{{3,}}\\s*\\))?"
+                    rf"(?:\\s*(?:,|;|и|and)\\s*{person_pattern}(?:\\s*\\(\\s*\\d{{3,}}\\s*\\))?)*)",
+                    notice_tail,
+                    re.IGNORECASE,
+                )
+                if direct_notice_list:
+                    names_text = direct_notice_list.group("names")
+                    for name_match in person_re.finditer(names_text):
+                        add_person(
+                            name_match.group(0),
+                            clause,
+                            min(len(clause), len(notification_match.group(0)) + name_match.end()),
+                            "direct_notice_list",
+                        )
 
             # Plaintiff: OCR may damage the name in the operative paragraph.
             plaintiff_role = re.search(
