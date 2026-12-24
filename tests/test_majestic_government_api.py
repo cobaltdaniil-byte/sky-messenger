@@ -2456,6 +2456,26 @@ class Tests(unittest.TestCase):
         self.assertTrue(all(item["role"] == "discord_instruction" for item in grounded))
         self.assertTrue(all("Оповестить" in item["evidence"] for item in grounded))
 
+        repaired = service._repair_task_instruction_analysis(
+            {
+                "summary": "В основном тексте нет прямого указания, кого оповестить.",
+                "actions": [],
+                "recipients": [],
+                "uncertainties": ["Не указано, кого уведомлять."],
+            },
+            [{"name": "Основное поручение сотруднику из Discord", "text": message_text}],
+        )
+        self.assertEqual(
+            [item["name"] for item in repaired["recipients"]],
+            ["John Smith", "Michael Brown"],
+        )
+        self.assertIn("John Smith", repaired["summary"])
+        self.assertIn("Michael Brown", repaired["summary"])
+        self.assertEqual(repaired["uncertainties"], [])
+        self.assertEqual(repaired["actions"][0]["responsible"], "USSS")
+        self.assertEqual(repaired["actions"][0]["timing"], "")
+        self.assertNotIn("Незамедлительно", repaired["actions"][0]["title"])
+
         # The same sentence in an attached document is not enough on its own:
         # only the dedicated Discord task-instruction field gets this context.
         untrusted_ocr = service._extract_grounded_task_notice_recipients([
