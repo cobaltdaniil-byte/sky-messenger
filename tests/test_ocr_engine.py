@@ -54,6 +54,9 @@ class GeminiDocumentIntakeTests(unittest.TestCase):
         self.assertIn('"sourceFilesHash": source_files_hash', source)
         self.assertIn("self.save_task_notice_analysis(task_id, user_id, raw_analysis)", source)
         self.assertIn("GEMINI_DOCUMENT_ANALYSIS_LOCK", source)
+        self.assertIn('"responseJsonSchema"', source)
+        self.assertIn('"propertyOrdering": ["name", "text"]', source)
+        self.assertIn("request_data = self.read_json()", source)
 
     def test_no_local_rapidocr_or_onnx_runtime_dependency_remains(self):
         source = (APP_DIR / "api.py").read_text(encoding="utf-8").lower()
