@@ -2434,6 +2434,40 @@ class Tests(unittest.TestCase):
         self.assertEqual(candidate["recipients"], [])
 
 
+    def test_dc828_06_extracts_direct_notice_names_and_ignores_static_ids(self):
+        discord_text = (
+            "Исковое заявление в Окружной суд №828 Lin Fox (211225) "
+            "против (VS) Jared Orlov (249239)."
+        )
+        court_text = (
+            "ОКРУЖНОЙ СУД. Дело № DC-828. "
+            "Обязать сотрудников USSS в течение 24 часов с момента официального "
+            "опубликования судебного акта уведомить Lin Fox, Jared Orlov, Nero Cardero, "
+            "участвующих в деле представителей и защитника, руководство LSPD, "
+            "Офис Генерального прокурора и руководство отдела IB FIB. "
+            "Руководству USSS проконтролировать уведомление и в тот же срок "
+            "представить суду подтверждения."
+        )
+        recipients = service._extract_grounded_task_notice_recipients([
+            {
+                "name": "Основное поручение сотруднику из Discord",
+                "text": discord_text,
+            },
+            {
+                "name": "DC-828-06_1.png",
+                "text": court_text,
+            },
+        ])
+        by_name = {item["name"]: item for item in recipients}
+        self.assertEqual(
+            set(by_name),
+            {"Lin Fox", "Jared Orlov", "Nero Cardero"},
+        )
+        self.assertTrue(all(item["role"] == "direct_notice_list" for item in by_name.values()))
+        self.assertTrue(all("уведомить" in item["evidence"].lower() for item in by_name.values()))
+        self.assertNotIn("211225", repr(recipients))
+        self.assertNotIn("249239", repr(recipients))
+
     def test_discord_primary_instruction_extracts_notice_names_without_usss_acronym(self):
         message_text = (
             "Оповестить John Smith, Michael Brown и остальных участников "
