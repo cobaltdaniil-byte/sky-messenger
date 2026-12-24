@@ -1655,11 +1655,16 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
     an operative notification clause, and cross-page OCR recovery requires one
     unique, separately quoted identity for the same role.
     """
-    documents = [
-        str(item.get("text") or "")
-        for item in source_documents
+    source_items = [
+        item for item in source_documents
         if isinstance(item, dict) and str(item.get("text") or "").strip()
     ]
+    documents = [str(item.get("text") or "") for item in source_items]
+    primary_instruction_indexes = {
+        index for index, item in enumerate(source_items)
+        if str(item.get("name") or "").strip().casefold()
+        == "основное поручение сотруднику из discord"
+    }
     if not documents:
         return []
 
@@ -1765,7 +1770,11 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
             "name": name,
             "kind": "person",
             "explicit_notice": True,
-            "reason": "В прямом поручении USSS названа эта роль; ФИО подтверждено цитатой из исходного документа.",
+            "reason": (
+                "ФИО прямо указано в основном тексте поручения как лицо, подлежащее оповещению."
+                if role == "discord_instruction"
+                else "В прямом поручении USSS названа эта роль; ФИО подтверждено цитатой из исходного документа."
+            ),
             "evidence": evidence,
             "role": role,
         }
@@ -1782,8 +1791,27 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
             if sentence_end:
                 clause = clause[:sentence_end.end()]
             context = prefix + " " + clause[:180]
-            if not assignment_context_re.search(context):
+            is_primary_instruction = document_index in primary_instruction_indexes
+            if not is_primary_instruction and not assignment_context_re.search(context):
                 continue
+
+            if is_primary_instruction:
+                # The message was routed into the private USSS intake channel as
+                # the actual staff assignment. Do not require the acronym "USSS"
+                # to be repeated in its wording; direct notice verbs plus exact
+                # English full names are sufficient. This exception is limited
+                # to this named source, never to the attached court-document OCR.
+                notice_tail = clause[len(notification_match.group(0)):]
+                sentence_end = re.search(r"[.!?](?=\\s|$)", notice_tail)
+                if sentence_end:
+                    notice_tail = notice_tail[:sentence_end.start()]
+                for name_match in person_re.finditer(notice_tail):
+                    add_person(
+                        name_match.group(0),
+                        clause,
+                        min(len(clause), len(notification_match.group(0)) + name_match.end()),
+                        "discord_instruction",
+                    )
 
             # Plaintiff: OCR may damage the name in the operative paragraph.
             plaintiff_role = re.search(
@@ -2141,7 +2169,11 @@ def _call_task_instruction_model(
         "директор/director, прокурор/prosecutor). Обе цитаты обязательны; не сопоставляй имена только по сходству букв. "
         "Не путай, кто должен выполнить поручение, и кому нужно направить уведомление. "
         "Если среди источников есть «Основное поручение сотруднику из Discord», это прямое указание руководителя "
-        "и главный источник ответа о том, ЧТО требуется выполнить. Сначала точно пойми и сохрани смысл этого текста. "
+        "и главный источник ответа о том, ЧТО требуется выполнить. Сам факт приёма текста в закрытый рабочий "
+        "канал и назначения задания сотрудникам означает контекст поручения USSS: НЕ требуй, чтобы аббревиатура "
+        "USSS или слова «Секретная служба» обязательно повторялись в сообщении. Если в основном тексте прямо "
+        "указано «оповестить/уведомить/известить» и перечислены ФИО, считай эти ФИО адресатами уведомления. "
+        "Обычные упоминания лиц без поручения об оповещении адресатами не являются. Сначала точно пойми и сохрани смысл этого текста. "
         "Приложенная фотография или скан — документ-основание и контекст: используй его для реквизитов и уточнения "
         "конкретных действий, но не подменяй прямое поручение пересказом судебного документа. "
         "Если сообщение содержит несколько требований, не теряй ни одно; если формулировка неоднозначна, укажи это "
@@ -2170,6 +2202,8 @@ def _call_task_instruction_model(
         "sources": sources,
         "rules": [
             "Если есть источник «Основное поручение сотруднику из Discord», он задаёт главную задачу; покажи его полный смысл.",
+            "Не требуй слова USSS в сообщении из рабочего канала: прямые слова «оповестить/уведомить» вместе с ФИО в основном тексте определяют адресатов.",
+            "Не делай адресатами простые упоминания имён без прямого указания оповестить или уведомить.",
             "Используй фотографию судебного документа как основание и контекст, не заменяя ею текст прямого поручения.",
             "Сначала отдели общую цель задания от конкретных действий сотрудника USSS.",
             "Адресат уведомления должен быть прямо назван как получатель уведомления/копии/извещения либо указан в прямом поручении уведомить.",
