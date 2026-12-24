@@ -712,15 +712,12 @@ export function parseCourtDocuments(sourceText) {
   // A named person mentioned in an operative USSS assignment is also a notice
   // recipient, even when the court lists that person only in an additional task.
   const excludedInstructionNames = new Set([
-    "Секретная Служба", "Secret Service", "United States", "State Of", "San Andreas"
+    "секретная служба", "secret service", "united states", "state of", "san andreas"
   ]);
-  const instructionRecipients = [];
-  for (const match of usssInstructions.matchAll(new RegExp(personNamePattern, "gu"))) {
-    const candidate = validPersonName(match[0]);
-    if (candidate && !excludedInstructionNames.has(candidate)) {
-      instructionRecipients.push(candidate);
-    }
-  }
+  const instructionRecipients = extractNamedRecipients(usssInstructions).filter(name => {
+    const key = name.toLocaleLowerCase("en-US").replace(/[-\\s]+/gu, " ").trim();
+    return !excludedInstructionNames.has(key);
+  });
 
   return {
     caseType,
