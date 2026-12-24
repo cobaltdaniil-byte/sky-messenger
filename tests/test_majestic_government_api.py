@@ -2485,6 +2485,7 @@ if __name__ == "__main__":
         source = (
             "Описание и инструкция:\n"
             "USSS обязан уведомить Nero Cardero о заседании. "
+            "обязан уведомить о заседании истца Мю Divine. "
             "Судья John Smith подписал определение. "
             "Шапка дела: Itto Divine Plaintiff; Jane Doe Defendant."
         )
