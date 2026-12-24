@@ -6149,7 +6149,6 @@ class Handler(BaseHTTPRequestHandler):
             cached_row
             and cached_analysis.get("sourceProvider") == "gemini"
             and cached_analysis.get("sourceFilesHash") == source_files_hash
-            and cached_analysis.get("sourceDocuments")
         ):
             return {
                 "analysis": self.normalize_task_notice_analysis(cached_analysis),
