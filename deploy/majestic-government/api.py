@@ -1467,6 +1467,18 @@ def _validate_task_instruction_analysis(raw: dict, source_text: str) -> dict | N
                     and re.search(role_pattern, normalized_evidence, re.IGNORECASE)
                     for role_pattern in cross_reference_roles
                 )
+                if not same_role_is_grounded and re.search(
+                    r"(?:ответчик[а-яё]*|defendant)", normalized_evidence, re.IGNORECASE
+                ):
+                    # Validate a defendant's identity by the explicit plaintiff-to-
+                    # defendant direction in the claim title, not by fuzzy proximity.
+                    claim_defendant_pattern = (
+                        rf"(?:по\s+)?иск[а-яё]*\s+заявлен[а-яё]*\s+{person_pattern}"
+                        rf"[^\n]{{0,220}}?\bк\b[^\n]{{0,180}}?{re.escape(name)}"
+                    )
+                    same_role_is_grounded = bool(re.search(
+                        claim_defendant_pattern, normalized_identity_evidence, re.IGNORECASE
+                    ))
                 if not same_role_is_grounded:
                     continue
             if kind == "person":
@@ -1565,6 +1577,14 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
                 ),
                 re.compile(
                     rf"(?:defendant|ответчик[а-яё]*)\s*[:—-]?\s*(?P<name>{person_pattern})",
+                    re.IGNORECASE,
+                ),
+                # If OCR drops the caption label, the claim formula
+                # "по исковому заявлению PLAINTIFF к ... DEFENDANT" still
+                # identifies the respondent by party order and the explicit "к".
+                re.compile(
+                    rf"(?:по\s+)?иск[а-яё]*\s+заявлен[а-яё]*\s+{person_pattern}"
+                    rf"[^\n]{{0,220}}?\bк\b[^\n]{{0,180}}?(?P<name>{person_pattern})",
                     re.IGNORECASE,
                 ),
             ]

@@ -2569,6 +2569,38 @@ if __name__ == "__main__":
         self.assertIn("defendant", by_name["Michael Immortal"]["identityEvidence"].lower())
         self.assertNotIn("Mikhail Cobra", by_name, "The judge is not a notice recipient")
 
+    def test_grounded_notice_recovers_defendant_from_claim_party_order_when_caption_ocr_is_missing(self):
+        documents = [
+            {
+                "name": "SC-813-02_01-reocr.png",
+                "text": (
+                    "SC/813/02 Order Sheet 1 Верховный суд штата San Andreas. "
+                    "Верховный судья Mikhail Cobra рассмотрел ходатайство Itto Divine "
+                    "по административному делу №813 по исковому заявлению Itto Divine "
+                    "к заместителю Шефа Полицейского департамента Лос-Сантоса "
+                    "Michael Immortal с номером паспорта №258655. "
+                    "В распознанной шапке после Michael Immortal отсутствует метка Defendant."
+                ),
+            },
+            {
+                "name": "SC-813-02_06.png",
+                "text": (
+                    "Обязать судебных приставов в лице агентов Секретной службы "
+                    "Соединенных Штатов Америки (USSS) уведомить истца и ответчика "
+                    "о прекращении производства по делу и содержании настоящего определения."
+                ),
+            },
+        ]
+
+        recipients = service._extract_grounded_task_notice_recipients(documents)
+        by_name = {item["name"]: item for item in recipients}
+
+        self.assertEqual(set(by_name), {"Itto Divine", "Michael Immortal"})
+        self.assertIn("уведомить", by_name["Michael Immortal"]["evidence"].lower())
+        self.assertIn("по исковому заявлению", by_name["Michael Immortal"]["identityEvidence"].lower())
+        self.assertIn("к заместителю", by_name["Michael Immortal"]["identityEvidence"].lower())
+        self.assertNotIn("Mikhail Cobra", by_name)
+
     def test_task_instruction_analysis_only_accepts_recipients_with_explicit_notice_quotes(self):
         source = (
             "Описание и инструкция:\n"
