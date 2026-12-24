@@ -5,6 +5,8 @@ on:
     branches: [majestic-government-auth-ai]
     paths:
       - "deploy/majestic-government/**"
+      - "test/**"
+      - "tests/**"
       - "docs/majestic-legal-corpus.json"
       - ".github/workflows/majestic-government-gemini-deploy.yml"
 
