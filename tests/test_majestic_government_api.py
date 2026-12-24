@@ -2024,6 +2024,14 @@ class Tests(unittest.TestCase):
         self.assertIn('["Разъяснения участникам", parsed.participantClarifications]', page)
 
 
+    def test_site_background_is_darker_neutral_gray_but_lighter_than_notification_cards(self):
+        page = (pathlib.Path(__file__).resolve().parents[1]
+                / "deploy" / "majestic-government" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("--bg: #d2d4dc;", page)
+        self.assertIn("background: #1b2030;", page)
+        self.assertIn("body {", page)
+        self.assertIn("var(--bg);", page)
+
     def test_task_instruction_summary_has_dark_shell_white_inner_cards_and_pink_toggle_buttons(self):
         page = (pathlib.Path(__file__).resolve().parents[1]
                 / "deploy" / "majestic-government" / "index.html").read_text(encoding="utf-8")
