@@ -2156,6 +2156,10 @@ class Tests(unittest.TestCase):
                     "Ходатайство Nero Cardero приобщено к материалам дела."
                 ),
             },
+            {
+                "name": "Служебные сведения и описание задания",
+                "text": "Переслал: Forwarder Name. Источник: Discord.",
+            },
         ]
         recipients = service._extract_grounded_task_notice_recipients(documents)
         names = [item["name"] for item in recipients]
