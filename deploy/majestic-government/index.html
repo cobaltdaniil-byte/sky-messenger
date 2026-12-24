@@ -2245,7 +2245,7 @@
         head.className = "task-instruction-summary-head";
         const title = document.createElement("div");
         title.className = "task-instruction-summary-title";
-        title.textContent = "Суть задания и инструкция";
+        title.textContent = "Что требуется выполнить";
         const refresh = document.createElement("button");
         refresh.type = "button";
         refresh.className = "task-instruction-refresh";
@@ -2291,16 +2291,30 @@
           content.append(section);
           return;
         }
+        const originalInstruction = String(analysis.originalInstruction || "").trim();
+        if (originalInstruction) {
+          const originalHeading = document.createElement("div");
+          originalHeading.className = "task-instruction-subhead";
+          originalHeading.textContent = "Исходный текст поручения из Discord";
+          const originalText = document.createElement("div");
+          originalText.className = "task-instruction-summary-text";
+          originalText.textContent = originalInstruction;
+          section.append(originalHeading, originalText);
+        }
+
+        const summaryHeading = document.createElement("div");
+        summaryHeading.className = "task-instruction-subhead";
+        summaryHeading.textContent = "Как ИИ понял поручение";
         const summary = document.createElement("div");
         summary.className = "task-instruction-summary-text";
         summary.textContent = analysis.summary || "Краткую суть не удалось сформулировать.";
-        section.append(summary);
+        section.append(summaryHeading, summary);
 
         const actions = Array.isArray(analysis.actions) ? analysis.actions : [];
         if (actions.length) {
           const actionHeading = document.createElement("div");
           actionHeading.className = "task-instruction-subhead";
-          actionHeading.textContent = "Что необходимо сделать";
+          actionHeading.textContent = "Конкретные действия";
           const list = document.createElement("div");
           list.className = "task-instruction-list";
           actions.forEach((action, index) => {
