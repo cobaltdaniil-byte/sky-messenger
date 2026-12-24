@@ -1815,6 +1815,14 @@ def _call_task_instruction_model(task_title: str, description: str, source_docum
     grounded_recipients = _extract_grounded_task_notice_recipients([
         {"name": item["name"], "text": item["text"]} for item in sources
     ])
+    grounded_raw_recipients = [
+        {
+            **item,
+            "explicit_notice": True,
+            "identity_evidence": item.get("identityEvidence", ""),
+        }
+        for item in grounded_recipients
+    ]
     for provider, request_url, request_model, request_timeout, request_api_key in providers:
         request_payload = {
             "model": request_model,
@@ -1854,7 +1862,7 @@ def _call_task_instruction_model(task_title: str, description: str, source_docum
             model_recipients = raw_analysis.get("recipients", raw_analysis.get("notification_recipients", []))
             if not isinstance(model_recipients, list):
                 model_recipients = []
-            raw_analysis["recipients"] = model_recipients + grounded_recipients
+            raw_analysis["recipients"] = model_recipients + grounded_raw_recipients
             validated = _validate_task_instruction_analysis(raw_analysis, source_for_validation)
             if validated:
                 validated["provider"] = provider
@@ -1870,7 +1878,7 @@ def _call_task_instruction_model(task_title: str, description: str, source_docum
         fallback = _validate_task_instruction_analysis({
             "summary": "В распорядительном пункте найдено прямое поручение уведомить указанных адресатов.",
             "actions": [],
-            "recipients": grounded_recipients,
+            "recipients": grounded_raw_recipients,
             "uncertainties": ["Краткий ИИ-разбор недоступен; проверьте цитаты и адресатов перед подготовкой уведомлений."],
         }, source_for_validation)
         if fallback:
