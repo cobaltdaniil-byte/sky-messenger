@@ -5299,6 +5299,9 @@ class Handler(BaseHTTPRequestHandler):
             self.sync_shared_task_completion(db)
             rows = db.execute(
                 """SELECT t.id, t.title, t.description, t.document_name,
+                          (SELECT di.instruction_text FROM discord_intake_events di
+                           WHERE di.task_id = t.id AND di.instruction_text <> ''
+                           ORDER BY di.created_at DESC LIMIT 1) AS discord_instruction,
                           t.document_mime_type, t.document_size, t.created_at,
                           a.assigned_at, a.completed_at,
                           creator.display_name AS created_by_name
@@ -5326,6 +5329,9 @@ class Handler(BaseHTTPRequestHandler):
             self.sync_shared_task_completion(db)
             rows = db.execute(
                 """SELECT t.id, t.title, t.description, t.document_name,
+                          (SELECT di.instruction_text FROM discord_intake_events di
+                           WHERE di.task_id = t.id AND di.instruction_text <> ''
+                           ORDER BY di.created_at DESC LIMIT 1) AS discord_instruction,
                           t.document_mime_type, t.document_size, t.created_at,
                           creator.display_name AS created_by_name,
                           closer.display_name AS completed_by_name,
