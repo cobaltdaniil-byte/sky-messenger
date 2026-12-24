@@ -1552,7 +1552,7 @@ def _validate_task_instruction_analysis(raw: dict, source_text: str) -> dict | N
                     # this exact name before "против".
                     claim_applicant_pattern = (
                         rf"(?:иск[а-яё]*\s+заявлен[а-яё]*|claim\s+(?:statement|petition))"
-                        rf"[\s\S]{0,220}?{re.escape(name)}"
+                        rf"[\s\S]{{0,220}}?{re.escape(name)}"
                         rf"\s*\(\s*\d{{3,}}\s*\)\s*против"
                     )
                     same_role_is_grounded = bool(re.search(
@@ -1567,7 +1567,7 @@ def _validate_task_instruction_analysis(raw: dict, source_text: str) -> dict | N
                     identity_person_pattern = r"[A-Z][A-Za-z'-]{2,}\s+[A-Z][A-Za-z'-]{2,}"
                     claim_opposing_pattern = (
                         rf"(?:иск[а-яё]*\s+заявлен[а-яё]*|claim\s+(?:statement|petition))"
-                        rf"[\s\S]{0,220}?{identity_person_pattern}"
+                        rf"[\s\S]{{0,220}}?{identity_person_pattern}"
                         rf"\s*\(\s*\d{{3,}}\s*\)\s*"
                         rf"(?:против\s*(?:\(\s*VS\s*\)\s*)?|vs\.?)"
                         rf"{re.escape(name)}\s*\(\s*\d{{3,}}\s*\)"
