@@ -339,6 +339,120 @@ jobs:
             -o PubkeyAuthentication=no \
             -o ConnectTimeout=10 -o LogLevel=ERROR \
              "root@$VPS_HOST" 'set -Eeuo pipefail; test -s /var/www/majestic-government/index.html; test -s /var/www/majestic-government/admin.html; test -s /var/www/majestic-government/majestic-ai.js; test -s /var/www/majestic-government/majestic-ai.browser.js; test ! -e /var/www/majestic-government/ocr-models; test -s /opt/majestic-government/api.py; test -s /opt/majestic-government/ocr_engine.py; test -s /opt/majestic-government/rapidocr-config.yaml; test -s /opt/majestic-government/rapidocr-config-en.yaml; test -s /opt/majestic-government/rapidocr-config-en.yaml; test -s /opt/majestic-government/recognition-lexicon.json; test -d /var/lib/majestic-government/ocr-models; find /var/lib/majestic-government/ocr-models -type f -iname "*det*.onnx" | grep -q .; find /var/lib/majestic-government/ocr-models -type f -iname "*eslav*rec*.onnx" | grep -q .; find /var/lib/majestic-government/ocr-models -type f -iname "*en*rec*.onnx" | grep -q .; find /var/lib/majestic-government/ocr-models -type f -iname "*cls*.onnx" | grep -q .; find /var/lib/majestic-government/ocr-models -type f -iname "*en*rec*.onnx" | grep -q .; find /var/lib/majestic-government/ocr-models -type f -iname "*cls*.onnx" | grep -q .; test -s /var/lib/majestic-government/models/vosk-model-small-ru-0.22/am/final.mdl; test -x /opt/majestic-government/venv/bin/python; /opt/majestic-government/venv/bin/python -c "import vosk, rapidocr, onnxruntime, cv2, pypdfium2, striprtf; from PIL import Image"; systemctl is-active --quiet majestic-government.service; OCR_HEALTH="$(curl --fail --silent --max-time 10 http://127.0.0.1:8765/api/health)"; grep -Fq "\"local_ocr_ready\":true" <<<"$OCR_HEALTH"; if systemctl is-active --quiet majestic-government-model.service; then systemctl is-active --quiet majestic-government-llm.service; test -x /var/lib/majestic-government/.local/bin/llama; curl --fail --silent --max-time 10 http://127.0.0.1:9931/health >/dev/null; MODEL_JSON="$(curl --fail --silent --max-time 10 http://127.0.0.1:9931/v1/models)"; grep -Eq "\"id\"[[:space:]]*:[[:space:]]*\"majestic-gov\"" <<<"$MODEL_JSON"; echo "MAJESTIC_LOCAL_LLM_HEALTH=ok MODEL=majestic-gov"; else echo "MAJESTIC_LOCAL_LLM_HEALTH=rules-fallback"; fi; nginx -t >/dev/null; OLD_STATUS="$(curl -k -sS --max-time 15 --resolve avito.cobaltinc.ru:443:127.0.0.1 -o /tmp/majestic-retired-local.html -w "%{http_code}" https://avito.cobaltinc.ru/Majestic)"; test "$OLD_STATUS" = "410"; if grep -q "MAJESTIC GOVERNMENT" /tmp/majestic-retired-local.html; then echo "Former MAJESTIC page is still served on Avito domain." >&2; exit 1; fi; curl -kfsSL --max-time 15 --resolve gov.cobaltinc.ru:443:127.0.0.1 https://gov.cobaltinc.ru/ -o /tmp/majestic-gov-local.html; grep -q "MAJESTIC GOVERNMENT" /tmp/majestic-gov-local.html; grep -q view-constitution /tmp/majestic-gov-local.html; grep -q view-procedural /tmp/majestic-gov-local.html; grep -q view-ethics /tmp/majestic-gov-local.html; if grep -q data-view.*laws /tmp/majestic-gov-local.html; then echo "Empty Laws tab is still published." >&2; exit 1; fi; grep -q def._article_candidate_is_applicable /opt/majestic-government/api.py; curl -kfsSL --max-time 15 --resolve gov.cobaltinc.ru:443:127.0.0.1 https://gov.cobaltinc.ru/admin -o /tmp/majestic-admin-local.html; grep -q "Панель администратора" /tmp/majestic-admin-local.html; curl -kfsSL --max-time 15 --resolve gov.cobaltinc.ru:443:127.0.0.1 https://gov.cobaltinc.ru/majestic-ai.js -o /tmp/majestic-gov-local.js; grep -q "parseCourtDocuments" /tmp/majestic-gov-local.js; curl -kfsSL --max-time 15 --resolve gov.cobaltinc.ru:443:127.0.0.1 https://gov.cobaltinc.ru/majestic-ai.browser.js -o /tmp/majestic-gov-local-browser.js; grep -q "window.MajesticAI = Object.freeze" /tmp/majestic-gov-local-browser.js; echo "MAJESTIC_PRIVATE_RAPIDOCR_RUNTIME=ok"; echo "AVITO_MAJESTIC_RETIRED=410"; echo "GOV_SITE_AND_PARSER_CHECK=ok"'
+      - name: Smoke-test real user and admin sign-in sessions on the VDS
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e ssh -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            "root@$VPS_HOST" 'set -Eeuo pipefail; if ! runuser -u majestic-government -- env PYTHONPATH=/opt/majestic-government /opt/majestic-government/venv/bin/python -; then echo "MAJESTIC_AUTH_SMOKE_FAILED"; journalctl -u majestic-government.service --since "15 minutes ago" -n 100 --no-pager || true; echo "MAJESTIC_KERNEL_OOM_DIAGNOSTICS"; journalctl -k --since "15 minutes ago" --no-pager | grep -Ei "out of memory|oom-kill|killed process" | tail -n 30 || true; exit 1; fi' <<'PY'
+          import json
+          import secrets
+          import subprocess
+          import tempfile
+          import time
+          from pathlib import Path
+
+          import api
+
+          suffix = secrets.token_hex(4)
+          password = secrets.token_urlsafe(24) + "Aa1!"
+          now = int(time.time())
+          accounts = {
+              "user": "mgsmoke" + suffix + "u",
+              "admin": "mgsmoke" + suffix + "a",
+          }
+          inserted = []
+
+          def insert_probe_account(role, username):
+              with api.connect_db() as db:
+                  cursor = db.execute(
+                      """INSERT INTO users
+                         (username, display_name, password_hash, created_at,
+                          first_name, last_name, rp_name, static_id, status,
+                          role, reviewed_at, reviewed_by)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'approved', ?, ?, NULL)""",
+                      (
+                          username, "MAJESTIC Auth Probe", api.password_hash(password), now,
+                          "MAJESTIC", "Probe", "Auth Smoke",
+                          "MGSMOKE-" + suffix + "-" + role.upper(), role, now,
+                      ),
+                  )
+                  inserted.append(cursor.lastrowid)
+
+          def request(path, output_path, cookie_path=None, payload=None):
+              command = [
+                  "curl", "--noproxy", "*", "--silent", "--show-error",
+                  "--connect-timeout", "5", "--max-time", "20",
+                  "--resolve", "gov.cobaltinc.ru:443:127.0.0.1",
+                  "-H", "Origin: https://gov.cobaltinc.ru",
+                  "-H", "Content-Type: application/json",
+                  "-o", str(output_path), "-w", "%{http_code}",
+              ]
+              if payload is not None:
+                  command += ["--request", "POST", "--data-binary", json.dumps(payload)]
+              if cookie_path is not None:
+                  if payload is None:
+                      command += ["--cookie", str(cookie_path)]
+                  else:
+                      command += ["--cookie-jar", str(cookie_path)]
+              command.append("https://gov.cobaltinc.ru" + path)
+              result = subprocess.run(command, capture_output=True, text=True)
+              if result.returncode:
+                  raise RuntimeError(path + ": curl failed: " + result.stderr[-300:])
+              try:
+                  status = int(result.stdout.strip())
+              except ValueError as exc:
+                  raise RuntimeError(path + ": missing HTTP status") from exc
+              try:
+                  data = json.loads(output_path.read_text(encoding="utf-8"))
+              except (OSError, json.JSONDecodeError):
+                  preview = output_path.read_text(encoding="utf-8", errors="replace")[:180]
+                  raise RuntimeError(path + ": HTTP " + str(status) + " returned non-JSON: " + preview)
+              if status != 200:
+                  raise RuntimeError(path + ": HTTP " + str(status) + ": " + str(data.get("error", data))[:240])
+              return data
+
+          try:
+              insert_probe_account("user", accounts["user"])
+              insert_probe_account("admin", accounts["admin"])
+              with tempfile.TemporaryDirectory(prefix="majestic-auth-smoke-") as temp:
+                  root = Path(temp)
+                  user_cookie = root / "user.cookies"
+                  admin_cookie = root / "admin.cookies"
+                  user_login = request(
+                      "/api/auth/login", root / "user-login.json", user_cookie,
+                      {"username": accounts["user"], "password": password},
+                  )
+                  assert user_login.get("user", {}).get("username") == accounts["user"], "user login returned the wrong account"
+                  assert user_cookie.exists() and "mg_session" in user_cookie.read_text(encoding="utf-8"), "user session cookie was not set"
+                  user_session = request("/api/auth/me", root / "user-session.json", user_cookie)
+                  assert user_session.get("user", {}).get("username") == accounts["user"], "user session did not persist"
+                  print("MAJESTIC_USER_LOGIN_AND_SESSION=ok")
+
+                  admin_login = request(
+                      "/api/admin/auth/login", root / "admin-login.json", admin_cookie,
+                      {"username": accounts["admin"], "password": password},
+                  )
+                  assert admin_login.get("user", {}).get("username") == accounts["admin"], "admin login returned the wrong account"
+                  assert admin_cookie.exists() and "mg_admin_session" in admin_cookie.read_text(encoding="utf-8"), "admin session cookie was not set"
+                  admin_session = request("/api/admin/auth/me", root / "admin-session.json", admin_cookie)
+                  assert admin_session.get("user", {}).get("username") == accounts["admin"], "admin session did not persist"
+                  print("MAJESTIC_ADMIN_LOGIN_AND_SESSION=ok")
+          finally:
+              if inserted:
+                  with api.connect_db() as db:
+                      placeholders = ",".join("?" for _ in inserted)
+                      db.execute("DELETE FROM sessions WHERE user_id IN (" + placeholders + ")", inserted)
+                      db.execute("DELETE FROM users WHERE id IN (" + placeholders + ")", inserted)
+              print("MAJESTIC_AUTH_SMOKE_TEST_ACCOUNTS_CLEANED", flush=True)
+          PY
+
       - name: Verify the old Avito URL is gone
         shell: bash
         run: |
