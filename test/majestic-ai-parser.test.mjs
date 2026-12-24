@@ -888,7 +888,7 @@ test("rebuilds the issuing court from all saved OCR pages when the caption is on
   assert.match(page, /function courtFromSourceDocuments\(sourceDocuments\)/);
   assert.match(page, /const authoritativeCourt = courtFromSourceDocuments\(sourceDocuments\) \|\| extractedFromPrimary\.court \|\| ""/);
   assert.match(page, /parsed\.court = courtFromSourceDocuments\(usableDocuments\)/);
-  assert.match(page, /sourceDocuments\.map\(item => String\(item\.text \|\| \"\)\)/);
+  assert.ok(page.includes('const sourceText = usableDocuments.map(item => String(item.text || "")).join("\\n\\n")'));
   assert.match(page, /taskGeminiDocumentsApi\(task\.id\)/);
 });
 
