@@ -2477,7 +2477,7 @@ class Tests(unittest.TestCase):
             "Истец Itto Divine 206724 "
             "Ответчик Kez Orlov 181441 "
             "Ответчик Valery Leontiev 213395 "
-            "Ответчик Walis Makleon 47831."
+            "Ответчик Walis Makleon 47831. Судья Mark Stone."
         )
         court_text = (
             "Обязать судебных приставов USSS в течение 24 часов с момента "
@@ -2510,19 +2510,14 @@ class Tests(unittest.TestCase):
         self.assertTrue(all(not any(ch.isdigit() for ch in name) for name in names))
         self.assertTrue(
             all(
-                item.get("role") in {"case_party_notice", "direct_notice_list"}
+                str(item.get("role") or "").startswith("discord_instruction")
                 for item in personal
             )
         )
 
-    def test_case_caption_alone_does_not_create_party_notice_recipients(self):
+    def test_ocr_only_party_mentions_do_not_create_recipients_without_primary_names_or_notice(self):
         discord_text = (
-            "Исковое заявление в Окружной суд №829 Itto Divine (206724) "
-            "против (VS) Прокуратура. "
-            "Истец Itto Divine 206724 "
-            "Ответчик Kez Orlov 181441 "
-            "Ответчик Valery Leontiev 213395 "
-            "Ответчик Walis Makleon 47831."
+            "Задание по делу №829. Изучить приложенный судебный акт и подготовить отчёт."
         )
         recipients = service._extract_grounded_task_notice_recipients([
             {
@@ -2533,6 +2528,7 @@ class Tests(unittest.TestCase):
                 "name": "claim.png",
                 "text": (
                     "Окружной суд рассматривает иск Itto Divine против Прокуратуры. "
+                    "Ответчик Kez Orlov. Ответчик Valery Leontiev. "
                     "USSS должна изучить материалы дела и подготовить отчёт. "
                     "Судья Mark Stone."
                 ),
