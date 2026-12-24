@@ -3348,6 +3348,10 @@
         const unresolvedNoticeGroups = getUnresolvedTaskNoticeGroups(result);
         status.textContent = (result.persisted ? "Сохранено в базе" : "Анализ готов") +
           " · Прочитано файлов: " + result.documentsRead + " из " + result.documentsTotal;
+        status.title = "Подтверждённых адресатов: " +
+          (instructionAnalysisReady ? noticeRecipients.length : "анализ не готов") +
+          (result.saveError ? " · Не удалось сохранить анализ: " + result.saveError : "");
+        status.setAttribute("aria-label", status.textContent + ". " + status.title);
         if (result.ocrWarnings?.length) {
           const qualityWarning = document.createElement("div");
           qualityWarning.className = "task-notice-warning";
