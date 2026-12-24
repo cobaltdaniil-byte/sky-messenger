@@ -1812,8 +1812,6 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
         if not evidence or len(evidence) > 500:
             return
         key = name.casefold()
-        if key in seen:
-            return
         recipient = {
             "name": name,
             "kind": "person",
@@ -1830,6 +1828,19 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
         }
         if identity_evidence:
             recipient["identity_evidence"] = identity_evidence[:280]
+        if key in seen:
+            if role.startswith("discord_instruction"):
+                for existing in raw_recipients:
+                    if str(existing.get("name") or "").casefold() != key:
+                        continue
+                    existing_role = str(existing.get("role") or "")
+                    if (
+                        not existing_role.startswith("discord_instruction")
+                        or (role == "discord_instruction_party" and existing_role != role)
+                    ):
+                        existing.update(recipient)
+                    break
+            return
         raw_recipients.append(recipient)
         seen.add(key)
 
@@ -2150,6 +2161,14 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
         for role_match in party_role_re.finditer(primary_text):
             name = " ".join(role_match.group("name").split())
             if name.casefold() in judge_names:
+                continue
+            preceding = primary_text[max(0, role_match.start() - 100):role_match.start()]
+            if re.search(
+                r"\\bне\\s+(?:(?:нужно|надо|требуется|следует|должен|должна|должно)\\s+)?"
+                r"(?:увед\\w*|извест\\w*|извещ\\w*|оповест\\w*|информир\\w*|предупрежд\\w*|сообщ\\w*)[\\s\\S]{0,80}$",
+                preceding,
+                re.IGNORECASE,
+            ):
                 continue
             role_names.add(name.casefold())
             evidence = role_match.group(0).strip()
