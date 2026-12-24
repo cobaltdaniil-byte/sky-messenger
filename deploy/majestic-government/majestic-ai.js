@@ -714,10 +714,20 @@ export function parseCourtDocuments(sourceText) {
   const excludedInstructionNames = new Set([
     "секретная служба", "secret service", "united states", "state of", "san andreas"
   ]);
-  const instructionRecipients = extractNamedRecipients(usssInstructions).filter(name => {
-    const key = name.toLocaleLowerCase("en-US").replace(/[-\s]+/gu, " ").trim();
-    return !excludedInstructionNames.has(key);
-  });
+  // Remove organisation abbreviations and the state name before matching
+  // adjacent two/three-token names. This preserves neighbouring recipient
+  // boundaries such as "Walis Makleon и Ismail Immortal".
+  const instructionNameSource = usssInstructions
+    .replace(/\b(?:FIB|FBI|USSS)\b/giu, " ")
+    .replace(/\bSan[-\s]?Andreas\b/giu, " ");
+  const instructionRecipients = [];
+  for (const match of instructionNameSource.matchAll(new RegExp(personNamePattern, "gu"))) {
+    const candidate = validPersonName(match[0]);
+    const key = candidate?.toLocaleLowerCase("en-US").replace(/[-\s]+/gu, " ").trim();
+    if (candidate && !excludedInstructionNames.has(key)) {
+      instructionRecipients.push(candidate);
+    }
+  }
 
   return {
     caseType,
