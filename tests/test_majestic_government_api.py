@@ -1912,7 +1912,8 @@ class Tests(unittest.TestCase):
 
         self.assertIn('title.textContent = task.notice_number || "НОМЕР НЕ РАСПОЗНАН";', staff_page)
         self.assertIn("cardTitle.textContent = parsed.actNumber;", staff_page)
-        self.assertIn("noticePanel.hidden = completed;", staff_page)
+        self.assertNotIn("noticePanel.hidden = completed;", staff_page)
+        self.assertIn("noticePanel.append(noticeHeading,noticeStatus,noticeContent);", staff_page)
         self.assertIn("if (!task.completed_at) return;", staff_page)
         self.assertNotIn("taskDate(task.completed_at)", staff_page)
         self.assertIn('title.textContent = task.notice_number || "НОМЕР НЕ РАСПОЗНАН";', admin_page)
@@ -1920,12 +1921,13 @@ class Tests(unittest.TestCase):
         self.assertNotIn("card.append(title,meta,description,attachments,actions);", admin_page)
         self.assertIn("ЗАКРЫТО ДЛЯ ВСЕХ ПОСЛЕ ПЕРВОГО ВЫПОЛНЕНИЯ", admin_page)
 
-    def test_completed_staff_history_hides_ocr_details_and_admin_tasks_keep_edit_button(self):
+    def test_completed_staff_history_keeps_notice_cards_visible_and_admin_tasks_keep_edit_button(self):
         root = pathlib.Path(__file__).resolve().parents[1] / "deploy" / "majestic-government"
         staff_page = (root / "index.html").read_text(encoding="utf-8")
         admin_page = (root / "admin.html").read_text(encoding="utf-8")
 
-        self.assertIn("noticePanel.hidden = completed;", staff_page)
+        self.assertNotIn("noticePanel.hidden = completed;", staff_page)
+        self.assertIn("noticePanel.append(noticeHeading,noticeStatus,noticeContent);", staff_page)
         self.assertIn("Promise.resolve()", staff_page)
         self.assertIn(".then(() => window.__majesticAnalyzeTaskCard(task, noticePanel))", staff_page)
         self.assertIn('edit.textContent = "Редактировать";', admin_page)
@@ -1975,7 +1977,7 @@ class Tests(unittest.TestCase):
         self.assertIn('descriptionToggle.textContent = "Развернуть";', page)
         self.assertIn('descriptionToggle.textContent = expanded ? "Свернуть" : "Развернуть";', page)
         self.assertIn('descriptionToggle.setAttribute("aria-expanded", String(expanded));', page)
-        self.assertIn("card.append(cardOverview,description,descriptionToggle,meta,taskMain,cardActions);", page)
+        self.assertIn("card.append(cardOverview,discordInstructionPanel,description,descriptionToggle,meta,taskMain,cardActions);", page)
 
     def test_task_notifications_stay_visible_and_discord_source_expands_separately(self):
         page = (pathlib.Path(__file__).resolve().parents[1]
@@ -2845,13 +2847,15 @@ class Tests(unittest.TestCase):
             "test-court-photo.jpg",
         )
 
-    def test_discord_instruction_is_rendered_in_the_required_actions_panel(self):
+    def test_discord_instruction_is_rendered_from_the_task_card_source_toggle(self):
         page = (pathlib.Path(__file__).resolve().parents[1]
                 / "deploy" / "majestic-government" / "index.html").read_text(encoding="utf-8")
         self.assertIn('title.textContent = "Что требуется выполнить";', page)
-        self.assertIn('analysis.originalInstruction', page)
-        self.assertIn('originalHeading.textContent = "Исходный текст поручения из Discord";', page)
-        self.assertIn('originalText.textContent = originalInstruction;', page)
+        self.assertIn('const discordInstruction = String(task.discord_instruction || "").trim();', page)
+        self.assertIn('discordInstructionText.textContent = discordInstruction;', page)
+        self.assertIn('instructionToggle.textContent = "Показать всё";', page)
+        self.assertIn('instructionField.value.replaceWith(instructionToggle);', page)
+        self.assertNotIn('analysis.originalInstruction', page)
         self.assertIn('summaryHeading.textContent = "Как ИИ понял поручение";', page)
 
     def test_explicit_names_in_task_field_are_recipients_without_document_notice_clause(self):
