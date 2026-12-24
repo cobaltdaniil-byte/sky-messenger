@@ -190,4 +190,42 @@ jobs:
           test "$FD_AFTER" -le "$((FD_BEFORE + 6))" || { echo "AUTH_SQLITE_FD_GROWTH_DETECTED"; exit 43; }
           test "$SOFT_LIMIT" -ge 8192 || { echo "AUTH_FD_LIMIT_NOT_APPLIED"; exit 44; }
           echo "MAJESTIC_AUTH_SQLITE_FD_STABILITY=ok"
+          echo "-- MATCHING COURT DOCUMENT OCR (READ ONLY) --"
+          runuser -u majestic-government -- python3 - <<'PY'
+          import json, re, sqlite3
+          db = sqlite3.connect("file:/var/lib/majestic-government/app.sqlite3?mode=ro", uri=True, timeout=5)
+          db.row_factory = sqlite3.Row
+          rows = db.execute(
+              "SELECT task_id, analysis_json, created_at FROM staff_task_notice_analyses "
+              "WHERE analysis_json LIKE ? ORDER BY created_at DESC LIMIT 5",
+              ("%DOJ-VL-213395-055%",)
+          ).fetchall()
+          print("MATCHING_ANALYSES=" + str(len(rows)))
+          for row in rows:
+              try:
+                  payload = json.loads(row["analysis_json"])
+              except Exception:
+                  continue
+              parsed = payload.get("parsed") or {}
+              print("MATCH_TASK_ID=" + str(row["task_id"]))
+              print("SAVED_CASE_NUMBER=" + str(parsed.get("caseNumber", "")))
+              print("SAVED_ACT_NUMBER=" + str(parsed.get("actNumber", "")))
+              print("SAVED_COURT=" + str(parsed.get("court", "")))
+              docs = payload.get("sourceDocuments") or []
+              for idx, doc in enumerate(docs):
+                  text = str(doc.get("text", "") if isinstance(doc, dict) else "")
+                  print("SOURCE_DOCUMENT_INDEX=" + str(idx + 1) + " NAME=" + str(doc.get("name", "") if isinstance(doc, dict) else ""))
+                  spans = []
+                  for match in re.finditer(r"DOJ-VL-213395-055|811\s*/\s*04|номер.{0,30}|определени[ея].{0,80}", text, re.I):
+                      start = max(0, match.start() - 90)
+                      end = min(len(text), match.end() + 150)
+                      snippet = re.sub(r"\s+", " ", text[start:end]).strip()
+                      if snippet not in spans:
+                          spans.append(snippet)
+                      if len(spans) >= 24:
+                          break
+                  for snippet in spans:
+                      print("SOURCE_CONTEXT=" + snippet[:360])
+          db.close()
+          PY
           REMOTE
