@@ -1998,10 +1998,10 @@ def _repair_task_instruction_analysis(analysis: dict, source_documents: list[dic
     )
 
     negative_notice = re.compile(
-        r"(?:отсутств\\w*|нет\\b|не\\s+(?:содерж\\w*|предусмотр\\w*|указ\\w*)).{0,180}"
-        r"(?:поруч\\w*|уведом\\w*|извещ\\w*|коп\\w*)|"
-        r"(?:поруч\\w*|уведом\\w*|извещ\\w*|коп\\w*)[^.]{0,180}"
-        r"(?:отсутств\\w*|нет\\b)",
+        r"(?:отсутств\w*|нет\b|не\s+(?:содерж\w*|предусмотр\w*|указ\w*)).{0,180}"
+        r"(?:поруч\w*|уведом\w*|извещ\w*|коп\w*)|"
+        r"(?:поруч\w*|уведом\w*|извещ\w*|коп\w*)[^.]{0,180}"
+        r"(?:отсутств\w*|нет\b)",
         re.IGNORECASE,
     )
     summary = str(repaired.get("summary") or "").strip()
@@ -2023,7 +2023,7 @@ def _repair_task_instruction_analysis(analysis: dict, source_documents: list[dic
     if not isinstance(actions, list):
         actions = []
     notice_action_pattern = re.compile(
-        r"(?:уведом\\w*|извест\\w*|извещ\\w*|notify|inform|serve\\s+notice)",
+        r"(?:уведом\w*|извест\w*|извещ\w*|notify|inform|serve\s+notice)",
         re.IGNORECASE,
     )
     if not any(
