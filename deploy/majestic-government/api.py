@@ -1738,7 +1738,7 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
     )
     judge_names_global = set()
     judge_label_re = re.compile(
-        r"(?:суд(?:ья|ьи|ью|ьей|ье)|judge)\\b",
+        r"(?:суд(?:ья|ьи|ью|ьей|ье)|judge)\b",
         re.IGNORECASE,
     )
     for document in documents:
@@ -2257,10 +2257,10 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
             r"(?:ист(?:ец|ца|цу|це|цом|цы|цов|цам|цами)|plaintiff)\b",
             re.IGNORECASE,
         ),
-        "defendant": re.compile(r"(?:ответчик[а-яё]*|defendant)\\b", re.IGNORECASE),
-        "governor": re.compile(r"(?:губернатор[а-яё]*|governor)\\b", re.IGNORECASE),
-        "director": re.compile(r"(?:директор[а-яё]*|director)\\b", re.IGNORECASE),
-        "prosecutor": re.compile(r"(?:прокурор[а-яё]*|prosecutor)\\b", re.IGNORECASE),
+        "defendant": re.compile(r"(?:ответчик[а-яё]*|defendant)\b", re.IGNORECASE),
+        "governor": re.compile(r"(?:губернатор[а-яё]*|governor)\b", re.IGNORECASE),
+        "director": re.compile(r"(?:директор[а-яё]*|director)\b", re.IGNORECASE),
+        "prosecutor": re.compile(r"(?:прокурор[а-яё]*|prosecutor)\b", re.IGNORECASE),
     }
     primary_role_names = {role: set() for role in primary_role_patterns}
     for item in raw_recipients:
