@@ -2109,14 +2109,59 @@ def _repair_task_instruction_analysis(analysis: dict, source_documents: list[dic
 
     repaired = dict(analysis)
     existing_recipients = repaired.get("recipients", [])
-    repaired["recipients"] = _merge_grounded_task_notice_recipients(
-        existing_recipients if isinstance(existing_recipients, list) else [],
-        grounded_recipients,
-    )
+    existing_recipients = existing_recipients if isinstance(existing_recipients, list) else []
     discord_instruction_recipients = [
         item for item in grounded_recipients
         if item.get("role") == "discord_instruction"
     ]
+
+    if discord_instruction_recipients:
+        # The Discord message is the primary instruction. When it explicitly
+        # names a person for a role, do not retain an OCR/model spelling variant
+        # for that same role as a second recipient (e.g. "Nik Morn" vs "Nik Moen").
+        role_patterns = {
+            "plaintiff": r"(?:ист(?:ец|ца|цу|це|цом|цы|цов|цам|цами)|plaintiff)\\b",
+            "defendant": r"(?:ответчик[а-яё]*|defendant)\\b",
+            "governor": r"(?:губернатор[а-яё]*|governor)\\b",
+            "director": r"(?:директор[а-яё]*|director)\\b",
+            "prosecutor": r"(?:прокурор[а-яё]*|prosecutor)\\b",
+        }
+        primary_names = {
+            _normalized_task_source_text(item.get("name"))
+            for item in discord_instruction_recipients
+        }
+        primary_roles = set()
+        for item in discord_instruction_recipients:
+            evidence = str(item.get("evidence") or "")
+            for role, pattern in role_patterns.items():
+                if re.search(pattern, evidence, re.IGNORECASE):
+                    primary_roles.add(role)
+
+        def conflicts_with_primary_instruction(item):
+            if not isinstance(item, dict) or str(item.get("kind") or "").lower() != "person":
+                return False
+            if _normalized_task_source_text(item.get("name")) in primary_names:
+                return False
+            evidence = str(item.get("evidence") or "")
+            return any(
+                role in primary_roles and re.search(pattern, evidence, re.IGNORECASE)
+                for role, pattern in role_patterns.items()
+            )
+
+        existing_recipients = [
+            item for item in existing_recipients
+            if not conflicts_with_primary_instruction(item)
+        ]
+        grounded_recipients = [
+            item for item in grounded_recipients
+            if item.get("role") == "discord_instruction"
+            or not conflicts_with_primary_instruction(item)
+        ]
+
+    repaired["recipients"] = _merge_grounded_task_notice_recipients(
+        existing_recipients,
+        grounded_recipients,
+    )
 
     negative_notice = re.compile(
         r"(?:отсутств\w*|нет\b|не\s+(?:содерж\w*|предусмотр\w*|указ\w*)).{0,180}"
