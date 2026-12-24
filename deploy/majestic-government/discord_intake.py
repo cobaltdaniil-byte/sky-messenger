@@ -154,6 +154,8 @@ async def build_intake_payload(message: Any) -> dict:
     text = collected["text"]
     attachments = collected["attachments"]
 
+    if len(text) > 10000:
+        raise ValueError("Текст поручения из Discord превышает лимит 10 000 символов.")
     if len(attachments) > MAX_FILES:
         raise ValueError("В одном сообщении допускается не более 10 вложений.")
 
@@ -214,7 +216,6 @@ async def build_intake_payload(message: Any) -> dict:
     ]
     if source_url:
         description_parts.append("Ссылка на сообщение приёма: " + source_url)
-    description_parts.extend(["", "Текст пересланного сообщения:", text or "[текст отсутствует]"])
     description = "\n".join(description_parts)[:9500]
 
     return {
@@ -227,6 +228,7 @@ async def build_intake_payload(message: Any) -> dict:
         "sourceTimestamp": source_timestamp,
         "isForwarded": collected["is_forwarded"],
         "title": _message_title(text, [item["documentName"] for item in files]),
+        "instructionText": text,
         "description": description,
         "files": files,
         "totalSize": total_size,
