@@ -1715,6 +1715,11 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
         if str(item.get("name") or "").strip().casefold()
         == "основное поручение сотруднику из discord"
     }
+    metadata_document_indexes = {
+        index for index, item in enumerate(source_items)
+        if str(item.get("name") or "").strip().casefold()
+        == "служебные сведения и описание задания"
+    }
     if not documents:
         return []
 
@@ -2300,7 +2305,7 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
     }
     primary_named_documents = primary_instruction_indexes
     for document_index, document in enumerate(documents):
-        if document_index in primary_named_documents:
+        if document_index in primary_named_documents or document_index in metadata_document_indexes:
             continue
         # A look-ahead allows overlapping candidates. Thus "Governor Sergi
         # Cardero" skips the label and still recognizes "Sergi Cardero".
