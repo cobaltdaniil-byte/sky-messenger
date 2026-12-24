@@ -88,6 +88,99 @@ jobs:
           export SSHPASS="$VPS_ROOT_PASSWORD"
           sshpass -e ssh -p "$VPS_SSH_PORT" -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" -o PreferredAuthentications=password -o PubkeyAuthentication=no -o ConnectTimeout=10 -o LogLevel=ERROR "root@$VPS_HOST" 'set -Eeuo pipefail; test ! -e /opt/majestic-government/ocr_engine.py; test ! -d /var/lib/majestic-government/ocr-models; test -x /opt/majestic-government/venv/bin/python; ! /opt/majestic-government/venv/bin/python -c "import rapidocr, onnxruntime, cv2"; HEALTH="$(curl --fail --silent --max-time 10 http://127.0.0.1:8765/api/health)"; grep -Fq "\"document_ai_enabled\":true" <<<"$HEALTH"; test "$(curl --silent --max-time 8 -o /tmp/gemini-auth.json -w "%{http_code}" -X POST -H "Content-Type: application/json" --data "{}" http://127.0.0.1:8765/api/tasks/0/gemini-documents)" = "401"; echo "MAJESTIC_GEMINI_API=enabled"; echo "MAJESTIC_LOCAL_RAPIDOCR=removed"'
 
+      - name: Smoke-test real user and administrator sign-in sessions
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e ssh -p "$VPS_SSH_PORT" -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" -o PreferredAuthentications=password -o PubkeyAuthentication=no -o ConnectTimeout=10 -o LogLevel=ERROR "root@$VPS_HOST" 'set -Eeuo pipefail; if ! runuser -u majestic-government -- env PYTHONPATH=/opt/majestic-government /opt/majestic-government/venv/bin/python -; then journalctl -u majestic-government.service --since "15 minutes ago" -n 100 --no-pager || true; journalctl -k --since "15 minutes ago" --no-pager | grep -Ei "out of memory|oom-kill|killed process" | tail -n 20 || true; exit 1; fi' <<'PY'
+          import json
+          import secrets
+          import subprocess
+          import tempfile
+          import time
+          from pathlib import Path
+          import api
+
+          suffix = secrets.token_hex(4)
+          password = secrets.token_urlsafe(24) + "Aa1!"
+          now = int(time.time())
+          accounts = {"user": "mgsmoke" + suffix + "u", "admin": "mgsmoke" + suffix + "a"}
+          inserted = []
+
+          def insert_probe_account(role, username):
+              with api.connect_db() as db:
+                  cursor = db.execute(
+                      """INSERT INTO users
+                         (username, display_name, password_hash, created_at,
+                          first_name, last_name, rp_name, static_id, status,
+                          role, reviewed_at, reviewed_by)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'approved', ?, ?, NULL)""",
+                      (username, "MAJESTIC Auth Probe", api.password_hash(password), now,
+                       "MAJESTIC", "Probe", "Auth Smoke",
+                       "MGSMOKE-" + suffix + "-" + role.upper(), role, now),
+                  )
+                  inserted.append(cursor.lastrowid)
+
+          def request(path, output_path, cookie_path=None, payload=None):
+              command = [
+                  "curl", "--noproxy", "*", "--silent", "--show-error",
+                  "--connect-timeout", "5", "--max-time", "20",
+                  "--resolve", "gov.cobaltinc.ru:443:127.0.0.1",
+                  "-H", "Origin: https://gov.cobaltinc.ru",
+                  "-H", "Content-Type: application/json",
+                  "-o", str(output_path), "-w", "%{http_code}",
+              ]
+              if payload is not None:
+                  command += ["--request", "POST", "--data-binary", json.dumps(payload)]
+              if cookie_path is not None:
+                  command += (["--cookie", str(cookie_path)] if payload is None
+                              else ["--cookie-jar", str(cookie_path)])
+              command.append("https://gov.cobaltinc.ru" + path)
+              result = subprocess.run(command, capture_output=True, text=True)
+              if result.returncode:
+                  raise RuntimeError(path + ": curl failed: " + result.stderr[-300:])
+              status = int(result.stdout.strip())
+              try:
+                  data = json.loads(output_path.read_text(encoding="utf-8"))
+              except (OSError, json.JSONDecodeError):
+                  preview = output_path.read_text(encoding="utf-8", errors="replace")[:180]
+                  raise RuntimeError(path + ": HTTP " + str(status) + " returned non-JSON: " + preview)
+              if status != 200:
+                  raise RuntimeError(path + ": HTTP " + str(status) + ": " + str(data.get("error", data))[:240])
+              return data
+
+          try:
+              insert_probe_account("user", accounts["user"])
+              insert_probe_account("admin", accounts["admin"])
+              with tempfile.TemporaryDirectory(prefix="majestic-auth-smoke-") as directory:
+                  root = Path(directory)
+                  user_cookie = root / "user.cookies"
+                  admin_cookie = root / "admin.cookies"
+                  user_login = request("/api/auth/login", root / "user-login.json", user_cookie,
+                                       {"username": accounts["user"], "password": password})
+                  assert user_login.get("user", {}).get("username") == accounts["user"]
+                  assert user_cookie.exists() and "mg_session" in user_cookie.read_text(encoding="utf-8")
+                  user_session = request("/api/auth/me", root / "user-session.json", user_cookie)
+                  assert user_session.get("user", {}).get("username") == accounts["user"]
+                  print("MAJESTIC_USER_LOGIN_AND_SESSION=ok")
+
+                  admin_login = request("/api/admin/auth/login", root / "admin-login.json", admin_cookie,
+                                        {"username": accounts["admin"], "password": password})
+                  assert admin_login.get("user", {}).get("username") == accounts["admin"]
+                  assert admin_cookie.exists() and "mg_admin_session" in admin_cookie.read_text(encoding="utf-8")
+                  admin_session = request("/api/admin/auth/me", root / "admin-session.json", admin_cookie)
+                  assert admin_session.get("user", {}).get("username") == accounts["admin"]
+                  print("MAJESTIC_ADMIN_LOGIN_AND_SESSION=ok")
+          finally:
+              if inserted:
+                  with api.connect_db() as db:
+                      placeholders = ",".join("?" for _ in inserted)
+                      db.execute("DELETE FROM sessions WHERE user_id IN (" + placeholders + ")", inserted)
+                      db.execute("DELETE FROM users WHERE id IN (" + placeholders + ")", inserted)
+              print("MAJESTIC_AUTH_SMOKE_TEST_ACCOUNTS_CLEANED", flush=True)
+          PY
+
       - name: Verify public portal and protected routes
         shell: bash
         run: |
