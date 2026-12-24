@@ -714,19 +714,21 @@ export function parseCourtDocuments(sourceText) {
   const excludedInstructionNames = new Set([
     "секретная служба", "secret service", "united states", "state of", "san andreas"
   ]);
-  // Remove organisation abbreviations and the state name before matching
-  // adjacent two/three-token names. This preserves neighbouring recipient
-  // boundaries such as "Walis Makleon и Ismail Immortal".
+  // Remove institution acronyms and the state name, then read names only
+  // after explicit party/office roles. Never slide across adjacent tokens:
+  // "Мю Divine, ответчиков Walis Makleon" must not become "Divine Walis".
   const instructionNameSource = usssInstructions
     .replace(/\b(?:FIB|FBI|USSS)\b/giu, " ")
     .replace(/\bSan[-\s]?Andreas\b/giu, " ");
+  const instructionRecipientRolePattern =
+    /(?:ист(?:ец|ца|цу|це|цом|цы|цов|цам|цами)|ответчик[а-яё]*|губернатор[а-яё]*|директор[а-яё]*|прокурор[а-яё]*)\s+(?:(?:штата|state)\s+)?/giu;
+  const directInstructionNameListPattern = new RegExp("^(" + personListPattern + ")", "u");
   const instructionRecipients = [];
-  for (const match of instructionNameSource.matchAll(new RegExp(personNamePattern, "gu"))) {
-    const candidate = validPersonName(match[0]);
-    const key = candidate?.toLocaleLowerCase("en-US").replace(/[-\s]+/gu, " ").trim();
-    if (candidate && !excludedInstructionNames.has(key)) {
-      instructionRecipients.push(candidate);
-    }
+  for (const roleMatch of instructionNameSource.matchAll(instructionRecipientRolePattern)) {
+    const tail = instructionNameSource.slice(roleMatch.index + roleMatch[0].length);
+    const list = tail.match(directInstructionNameListPattern);
+    if (!list) continue;
+    instructionRecipients.push(...extractListedPersonNames(list[1]));
   }
 
   return {
