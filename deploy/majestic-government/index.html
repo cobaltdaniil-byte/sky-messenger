@@ -1836,7 +1836,7 @@
         if (taskSourceDate) addSourceField("Дата", formatSourceDate(taskSourceDate), "task-source-date");
         if (taskForwardedBy) addSourceField("Переслал", taskForwardedBy, "task-source-forwarder");
         if (taskSourceUrl) {
-          const sourceField = addSourceField("Ссылка на сообщение", "", "task-source-link-field");
+          const sourceField = addSourceField("Ссылка на сообщение", "Открыть источник", "task-source-link-field");
           const sourceLink = document.createElement("a");
           sourceLink.className = "task-source-link";
           sourceLink.href = taskSourceUrl;
