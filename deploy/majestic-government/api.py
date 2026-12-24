@@ -1853,7 +1853,12 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
                         add_person(
                             name_match.group(0),
                             clause,
-                            min(len(clause), len(notification_match.group(0)) + name_match.end()),
+                            min(
+                                len(clause),
+                                len(notification_match.group(0))
+                                + direct_notice_list.start("names")
+                                + name_match.end(),
+                            ),
                             "direct_notice_list",
                         )
 
