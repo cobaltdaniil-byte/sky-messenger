@@ -2064,9 +2064,119 @@ class Tests(unittest.TestCase):
         self.assertEqual(status, 200, repeated)
         self.assertEqual(repeated["completed_count"], 2)
 
+    def test_grounded_notice_fallback_resolves_generic_party_roles_from_caption_and_claim_text(self):
+        documents = [
+            {
+                "name": "SC-813-02_01.png",
+                "text": (
+                    "SC/813/02 (Rev. 23/12/2026) / Order / Sheet 1 UNITED STATES SUPREME COURT "
+                    "State of San Andreas ITTO DIVINE ) has, oS У. ) Case No. SC/813/02 "
+                    "MICHAEL IMMORTAL ) Defendant ) "
+                    "Верховный судья штата San Andreas Mikhail Cobra с номером паспорта №34137, "
+                    "рассмотрев ходатайство Itto Divine с номером паспорта №206724 об отказе "
+                    "от исковых требований в связи с примирением сторон и прекращении "
+                    "производства по административному делу №813 по исковому заявлению "
+                    "Itto Divine к заместителю Шефа Полицейского департамента Лос-Сантоса "
+                    "Michael Immortal с номером паспорта №258655."
+                ),
+            },
+            {
+                "name": "SC-813-02_06.png",
+                "text": (
+                    "SC/813/02 (Rev. 23/12/2026) / Order / Sheet 6 "
+                    "Обязать судебных приставов в лице агентов Секретной службы "
+                    "Соединенных Штатов Америки (USSS) в течение 24 (двадцати четырех) "
+                    "часов с момента официального опубликования настоящего определения "
+                    "уведомить истца и ответчика о прекращении производства по делу "
+                    "и содержании настоящего определения."
+                ),
+            },
+        ]
 
+        recipients = service._extract_grounded_task_notice_recipients(documents)
+        by_name = {item["name"]: item for item in recipients}
 
-    def test_admin_task_upload_assigns_to_staff_and_completion_moves_to_history(self):
+        self.assertEqual(set(by_name), {"Itto Divine", "Michael Immortal"})
+        self.assertEqual(by_name["Itto Divine"]["kind"], "person")
+        self.assertIn("истца", by_name["Itto Divine"]["evidence"].lower())
+        self.assertIn("искoвому заявлению".replace("o", "о"), by_name["Itto Divine"]["identityEvidence"].lower())
+        self.assertEqual(by_name["Michael Immortal"]["kind"], "person")
+        self.assertIn("ответчика", by_name["Michael Immortal"]["evidence"].lower())
+        self.assertIn("defendant", by_name["Michael Immortal"]["identityEvidence"].lower())
+        self.assertNotIn("Mikhail Cobra", by_name, "The judge is not a notice recipient")
+
+    def test_grounded_notice_recovers_defendant_from_claim_party_order_when_caption_ocr_is_missing(self):
+        documents = [
+            {
+                "name": "SC-813-02_01-reocr.png",
+                "text": (
+                    "SC/813/02 Order Sheet 1 Верховный суд штата San Andreas. "
+                    "Верховный судья Mikhail Cobra рассмотрел ходатайство Itto Divine "
+                    "по административному делу №813 по исковому заявлению Itto Divine "
+                    "к заместителю Шефа Полицейского департамента Лос-Сантоса "
+                    "Michael Immortal с номером паспорта №258655. "
+                    "Далее следуют реквизиты паспорта и предмет административного спора."
+                ),
+            },
+            {
+                "name": "SC-813-02_06.png",
+                "text": (
+                    "Обязать судебных приставов в лице агентов Секретной службы "
+                    "Соединенных Штатов Америки (USSS) уведомить истца и ответчика "
+                    "о прекращении производства по делу и содержании настоящего определения."
+                ),
+            },
+        ]
+
+        recipients = service._extract_grounded_task_notice_recipients(documents)
+        by_name = {item["name"]: item for item in recipients}
+
+        self.assertEqual(set(by_name), {"Itto Divine", "Michael Immortal"})
+        self.assertIn("уведомить", by_name["Michael Immortal"]["evidence"].lower())
+        self.assertIn("по исковому заявлению", by_name["Michael Immortal"]["identityEvidence"].lower())
+        self.assertIn("к заместителю", by_name["Michael Immortal"]["identityEvidence"].lower())
+        self.assertNotIn("Mikhail Cobra", by_name)
+
+    def test_cached_task_instruction_replaces_unconfirmed_party_duplicate_with_grounded_identity(self):
+        existing = [
+            {
+                "name": "Itto Divine",
+                "kind": "person",
+                "evidence": "уведомить истца и ответчика о прекращении производства",
+                "identityEvidence": "Itto Divine Plaintiff",
+            },
+            {
+                "name": "Michael Immortal",
+                "kind": "person",
+                "reason": "Старый ответ модели без подтверждённой цитаты.",
+                "evidence": "уведомить истца и ответчика о прекращении производства",
+            },
+        ]
+        grounded = [
+            {
+                "name": "Itto Divine",
+                "kind": "person",
+                "evidence": "уведомить истца и ответчика о прекращении производства",
+                "identityEvidence": "Itto Divine Plaintiff",
+            },
+            {
+                "name": "Michael Immortal",
+                "kind": "person",
+                "evidence": "уведомить истца и ответчика о прекращении производства",
+                "identityEvidence": "MICHAEL IMMORTAL ) Defendant",
+            },
+        ]
+
+        merged = service._merge_grounded_task_notice_recipients(existing, grounded)
+        self.assertEqual(len(merged), 2)
+        michael = next(item for item in merged if item["name"] == "Michael Immortal")
+        self.assertEqual(michael["identityEvidence"], "MICHAEL IMMORTAL ) Defendant")
+        self.assertTrue(service._task_instruction_recipient_has_confirmed_identity(michael))
+
+if __name__ == "__main__":
+    unittest.main()
+
+def test_admin_task_upload_assigns_to_staff_and_completion_moves_to_history(self):
         employee_one, _ = self.register()
         employee_two, _ = self.register()
         admin_status, admin = self.bootstrap()
@@ -2524,78 +2634,7 @@ class Tests(unittest.TestCase):
         for name in ("Itto Divine", "Walis Makleon", "Ismail Immortal", "Sergi Cardero", "Nik Morn"):
             self.assertIn("уведомить", by_name[name]["evidence"].lower(), name)
 
-    def test_grounded_notice_fallback_resolves_generic_party_roles_from_caption_and_claim_text(self):
-        documents = [
-            {
-                "name": "SC-813-02_01.png",
-                "text": (
-                    "SC/813/02 (Rev. 23/12/2026) / Order / Sheet 1 UNITED STATES SUPREME COURT "
-                    "State of San Andreas ITTO DIVINE ) has, oS У. ) Case No. SC/813/02 "
-                    "MICHAEL IMMORTAL ) Defendant ) "
-                    "Верховный судья штата San Andreas Mikhail Cobra с номером паспорта №34137, "
-                    "рассмотрев ходатайство Itto Divine с номером паспорта №206724 об отказе "
-                    "от исковых требований в связи с примирением сторон и прекращении "
-                    "производства по административному делу №813 по исковому заявлению "
-                    "Itto Divine к заместителю Шефа Полицейского департамента Лос-Сантоса "
-                    "Michael Immortal с номером паспорта №258655."
-                ),
-            },
-            {
-                "name": "SC-813-02_06.png",
-                "text": (
-                    "SC/813/02 (Rev. 23/12/2026) / Order / Sheet 6 "
-                    "Обязать судебных приставов в лице агентов Секретной службы "
-                    "Соединенных Штатов Америки (USSS) в течение 24 (двадцати четырех) "
-                    "часов с момента официального опубликования настоящего определения "
-                    "уведомить истца и ответчика о прекращении производства по делу "
-                    "и содержании настоящего определения."
-                ),
-            },
-        ]
 
-        recipients = service._extract_grounded_task_notice_recipients(documents)
-        by_name = {item["name"]: item for item in recipients}
-
-        self.assertEqual(set(by_name), {"Itto Divine", "Michael Immortal"})
-        self.assertEqual(by_name["Itto Divine"]["kind"], "person")
-        self.assertIn("истца", by_name["Itto Divine"]["evidence"].lower())
-        self.assertIn("искoвому заявлению".replace("o", "о"), by_name["Itto Divine"]["identityEvidence"].lower())
-        self.assertEqual(by_name["Michael Immortal"]["kind"], "person")
-        self.assertIn("ответчика", by_name["Michael Immortal"]["evidence"].lower())
-        self.assertIn("defendant", by_name["Michael Immortal"]["identityEvidence"].lower())
-        self.assertNotIn("Mikhail Cobra", by_name, "The judge is not a notice recipient")
-
-    def test_grounded_notice_recovers_defendant_from_claim_party_order_when_caption_ocr_is_missing(self):
-        documents = [
-            {
-                "name": "SC-813-02_01-reocr.png",
-                "text": (
-                    "SC/813/02 Order Sheet 1 Верховный суд штата San Andreas. "
-                    "Верховный судья Mikhail Cobra рассмотрел ходатайство Itto Divine "
-                    "по административному делу №813 по исковому заявлению Itto Divine "
-                    "к заместителю Шефа Полицейского департамента Лос-Сантоса "
-                    "Michael Immortal с номером паспорта №258655. "
-                    "В распознанной шапке после Michael Immortal отсутствует метка Defendant."
-                ),
-            },
-            {
-                "name": "SC-813-02_06.png",
-                "text": (
-                    "Обязать судебных приставов в лице агентов Секретной службы "
-                    "Соединенных Штатов Америки (USSS) уведомить истца и ответчика "
-                    "о прекращении производства по делу и содержании настоящего определения."
-                ),
-            },
-        ]
-
-        recipients = service._extract_grounded_task_notice_recipients(documents)
-        by_name = {item["name"]: item for item in recipients}
-
-        self.assertEqual(set(by_name), {"Itto Divine", "Michael Immortal"})
-        self.assertIn("уведомить", by_name["Michael Immortal"]["evidence"].lower())
-        self.assertIn("по исковому заявлению", by_name["Michael Immortal"]["identityEvidence"].lower())
-        self.assertIn("к заместителю", by_name["Michael Immortal"]["identityEvidence"].lower())
-        self.assertNotIn("Mikhail Cobra", by_name)
 
     def test_task_instruction_analysis_only_accepts_recipients_with_explicit_notice_quotes(self):
         source = (
@@ -3199,5 +3238,3 @@ class Tests(unittest.TestCase):
         self.assertEqual(row["document_storage_name"], storage_name)
 
 
-if __name__ == "__main__":
-    unittest.main()

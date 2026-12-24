@@ -1627,6 +1627,7 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
 
     def add_person(name: str, clause: str, evidence_end: int, role: str, identity_evidence: str = ""):
         name = " ".join(str(name or "").split())
+        name = " ".join(word.title() if word.isupper() else word for word in name.split())
         if not re.fullmatch(person_pattern, name):
             return
         evidence = clause[:evidence_end].strip()
@@ -4940,6 +4941,46 @@ class Handler(BaseHTTPRequestHandler):
             "ocrParts": max(0, min(500, int(raw.get("ocrParts") or 0))),
         }
 
+def _task_instruction_recipient_has_confirmed_identity(item: dict) -> bool:
+    """Mirror the staff UI's minimum evidence checks for a cached personal recipient."""
+    if not isinstance(item, dict) or str(item.get("kind") or "").lower() != "person":
+        return False
+    name = str(item.get("name") or "").strip()
+    evidence = str(item.get("evidence") or "").strip()
+    identity_evidence = str(item.get("identityEvidence", item.get("identity_evidence", "")) or "").strip()
+    name_pattern = r"[A-Za-z][A-Za-z'-]{2,}(?:\\s+[A-Za-z][A-Za-z'-]{2,}){1,2}"
+    if not re.fullmatch(name_pattern, name):
+        return False
+    name_key = name.casefold()
+    name_is_grounded = name_key in evidence.casefold() or name_key in identity_evidence.casefold()
+    has_notice_verb = bool(re.search(
+        r"(?:уведом|извест|направ|отправ|вруч|сообщ|переда)", evidence, re.IGNORECASE
+    ))
+    return bool(name_is_grounded and has_notice_verb)
+
+
+def _merge_grounded_task_notice_recipients(existing: list, grounded: list) -> list:
+    """Append grounded recipients and replace same-name cached entries lacking UI-valid evidence."""
+    merged = list(existing) if isinstance(existing, list) else []
+    for candidate in grounded if isinstance(grounded, list) else []:
+        if not isinstance(candidate, dict):
+            continue
+        key = _normalized_task_source_text(candidate.get("name"))
+        if not key:
+            continue
+        match_index = next((
+            index for index, item in enumerate(merged)
+            if isinstance(item, dict)
+            and str(item.get("kind") or "").lower() == "person"
+            and _normalized_task_source_text(item.get("name")) == key
+        ), None)
+        if match_index is None:
+            merged.append(candidate)
+        elif not _task_instruction_recipient_has_confirmed_identity(merged[match_index]):
+            merged[match_index] = candidate
+    return merged
+
+
     def get_or_create_task_instruction_analysis(self, task_id: int, user_id: int, force: bool = False):
         with connect_db() as db:
             task = db.execute(
@@ -4994,16 +5035,11 @@ class Handler(BaseHTTPRequestHandler):
                     existing_recipients = analysis.get("recipients", [])
                     if not isinstance(existing_recipients, list):
                         existing_recipients = []
-                    known = {
-                        _normalized_task_source_text(item.get("name"))
-                        for item in existing_recipients if isinstance(item, dict)
-                    }
-                    added = [
-                        item for item in grounded_recipients
-                        if _normalized_task_source_text(item.get("name")) not in known
-                    ]
-                    if added:
-                        analysis = {**analysis, "recipients": existing_recipients + added}
+                    merged_recipients = _merge_grounded_task_notice_recipients(
+                        existing_recipients, grounded_recipients
+                    )
+                    if merged_recipients != existing_recipients:
+                        analysis = {**analysis, "recipients": merged_recipients}
                         encoded = json.dumps(analysis, ensure_ascii=False, separators=(",", ":"))
                         if len(encoded.encode("utf-8")) <= 48_000:
                             with connect_db() as db:
