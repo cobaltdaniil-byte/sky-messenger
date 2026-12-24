@@ -1,0 +1,105 @@
+name: Deploy Majestic Government Gemini pipeline
+
+on:
+  push:
+    branches: [majestic-government-auth-ai]
+    paths:
+      - "deploy/majestic-government/**"
+      - "docs/majestic-legal-corpus.json"
+      - ".github/workflows/majestic-government-gemini-deploy.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: majestic-government-vds-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      VPS_HOST: "194.147.114.241"
+      VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT || '22' }}
+      VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+      MAJESTIC_GEMINI_API_KEY: ${{ secrets.MAJESTIC_GEMINI_API_KEY }}
+      MAJESTIC_GROQ_API_KEY: ${{ secrets.MAJESTIC_GROQ_API_KEY }}
+      MAJESTIC_SAMBANOVA_API_KEY: ${{ secrets.MAJESTIC_SAMBANOVA_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Test Gemini document intake
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          node --check deploy/majestic-government/majestic-ai.js
+          node --test test/majestic-ai-parser.test.mjs
+          python3 -m pip install --disable-pip-version-check --no-cache-dir "cryptography==51.0.0" "urllib3[socks]==2.8.1" "striprtf==0.0.35" "Pillow>=11,<13"
+          bash -n deploy/majestic-government/install-nginx.sh
+          python3 -m py_compile deploy/majestic-government/api.py
+          python3 -m unittest discover -s tests -p "test_*.py" -v
+
+      - name: Validate credentials and install sshpass
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test -n "$VPS_ROOT_PASSWORD"
+          test -n "$MAJESTIC_GEMINI_API_KEY" || { echo "::error::Gemini API key is missing."; exit 1; }
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+
+      - name: Verify pinned VDS host key
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          ssh-keyscan -T 15 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" > "$RUNNER_TEMP/known_hosts"
+          ACTUAL_FP="$(ssh-keygen -lf "$RUNNER_TEMP/known_hosts" -E sha256 | awk '{print $2}' | sort -u)"
+          test "$ACTUAL_FP" = "SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8"
+
+      - name: Prepare Gemini credentials and upload release
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          printf '%s\n' "MAJESTIC_GEMINI_API_KEY=$MAJESTIC_GEMINI_API_KEY" "MAJESTIC_GEMINI_ENABLED=1" "MAJESTIC_GROQ_API_KEY=$MAJESTIC_GROQ_API_KEY" "MAJESTIC_SAMBANOVA_API_KEY=$MAJESTIC_SAMBANOVA_API_KEY" > "$RUNNER_TEMP/provider.env"
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          ship() { sshpass -e scp -P "$VPS_SSH_PORT" -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" -o PreferredAuthentications=password -o PubkeyAuthentication=no -o ConnectTimeout=10 -o LogLevel=ERROR "$1" "root@$VPS_HOST:$2"; }
+          ship "$RUNNER_TEMP/provider.env" /tmp/majestic-groq.env
+          ship deploy/majestic-government/index.html /tmp/majestic-government-index.html
+          ship deploy/majestic-government/admin.html /tmp/majestic-government-admin.html
+          ship deploy/majestic-government/majestic-ai.js /tmp/majestic-government-ai.js
+          ship deploy/majestic-government/api.py /tmp/majestic-government-api.py
+          ship docs/majestic-legal-corpus.json /tmp/majestic-government-legal-corpus.json
+          ship deploy/majestic-government/recognition-lexicon.json /tmp/majestic-government-recognition-lexicon.json
+          ship deploy/majestic-government/install-nginx.sh /tmp/install-nginx.sh
+
+      - name: Install Gemini pipeline and publish site
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e ssh -p "$VPS_SSH_PORT" -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" -o PreferredAuthentications=password -o PubkeyAuthentication=no -o ConnectTimeout=10 -o LogLevel=ERROR "root@$VPS_HOST" 'set -Eeuo pipefail; install -d -o root -g root -m 0700 /etc/majestic-government; install -o root -g root -m 0600 /tmp/majestic-groq.env /etc/majestic-government/groq.env; rm -f /tmp/majestic-groq.env; chmod 700 /tmp/install-nginx.sh; /tmp/install-nginx.sh'
+
+      - name: Verify Gemini, local OCR removal and API authentication
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e ssh -p "$VPS_SSH_PORT" -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" -o PreferredAuthentications=password -o PubkeyAuthentication=no -o ConnectTimeout=10 -o LogLevel=ERROR "root@$VPS_HOST" 'set -Eeuo pipefail; test ! -e /opt/majestic-government/ocr_engine.py; test ! -d /var/lib/majestic-government/ocr-models; test -x /opt/majestic-government/venv/bin/python; ! /opt/majestic-government/venv/bin/python -c "import rapidocr, onnxruntime, cv2"; HEALTH="$(curl --fail --silent --max-time 10 http://127.0.0.1:8765/api/health)"; grep -Fq "\"document_ai_enabled\":true" <<<"$HEALTH"; test "$(curl --silent --max-time 8 -o /tmp/gemini-auth.json -w "%{http_code}" -X POST -H "Content-Type: application/json" --data "{}" http://127.0.0.1:8765/api/tasks/0/gemini-documents)" = "401"; echo "MAJESTIC_GEMINI_API=enabled"; echo "MAJESTIC_LOCAL_RAPIDOCR=removed"'
+
+      - name: Verify public portal and protected routes
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          curl --noproxy '*' -4 -fsSL --max-time 25 https://gov.cobaltinc.ru/ -o "$RUNNER_TEMP/majestic-gov-public.html"
+          grep -q "MAJESTIC GOVERNMENT" "$RUNNER_TEMP/majestic-gov-public.html"
+          grep -q "function taskGeminiDocumentsApi(taskId)" "$RUNNER_TEMP/majestic-gov-public.html"
+          grep -q "TASK_OCR_VERSION = \"20261224-gemini-single-response-v1\"" "$RUNNER_TEMP/majestic-gov-public.html"
+          if grep -q "tesseract.js@5.1.1" "$RUNNER_TEMP/majestic-gov-public.html"; then echo "::error::Legacy browser OCR remains."; exit 1; fi
+          HEALTH_JSON="$(curl --noproxy '*' -4 -fsS --max-time 15 https://gov.cobaltinc.ru/api/health)"
+          python3 -c 'import json,sys; p=json.load(sys.stdin); assert p.get("ok") is True and p.get("document_ai_enabled") is True' <<<"$HEALTH_JSON"
+          test "$(curl --noproxy '*' -4 -sS --max-time 15 -o "$RUNNER_TEMP/majestic-auth.json" -w "%{http_code}" https://gov.cobaltinc.ru/api/auth/me)" = "401"
+          test "$(curl --noproxy '*' -4 -sS --max-time 15 -o "$RUNNER_TEMP/majestic-admin-auth.json" -w "%{http_code}" https://gov.cobaltinc.ru/api/admin/auth/me)" = "401"
+          test "$(curl --noproxy '*' -4 -sS --max-time 15 -X POST -H 'Content-Type: application/json' --data '{}' -o "$RUNNER_TEMP/majestic-gemini-auth.json" -w "%{http_code}" https://gov.cobaltinc.ru/api/tasks/0/gemini-documents)" = "401"
+          echo "MAJESTIC_GEMINI_PUBLIC_AND_AUTH_CHECKS=ok"
