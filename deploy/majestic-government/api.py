@@ -2164,8 +2164,8 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
                 continue
             preceding = primary_text[max(0, role_match.start() - 100):role_match.start()]
             if re.search(
-                r"\\bне\\s+(?:(?:нужно|надо|требуется|следует|должен|должна|должно)\\s+)?"
-                r"(?:увед\\w*|извест\\w*|извещ\\w*|оповест\\w*|информир\\w*|предупрежд\\w*|сообщ\\w*)[\\s\\S]{0,80}$",
+                r"\bне\s+(?:(?:нужно|надо|требуется|следует|должен|должна|должно)\s+)?"
+                r"(?:увед\w*|извест\w*|извещ\w*|оповест\w*|информир\w*|предупрежд\w*|сообщ\w*)[\s\S]{0,80}$",
                 preceding,
                 re.IGNORECASE,
             ):
