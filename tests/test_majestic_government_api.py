@@ -2007,7 +2007,7 @@ class Tests(unittest.TestCase):
         self.assertIn('const needsToggle = content.scrollHeight > 222;', page)
         self.assertIn("notificationsHead.append(copyAll);", page)
         self.assertIn("notificationsBlock.append(recipientGrid);", page)
-        self.assertIn('noticeExpandToggle.setAttribute("aria-expanded", String(expanded));', page)
+        self.assertIn('toggle.setAttribute("aria-expanded", String(expanded));', page)
 
     def test_task_completion_uses_pink_button_and_refreshes_for_all_assignees(self):
         page = (pathlib.Path(__file__).resolve().parents[1] / "deploy" / "majestic-government" / "index.html").read_text(encoding="utf-8")
