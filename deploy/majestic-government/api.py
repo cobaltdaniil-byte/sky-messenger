@@ -1507,6 +1507,230 @@ def _validate_task_instruction_analysis(raw: dict, source_text: str) -> dict | N
     }
 
 
+def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> list[dict]:
+    """Recover explicitly assigned notice recipients from OCR using role-bound, quoted evidence.
+
+    This deterministic pass complements the language model. It never turns every
+    name in a case caption into a recipient: a person must be linked to a role in
+    an operative notification clause, and cross-page OCR recovery requires one
+    unique, separately quoted identity for the same role.
+    """
+    documents = [
+        str(item.get("text") or "")
+        for item in source_documents
+        if isinstance(item, dict) and str(item.get("text") or "").strip()
+    ]
+    if not documents:
+        return []
+
+    person_pattern = r"[A-Z][A-Za-z'-]{2,}\s+[A-Z][A-Za-z'-]{2,}"
+    person_re = re.compile(person_pattern)
+    notification_re = re.compile(
+        r"(?:уведомить|уведомлять|известить|извещать|оповестить|сообщить|"
+        r"направить\s+уведомление|поставить\s+в\s+известность|"
+        r"notify|inform|serve\s+notice)\b",
+        re.IGNORECASE,
+    )
+    assignment_context_re = re.compile(
+        r"\bUSSS\b|секретн[а-яё]*\s+служб[а-яё]*|судебн[а-яё]*\s+пристав[а-яё]*",
+        re.IGNORECASE,
+    )
+
+    def identity_for(role: str, excluded_document_index: int):
+        if role == "plaintiff":
+            patterns = [
+                re.compile(
+                    rf"(?P<name>{person_pattern})\s*\)?\s*(?:plaintiff|ист(?:ец|ца|цу|це|цом|цы|цов|цам|цами))\b",
+                    re.IGNORECASE,
+                ),
+                re.compile(
+                    rf"(?:plaintiff|ист(?:ец|ца|цу|це|цом|цы|цов|цам|цами))\s*[:—-]?\s*(?P<name>{person_pattern})",
+                    re.IGNORECASE,
+                ),
+            ]
+        elif role == "director":
+            patterns = [
+                re.compile(
+                    rf"(?:директор[а-яё]*|director)\s+"
+                    rf"(?:(?:federal\s+investigation\s+bureau|федеральн[а-яё]*\s+бюр[а-яё]*(?:\s+расследован[а-яё]*)?|FIB|FBI)\s+)?"
+                    rf"(?P<name>{person_pattern})",
+                    re.IGNORECASE,
+                )
+            ]
+        else:
+            return None
+
+        found = {}
+        for index, document in enumerate(documents):
+            if index == excluded_document_index:
+                continue
+            for pattern in patterns:
+                for match in pattern.finditer(document):
+                    name = " ".join(match.group("name").split())
+                    found.setdefault(name.casefold(), {
+                        "name": name,
+                        "evidence": match.group(0).strip(),
+                    })
+        return next(iter(found.values())) if len(found) == 1 else None
+
+    def ocr_name_key(value: str) -> str:
+        # A narrowly scoped OCR ligature repair: "rn" is commonly read as "m".
+        return " ".join(
+            re.sub(r"rn", "m", token.casefold())
+            for token in str(value or "").split()
+        )
+
+    raw_recipients = []
+    seen = set()
+
+    def add_person(name: str, clause: str, evidence_end: int, role: str, identity_evidence: str = ""):
+        name = " ".join(str(name or "").split())
+        if not re.fullmatch(person_pattern, name):
+            return
+        evidence = clause[:evidence_end].strip()
+        if not evidence or len(evidence) > 280:
+            return
+        key = name.casefold()
+        if key in seen:
+            return
+        recipient = {
+            "name": name,
+            "kind": "person",
+            "explicit_notice": True,
+            "reason": "В прямом поручении USSS названа эта роль; ФИО подтверждено цитатой из исходного документа.",
+            "evidence": evidence,
+            "role": role,
+        }
+        if identity_evidence:
+            recipient["identity_evidence"] = identity_evidence[:280]
+        raw_recipients.append(recipient)
+        seen.add(key)
+
+    for document_index, document in enumerate(documents):
+        for notification_match in notification_re.finditer(document):
+            prefix = document[max(0, notification_match.start() - 260):notification_match.start()]
+            clause = document[notification_match.start():notification_match.start() + 1800]
+            sentence_end = re.search(r"\.(?=\s+(?:[A-ZА-ЯЁ]|\())", clause)
+            if sentence_end:
+                clause = clause[:sentence_end.end()]
+            context = prefix + " " + clause[:180]
+            if not assignment_context_re.search(context):
+                continue
+
+            # Plaintiff: OCR may damage the name in the operative paragraph.
+            plaintiff_role = re.search(
+                r"(?:ист(?:ец|ца|цу|це|цом|цы|цов|цам|цами)|plaintiff)\b",
+                clause,
+                re.IGNORECASE,
+            )
+            if plaintiff_role:
+                direct = person_re.search(clause[plaintiff_role.end():plaintiff_role.end() + 100])
+                if direct:
+                    add_person(
+                        direct.group(0), clause,
+                        plaintiff_role.end() + direct.end(), "plaintiff"
+                    )
+                else:
+                    identity = identity_for("plaintiff", document_index)
+                    if identity:
+                        identity_name = identity["name"]
+                        add_person(
+                            identity_name, clause,
+                            min(len(clause), plaintiff_role.end() + 90),
+                            "plaintiff", identity["evidence"]
+                        )
+
+            # Defendants: names are read only from the phrase governed by the
+            # explicit "defendants" role, ending before the next named office.
+            defendant_role = re.search(
+                r"(?:ответчик[а-яё]*|defendants?)\b",
+                clause,
+                re.IGNORECASE,
+            )
+            if defendant_role:
+                tail_start = defendant_role.end()
+                tail = clause[tail_start:]
+                next_role = re.search(
+                    r"(?:губернатор[а-яё]*|директор[а-яё]*|прокурор[а-яё]*|"
+                    r"офис\s+генеральн[а-яё]*\s+прокуратур[а-яё]*|"
+                    r"governor|director|office\s+of\s+the\s+general\s+prosecutor)",
+                    tail,
+                    re.IGNORECASE,
+                )
+                defendant_tail = tail[:next_role.start()] if next_role else tail
+                for name_match in person_re.finditer(defendant_tail):
+                    add_person(
+                        name_match.group(0), clause,
+                        tail_start + name_match.end(), "defendant"
+                    )
+
+            # Governor: skip the state label and place name before reading the
+            # two-part personal name.
+            governor = re.search(
+                rf"(?:губернатор[а-яё]*|governor)\s+"
+                rf"(?:(?:штата|state|of)\s+)?"
+                rf"(?:san[-\s]?andreas\s+)?"
+                rf"(?P<name>{person_pattern})",
+                clause,
+                re.IGNORECASE,
+            )
+            if governor:
+                add_person(governor.group("name"), clause, governor.end(), "governor")
+
+            # Director: when the operative point contains an OCR variant, map it
+            # only to one unique director identity quoted on another source page.
+            director = re.search(
+                rf"(?:директор[а-яё]*|director)\s+"
+                rf"(?:(?:FIB|FBI|federal\s+investigation\s+bureau)\s+)?"
+                rf"(?P<name>{person_pattern})",
+                clause,
+                re.IGNORECASE,
+            )
+            if director:
+                identity = identity_for("director", document_index)
+                direct_name = director.group("name")
+                if identity and ocr_name_key(direct_name) == ocr_name_key(identity["name"]):
+                    add_person(
+                        identity["name"], clause, director.end(),
+                        "director", identity["evidence"]
+                    )
+                elif identity and direct_name.casefold() == identity["name"].casefold():
+                    add_person(
+                        identity["name"], clause, director.end(),
+                        "director", identity["evidence"]
+                    )
+
+            # An office named as the destination remains an institutional
+            # recipient, not a fabricated personal contact.
+            office = re.search(
+                r"(?:Офис\s+Генерального\s+прокурора|Office\s+of\s+the\s+General\s+Prosecutor)",
+                clause,
+                re.IGNORECASE,
+            )
+            if office:
+                evidence = clause[:office.end()].strip()
+                if len(evidence) <= 280:
+                    key = "department:office of the general prosecutor"
+                    if key not in seen:
+                        raw_recipients.append({
+                            "name": office.group(0),
+                            "kind": "department",
+                            "explicit_notice": True,
+                            "reason": "В распорядительном пункте прямо указан институциональный адресат.",
+                            "evidence": evidence,
+                        })
+                        seen.add(key)
+
+    if not raw_recipients:
+        return []
+    source_text = "\n".join(documents)
+    validated = _validate_task_instruction_analysis(
+        {"summary": "", "actions": [], "recipients": raw_recipients},
+        source_text,
+    )
+    return validated.get("recipients", []) if validated else []
+
+
 def _call_task_instruction_model(task_title: str, description: str, source_documents: list[dict]) -> dict | None:
     """Summarize staff instructions and identify only explicitly named notification recipients."""
     providers = []
@@ -1588,6 +1812,9 @@ def _call_task_instruction_model(task_title: str, description: str, source_docum
         ],
     }
     source_for_validation = str(task_title or "") + "\n" + source_text
+    grounded_recipients = _extract_grounded_task_notice_recipients([
+        {"name": item["name"], "text": item["text"]} for item in sources
+    ])
     for provider, request_url, request_model, request_timeout, request_api_key in providers:
         request_payload = {
             "model": request_model,
@@ -1623,7 +1850,12 @@ def _call_task_instruction_model(task_title: str, description: str, source_docum
                 with _open_provider_request(request, request_timeout, provider) as response:
                     envelope = json.loads(response.read(2_000_000).decode("utf-8"))
             content = envelope["choices"][0]["message"]["content"]
-            validated = _validate_task_instruction_analysis(_safe_model_json(content), source_for_validation)
+            raw_analysis = _safe_model_json(content) or {}
+            model_recipients = raw_analysis.get("recipients", raw_analysis.get("notification_recipients", []))
+            if not isinstance(model_recipients, list):
+                model_recipients = []
+            raw_analysis["recipients"] = model_recipients + grounded_recipients
+            validated = _validate_task_instruction_analysis(raw_analysis, source_for_validation)
             if validated:
                 validated["provider"] = provider
                 return validated
@@ -1632,6 +1864,19 @@ def _call_task_instruction_model(task_title: str, description: str, source_docum
             detail = "HTTP_" + str(exc.code) if isinstance(exc, urllib.error.HTTPError) else type(exc).__name__
             print("MAJESTIC_" + provider.upper() + "_TASK_ANALYSIS_ERROR=" + detail, flush=True)
             continue
+    if grounded_recipients:
+        # The model endpoint may be temporarily unavailable, but the explicit
+        # source-backed recipients are still safe to present for human review.
+        fallback = _validate_task_instruction_analysis({
+            "summary": "В распорядительном пункте найдено прямое поручение уведомить указанных адресатов.",
+            "actions": [],
+            "recipients": grounded_recipients,
+            "uncertainties": ["Краткий ИИ-разбор недоступен; проверьте цитаты и адресатов перед подготовкой уведомлений."],
+        }, source_for_validation)
+        if fallback:
+            fallback["provider"] = "source-rule"
+            fallback["requiresManualReview"] = True
+            return fallback
     return None
 
 
@@ -4677,6 +4922,34 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 analysis = json.loads(cached["analysis_json"])
                 if isinstance(analysis, dict):
+                    # Older cached analyses may contain only unresolved groups.
+                    # Recover names from the archived OCR pages without rerunning
+                    # the model and persist only recipients backed by exact quotes.
+                    fallback_documents = [
+                        {"name": "Описание и инструкция", "text": str(task["description"] or "")},
+                        *source_documents,
+                    ]
+                    grounded_recipients = _extract_grounded_task_notice_recipients(fallback_documents)
+                    existing_recipients = analysis.get("recipients", [])
+                    if not isinstance(existing_recipients, list):
+                        existing_recipients = []
+                    known = {
+                        _normalized_task_source_text(item.get("name"))
+                        for item in existing_recipients if isinstance(item, dict)
+                    }
+                    added = [
+                        item for item in grounded_recipients
+                        if _normalized_task_source_text(item.get("name")) not in known
+                    ]
+                    if added:
+                        analysis = {**analysis, "recipients": existing_recipients + added}
+                        encoded = json.dumps(analysis, ensure_ascii=False, separators=(",", ":"))
+                        if len(encoded.encode("utf-8")) <= 48_000:
+                            with connect_db() as db:
+                                db.execute(
+                                    "UPDATE staff_task_instruction_analyses SET analysis_json = ? WHERE task_id = ?",
+                                    (encoded, task_id),
+                                )
                     return {
                         "analysis": analysis,
                         "created_at": int(cached["created_at"]),
