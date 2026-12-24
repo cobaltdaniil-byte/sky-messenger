@@ -2470,7 +2470,10 @@ class Tests(unittest.TestCase):
             or item.get("role") == "direct_notice_list"
             for item in by_name.values()
         ))
-        self.assertTrue(all("уведомить" in item["evidence"].lower() for item in by_name.values()))
+        self.assertTrue(all(
+            item["name"].casefold() in item["evidence"].casefold()
+            for item in by_name.values()
+        ))
         self.assertNotIn("211225", repr(recipients))
         self.assertNotIn("249239", repr(recipients))
 
