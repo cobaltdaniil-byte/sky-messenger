@@ -464,6 +464,9 @@ fi
 if ! id majestic-government >/dev/null 2>&1; then
   useradd --system --gid majestic-government --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin majestic-government
 fi
+# The service account needs group traversal of the deployment directory.
+chown root:majestic-government "$API_DIR"
+chmod 0750 "$API_DIR"
 # The API process must traverse this directory to read the root-managed Fernet key,
 # but cannot modify the key or other root-owned environment files.
 chown root:majestic-government "$API_ENV_DIR"
@@ -526,6 +529,13 @@ python3 -m venv "$API_DIR/venv"
   "vosk==0.3.45" "cryptography==51.0.0" "urllib3[socks]==2.8.1" \
   "striprtf==0.0.35" "Pillow>=11,<13" "discord.py==2.6.4"
 "$API_DIR/venv/bin/python" -c 'import discord; print("MAJESTIC_DISCORD_LIBRARY=ready")'
+# The API and Discord units run as majestic-government. Ensure every venv path
+# component is group-traversable and all runtime files are readable before start.
+chown -R root:majestic-government "$API_DIR/venv"
+find "$API_DIR/venv" -type d -exec chmod 0750 {} +
+find "$API_DIR/venv" -type f -perm /111 -exec chmod 0750 {} +
+find "$API_DIR/venv" -type f ! -perm /111 -exec chmod 0640 {} +
+runuser -u majestic-government -- "$API_DIR/venv/bin/python" -c 'import discord, vosk; print("MAJESTIC_VENV_SERVICE_USER=ready")'
 
 PROXY_KEY_FILE="$API_ENV_DIR/proxy-credentials.key"
 "$API_DIR/venv/bin/python" - "$PROXY_KEY_FILE" "$API_DATA/app.sqlite3" <<'PY'
