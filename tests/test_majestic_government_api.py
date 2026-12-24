@@ -2142,10 +2142,24 @@ class Tests(unittest.TestCase):
             },
         ]
 
-        recipients = service._extract_grounded_task_notice_recipients(documents)
+        validation_inputs = []
+        validate_original = service._validate_task_instruction_analysis
+
+        def capture_validation(raw, source):
+            validation_inputs.append(raw)
+            return validate_original(raw, source)
+
+        with mock.patch.object(
+            service, "_validate_task_instruction_analysis", side_effect=capture_validation
+        ):
+            recipients = service._extract_grounded_task_notice_recipients(documents)
         by_name = {item["name"]: item for item in recipients}
 
-        self.assertEqual(set(by_name), {"Lin Fox", "Jared Orlov"})
+        self.assertTrue(
+            validation_inputs,
+            "The document-wide generic notice fallback did not identify a grounded applicant/opposing-party caption.",
+        )
+        self.assertEqual(set(by_name), {"Lin Fox", "Jared Orlov"}, validation_inputs[0]["recipients"])
         self.assertIn("заявителя", by_name["Lin Fox"]["evidence"].lower())
         self.assertIn("противоположную сторону", by_name["Jared Orlov"]["evidence"].lower())
         self.assertIn("Исковое заявление", by_name["Lin Fox"]["identityEvidence"])
