@@ -2434,6 +2434,80 @@ class Tests(unittest.TestCase):
         self.assertEqual(candidate["recipients"], [])
 
 
+    def test_discord_message_is_saved_as_the_primary_instruction_for_task_analysis(self):
+        employee, _ = self.register()
+        bootstrap_status, _ = self.bootstrap()
+        self.assertEqual(bootstrap_status, 201)
+        user_id = self.approve_registered_user(employee)
+        instruction_text = (
+            "ПРОВЕРКА ИНТЕГРАЦИИ. Что требуется выполнить: "
+            "прочитать приложенную фотографию, определить номер дела и выделить "
+            "только прямые поручения сотруднику USSS."
+        )
+        status, created = self.call("/api/admin/tasks", {
+            "title": "ТЕСТ — Discord: сообщение и фотография",
+            "description": "Источник: Discord. Сообщение принято для тестирования.",
+            "files": [{
+                "documentName": "test-court-photo.jpg",
+                "fileBase64": base64.b64encode(b"test-image-bytes").decode("ascii"),
+            }],
+            "assignToAll": False,
+            "userIds": [user_id],
+        })
+        self.assertEqual(status, 201, created)
+        task_id = created["task"]["id"]
+        now = 1234567890
+        with service.connect_db() as db:
+            db.execute(
+                """INSERT INTO discord_intake_events
+                   (channel_id, message_id, task_id, instruction_text, status,
+                    error_message, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, 'ready', '', ?, ?)""",
+                ("1585660264290717726", "111111111111111111", task_id, instruction_text, now, now),
+            )
+            db.execute(
+                """INSERT INTO staff_task_notice_analyses
+                   (task_id, analysis_json, created_at, created_by)
+                   VALUES (?, ?, ?, ?)""",
+                (task_id, json.dumps({
+                    "sourceDocuments": [{
+                        "name": "test-court-photo.jpg",
+                        "text": "SUPREME COURT. Case No. SC 811/03. Order dated 24.12.2026.",
+                    }],
+                }, ensure_ascii=False), now, user_id),
+            )
+
+        self.cookies = {}
+        login_status, login = self.call("/api/auth/login", {
+            "username": employee["username"], "password": employee["password"]
+        })
+        self.assertEqual(login_status, 200, login)
+        model_result = {
+            "summary": "Проверить реквизиты судебного документа и определить поручения USSS.",
+            "actions": [{
+                "title": "Проверить документ",
+                "detail": "Определить номер дела и прямые поручения.",
+                "responsible": "Сотрудник USSS",
+                "timing": "",
+                "evidence": "определить номер дела и выделить только прямые поручения сотруднику USSS",
+            }],
+            "recipients": [],
+            "uncertainties": [],
+        }
+        with mock.patch.object(
+            service, "_call_task_instruction_model", return_value=model_result
+        ) as model:
+            result_status, result = self.call(
+                f"/api/tasks/{task_id}/instruction-analysis", {"refresh": True}
+            )
+        self.assertEqual(result_status, 200, result)
+        self.assertEqual(result["analysis"]["originalInstruction"], instruction_text)
+        self.assertEqual(model.call_args.kwargs["primary_instruction"], instruction_text)
+        self.assertEqual(
+            model.call_args.args[2][0]["name"],
+            "test-court-photo.jpg",
+        )
+
     def test_explicit_names_in_task_field_are_recipients_without_document_notice_clause(self):
         employee, _ = self.register()
         bootstrap_status, _ = self.bootstrap()
