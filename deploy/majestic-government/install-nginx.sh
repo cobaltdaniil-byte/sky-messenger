@@ -909,6 +909,10 @@ if [[ "$TASK_ANALYSIS_LOCAL_READY" != "1" ]]; then
   exit 31
 fi
 python3 -c 'import json; p=json.load(open("/tmp/majestic-task-analysis-local.json", encoding="utf-8")); assert "error" in p'
+HEALTH_JSON="$(curl --noproxy '*' --silent --fail --max-time 10 http://127.0.0.1:8765/api/health)"
+grep -Fq '"document_ai_enabled":true' <<<"$HEALTH_JSON" || { echo "Gemini document API is not enabled." >&2; exit 33; }
+GEMINI_DOCUMENT_AUTH_STATUS="$(curl --noproxy '*' --silent --max-time 8 -X POST -H 'Content-Type: application/json' --data '{}' -o /tmp/majestic-gemini-documents-unauth.json -w "%{http_code}" http://127.0.0.1:8765/api/tasks/0/gemini-documents 2>/dev/null || true)"
+test "$GEMINI_DOCUMENT_AUTH_STATUS" = "401" || { echo "Gemini document endpoint did not enforce authentication." >&2; exit 34; }
 TASK_INSTRUCTION_ANALYSIS_LOCAL_STATUS="$(curl --noproxy '*' --silent --connect-timeout 2 --max-time 8 -X POST -H 'Content-Type: application/json' --data '{}' -o /tmp/majestic-task-instruction-local.json -w "%{http_code}" http://127.0.0.1:8765/api/tasks/0/instruction-analysis 2>/dev/null || true)"
 if [[ "$TASK_INSTRUCTION_ANALYSIS_LOCAL_STATUS" != "401" ]]; then
   echo "Deployment stopped: task-instruction-analysis API did not enforce authentication; HTTP=$TASK_INSTRUCTION_ANALYSIS_LOCAL_STATUS." >&2
@@ -1071,7 +1075,9 @@ curl --noproxy '*' -4 -fsS --max-time 20 --resolve "$GOV_DOMAIN:443:$GOV_IPV4" "
 grep -q 'MAJESTIC GOVERNMENT' /tmp/majestic-gov-public-smoke.html
 curl --noproxy '*' -4 -fsS --max-time 20 --resolve "$GOV_DOMAIN:443:$GOV_IPV4" "https://$GOV_DOMAIN/majestic-ai.js" -o /tmp/majestic-gov-parser-smoke.js
 grep -q 'parseCourtDocuments' /tmp/majestic-gov-parser-smoke.js
-curl --noproxy '*' -4 -fsS --max-time 10 --resolve "$GOV_DOMAIN:443:$GOV_IPV4" "https://$GOV_DOMAIN/api/health" | grep -q '"ok":true'
+HEALTH_JSON="$(curl --noproxy '*' -4 -fsS --max-time 10 --resolve "$GOV_DOMAIN:443:$GOV_IPV4" "https://$GOV_DOMAIN/api/health")"
+grep -q '"ok":true' <<<"$HEALTH_JSON"
+grep -q '"document_ai_enabled":true' <<<"$HEALTH_JSON"
 AUTH_STATUS="$(curl --noproxy '*' -4 -sS --max-time 10 --resolve "$GOV_DOMAIN:443:$GOV_IPV4" -o /tmp/majestic-auth-unauth.json -w "%{http_code}" "https://$GOV_DOMAIN/api/auth/me")"
 test "$AUTH_STATUS" = "401"
 ADMIN_AUTH_STATUS="$(curl --noproxy '*' -4 -sS --max-time 10 --resolve "$GOV_DOMAIN:443:$GOV_IPV4" -o /tmp/majestic-admin-auth-unauth.json -w "%{http_code}" "https://$GOV_DOMAIN/api/admin/auth/me")"
@@ -1079,6 +1085,8 @@ test "$ADMIN_AUTH_STATUS" = "401"
 LIBRARY_STATUS="$(curl --noproxy '*' -4 -sS --max-time 10 --resolve "$GOV_DOMAIN:443:$GOV_IPV4" -o /tmp/majestic-library-unauth.json -w "%{http_code}" "https://$GOV_DOMAIN/api/library/criminal")"
 test "$LIBRARY_STATUS" = "401"
 TASK_ANALYSIS_PUBLIC_STATUS="$(curl --noproxy '*' -4 -sS --max-time 10 --resolve "$GOV_DOMAIN:443:$GOV_IPV4" -o /tmp/majestic-task-analysis-public.json -w "%{http_code}" "https://$GOV_DOMAIN/api/tasks/0/analysis")"
+GEMINI_DOCUMENT_PUBLIC_STATUS="$(curl --noproxy '*' -4 -sS --max-time 10 -X POST -H 'Content-Type: application/json' --data '{}' --resolve "$GOV_DOMAIN:443:$GOV_IPV4" -o /tmp/majestic-gemini-documents-public.json -w "%{http_code}" "https://$GOV_DOMAIN/api/tasks/0/gemini-documents")"
+test "$GEMINI_DOCUMENT_PUBLIC_STATUS" = "401"
 test "$TASK_ANALYSIS_PUBLIC_STATUS" = "401"
 python3 -c 'import json; p=json.load(open("/tmp/majestic-task-analysis-public.json", encoding="utf-8")); assert "error" in p'
 TASK_INSTRUCTION_ANALYSIS_PUBLIC_STATUS="$(curl --noproxy '*' -4 -sS --max-time 10 -X POST -H 'Content-Type: application/json' --data '{}' --resolve "$GOV_DOMAIN:443:$GOV_IPV4" -o /tmp/majestic-task-instruction-public.json -w "%{http_code}" "https://$GOV_DOMAIN/api/tasks/0/instruction-analysis")"
