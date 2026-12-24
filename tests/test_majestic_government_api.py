@@ -2749,12 +2749,15 @@ class Tests(unittest.TestCase):
         self.assertEqual(repaired["actions"][0]["timing"], "")
         self.assertNotIn("Незамедлительно", repaired["actions"][0]["title"])
 
-        # The same sentence in an attached document is not enough on its own:
-        # only the dedicated Discord task-instruction field gets this context.
-        untrusted_ocr = service._extract_grounded_task_notice_recipients([
+        # A judicial document is also a complete name roster: every unique
+        # English full name is included even without a separate task-field entry.
+        document_roster = service._extract_grounded_task_notice_recipients([
             {"name": "court-order.jpg", "text": message_text},
         ])
-        self.assertEqual(untrusted_ocr, [])
+        self.assertEqual(
+            [item["name"] for item in document_roster],
+            ["John Smith", "Michael Brown"],
+        )
 
         negative_instruction = service._extract_grounded_task_notice_recipients([
             {
