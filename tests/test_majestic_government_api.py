@@ -2485,7 +2485,8 @@ if __name__ == "__main__":
         source = (
             "Описание и инструкция:\n"
             "USSS обязан уведомить Nero Cardero о заседании. "
-            "Судья John Smith подписал определение."
+            "Судья John Smith подписал определение. "
+            "Шапка дела: Itto Divine Plaintiff; Jane Doe Defendant."
         )
         result = service._validate_task_instruction_analysis({
             "summary": "Уведомить адресата о заседании.",
@@ -2517,11 +2518,20 @@ if __name__ == "__main__":
                     "evidence": "Судья John Smith подписал определение",
                 },
                 {
+                    "name": "Itto Divine",
+                    "kind": "person",
+                    "explicit_notice": True,
+                    "reason": "Имя истца подтверждено в шапке, а поручение прямо требует уведомить истца.",
+                    "evidence": "обязан уведомить о заседании истца Мю Divine",
+                    "identity_evidence": "Itto Divine Plaintiff",
+                },
+                {
                     "name": "Jane Doe",
                     "kind": "person",
                     "explicit_notice": True,
-                    "reason": "Неверная цитата.",
-                    "evidence": "уведомить Jane Doe",
+                    "reason": "Роль в шапке не совпадает с ролью в поручении.",
+                    "evidence": "обязан уведомить о заседании истца Мю Divine",
+                    "identity_evidence": "Jane Doe Defendant",
                 },
                 {
                     "name": "Мария Иванова",
@@ -2535,7 +2545,8 @@ if __name__ == "__main__":
         }, source)
         self.assertIsNotNone(result)
         self.assertEqual([item["title"] for item in result["actions"]], ["Уведомить Nero Cardero"])
-        self.assertEqual([item["name"] for item in result["recipients"]], ["Nero Cardero"])
+        self.assertEqual([item["name"] for item in result["recipients"]], ["Nero Cardero", "Itto Divine"])
+        self.assertEqual(result["recipients"][1]["identityEvidence"], "Itto Divine Plaintiff")
 
     def test_task_instruction_analysis_is_authenticated_shared_cached_and_rebuilt_after_description_edit(self):
         employee, _ = self.register()
@@ -2635,10 +2646,21 @@ if __name__ == "__main__":
             self.assertEqual(len(first["analysis"]["actions"]), 1)
             self.assertFalse(first["cached"])
 
-            status, cached = self.call(endpoint, {})
-            self.assertEqual(status, 200, cached)
-            self.assertTrue(cached["cached"])
+            with mock.patch.object(service, "limited", return_value=False) as rate_limit:
+                status, cached = self.call(endpoint, {})
+                self.assertEqual(status, 200, cached)
+                self.assertTrue(cached["cached"])
+                rate_limit.assert_not_called()
             self.assertEqual(model.call_count, 1)
+
+            # A forced model refresh is still protected, but a cached read above
+            # must never consume the retry budget.
+            with mock.patch.object(service, "limited", return_value=False) as rate_limit:
+                status, throttled = self.call(endpoint, {"refresh": True})
+                self.assertEqual(status, 429, throttled)
+                rate_limit.assert_called_once_with(
+                    f"task-instruction-analysis:{user_id}:{task_id}", 4, 300
+                )
 
             # Description changes produce a different source hash and a new analysis.
             self.cookies = {"mg_admin_session": admin_cookie}
