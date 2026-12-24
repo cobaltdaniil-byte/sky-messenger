@@ -7269,12 +7269,6 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self.review_user(admin)
             return
-        if path == "/api/auth/register":
-            if not limited(self.client_key("register"), 5):
-                self.send_json(429, {"error": "Слишком много попыток регистрации. Повторите позже."})
-                return
-            self.register()
-            return
         if path == "/api/auth/login":
             if not limited(self.client_key("login"), 10):
                 self.send_json(429, {"error": "Слишком много попыток входа. Повторите позже."})
@@ -7366,22 +7360,6 @@ class Handler(BaseHTTPRequestHandler):
                 "SELECT * FROM users WHERE id = ?", (cursor.lastrowid,)
             ).fetchone()
         return row
-
-    def register(self):
-        try:
-            data = self.read_json()
-            row = self.insert_user(data, role="user", status="pending")
-        except ValueError as exc:
-            self.send_json(400, {"error": str(exc)})
-            return
-        except sqlite3.IntegrityError:
-            self.send_json(409, {"error": "Этот логин или игровой статик уже зарегистрирован."})
-            return
-        self.send_json(202, {
-            "status": "pending",
-            "message": "Заявка отправлена администратору. Доступ откроется после подтверждения.",
-            "user": clean_user(row),
-        })
 
     def create_staff(self, admin):
         try:

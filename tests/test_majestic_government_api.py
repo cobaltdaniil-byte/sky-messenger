@@ -98,12 +98,23 @@ class Tests(unittest.TestCase):
                 "staticId": "71" + suffix, "username": "staff_" + suffix,
                 "password": "CorrectHorseBattery9!", "passwordConfirm": "CorrectHorseBattery9!"}
 
-    def register(self):
+    def seed_pending_user(self):
+        """Create a legacy pending account fixture without exposing public signup."""
         data = self.payload()
-        status, result = self.call("/api/auth/register", data)
-        self.assertEqual(status, 202, result)
-        self.assertEqual(result["status"], "pending")
-        return data, result
+        values = service.Handler.normalize_registration(data)
+        now = int(service.time.time())
+        with service.connect_db() as db:
+            cursor = db.execute(
+                """INSERT INTO users
+                   (username, display_name, password_hash, created_at, first_name, last_name,
+                    rp_name, static_id, status, role, reviewed_at, reviewed_by)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (values["username"], values["display_name"], values["password_hash"], now,
+                 values["first_name"], values["last_name"], values["rp_name"], values["static_id"],
+                 "pending", "user", None, None),
+            )
+            row = db.execute("SELECT * FROM users WHERE id = ?", (cursor.lastrowid,)).fetchone()
+        return data, {"status": "pending", "user": service.clean_user(row)}
 
     def bootstrap(self):
         data = self.payload("admin" + uuid.uuid4().hex[:5])
@@ -234,7 +245,7 @@ class Tests(unittest.TestCase):
         self.assertTrue(any(service.MIRANDA_VERBATIM_TEXT in item["detail"] for item in plan["steps"]))
 
     def test_staff_audio_uses_gemini_transcription_and_reports_the_engine(self):
-        staff, _ = self.register()
+        staff, _ = self.seed_pending_user()
         admin_status, admin = self.bootstrap()
         self.assertEqual(admin_status, 201, admin)
         with service.connect_db() as db:
@@ -1178,8 +1189,9 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.call_raw("/api/assistant/transcribe", b"fake-audio-data", "audio/webm")[0], 401)
         self.assertEqual(self.call("/api/admin/auth/logout", {})[0], 401)
 
-    def test_signup_waits_for_admin_then_login_works(self):
-        data, registration = self.register()
+    def test_legacy_pending_user_waits_for_admin_then_login_works(self):
+        data, registration = self.seed_pending_user()
+        self.assertEqual(self.call("/api/auth/register", data)[0], 404)
         uid = registration["user"]["id"]
         status, pending = self.call("/api/auth/login", {"username": data["username"], "password": data["password"]})
         self.assertEqual(status, 403)
@@ -1201,6 +1213,14 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.call("/api/admin/requests")[0], 401)
         self.assertEqual(self.call("/api/auth/me")[1]["user"]["rpName"], "John Smith")
 
+    def test_staff_login_page_has_no_public_registration_controls(self):
+        page = (pathlib.Path(__file__).resolve().parents[1] / "deploy" / "majestic-government" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('id="loginForm"', page)
+        self.assertNotIn('id="registerForm"', page)
+        self.assertNotIn("data-auth-mode", page)
+        self.assertNotIn('/api/auth/register', page)
+        self.assertIn("Введите логин и пароль, выданные администратором.", page)
+
     def test_notice_builder_refreshes_sender_profile_after_each_login(self):
         page = (pathlib.Path(__file__).resolve().parents[1] / "deploy" / "majestic-government" / "index.html").read_text(encoding="utf-8")
         self.assertIn('window.dispatchEvent(new CustomEvent("majestic:staff-session-ready"', page)
@@ -1211,12 +1231,12 @@ class Tests(unittest.TestCase):
         self.assertIn('const staticId = String(profile.staticId || "").trim();', page)
         self.assertIn("if (id === 'agent' || id === 'staticId') return;", page)
 
-    def test_registration_password_confirmation_and_local_assistant(self):
+    def test_public_registration_endpoint_is_disabled_and_local_assistant(self):
         data = self.payload()
         data["passwordConfirm"] = "not-the-same"
-        self.assertEqual(self.call("/api/auth/register", data)[0], 400)
-        data, reg = self.register()
-        self.assertEqual(self.call("/api/auth/register", {**self.payload(), "staticId": data["staticId"]})[0], 409)
+        self.assertEqual(self.call("/api/auth/register", data)[0], 404)
+        data, reg = self.seed_pending_user()
+        self.assertEqual(self.call("/api/auth/register", {**self.payload(), "staticId": data["staticId"]})[0], 404)
         self.assertEqual(self.call("/api/auth/login", {"username": data["username"], "password": data["password"]})[0], 403)
         status, admin = self.bootstrap()
         self.assertEqual(status, 201)
@@ -1247,7 +1267,7 @@ class Tests(unittest.TestCase):
         self.assertNotIn("РЕЖИМ РАБОТЫ", answer["answer"])
 
     def test_admin_and_staff_sessions_are_independent_across_tabs(self):
-        staff, registration = self.register()
+        staff, registration = self.seed_pending_user()
         admin_status, admin = self.bootstrap()
         self.assertEqual(admin_status, 201, admin)
         admin_cookie = self.cookies.get("mg_admin_session")
@@ -1308,7 +1328,11 @@ class Tests(unittest.TestCase):
         self.assertEqual(admin["user"]["role"], "admin")
         self.assertEqual(self.call("/api/admin/requests")[1]["users"], [])
         self.assertEqual(self.call("/api/admin/users")[1]["users"], [])
+        self.assertEqual(self.call("/api/auth/register", self.payload())[0], 404)
 
+        invalid_employee = self.payload("invalid" + uuid.uuid4().hex[:4])
+        invalid_employee["passwordConfirm"] = "not-the-same"
+        self.assertEqual(self.call("/api/admin/users/create", invalid_employee)[0], 400)
         employee = self.payload("created" + uuid.uuid4().hex[:4])
         status, created = self.call("/api/admin/users/create", employee)
         self.assertEqual(status, 201, created)
@@ -1340,7 +1364,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.call("/api/admin/users/create", employee)[0], 409)
 
     def test_non_admin_cannot_create_staff(self):
-        employee, registration = self.register()
+        employee, registration = self.seed_pending_user()
         status, admin = self.bootstrap()
         self.assertEqual(status, 201)
         with service.connect_db() as db:
@@ -1829,7 +1853,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(empty_plan["steps"][0]["title"], "Уведоми Администрацию губернатора")
 
     def test_person_number_directory_persists_and_finds_by_normalized_name(self):
-        employee, registration = self.register()
+        employee, registration = self.seed_pending_user()
         status, admin = self.bootstrap()
         self.assertEqual(status, 201, admin)
         with service.connect_db() as db:
@@ -2099,8 +2123,8 @@ class Tests(unittest.TestCase):
         self.assertIn("updateTaskCompletionSummary(task,panel,displayedResult)", page)
 
     def test_one_assignee_completes_shared_task_for_all_assignees(self):
-        employee_one, _ = self.register()
-        employee_two, _ = self.register()
+        employee_one, _ = self.seed_pending_user()
+        employee_two, _ = self.seed_pending_user()
         admin_status, admin = self.bootstrap()
         self.assertEqual(admin_status, 201, admin)
         admin_cookie = self.cookies.get("mg_admin_session")
@@ -2395,7 +2419,7 @@ class Tests(unittest.TestCase):
         self.assertTrue(service._task_instruction_recipient_has_confirmed_identity(michael))
 
     def test_instruction_analysis_endpoint_enriches_one_recipient_cache_from_both_saved_ocr_pages(self):
-        employee, _ = self.register()
+        employee, _ = self.seed_pending_user()
         bootstrap_status, _ = self.bootstrap()
         self.assertEqual(bootstrap_status, 201)
         user_id = self.approve_registered_user(employee)
@@ -2874,7 +2898,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(len(recipients), 4)
 
     def test_discord_message_is_saved_as_the_primary_instruction_for_task_analysis(self):
-        employee, _ = self.register()
+        employee, _ = self.seed_pending_user()
         bootstrap_status, _ = self.bootstrap()
         self.assertEqual(bootstrap_status, 201)
         user_id = self.approve_registered_user(employee)
@@ -2966,7 +2990,7 @@ class Tests(unittest.TestCase):
         self.assertIn('body.append(summaryHeading, summary);', page)
 
     def test_explicit_names_in_task_field_are_recipients_without_document_notice_clause(self):
-        employee, _ = self.register()
+        employee, _ = self.seed_pending_user()
         bootstrap_status, _ = self.bootstrap()
         self.assertEqual(bootstrap_status, 201)
         user_id = self.approve_registered_user(employee)
@@ -3046,8 +3070,8 @@ class Tests(unittest.TestCase):
         self.assertTrue(repaired["recipients"])
 
     def test_shared_task_analysis_cannot_be_downgraded_by_a_stale_browser_parser(self):
-        employee_one, _ = self.register()
-        employee_two, _ = self.register()
+        employee_one, _ = self.seed_pending_user()
+        employee_two, _ = self.seed_pending_user()
         bootstrap_status, _ = self.bootstrap()
         self.assertEqual(bootstrap_status, 201)
         user_one_id = self.approve_registered_user(employee_one)
