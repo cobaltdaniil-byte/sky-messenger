@@ -34,7 +34,7 @@ The workflow stages the HTML at `/tmp/majestic-government-index.html` and the in
 - The parser extracts the case number, court, date, current act code and explicitly named participants from the saved source text. It keeps the original text so parser corrections can be applied without resending the document.
 - Recognition is assistive, not a legal review: all extracted fields and recipients should be checked before using the RP notice.
 
-Task-card analysis uses cache key `20261223-tesseract-browser-restore-v1`. Existing saved analyses with an older OCR version are rebuilt from the original attachments using the restored browser path; an incomplete retry does not overwrite the previous saved result.
+Task-card analysis uses cache key `20261224-gemini-single-response-v1`. Existing saved OCR text archives are retained and reused without uploading those files again. New attachment sets are sent to Gemini once; an incomplete response never replaces the previous saved result.
 
 The document reader separately detects the published document type from its heading
 (for example, `ОПРЕДЕЛЕНИЕ` becomes `определение`) and places that exact type in the
