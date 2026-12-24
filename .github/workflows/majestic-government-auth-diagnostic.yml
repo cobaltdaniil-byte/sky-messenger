@@ -173,4 +173,21 @@ jobs:
               print("NGINX_AUTH_ME_BODY_TYPE=non-json")
           PY
           fi
+          echo "-- AUTH DATABASE HANDLE STABILITY --"
+          PID="$(systemctl show majestic-government.service -p MainPID --value)"
+          test -n "$PID" && test "$PID" != "0"
+          FD_BEFORE="$(find "/proc/$PID/fd" -maxdepth 1 -type l 2>/dev/null | wc -l)"
+          for attempt in $(seq 1 50); do
+            code="$(curl --noproxy '*' --silent --show-error --connect-timeout 2 --max-time 5 -o /tmp/mg-auth-fd-probe.json -w '%{http_code}' http://127.0.0.1:8765/api/auth/me 2>/dev/null || true)"
+            test "$code" = "401" || { echo "AUTH_FD_PROBE_FAILED attempt=$attempt HTTP=$code"; exit 42; }
+          done
+          FD_AFTER="$(find "/proc/$PID/fd" -maxdepth 1 -type l 2>/dev/null | wc -l)"
+          SOFT_LIMIT="$(awk '/Max open files/ {print $4}' "/proc/$PID/limits")"
+          echo "AUTH_FD_PROBE_REQUESTS=50"
+          echo "AUTH_FD_BEFORE=$FD_BEFORE"
+          echo "AUTH_FD_AFTER=$FD_AFTER"
+          echo "AUTH_FD_SOFT_LIMIT=$SOFT_LIMIT"
+          test "$FD_AFTER" -le "$((FD_BEFORE + 6))" || { echo "AUTH_SQLITE_FD_GROWTH_DETECTED"; exit 43; }
+          test "$SOFT_LIMIT" -ge 8192 || { echo "AUTH_FD_LIMIT_NOT_APPLIED"; exit 44; }
+          echo "MAJESTIC_AUTH_SQLITE_FD_STABILITY=ok"
           REMOTE
