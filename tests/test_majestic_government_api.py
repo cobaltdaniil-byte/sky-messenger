@@ -1975,7 +1975,7 @@ class Tests(unittest.TestCase):
         self.assertIn('descriptionToggle.textContent = "Развернуть";', page)
         self.assertIn('descriptionToggle.textContent = expanded ? "Свернуть" : "Развернуть";', page)
         self.assertIn('descriptionToggle.setAttribute("aria-expanded", String(expanded));', page)
-        self.assertIn("card.append(head,description,descriptionToggle,meta,taskMain,cardActions);", page)
+        self.assertIn("card.append(cardOverview,description,descriptionToggle,meta,taskMain,cardActions);", page)
 
     def test_task_analysis_collapses_but_notifications_remain_a_separate_visible_block(self):
         page = (pathlib.Path(__file__).resolve().parents[1]
