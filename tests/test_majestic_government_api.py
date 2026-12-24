@@ -2515,6 +2515,76 @@ class Tests(unittest.TestCase):
         self.assertNotIn("FIB Nik", by_name)
         self.assertNotIn("San-Andreas Sergi", by_name)
 
+        source_documents = [
+            {
+                "name": "Основное поручение сотруднику из Discord",
+                "text": discord_text,
+            },
+            {
+                "name": "SC-811-03.png",
+                "text": (
+                    "Поручить судебным приставам (агентам Секретной службы США / USSS) "
+                    "незамедлительно под фиксацию факта уведомления довести настоящее "
+                    "определение до Генерального прокурора штата San-Andreas "
+                    "(руководства Офиса Генерального прокурора), Советника Губернатора "
+                    "Ismail Immortal, истца Itso Divine, ответчика №1 Walis Makleen, "
+                    "Губернатора Sergi Cardoso и Директора FIB Nik Moen."
+                ),
+            },
+        ]
+        repaired = service._repair_task_instruction_analysis(
+            {
+                "summary": "Уведомить адресатов из судебного документа.",
+                "actions": [],
+                "recipients": [
+                    {
+                        "name": "Itso Divine",
+                        "kind": "person",
+                        "evidence": "уведомления довести определение до истца Itso Divine",
+                    },
+                    {
+                        "name": "Walis Makleen",
+                        "kind": "person",
+                        "evidence": "уведомления довести определение до ответчика №1 Walis Makleen",
+                    },
+                    {
+                        "name": "Sergi Cardoso",
+                        "kind": "person",
+                        "evidence": "уведомления довести определение до Губернатора Sergi Cardoso",
+                    },
+                    {
+                        "name": "Nik Moen",
+                        "kind": "person",
+                        "evidence": "уведомления довести определение до Директора FIB Nik Moen",
+                    },
+                    {
+                        "name": "Ismail Immortal",
+                        "kind": "person",
+                        "evidence": "уведомления довести до Советника Губернатора Ismail Immortal",
+                    },
+                ],
+                "uncertainties": [],
+            },
+            source_documents,
+        )
+        repaired_names = {
+            item["name"] for item in repaired["recipients"] if item.get("kind") == "person"
+        }
+        self.assertEqual(
+            repaired_names,
+            {
+                "Ismail Immortal",
+                "Itto Divine",
+                "Walis Makleon",
+                "Sergi Cardero",
+                "Nik Morn",
+            },
+        )
+        self.assertNotIn("Itso Divine", repaired_names)
+        self.assertNotIn("Walis Makleen", repaired_names)
+        self.assertNotIn("Sergi Cardoso", repaired_names)
+        self.assertNotIn("Nik Moen", repaired_names)
+
     def test_discord_primary_instruction_extracts_notice_names_without_usss_acronym(self):
         message_text = (
             "Оповестить John Smith, Michael Brown и остальных участников "
