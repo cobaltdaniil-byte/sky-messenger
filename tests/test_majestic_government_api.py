@@ -2483,6 +2483,14 @@ class Tests(unittest.TestCase):
         ])
         self.assertEqual(untrusted_ocr, [])
 
+        negative_instruction = service._extract_grounded_task_notice_recipients([
+            {
+                "name": "Основное поручение сотруднику из Discord",
+                "text": "Не оповещать John Smith о вынесенном постановлении.",
+            },
+        ])
+        self.assertEqual(negative_instruction, [])
+
     def test_discord_message_is_saved_as_the_primary_instruction_for_task_analysis(self):
         employee, _ = self.register()
         bootstrap_status, _ = self.bootstrap()
