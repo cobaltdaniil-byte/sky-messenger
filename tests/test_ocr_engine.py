@@ -57,7 +57,9 @@ class GeminiDocumentIntakeTests(unittest.TestCase):
         self.assertIn('"responseJsonSchema"', source)
         self.assertIn('"propertyOrdering": ["name", "text"]', source)
         self.assertIn("request_data = self.read_json()", source)
-        cache_guard_start = source.index('        if (\\n            cached_row\\n            and cached_analysis.get("sourceProvider") == "gemini"')
+        cache_guard_start = source.index(
+            '        if (\\n            cached_row\\n            and cached_analysis.get("sourceProvider") == "gemini"'
+        )
         cache_guard_end = source.index("        if not limited(", cache_guard_start)
         cache_guard = source[cache_guard_start:cache_guard_end]
         self.assertIn('cached_analysis.get("sourceFilesHash") == source_files_hash', cache_guard)
