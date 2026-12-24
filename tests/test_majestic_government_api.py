@@ -2006,6 +2006,20 @@ class Tests(unittest.TestCase):
         self.assertIn("noticePanel.append(noticeHeading,noticeStatus,noticeContent);", page)
         self.assertNotIn("noticePanel.hidden = completed;", page)
 
+    def test_task_case_metadata_is_horizontal_and_precedes_notification_cards(self):
+        page = (pathlib.Path(__file__).resolve().parents[1]
+                / "deploy" / "majestic-government" / "index.html").read_text(encoding="utf-8")
+        self.assertIn(".task-notice-summary{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));", page)
+        self.assertIn("content.insertBefore(summary,notificationsBlock);", page)
+        self.assertNotIn("analysisDetails.append(summary);", page)
+        self.assertIn('[["Номер дела", parsed.caseNumber || "Не найден"],', page)
+        self.assertIn('["Суд", parsed.court || "Не найден"],', page)
+        self.assertIn('["Дата акта", parsed.actDate ? formatDate(parsed.actDate) : "Не найдена"],', page)
+        self.assertIn('["Номер акта", parsed.actNumber || "Не найден"],', page)
+        self.assertIn('["Документ", parsed.documentType || "Не определён"]', page)
+        self.assertIn(".task-notice-summary { grid-template-columns: 1fr 1fr; }", page)
+
+
     def test_task_rows_include_the_original_discord_instruction(self):
         source = (pathlib.Path(__file__).resolve().parents[1]
                   / "deploy" / "majestic-government" / "api.py").read_text(encoding="utf-8")
