@@ -1,7 +1,7 @@
 name: Deploy Majestic Government page
-# Publish the verified dual-route RapidOCR CPU service after green regression tests.
-# Deploy private RapidOCR PP-OCRv5 eslav CPU engine after successful regression tests.
-# Gate VDS publication on private CPU-only RapidOCR Russian-English regression tests.
+# Publish the authenticated staff portal with one-time Gemini document intake.
+# Task attachments are sent once; Gemini's single response is stored on the VDS.
+# No local document OCR engine or ONNX model is installed.
 
 on:
   push:
@@ -32,15 +32,15 @@ jobs:
       - name: Checkout deployment files
         uses: actions/checkout@v4
 
-      - name: Test court parser and private RapidOCR engine
+      - name: Test court parser and Gemini document intake
         shell: bash
         run: |
           set -Eeuo pipefail
           node --check deploy/majestic-government/majestic-ai.js
           node --test test/majestic-ai-parser.test.mjs
-          python3 -m pip install --disable-pip-version-check --no-cache-dir "cryptography==51.0.0" "urllib3[socks]==2.8.1" "striprtf==0.0.35" "numpy" "opencv-python-headless>=4.10,<5" "Pillow>=11,<13"
+          python3 -m pip install --disable-pip-version-check --no-cache-dir "cryptography==51.0.0" "urllib3[socks]==2.8.1" "striprtf==0.0.35" "Pillow>=11,<13"
           bash -n deploy/majestic-government/install-nginx.sh
-          python3 -m py_compile deploy/majestic-government/api.py deploy/majestic-government/ocr_engine.py deploy/majestic-government/verify-ai-provider.py
+          python3 -m py_compile deploy/majestic-government/api.py deploy/majestic-government/verify-ai-provider.py
           python3 -m unittest discover -s tests -p "test_*.py" -v
       - name: Validate existing VDS credential
         shell: bash
