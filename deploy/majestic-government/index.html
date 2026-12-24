@@ -594,6 +594,157 @@
       .task-notice-recipient:hover { transform: none; }
     }
 
+
+    /* Notification workspace: dark cards matching the supplied reference. */
+    body.has-session .task-card-main { grid-template-columns: minmax(0, 1fr); }
+    body.has-session .task-notice-panel {
+      padding: 18px;
+      border: 1px solid #34394a;
+      border-radius: 15px;
+      background: linear-gradient(145deg, #191d2a 0%, #141824 100%);
+      color: #eef1f8;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,.035), 0 10px 28px rgba(0,0,0,.12);
+    }
+    body.has-session .task-notice-heading { color: #f3f5fa; font-size: 15px; }
+    body.has-session .task-notice-status { color: #9ba4b6; font-size: 12px; }
+    body.has-session .task-notice-content { gap: 12px; }
+    body.has-session .task-notice-analysis-details.is-collapsed::after {
+      background: linear-gradient(180deg, rgba(20,24,36,0), rgba(20,24,36,.98));
+    }
+    body.has-session .task-notice-expand-toggle {
+      min-height: 34px;
+      border-color: #3b4355;
+      background: #222838;
+      color: #e7ebf4;
+    }
+    body.has-session .task-notice-expand-toggle:hover { background: #2a3244; border-color: #515c74; }
+    body.has-session .task-notice-generated-block,
+    body.has-session .task-notice-summary,
+    body.has-session .task-notice-section {
+      border-color: #343b4d;
+      border-radius: 11px;
+      background: #1b2030;
+    }
+    body.has-session .task-notice-generated-title,
+    body.has-session .task-notice-section-title { color: #dce2ee; }
+    body.has-session .task-notice-field-label { color: #8d98ad; }
+    body.has-session .task-notice-field-value,
+    body.has-session .task-notice-section-text { color: #e0e5ef; }
+    body.has-session .task-notice-warning {
+      border-color: #675237;
+      background: #292319;
+      color: #e5c58b;
+    }
+    body.has-session .task-notice-recipient-grid {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+    }
+    body.has-session .task-notice-recipient {
+      min-width: 0;
+      padding: 15px;
+      border: 1px solid #343b4d;
+      border-radius: 12px;
+      background: linear-gradient(150deg, #1d2232, #191e2c);
+      box-shadow: 0 7px 18px rgba(0,0,0,.14);
+    }
+    body.has-session .task-notice-recipient:hover {
+      border-color: #555d73;
+      box-shadow: 0 10px 22px rgba(0,0,0,.2);
+      transform: translateY(-1px);
+    }
+    body.has-session .task-notice-recipient-name { color: #f0f3f9; font-size: 14px; }
+    body.has-session .task-notice-recipient-role { color: #9ba4b6; font-size: 12px; }
+    body.has-session .task-notice-phone-control { justify-content: flex-start; gap: 5px; }
+    body.has-session .task-notice-phone-control .person-number-value {
+      min-height: 25px;
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: #d82c73;
+      color: #fff;
+      font-size: 11px;
+      font-weight: 850;
+    }
+    body.has-session .task-notice-phone-control .person-number-value svg { display: none; }
+    body.has-session .task-notice-phone-control .person-number-copy,
+    body.has-session .task-notice-phone-control .person-number-edit {
+      display: inline-grid;
+      width: 30px;
+      min-width: 30px;
+      min-height: 30px;
+      padding: 0;
+      place-items: center;
+      border: 1px solid #414a60;
+      border-radius: 7px;
+      background: #252c3d;
+      color: #e8edf7;
+      box-shadow: none;
+      cursor: pointer;
+    }
+    body.has-session .task-notice-phone-control .person-number-copy { font-size: 0; }
+    body.has-session .task-notice-phone-control .person-number-copy::before {
+      content: "⧉";
+      font-size: 15px;
+      line-height: 1;
+    }
+    body.has-session .task-notice-phone-control .person-number-edit {
+      font-size: 17px;
+      line-height: 1;
+    }
+    body.has-session .task-notice-phone-control .person-number-copy:hover,
+    body.has-session .task-notice-phone-control .person-number-edit:hover {
+      border-color: #68758f;
+      background: #30394d;
+    }
+    body.has-session .task-notice-phone-control .person-number-input {
+      width: 132px;
+      border-color: #414a60;
+      background: #111622;
+      color: #f0f3f9;
+    }
+    body.has-session .task-notice-phone-control .person-number-save {
+      border-color: #d83278;
+      background: #d82c73;
+      color: #fff;
+    }
+    body.has-session .task-notice-phone-control .person-number-cancel {
+      border-color: #414a60;
+      background: #252c3d;
+      color: #e3e8f2;
+    }
+    body.has-session .task-notice-phone-control .person-number-status { color: #9ba4b6; }
+    body.has-session .task-notice-message {
+      margin-top: 10px;
+      padding: 11px;
+      border: 1px solid #30384a;
+      border-radius: 9px;
+      background: #171c29;
+      color: #e6eaf2;
+      font-size: 12px;
+      line-height: 1.65;
+    }
+    body.has-session .task-notice-copy {
+      min-height: 34px;
+      padding: 0 12px;
+      border: 1px solid #414a60;
+      border-radius: 8px;
+      background: #252c3d;
+      color: #eef1f8;
+    }
+    body.has-session .task-notice-copy:hover { border-color: #68758f; background: #30394d; }
+    body.has-session .task-notice-copy.done {
+      border-color: #477b62;
+      background: #20372d;
+      color: #a9e0be;
+    }
+    body.has-session .task-notice-file-errors { color: #a9aebe; }
+    @media (max-width: 1100px) {
+      body.has-session .task-notice-recipient-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 700px) {
+      body.has-session .task-notice-panel { padding: 13px; }
+      body.has-session .task-notice-recipient-grid { grid-template-columns: 1fr; }
+    }
+
   </style>
 </head>
 <body>
@@ -1794,7 +1945,7 @@
         const name = control.dataset.personName || key;
         const fallbackNumber = String(control.dataset.fallbackNumber || "").trim();
         const number = String(personNumberCache.get(key) || fallbackNumber).trim();
-        const hasSavedNumber = personNumberSaved.has(key) && Boolean(String(personNumberCache.get(key) || "").trim());
+        const hasSavedNumber = Boolean(number);
         const isEditing = control.dataset.editing === "true";
         control.replaceChildren();
 
