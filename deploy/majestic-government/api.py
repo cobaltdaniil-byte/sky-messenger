@@ -2238,7 +2238,7 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
     }
     primary_role_patterns = {
         "plaintiff": re.compile(
-            r"(?:ист(?:ец|ца|цу|це|цом|цы|цов|цам|цами)|plaintiff)\\b",
+            r"(?:ист(?:ец|ца|цу|це|цом|цы|цов|цам|цами)|plaintiff)\b",
             re.IGNORECASE,
         ),
         "defendant": re.compile(r"(?:ответчик[а-яё]*|defendant)\\b", re.IGNORECASE),
