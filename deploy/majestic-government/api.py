@@ -649,6 +649,7 @@ def init_db() -> None:
                 channel_id TEXT NOT NULL,
                 message_id TEXT NOT NULL,
                 task_id INTEGER,
+                instruction_text TEXT NOT NULL DEFAULT '',
                 status TEXT NOT NULL,
                 error_message TEXT NOT NULL DEFAULT '',
                 created_at INTEGER NOT NULL,
@@ -659,6 +660,13 @@ def init_db() -> None:
                 ON discord_intake_events(status, updated_at);
             """
         )
+        discord_event_columns = {
+            row["name"] for row in db.execute("PRAGMA table_info(discord_intake_events)").fetchall()
+        }
+        if "instruction_text" not in discord_event_columns:
+            db.execute(
+                "ALTER TABLE discord_intake_events ADD COLUMN instruction_text TEXT NOT NULL DEFAULT ''"
+            )
         # Migrate attachments from the original single-file task format without changing
         # any existing assignments, completion timestamps, or stored document bytes.
         db.execute(
@@ -5070,6 +5078,10 @@ class Handler(BaseHTTPRequestHandler):
 
         channel_id = str(data.get("channelId") or "").strip()
         message_id = str(data.get("messageId") or "").strip()
+        instruction_text = str(data.get("instructionText") or "").strip()
+        if len(instruction_text) > 10000:
+            self.send_json(400, {"error": "Discord instruction text exceeds the 10,000 character limit."})
+            return
         if not re.fullmatch(r"[0-9]{5,25}", channel_id) or not re.fullmatch(r"[0-9]{5,25}", message_id):
             self.send_json(400, {"error": "Discord channel/message ID is invalid."})
             return
@@ -5088,9 +5100,10 @@ class Handler(BaseHTTPRequestHandler):
             with connect_db() as db:
                 cursor = db.execute(
                     """INSERT OR IGNORE INTO discord_intake_events
-                       (channel_id, message_id, task_id, status, error_message, created_at, updated_at)
-                       VALUES (?, ?, NULL, 'processing', '', ?, ?)""",
-                    (channel_id, message_id, now, now),
+                       (channel_id, message_id, task_id, instruction_text, status,
+                        error_message, created_at, updated_at)
+                       VALUES (?, ?, NULL, ?, 'processing', '', ?, ?)""",
+                    (channel_id, message_id, instruction_text, now, now),
                 )
                 inserted = cursor.rowcount == 1
                 event = db.execute(
