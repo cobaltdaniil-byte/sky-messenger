@@ -2027,7 +2027,8 @@ class Tests(unittest.TestCase):
     def test_site_background_is_darker_neutral_gray_but_lighter_than_notification_cards(self):
         page = (pathlib.Path(__file__).resolve().parents[1]
                 / "deploy" / "majestic-government" / "index.html").read_text(encoding="utf-8")
-        self.assertIn("--bg: #8c91a0;", page)
+        self.assertIn("--bg: #626b7c;", page)
+        self.assertIn("body { color: var(--page-ink); }", page)
         self.assertIn("background: #1b2030;", page)
         self.assertIn("body {", page)
         self.assertIn("var(--bg);", page)
