@@ -2206,11 +2206,10 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
                 re.IGNORECASE,
             ):
                 continue
-            evidence_start = max(0, name_match.start() - 60)
-            evidence_end = min(len(primary_text), name_match.end() + 50)
-            evidence = primary_text[evidence_start:evidence_end].strip()
-            if len(evidence) > 500:
-                evidence = evidence[:500]
+            # Keep the citation focused on the exact English full name.
+            # Static IDs and adjacent party metadata are not part of the name
+            # or the recipient evidence shown in the staff notification card.
+            evidence = name
             add_person(
                 name,
                 evidence,
