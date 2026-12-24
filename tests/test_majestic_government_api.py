@@ -2470,6 +2470,76 @@ class Tests(unittest.TestCase):
         self.assertNotIn("211225", repr(recipients))
         self.assertNotIn("249239", repr(recipients))
 
+    def test_dc829_03_includes_plaintiff_and_every_defendant_when_usss_notice_is_ordered(self):
+        discord_text = (
+            "Исковое заявление в Окружной суд №829 Itto Divine (206724) "
+            "против (VS) Прокуратура. "
+            "Истец Itto Divine 206724 "
+            "Ответчик Kez Orlov 181441 "
+            "Ответчик Valery Leontiev 213395 "
+            "Ответчик Walis Makleon 47831."
+        )
+        court_text = (
+            "Обязать судебных приставов USSS в течение 24 часов с момента "
+            "опубликования настоящего определения направить его копию Itto Divine "
+            "по адресу itt0sh@sa.com, вручить копию руководству Офиса Генеральной "
+            "прокуратуры и уведомить Walis Makleon, Valery Leontiev и нового "
+            "представителя ответчика, если он назначен. "
+            "Судья Mark Stone подписал настоящее определение."
+        )
+        recipients = service._extract_grounded_task_notice_recipients([
+            {
+                "name": "Основное поручение сотруднику из Discord",
+                "text": discord_text,
+            },
+            {
+                "name": "DC-829-03_2.png",
+                "text": court_text,
+            },
+        ])
+        personal = [
+            item for item in recipients if item.get("kind") == "person"
+        ]
+        names = [item["name"] for item in personal]
+        self.assertEqual(
+            set(names),
+            {"Itto Divine", "Kez Orlov", "Valery Leontiev", "Walis Makleon"},
+        )
+        self.assertEqual(len(names), len(set(name.casefold() for name in names)))
+        self.assertNotIn("Mark Stone", names)
+        self.assertTrue(all(not any(ch.isdigit() for ch in name) for name in names))
+        self.assertTrue(
+            all(
+                item.get("role") in {"case_party_notice", "direct_notice_list"}
+                for item in personal
+            )
+        )
+
+    def test_case_caption_alone_does_not_create_party_notice_recipients(self):
+        discord_text = (
+            "Исковое заявление в Окружной суд №829 Itto Divine (206724) "
+            "против (VS) Прокуратура. "
+            "Истец Itto Divine 206724 "
+            "Ответчик Kez Orlov 181441 "
+            "Ответчик Valery Leontiev 213395 "
+            "Ответчик Walis Makleon 47831."
+        )
+        recipients = service._extract_grounded_task_notice_recipients([
+            {
+                "name": "Основное поручение сотруднику из Discord",
+                "text": discord_text,
+            },
+            {
+                "name": "claim.png",
+                "text": (
+                    "Окружной суд рассматривает иск Itto Divine против Прокуратуры. "
+                    "USSS должна изучить материалы дела и подготовить отчёт. "
+                    "Судья Mark Stone."
+                ),
+            },
+        ])
+        self.assertEqual(recipients, [])
+
     def test_sc811_03_discord_short_uwedy_includes_director_and_governor_names(self):
         discord_text = (
             "Исковое заявление в Верховный суд: №811 Itto Divine против (VS) "
