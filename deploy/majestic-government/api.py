@@ -1517,7 +1517,7 @@ def _validate_task_instruction_analysis(raw: dict, source_text: str) -> dict | N
             "supreme", "district", "court", "state", "san", "andreas", "of",
             "office", "general", "prosecutor", "prosecution", "attorney", "bureau",
             "administration", "governor", "government", "federal", "plaintiff",
-            "defendant", "us", "usa", "usss", "fib",
+            "defendant", "us", "usa", "usss", "fib", "majestic", "forum", "rp",
         }
         for item in raw_recipients[:40]:
             if not isinstance(item, dict) or item.get("explicit_notice") is not True:
@@ -1543,7 +1543,13 @@ def _validate_task_instruction_analysis(raw: dict, source_text: str) -> dict | N
                 r"(?:увед|извест|извещ|оповест|информ|предупреж|сообщ|направ|вруч)",
                 normalized_evidence,
             ))
-            if not has_notice_verb or has_negated_notice:
+            source_role = clean(item.get("role"), 40)
+            primary_instruction_name = source_role in {
+                "discord_instruction",
+                "discord_instruction_party",
+                "discord_instruction_name",
+            }
+            if (not has_notice_verb and not primary_instruction_name) or has_negated_notice:
                 continue
             # Usually the instruction quote must include the recipient's exact
             # name. When OCR damaged a name in the operative paragraph, allow a
@@ -1814,7 +1820,7 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
             "explicit_notice": True,
             "reason": (
                 "ФИО прямо указано в основном тексте поручения как лицо, подлежащее оповещению."
-                if role == "discord_instruction"
+                if role.startswith("discord_instruction")
                 else "ФИО прямо перечислено после глагола уведомления в распорядительном пункте."
                 if role == "direct_notice_list"
                 else "В прямом поручении USSS названа эта роль; ФИО подтверждено цитатой из исходного документа."
@@ -2118,52 +2124,65 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
                 "defendant", pair["evidence"]
             )
 
-    # If the court explicitly orders USSS to notify, deliver, serve or send
-    # copies to case participants, include the complete role-labelled party
-    # roster from the original Discord task: the plaintiff and every defendant.
-    # This covers partially enumerated operative clauses without inventing parties
-    # from arbitrary mentions elsewhere in the OCR. Judges are not party roles.
+    # The private Discord intake task itself is the named addressee roster:
+    # every English full name in its original instruction is to be notified.
+    # Preserve party-role evidence, deduplicate names, ignore judges and exclude
+    # numeric static IDs from names. This source is explicitly labelled as the
+    # primary assignment, so names here do not need to be repeated in OCR.
     for primary_index in primary_instruction_indexes:
         primary_text = documents[primary_index]
+        judge_names = {
+            " ".join(match.group("name").split()).casefold()
+            for match in re.finditer(
+                rf"(?:судья|judge)\s+(?P<name>{person_pattern})",
+                primary_text,
+                re.IGNORECASE,
+            )
+        }
         party_role_re = re.compile(
-            rf"(?P<role>ист(?:ец|ца|цу|це|цом|цы|цов|цам|цами)|ответчик[а-яё]*|plaintiff|defendant)"
-            rf"\s*(?:№\s*\d+\s*)?(?:[:—-]\s*)?(?P<name>{person_pattern})",
+            rf"(?P<role>ист(?:ец|ца|цу|це|цом|цы|цов|цам|цами)|ответчик[а-яё]*|"
+            rf"plaintiff|defendant|губернатор[а-яё]*|директор[а-яё]*|прокурор[а-яё]*)"
+            rf"\s*(?:№\s*\d+\s*)?(?:штата\s+)?(?:san[-\s]?andreas\s+)?"
+            rf"(?:FIB\s+|FBI\s+)?(?:[:—-]\s*)?(?P<name>{person_pattern})",
             re.IGNORECASE,
         )
-        parties = []
-        for party_match in party_role_re.finditer(primary_text):
-            name = " ".join(party_match.group("name").split())
-            identity_evidence = party_match.group(0).strip()
-            parties.append((name, identity_evidence))
-
-        if not parties:
-            continue
-
-        for document_index, document in enumerate(documents):
-            if document_index in primary_instruction_indexes:
+        role_names = set()
+        for role_match in party_role_re.finditer(primary_text):
+            name = " ".join(role_match.group("name").split())
+            if name.casefold() in judge_names:
                 continue
-            for notice_match in notification_re.finditer(document):
-                start = max(0, notice_match.start() - 180)
-                end = min(len(document), notice_match.start() + 320)
-                notice_evidence = document[start:end].strip()
-                if not assignment_context_re.search(notice_evidence):
-                    continue
-                negated_prefix = document[max(0, notice_match.start() - 100):notice_match.start()]
-                if re.search(
-                    r"\bне\s+(?:(?:нужно|надо|требуется|следует|должен|должна|должно)\s+)?$",
-                    negated_prefix,
-                    re.IGNORECASE,
-                ):
-                    continue
-                for name, identity_evidence in parties:
-                    add_person(
-                        name,
-                        notice_evidence,
-                        len(notice_evidence),
-                        "case_party_notice",
-                        identity_evidence,
-                    )
-                break
+            role_names.add(name.casefold())
+            evidence = role_match.group(0).strip()
+            add_person(
+                name,
+                evidence,
+                len(evidence),
+                "discord_instruction_party",
+            )
+
+        for name_match in person_re.finditer(primary_text):
+            name = " ".join(name_match.group(0).split())
+            if name.casefold() in judge_names or name.casefold() in role_names:
+                continue
+            preceding = primary_text[max(0, name_match.start() - 100):name_match.start()]
+            if re.search(
+                r"\bне\s+(?:(?:нужно|надо|требуется|следует|должен|должна|должно)\s+)?"
+                r"(?:увед\w*|извест\w*|извещ\w*|оповест\w*|информир\w*|предупрежд\w*|сообщ\w*)\s*$",
+                preceding,
+                re.IGNORECASE,
+            ):
+                continue
+            evidence_start = max(0, name_match.start() - 60)
+            evidence_end = min(len(primary_text), name_match.end() + 50)
+            evidence = primary_text[evidence_start:evidence_end].strip()
+            if len(evidence) > 500:
+                evidence = evidence[:500]
+            add_person(
+                name,
+                evidence,
+                len(evidence),
+                "discord_instruction_name",
+            )
 
     if not raw_recipients:
         return []
@@ -2188,7 +2207,7 @@ def _repair_task_instruction_analysis(analysis: dict, source_documents: list[dic
     existing_recipients = existing_recipients if isinstance(existing_recipients, list) else []
     discord_instruction_recipients = [
         item for item in grounded_recipients
-        if item.get("role") == "discord_instruction"
+        if str(item.get("role") or "").startswith("discord_instruction")
     ]
 
     if discord_instruction_recipients:
@@ -5600,7 +5619,7 @@ class Handler(BaseHTTPRequestHandler):
                 "supreme", "district", "court", "state", "san", "andreas", "of",
                 "office", "general", "prosecutor", "prosecution", "attorney", "bureau",
                 "administration", "governor", "government", "federal", "plaintiff",
-                "defendant", "us", "usa", "usss", "fib",
+                "defendant", "us", "usa", "usss", "fib", "majestic", "forum", "rp",
             }
             return not any(word.casefold() in institutional_words for word in words)
 
