@@ -4961,7 +4961,6 @@ class Handler(BaseHTTPRequestHandler):
             "sourceProvider": clean_text(raw.get("sourceProvider"), "поставщик распознавания", 40),
             "sourceModel": clean_text(raw.get("sourceModel"), "модель распознавания", 100),
             "sourceFilesHash": clean_text(raw.get("sourceFilesHash"), "контрольная сумма файлов", 64),
-            "geminiResponse": clean_text(raw.get("geminiResponse"), "ответ Gemini", 1800000),
             "ocrWarnings": [
                 clean_text(value, "предупреждение OCR", 400)
                 for value in (raw.get("ocrWarnings", [])[:20] if isinstance(raw.get("ocrWarnings", []), list) else [])
@@ -5225,7 +5224,7 @@ class Handler(BaseHTTPRequestHandler):
             "contents": [{"role": "user", "parts": parts}],
             "generationConfig": {
                 "temperature": 0.1,
-                "maxOutputTokens": 32768,
+                "maxOutputTokens": 65536,
                 "responseMimeType": "application/json",
             },
         }
@@ -5297,7 +5296,6 @@ class Handler(BaseHTTPRequestHandler):
             "sourceProvider": "gemini",
             "sourceModel": GEMINI_MODEL,
             "sourceFilesHash": source_files_hash,
-            "geminiResponse": response_text,
             "ocrWarnings": [],
             "requiresManualReview": False,
             "ocrParts": 0,
