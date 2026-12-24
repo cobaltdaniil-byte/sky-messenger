@@ -5514,9 +5514,10 @@ class Handler(BaseHTTPRequestHandler):
         source_identity = {
             "title": str(task["title"] or ""),
             "description": str(task["description"] or ""),
-            "discordInstruction": discord_instruction,
             "sourceDocuments": source_documents,
         }
+        if discord_instruction:
+            source_identity["discordInstruction"] = discord_instruction
         source_hash = hashlib.sha256(
             json.dumps(source_identity, ensure_ascii=False, sort_keys=True).encode("utf-8")
         ).hexdigest()
