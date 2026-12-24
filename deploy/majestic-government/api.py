@@ -1802,7 +1802,7 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
                 # English full names are sufficient. This exception is limited
                 # to this named source, never to the attached court-document OCR.
                 notice_tail = clause[len(notification_match.group(0)):]
-                sentence_end = re.search(r"[.!?](?=\\s|$)", notice_tail)
+                sentence_end = re.search(r"[.!?](?=\s|$)", notice_tail)
                 if sentence_end:
                     notice_tail = notice_tail[:sentence_end.start()]
                 for name_match in person_re.finditer(notice_tail):
