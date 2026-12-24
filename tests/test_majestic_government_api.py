@@ -1930,6 +1930,9 @@ class Tests(unittest.TestCase):
         page = (pathlib.Path(__file__).resolve().parents[1]
                 / "deploy" / "majestic-government" / "index.html").read_text(encoding="utf-8")
         self.assertIn("function getConfirmedTaskNoticeRecipients(result)", page)
+        self.assertIn("function getOcrGroundedTaskNoticeRecipients(result)", page)
+        self.assertIn("const namedRecipients = getConfirmedTaskNoticeRecipientRecords(result);", page)
+        self.assertIn("getOcrGroundedTaskNoticeRecipients(result)", page)
         self.assertIn('String(item.kind || "").toLowerCase() !== "person"', page)
         self.assertIn("const noticeRecipients = getConfirmedTaskNoticeRecipients(result);", page)
         self.assertIn("noticeRecipients.forEach((name,index) =>", page)

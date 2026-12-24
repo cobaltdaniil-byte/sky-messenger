@@ -2664,7 +2664,7 @@
         }
 
         const recipients = Array.isArray(analysis.recipients) ? analysis.recipients : [];
-        const namedRecipients = recipients.filter(recipient => String(recipient?.kind || "").toLowerCase() === "person");
+        const namedRecipients = getConfirmedTaskNoticeRecipientRecords(result);
         const unresolvedGroups = recipients.filter(recipient => String(recipient?.kind || "").toLowerCase() !== "person");
         const recipientHeading = document.createElement("div");
         recipientHeading.className = "task-instruction-subhead";
@@ -2737,29 +2737,127 @@
         content.append(section);
       }
 
-      function getConfirmedTaskNoticeRecipients(result) {
+      function isConfirmedTaskNoticeRecipient(item) {
+        if (!item || String(item.kind || "").toLowerCase() !== "person") return false;
+        const name = String(item.name || "").trim();
+        const evidence = String(item.evidence || "").trim();
+        const identityEvidence = String(item.identityEvidence || "").trim();
+        const namePattern = /^[A-Za-z][A-Za-z'-]{2,}(?:\s+[A-Za-z][A-Za-z'-]{2,}){1,2}$/;
+        const keyName = name.toLocaleLowerCase("en-US");
+        const nameIsGrounded = evidence.toLocaleLowerCase("en-US").includes(keyName) ||
+          identityEvidence.toLocaleLowerCase("en-US").includes(keyName);
+        return namePattern.test(name) && nameIsGrounded &&
+          /(?:уведом|извест|направ|отправ|вруч|сообщ|переда)/iu.test(evidence);
+      }
+
+      function getOcrGroundedTaskNoticeRecipients(result) {
+        const analysis = result?.instructionAnalysis;
+        if (!analysis || result?.instructionAnalysisError) return [];
+        const actions = Array.isArray(analysis.actions) ? analysis.actions : [];
+        const instruction = actions.find(action => {
+          const quote = String(action?.evidence || "");
+          const responsible = String(action?.responsible || "");
+          return /(?:уведом|извест|направ|отправ|вруч|сообщ|переда)/iu.test(quote) &&
+            /(?:истц[а-яё]*|plaintiff)/iu.test(quote) &&
+            /(?:ответчик[а-яё]*|defendant)/iu.test(quote) &&
+            /(?:\bUSSS\b|секретн[а-яё]*\s+служб[а-яё]*|судебн[а-яё]*\s+пристав[а-яё]*)/iu.test(quote + " " + responsible);
+        });
+        if (!instruction) return [];
+
+        const documents = Array.isArray(result.sourceDocuments) ? result.sourceDocuments : [];
+        const sourceTexts = documents
+          .map(item => String(item?.text || ""))
+          .filter(text => text.trim());
+        if (!sourceTexts.length) return [];
+
+        const personPattern = "[A-Z][A-Za-z'-]{2,}\\s+[A-Z][A-Za-z'-]{2,}";
+        const plaintiffPattern = new RegExp(
+          "по\\s+иск[а-яё]*\\s+заявлен[а-яё]*\\s+(" + personPattern + ")",
+          "iu"
+        );
+        const defendantCaptionPattern = new RegExp(
+          "(" + personPattern + ")\\s*[)\\]]?\\s*(?:defendant|ответчик[а-яё]*)\\b",
+          "iu"
+        );
+        const passportBoundaryPattern = /с\s+номером\s+паспорт/iu;
+        const noticeEvidence = String(instruction.evidence || "").trim();
+        const recipients = [];
+
+        for (const sourceText of sourceTexts) {
+          const plaintiff = sourceText.match(plaintiffPattern);
+          if (plaintiff?.[1]) {
+            const name = plaintiff[1].split(/\s+/)
+              .map(word => word.toUpperCase() === word ? word[0] + word.slice(1).toLowerCase() : word)
+              .join(" ");
+            recipients.push({
+              name,
+              kind: "person",
+              reason: "ФИО истца восстановлено по формуле искового заявления; поручение USSS требует уведомить истца.",
+              evidence: noticeEvidence,
+              identityEvidence: plaintiff[0]
+            });
+          }
+
+          let defendant = sourceText.match(defendantCaptionPattern);
+          let identityEvidence = defendant?.[0] || "";
+          if (!defendant?.[1]) {
+            const plaintiffClaim = sourceText.match(plaintiffPattern);
+            if (plaintiffClaim) {
+              const afterClaim = sourceText.slice(plaintiffClaim.index + plaintiffClaim[0].length);
+              const toParty = afterClaim.match(/\bк\b([\s\S]{0,220})/iu);
+              if (toParty) {
+                const beforePassport = toParty[1].split(passportBoundaryPattern)[0];
+                const candidates = [...beforePassport.matchAll(new RegExp(personPattern, "giu"))];
+                const last = candidates[candidates.length - 1];
+                if (last) {
+                  defendant = [last[0], last[0]];
+                  const identityStart = plaintiffClaim.index;
+                  const identityEnd = plaintiffClaim.index + plaintiffClaim[0].length +
+                    toParty.index + toParty[0].length - toParty[1].length + last.index + last[0].length;
+                  identityEvidence = sourceText.slice(identityStart, identityEnd).trim();
+                }
+              }
+            }
+          }
+          if (defendant?.[1]) {
+            const name = defendant[1].split(/\s+/)
+              .map(word => word.toUpperCase() === word ? word[0] + word.slice(1).toLowerCase() : word)
+              .join(" ");
+            recipients.push({
+              name,
+              kind: "person",
+              reason: "ФИО ответчика подтверждено шапкой дела или конструкцией искового заявления; поручение USSS требует уведомить ответчика.",
+              evidence: noticeEvidence,
+              identityEvidence
+            });
+          }
+        }
+        const unique = new Map();
+        for (const item of recipients) {
+          const key = item.name.toLocaleLowerCase("en-US");
+          if (!unique.has(key) && isConfirmedTaskNoticeRecipient(item)) unique.set(key, item);
+        }
+        return [...unique.values()];
+      }
+
+      function getConfirmedTaskNoticeRecipientRecords(result) {
         const analysis = result?.instructionAnalysis;
         if (!analysis || result?.instructionAnalysisError) return [];
         const raw = Array.isArray(analysis.recipients) ? analysis.recipients : [];
+        const merged = [];
         const seen = new Set();
-        const names = [];
-        raw.forEach(item => {
-          if (!item || String(item.kind || "").toLowerCase() !== "person") return;
-          const name = String(item.name || "").trim();
-          const evidence = String(item.evidence || "").trim();
-          const identityEvidence = String(item.identityEvidence || "").trim();
-          const namePattern = /^[A-Za-z][A-Za-z'-]{2,}(?:\s+[A-Za-z][A-Za-z'-]{2,}){1,2}$/;
-          const keyName = name.toLocaleLowerCase("en-US");
-          const nameIsGrounded = evidence.toLocaleLowerCase("en-US").includes(keyName) ||
-            identityEvidence.toLocaleLowerCase("en-US").includes(keyName);
-          if (!namePattern.test(name) || !nameIsGrounded) return;
-          if (!/(?:уведом|извест|направ|отправ|вруч|сообщ|переда)/iu.test(evidence)) return;
-          const key = name.toLocaleLowerCase("en-US");
-          if (seen.has(key)) return;
+        for (const item of [...raw, ...getOcrGroundedTaskNoticeRecipients(result)]) {
+          if (!isConfirmedTaskNoticeRecipient(item)) continue;
+          const key = String(item.name || "").trim().toLocaleLowerCase("en-US");
+          if (!key || seen.has(key)) continue;
           seen.add(key);
-          names.push(name);
-        });
-        return names;
+          merged.push(item);
+        }
+        return merged;
+      }
+
+      function getConfirmedTaskNoticeRecipients(result) {
+        return getConfirmedTaskNoticeRecipientRecords(result).map(item => item.name);
       }
 
       function getUnresolvedTaskNoticeGroups(result) {
