@@ -971,11 +971,15 @@ test("classic parser bootstrap reports missing bundle and deduplicates task-list
   assert.equal((page.match(/function loadTaskCenter\(\)/g) || []).length, 1);
 });
 
-test("incomplete saved OCR analyses are reprocessed after the task OCR version changes", () => {
+test("saved Gemini OCR is reused without a second request when parser versions change", () => {
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
+  const api = readFileSync(new URL("../deploy/majestic-government/api.py", import.meta.url), "utf8");
   assert.match(page, /const TASK_OCR_VERSION = "20261224-gemini-single-response-v1"/);
-  assert.match(page, /saved\.analysis\.ocrVersion !== TASK_OCR_VERSION/);
-  assert.match(page, /rebuildFromSources: true/);
+  assert.doesNotMatch(page, /saved\.analysis\.ocrVersion !== TASK_OCR_VERSION/);
+  assert.doesNotMatch(page, /archiveOnly: true/);
+  assert.match(page, /archiveWarning/);
+  assert.match(api, /cached_analysis\.get\("sourceFilesHash"\) == source_files_hash/);
+  assert.doesNotMatch(api, /cached_analysis\.get\("sourceFilesHash"\) == source_files_hash\s+and cached_analysis\.get\("sourceDocuments"\)/);
 });
 
 
