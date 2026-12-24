@@ -65,7 +65,7 @@ class DiscordIntakeTests(unittest.TestCase):
             channel=channel,
             author=author,
             message_snapshots=[snapshot],
-            content="",
+            content="Что требуется выполнить: проверить реквизиты постановления и выделить прямые поручения USSS.",
             attachments=[],
             embeds=[],
             created_at=datetime(2026, 12, 24, tzinfo=timezone.utc),
@@ -81,7 +81,12 @@ class DiscordIntakeTests(unittest.TestCase):
         self.assertEqual(len(payload["files"]), 1)
         self.assertEqual(payload["files"][0]["documentName"], "court-order.pdf")
         self.assertEqual(base64.b64decode(payload["files"][0]["fileBase64"]), b"%PDF-1.7")
-        self.assertIn("Case SC 811/03", payload["description"])
+        self.assertEqual(
+            payload["instructionText"],
+            "Case SC 811/03\\n\\nЧто требуется выполнить: проверить реквизиты постановления и выделить прямые поручения USSS.",
+        )
+        self.assertIn("Источник: Discord", payload["description"])
+        self.assertNotIn("Что требуется выполнить:", payload["description"])
 
     def test_text_only_message_becomes_a_txt_source_document(self):
         message = SimpleNamespace(
@@ -105,6 +110,7 @@ class DiscordIntakeTests(unittest.TestCase):
             base64.b64decode(payload["files"][0]["fileBase64"]).decode("utf-8"),
             "Новый иск. Дело SC 811/03.",
         )
+        self.assertEqual(payload["instructionText"], "Новый иск. Дело SC 811/03.")
 
     def test_safe_filename_rejects_unsupported_extensions_and_paths(self):
         self.assertEqual(discord_intake.safe_filename("../../case image.jpg"), "case image.jpg")
