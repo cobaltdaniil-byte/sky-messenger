@@ -1832,7 +1832,7 @@
           sourceStrip.append(field);
           return { field, value };
         };
-        if (taskSourceName) addSourceField("Источник", taskSourceName, "task-source-origin");
+        if (taskSourceName) addSourceField("Источник", taskSourceName.replace(/,?\s*канал приёма\s*/iu, ", "), "task-source-origin");
         if (taskSourceDate) addSourceField("Дата", formatSourceDate(taskSourceDate), "task-source-date");
         if (taskForwardedBy) addSourceField("Переслал", taskForwardedBy, "task-source-forwarder");
         if (taskSourceUrl) {
@@ -1902,6 +1902,7 @@
           noticePanel.hidden = false;
           noticePanel.dataset.analysisReady = "false";
           noticeStatus.textContent = "Подготавливаем повторное чтение оригинальных файлов…";
+          initialAnalysisBar.replaceChildren(noticeStatus,noticeExpandToggle);
           noticeContent.replaceChildren(initialAnalysisBar);
           try {
             if (typeof window.__majesticAnalyzeTaskCard !== "function") {
