@@ -1443,7 +1443,7 @@ def _task_instruction_recipient_has_confirmed_identity(item: dict) -> bool:
     if item.get("explicitTaskField") is True:
         return bool(name_key in evidence.casefold())
     has_notice_verb = bool(re.search(
-        r"(?:уведом|извест|направ|отправ|вруч|сообщ|переда)", evidence, re.IGNORECASE
+        r"(?:уведом|извест|извещ|оповест|информ|предупреж|направ|отправ|вруч|сообщ|переда|довести\s+до\s+сведени)", evidence, re.IGNORECASE
     ))
     return bool(name_is_grounded and has_notice_verb)
 
@@ -1531,7 +1531,7 @@ def _validate_task_instruction_analysis(raw: dict, source_text: str) -> dict | N
             if normalized_name not in source or not quote_is_grounded(evidence):
                 continue
             has_notice_verb = bool(re.search(
-                r"(?:уведом|извест|направ|отправ|вруч|сообщ|переда)", normalized_evidence
+                r"(?:уведом|извест|извещ|оповест|информ|предупреж|направ|отправ|вруч|сообщ|переда|довести\s+до\s+сведени)", normalized_evidence
             ))
             if not has_notice_verb:
                 continue
@@ -1671,8 +1671,8 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
     person_pattern = r"[A-Z][A-Za-z'-]{2,}\s+[A-Z][A-Za-z'-]{2,}"
     person_re = re.compile(person_pattern)
     notification_re = re.compile(
-        r"(?:уведомить|уведомлять|известить|извещать|оповестить|сообщить|"
-        r"направить\s+уведомление|поставить\s+в\s+известность|"
+        r"(?:уведом\w*|извест\w*|извещ\w*|оповест\w*|информир\w*|предупрежд\w*|сообщ\w*|"
+        r"довести\s+до\s+сведени[яе]|направить\s+уведомление|поставить\s+в\s+известность|"
         r"notify|inform|serve\s+notice)\b",
         re.IGNORECASE,
     )
@@ -2074,7 +2074,7 @@ def _repair_task_instruction_analysis(analysis: dict, source_documents: list[dic
     if not isinstance(actions, list):
         actions = []
     notice_action_pattern = re.compile(
-        r"(?:уведом\w*|извест\w*|извещ\w*|notify|inform|serve\s+notice)",
+        r"(?:уведом\w*|извест\w*|извещ\w*|оповест\w*|информир\w*|предупрежд\w*|notify|inform|serve\s+notice)",
         re.IGNORECASE,
     )
     if not any(
