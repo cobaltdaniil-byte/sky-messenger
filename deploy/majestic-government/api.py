@@ -1445,7 +1445,12 @@ def _task_instruction_recipient_has_confirmed_identity(item: dict) -> bool:
     has_notice_verb = bool(re.search(
         r"(?:уведом|извест|извещ|оповест|информ|предупреж|направ|отправ|вруч|сообщ|переда|довести\s+до\s+сведени)", evidence, re.IGNORECASE
     ))
-    return bool(name_is_grounded and has_notice_verb)
+    has_negated_notice = bool(re.search(
+        r"\bне\s+(?:(?:нужно|надо|требуется|следует|должен|должна|должно)\s+)?"
+        r"(?:уведом|извест|извещ|оповест|информ|предупреж|сообщ)",
+        evidence, re.IGNORECASE
+    ))
+    return bool(name_is_grounded and has_notice_verb and not has_negated_notice)
 
 
 def _merge_grounded_task_notice_recipients(existing: list, grounded: list) -> list:
@@ -1533,7 +1538,12 @@ def _validate_task_instruction_analysis(raw: dict, source_text: str) -> dict | N
             has_notice_verb = bool(re.search(
                 r"(?:уведом|извест|извещ|оповест|информ|предупреж|направ|отправ|вруч|сообщ|переда|довести\s+до\s+сведени)", normalized_evidence
             ))
-            if not has_notice_verb:
+            has_negated_notice = bool(re.search(
+                r"\bне\s+(?:(?:нужно|надо|требуется|следует|должен|должна|должно)\s+)?"
+                r"(?:уведом|извест|извещ|оповест|информ|предупреж|сообщ)",
+                normalized_evidence,
+            ))
+            if not has_notice_verb or has_negated_notice:
                 continue
             # Usually the instruction quote must include the recipient's exact
             # name. When OCR damaged a name in the operative paragraph, allow a
@@ -1789,6 +1799,13 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
     for document_index, document in enumerate(documents):
         for notification_match in notification_re.finditer(document):
             prefix = document[max(0, notification_match.start() - 260):notification_match.start()]
+            negation_prefix = document[max(0, notification_match.start() - 90):notification_match.start()]
+            if re.search(
+                r"\bне\s+(?:(?:нужно|надо|требуется|следует|должен|должна|должно)\s+)?$",
+                negation_prefix,
+                re.IGNORECASE,
+            ):
+                continue
             clause = document[notification_match.start():notification_match.start() + 1800]
             sentence_end = re.search(r"\.(?=\s+(?:[A-ZА-ЯЁ]|\())", clause)
             if sentence_end:
