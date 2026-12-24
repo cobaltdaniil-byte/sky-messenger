@@ -2249,7 +2249,7 @@ def _repair_task_instruction_analysis(analysis: dict, source_documents: list[dic
         ]
         grounded_recipients = [
             item for item in grounded_recipients
-            if item.get("role") == "discord_instruction"
+            if str(item.get("role") or "").startswith("discord_instruction")
             or not conflicts_with_primary_instruction(item)
         ]
 
