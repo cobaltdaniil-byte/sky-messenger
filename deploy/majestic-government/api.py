@@ -6032,6 +6032,30 @@ class Handler(BaseHTTPRequestHandler):
                 "message": "Задание опубликовано и добавлено в кабинеты выбранных сотрудников.",
             })
             return
+        task_gemini_documents_match = re.fullmatch(r"/api/tasks/(\d+)/gemini-documents", path)
+        if task_gemini_documents_match:
+            user = self.require_user()
+            if not user:
+                return
+            try:
+                with GEMINI_DOCUMENT_ANALYSIS_LOCK:
+                    result = self.get_or_create_gemini_document_analysis(
+                        int(task_gemini_documents_match.group(1)), int(user["id"])
+                    )
+            except ValueError as exc:
+                self.send_json(400, {"error": str(exc)})
+                return
+            except Exception as exc:
+                print("MAJESTIC_GEMINI_DOCUMENT_ANALYSIS_ERROR=" + type(exc).__name__, flush=True)
+                self.send_json(503, {
+                    "error": "Gemini не смог обработать вложения: " + str(exc)[:240]
+                })
+                return
+            if result is None:
+                self.send_json(404, {"error": "Задание не найдено или не назначено вам."})
+                return
+            self.send_json(200, result)
+            return
         task_instruction_match = re.fullmatch(r"/api/tasks/(\d+)/instruction-analysis", path)
         if task_instruction_match:
             user = self.require_user()
