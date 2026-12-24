@@ -637,7 +637,14 @@ export function parseCourtDocuments(sourceText) {
 
   // Read only numbered operative clauses after the court's ruling heading.
   const operativeMatch = text.match(/(?:ОПРЕДЕЛИЛ|ПОСТАНОВИЛ|РЕШИЛ)\s*:?\s*([\s\S]*)/i);
-  const operativeText = operativeMatch?.[1] ?? "";
+  // Some document screenshots begin in the middle of the operative section and
+  // contain only a numbered command. Recover that self-contained clause when the
+  // heading is outside the crop; the assignee/action filters below still apply.
+  const standaloneOperativeMatch = text.match(
+    /(?:^|\n)\s*\d{1,2}[.)]\s*(?=(?:поруч[а-яё]*|обяз[а-яё]*|предпис[а-яё]*|возлож[а-яё]*|уведом[а-яё]*|извест[а-яё]*|оповест[а-яё]*|сообщ[а-яё]*|направ[а-яё]*|перед[а-яё]*))/imu
+  );
+  const operativeText = operativeMatch?.[1] ??
+    (standaloneOperativeMatch ? text.slice(standaloneOperativeMatch.index) : "");
   const pointMarkers = [...operativeText.matchAll(/(?:^|\s)(\d{1,2})[.)]\s*/g)];
   const operativePoints = pointMarkers.map((match, index) => {
     const start = match.index + match[0].length;
