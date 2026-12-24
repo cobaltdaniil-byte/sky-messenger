@@ -5213,9 +5213,8 @@ class Handler(BaseHTTPRequestHandler):
                 "сохраняя русский и английский языки, латинское написание ФИО, цифры, дефисы, номера дела и акта, "
                 "даты, заголовки, подписи, нумерацию и исходный порядок страниц. Не исправляй номера по догадке. "
                 "Если фрагмент физически не читается, поставь [неразборчиво]. "
-                "Верни ровно одну запись на каждый файл в том же порядке и с точным исходным именем. "
-                "Ответ — только JSON: {\"documents\":[{\"name\":\"точное имя файла\",\"text\":\"полный текст\"}]}. "
-                "Не добавляй Markdown, комментарии или дополнительные поля."
+                "Для каждого исходного файла укажи его точное имя и полный распознанный текст, в исходном порядке. "
+                "Следуй предоставленной JSON-схеме ответа; не добавляй Markdown и комментарии."
             )
         }]
         for file_path, name, mime_type in prepared:
@@ -5223,9 +5222,33 @@ class Handler(BaseHTTPRequestHandler):
         request_payload = {
             "contents": [{"role": "user", "parts": parts}],
             "generationConfig": {
-                "temperature": 0.1,
                 "maxOutputTokens": 65536,
                 "responseMimeType": "application/json",
+                "responseJsonSchema": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "documents": {
+                            "type": "ARRAY",
+                            "items": {
+                                "type": "OBJECT",
+                                "properties": {
+                                    "name": {
+                                        "type": "STRING",
+                                        "description": "Exact original attachment filename."
+                                    },
+                                    "text": {
+                                        "type": "STRING",
+                                        "description": "Full legible source text in original order; mark unreadable fragments instead of guessing."
+                                    }
+                                },
+                                "required": ["name", "text"],
+                                "propertyOrdering": ["name", "text"]
+                            }
+                        }
+                    },
+                    "required": ["documents"],
+                    "propertyOrdering": ["documents"]
+                }
             },
         }
         request = urllib.request.Request(
@@ -5967,6 +5990,9 @@ class Handler(BaseHTTPRequestHandler):
             if not user:
                 return
             try:
+                request_data = self.read_json()
+                if not isinstance(request_data, dict):
+                    raise ValueError("Неверный формат запроса Gemini.")
                 with GEMINI_DOCUMENT_ANALYSIS_LOCK:
                     result = self.get_or_create_gemini_document_analysis(
                         int(task_gemini_documents_match.group(1)), int(user["id"])
