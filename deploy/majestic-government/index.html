@@ -1180,7 +1180,7 @@
     }
 
   
-    /* Match the task-instruction summary to the dark notification cards in the staff portal. */
+    /* Keep the summary shell dark while its individual instruction cards stay light. */
     body.has-session #view-tasks .task-instruction-summary {
       border: 1px solid #343b4d;
       border-radius: 11px;
@@ -1189,10 +1189,36 @@
     }
     body.has-session #view-tasks .task-instruction-summary-title,
     body.has-session #view-tasks .task-instruction-subhead {
-      color: #dce2ee;
+      color: #f1d7e1;
     }
-    body.has-session #view-tasks .task-instruction-summary-toggle {
-      color: #f0a8c0;
+    body.has-session #view-tasks .task-instruction-summary-toggle,
+    body.has-session #view-tasks .task-discord-instruction-toggle {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 34px;
+      padding: 0 14px;
+      border: 1px solid #ff2a73;
+      border-radius: 9px;
+      background: linear-gradient(110deg,#ff2a73,#d9004b);
+      color: #fff;
+      font-size: 11px;
+      font-weight: 850;
+      line-height: 1;
+      text-decoration: none;
+      white-space: nowrap;
+      box-shadow: 0 6px 16px rgba(255,0,85,.22);
+      transition: filter .16s ease, box-shadow .16s ease, transform .16s ease;
+    }
+    body.has-session #view-tasks .task-instruction-summary-toggle:hover,
+    body.has-session #view-tasks .task-discord-instruction-toggle:hover {
+      filter: brightness(1.07);
+      box-shadow: 0 8px 20px rgba(255,0,85,.30);
+    }
+    body.has-session #view-tasks .task-instruction-summary-toggle:focus-visible,
+    body.has-session #view-tasks .task-discord-instruction-toggle:focus-visible {
+      outline: 3px solid rgba(255,42,115,.28);
+      outline-offset: 2px;
     }
     body.has-session #view-tasks .task-instruction-refresh {
       border-color: #434c60;
@@ -1208,27 +1234,36 @@
       color: #e0e5ef;
     }
     body.has-session #view-tasks .task-instruction-item {
-      border-color: #343b4d;
-      border-radius: 12px;
-      background: linear-gradient(150deg,#1d2232,#191e2c);
+      border: 1px solid #e8e2e7;
+      border-radius: 10px;
+      background: #fff;
+      box-shadow: 0 3px 10px rgba(12,16,28,.08);
     }
     body.has-session #view-tasks .task-instruction-item-title {
-      color: #e0e5ef;
+      color: #302833;
     }
     body.has-session #view-tasks .task-instruction-item-detail {
-      color: #c1c9d7;
+      color: #625b64;
     }
     body.has-session #view-tasks .task-instruction-item-meta {
-      color: #a9b3c5;
+      color: #8b6575;
     }
     body.has-session #view-tasks .task-instruction-evidence {
-      border-left-color: #59647a;
-      color: #aeb8c9;
+      border-left-color: #e8b6c7;
+      color: #81747c;
     }
     body.has-session #view-tasks .task-instruction-empty {
-      border: 1px solid #343b4d;
-      background: #242b3a;
-      color: #c1c9d7;
+      border: 1px solid #f0c5d2;
+      background: #fff;
+      color: #625b64;
+    }
+    body.has-session #view-tasks .task-source-label {
+      font-size: 11px;
+    }
+    body.has-session #view-tasks .task-source-value,
+    body.has-session #view-tasks .task-source-link {
+      font-size: 12px;
+      line-height: 1.5;
     }
 
   </style>

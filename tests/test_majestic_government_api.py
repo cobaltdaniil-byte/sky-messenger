@@ -2013,14 +2013,21 @@ class Tests(unittest.TestCase):
         self.assertIn('["Разъяснения участникам", parsed.participantClarifications]', page)
 
 
-    def test_task_instruction_summary_uses_dark_notification_card_theme(self):
+    def test_task_instruction_summary_has_dark_shell_white_inner_cards_and_pink_toggle_buttons(self):
         page = (pathlib.Path(__file__).resolve().parents[1]
                 / "deploy" / "majestic-government" / "index.html").read_text(encoding="utf-8")
         self.assertIn("body.has-session #view-tasks .task-instruction-summary {", page)
         self.assertIn("background: #1b2030;", page)
         self.assertIn("border: 1px solid #343b4d;", page)
         self.assertIn("body.has-session #view-tasks .task-instruction-item {", page)
-        self.assertIn("background: linear-gradient(150deg,#1d2232,#191e2c);", page)
+        self.assertIn("background: #fff;", page)
+        self.assertIn("color: #302833;", page)
+        self.assertIn("body.has-session #view-tasks .task-instruction-summary-toggle,", page)
+        self.assertIn("background: linear-gradient(110deg,#ff2a73,#d9004b);", page)
+        self.assertIn("color: #fff;", page)
+        self.assertIn("body.has-session #view-tasks .task-source-label {", page)
+        self.assertIn("body.has-session #view-tasks .task-source-link {", page)
+        self.assertIn("font-size: 12px;", page)
         self.assertIn("body.has-session #view-tasks .task-instruction-summary-text {", page)
 
 
