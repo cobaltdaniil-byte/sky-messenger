@@ -2299,5 +2299,48 @@ class Tests(unittest.TestCase):
         self.assertIn("ответчика", michael["evidence"].lower())
         self.assertIn("defendant", michael["identityEvidence"].lower())
 
+    def test_dc828_04_does_not_infer_notice_recipient_from_motion_author(self):
+        source_text = (
+            "ОПРЕДЕЛЕНИЕ № DC-828-04. Дело № DC-828. "
+            "Ходатайство федерального прокурора Nero Cardero от 23 декабря 2026 года "
+            "удовлетворить в полном объёме. "
+            "Приобщить к материалам дела № DC-828 делопроизводство "
+            "№ DJA-NC-127912-07 от 23 декабря 2026 года и представленные с ним "
+            "материалы уголовного дела. "
+            "Принять представленные документы в качестве результатов проверки. "
+            "Признать судебное поручение о проведении проверки и представлении "
+            "её результатов, данное определением № DC-828-01 от 19 декабря 2026 года, "
+            "исполненным."
+        )
+
+        # A prosecutor named as the author of a motion is not a notice recipient.
+        grounded = service._extract_grounded_task_notice_recipients([
+            {"name": "DC-828-04.png", "text": source_text},
+        ])
+        self.assertEqual(grounded, [])
+
+        # Even a model candidate with a perfectly quoted name must be rejected
+        # when its evidence quote contains no explicit notice/delivery direction.
+        candidate = service._validate_task_instruction_analysis(
+            {
+                "summary": "Суд удовлетворил ходатайство и приобщил материалы проверки.",
+                "actions": [],
+                "recipients": [{
+                    "name": "Nero Cardero",
+                    "kind": "person",
+                    "explicit_notice": True,
+                    "reason": "Упомянут как федеральный прокурор.",
+                    "evidence": (
+                        "Ходатайство федерального прокурора Nero Cardero "
+                        "от 23 декабря 2026 года удовлетворить в полном объёме."
+                    ),
+                }],
+                "uncertainties": [],
+            },
+            source_text,
+        )
+        self.assertIsNotNone(candidate)
+        self.assertEqual(candidate["recipients"], [])
+
 if __name__ == "__main__":
     unittest.main()
