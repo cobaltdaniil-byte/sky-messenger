@@ -2886,6 +2886,13 @@ class Tests(unittest.TestCase):
         self.assertIn('instructionField.value.replaceWith(instructionToggle);', page)
         self.assertNotIn('analysis.originalInstruction', page)
         self.assertIn('summaryHeading.textContent = "Как ИИ понял поручение";', page)
+        self.assertIn('toggle.textContent = "Показать всё";', page)
+        self.assertIn('body.hidden = true;', page)
+        self.assertIn('body.hidden = !expanded;', page)
+        self.assertIn('toggle.textContent = expanded ? "Свернуть" : "Показать всё";', page)
+        self.assertIn('toggle.setAttribute("aria-expanded", String(expanded));', page)
+        self.assertIn('section.append(head, body);', page)
+        self.assertIn('body.append(summaryHeading, summary);', page)
 
     def test_explicit_names_in_task_field_are_recipients_without_document_notice_clause(self):
         employee, _ = self.register()
