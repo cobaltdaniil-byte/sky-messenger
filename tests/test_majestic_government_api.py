@@ -2528,6 +2528,47 @@ if __name__ == "__main__":
         for name in ("Itto Divine", "Walis Makleon", "Ismail Immortal", "Sergi Cardero", "Nik Morn"):
             self.assertIn("уведомить", by_name[name]["evidence"].lower(), name)
 
+    def test_grounded_notice_fallback_resolves_generic_party_roles_from_caption_and_claim_text(self):
+        documents = [
+            {
+                "name": "SC-813-02_01.png",
+                "text": (
+                    "SC/813/02 (Rev. 23/12/2026) / Order / Sheet 1 UNITED STATES SUPREME COURT "
+                    "State of San Andreas ITTO DIVINE ) has, oS У. ) Case No. SC/813/02 "
+                    "MICHAEL IMMORTAL ) Defendant ) "
+                    "Верховный судья штата San Andreas Mikhail Cobra с номером паспорта №34137, "
+                    "рассмотрев ходатайство Itto Divine с номером паспорта №206724 об отказе "
+                    "от исковых требований в связи с примирением сторон и прекращении "
+                    "производства по административному делу №813 по исковому заявлению "
+                    "Itto Divine к заместителю Шефа Полицейского департамента Лос-Сантоса "
+                    "Michael Immortal с номером паспорта №258655."
+                ),
+            },
+            {
+                "name": "SC-813-02_06.png",
+                "text": (
+                    "SC/813/02 (Rev. 23/12/2026) / Order / Sheet 6 "
+                    "Обязать судебных приставов в лице агентов Секретной службы "
+                    "Соединенных Штатов Америки (USSS) в течение 24 (двадцати четырех) "
+                    "часов с момента официального опубликования настоящего определения "
+                    "уведомить истца и ответчика о прекращении производства по делу "
+                    "и содержании настоящего определения."
+                ),
+            },
+        ]
+
+        recipients = service._extract_grounded_task_notice_recipients(documents)
+        by_name = {item["name"]: item for item in recipients}
+
+        self.assertEqual(set(by_name), {"Itto Divine", "Michael Immortal"})
+        self.assertEqual(by_name["Itto Divine"]["kind"], "person")
+        self.assertIn("истца", by_name["Itto Divine"]["evidence"].lower())
+        self.assertIn("искoвому заявлению".replace("o", "о"), by_name["Itto Divine"]["identityEvidence"].lower())
+        self.assertEqual(by_name["Michael Immortal"]["kind"], "person")
+        self.assertIn("ответчика", by_name["Michael Immortal"]["evidence"].lower())
+        self.assertIn("defendant", by_name["Michael Immortal"]["identityEvidence"].lower())
+        self.assertNotIn("Mikhail Cobra", by_name, "The judge is not a notice recipient")
+
     def test_task_instruction_analysis_only_accepts_recipients_with_explicit_notice_quotes(self):
         source = (
             "Описание и инструкция:\n"

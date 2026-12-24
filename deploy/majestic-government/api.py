@@ -1453,7 +1453,10 @@ def _validate_task_instruction_analysis(raw: dict, source_text: str) -> dict | N
                 ):
                     continue
                 cross_reference_roles = (
-                    r"(?:plaintiff|ист(?:ец|ца|цу|це|цом|цы|цов|цам|цами))",
+                    # A civil/administrative claim caption can identify the
+                    # plaintiff through the conventional "иск ... заявление NAME"
+                    # construction even when OCR drops the explicit Plaintiff label.
+                    r"(?:plaintiff|ист(?:ец|ца|цу|це|цом|цы|цов|цам|цами)|иск[а-яё]*\s+заявлен[а-яё]*)",
                     r"(?:defendant|ответчик[а-яё]*)",
                     r"(?:governor|губернатор[а-яё]*)",
                     r"(?:director|директор[а-яё]*)",
@@ -1545,6 +1548,23 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
                 ),
                 re.compile(
                     rf"(?:plaintiff|ист(?:ец|ца|цу|це|цом|цы|цов|цам|цами))\s*[:—-]?\s*(?P<name>{person_pattern})",
+                    re.IGNORECASE,
+                ),
+                # Some OCR pages lose the "Plaintiff" caption label but retain
+                # the party order in "по исковому заявлению NAME к DEFENDANT".
+                re.compile(
+                    rf"(?:по\s+)?иск[а-яё]*\s+заявлен[а-яё]*\s+(?P<name>{person_pattern})",
+                    re.IGNORECASE,
+                ),
+            ]
+        elif role == "defendant":
+            patterns = [
+                re.compile(
+                    rf"(?P<name>{person_pattern})[^\n]{{0,48}}?\b(?:defendant|ответчик[а-яё]*)\b",
+                    re.IGNORECASE,
+                ),
+                re.compile(
+                    rf"(?:defendant|ответчик[а-яё]*)\s*[:—-]?\s*(?P<name>{person_pattern})",
                     re.IGNORECASE,
                 ),
             ]
@@ -1660,11 +1680,22 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
                     re.IGNORECASE,
                 )
                 defendant_tail = tail[:next_role.start()] if next_role else tail
-                for name_match in person_re.finditer(defendant_tail):
+                direct_defendants = list(person_re.finditer(defendant_tail))
+                for name_match in direct_defendants:
                     add_person(
                         name_match.group(0), clause,
                         tail_start + name_match.end(), "defendant"
                     )
+                if not direct_defendants:
+                    # Generic "notify the defendant" language is resolved only
+                    # to one uniquely role-labelled defendant on another page.
+                    identity = identity_for("defendant", document_index)
+                    if identity:
+                        add_person(
+                            identity["name"], clause,
+                            min(len(clause), defendant_role.end() + 90),
+                            "defendant", identity["evidence"]
+                        )
 
             # Governor: skip the state label and place name before reading the
             # two-part personal name.
