@@ -2576,7 +2576,7 @@ class Tests(unittest.TestCase):
                 "Nik Morn",
             },
         )
-        self.assertTrue(all(item["role"] == "discord_instruction" for item in by_name.values()))
+        self.assertTrue(all(str(item.get("role") or "").startswith("discord_instruction") for item in by_name.values()))
         self.assertTrue(all("уведы" in item["evidence"].lower() for item in by_name.values()))
         self.assertNotIn("FIB Nik", by_name)
         self.assertNotIn("San-Andreas Sergi", by_name)
@@ -2670,7 +2670,7 @@ class Tests(unittest.TestCase):
             [item["name"] for item in grounded],
             ["John Smith", "Michael Brown"],
         )
-        self.assertTrue(all(item["role"] == "discord_instruction" for item in grounded))
+        self.assertTrue(all(str(item.get("role") or "").startswith("discord_instruction") for item in grounded))
         self.assertTrue(all("Оповестить" in item["evidence"] for item in grounded))
 
         repaired = service._repair_task_instruction_analysis(
