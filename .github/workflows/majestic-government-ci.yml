@@ -305,7 +305,7 @@ jobs:
               "Обновить распознавание", "window.__majesticAnalyzeTaskCard(task,noticePanel,{force:true})",
               "generated.documentsRead === generated.documentsTotal", "rebuildFromSources: true",
               "majestic:task-analysis-error", "majestic-ai.browser.js", "window.MajesticAI",
-              "20261224-ac-act-number-precedence-v1", "Ожидаем загрузки классического парсера документов",
+              "20261224-sc-heading-act-number-v1", "Ожидаем загрузки классического парсера документов",
               "taskCenterLoadPromise", "loadTaskCenterOnce()",
               "browser_ai_source = re.sub", "atomic_write(browser_ai_path, browser_ai)",
               "/gemini-documents", "get_or_create_gemini_document_analysis",
