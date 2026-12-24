@@ -2173,5 +2173,128 @@ class Tests(unittest.TestCase):
         self.assertEqual(michael["identityEvidence"], "MICHAEL IMMORTAL ) Defendant")
         self.assertTrue(service._task_instruction_recipient_has_confirmed_identity(michael))
 
+    def test_instruction_analysis_endpoint_enriches_one_recipient_cache_from_both_saved_ocr_pages(self):
+        employee, _ = self.register()
+        bootstrap_status, _ = self.bootstrap()
+        self.assertEqual(bootstrap_status, 201)
+        user_id = self.approve_registered_user(employee)
+        description = "Дополнительных инструкций нет. Ознакомьтесь с приложенными документами."
+        status, created = self.call("/api/admin/tasks", {
+            "title": "SC 813/02",
+            "description": description,
+            "files": [{
+                "documentName": "SC-813-02.txt",
+                "fileBase64": base64.b64encode(b"SC 813/02").decode("ascii"),
+            }],
+            "assignToAll": False,
+            "userIds": [user_id],
+        })
+        self.assertEqual(status, 201, created)
+        task_id = created["task"]["id"]
+
+        first_page = (
+            "SC/813/02 (Rev. 23/12/2026) / Order / Sheet 1 UNITED STATES SUPREME COURT "
+            "State of San Andreas ITTO DIVINE ) has, oS У. ) Case No. SC/813/02 "
+            "MICHAEL IMMORTAL ) Defendant ) "
+            "Верховный судья штата San Andreas Mikhail Cobra с номером паспорта №34137, "
+            "рассмотрев ходатайство Itto Divine с номером паспорта №206724 об отказе "
+            "от исковых требований в связи с примирением сторон и прекращении "
+            "производства по административному делу №813 по исковому заявлению "
+            "Itto Divine к заместителю Шефа Полицейского департамента Лос-Сантоса "
+            "Michael Immortal с номером паспорта №258655 о признании незаконными "
+            "решения и действий должностного лица."
+        )
+        sixth_page = (
+            "SC/813/02 (Rev. 23/12/2026) / Order / Sheet 6 "
+            "Обязать судебных приставов в лице агентов Секретной службы "
+            "Соединенных Штатов Америки (USSS) в течение 24 (двадцати четырех) "
+            "часов с момента официального опубликования настоящего определения "
+            "уведомить истца и ответчика о прекращении производства по делу "
+            "и содержании настоящего определения."
+        )
+        source_documents = [
+            {"name": "SC-813-02_01.png", "text": first_page},
+            {"name": "SC-813-02_06.png", "text": sixth_page},
+        ]
+
+        self.cookies = {}
+        login_status, login = self.call("/api/auth/login", {
+            "username": employee["username"], "password": employee["password"]
+        })
+        self.assertEqual(login_status, 200, login)
+        save_status, saved = self.call(f"/api/tasks/{task_id}/analysis", {
+            "analysis": {
+                "documentsRead": 2,
+                "documentsTotal": 2,
+                "parsed": {
+                    "caseNumber": "SC 813",
+                    "actNumber": "SC 813/02",
+                    "actDate": "23.12.2026",
+                    "court": "Верховный",
+                    "documentType": "определение",
+                },
+                "recipients": [],
+                "officeContacts": [],
+                "sourceDocuments": source_documents,
+                "ocrVersion": "integration-test",
+            }
+        })
+        self.assertEqual(save_status, 200, saved)
+
+        with service.connect_db() as db:
+            task_row = db.execute(
+                "SELECT title, description FROM staff_tasks WHERE id = ?", (task_id,)
+            ).fetchone()
+            source_row = db.execute(
+                "SELECT analysis_json FROM staff_task_notice_analyses WHERE task_id = ?",
+                (task_id,),
+            ).fetchone()
+            archived = json.loads(source_row["analysis_json"])
+            archived_sources = archived["sourceDocuments"]
+            source_identity = {
+                "title": str(task_row["title"] or ""),
+                "description": str(task_row["description"] or ""),
+                "sourceDocuments": archived_sources,
+            }
+            source_hash = hashlib.sha256(
+                json.dumps(source_identity, ensure_ascii=False, sort_keys=True).encode("utf-8")
+            ).hexdigest()
+            cached_analysis = {
+                "summary": "Уведомить истца и ответчика о прекращении производства.",
+                "actions": [],
+                "recipients": [{
+                    "name": "Itto Divine",
+                    "kind": "person",
+                    "reason": "Имя подтверждено OCR.",
+                    "evidence": "уведомить истца и ответчика о прекращении производства по делу",
+                    "identityEvidence": "по исковому заявлению Itto Divine",
+                }],
+                "uncertainties": [],
+            }
+            db.execute(
+                """INSERT INTO staff_task_instruction_analyses
+                   (task_id, source_hash, analysis_json, created_at, created_by)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (
+                    task_id,
+                    source_hash,
+                    json.dumps(cached_analysis, ensure_ascii=False, separators=(",", ":")),
+                    1234567890,
+                    user_id,
+                ),
+            )
+
+        result_status, result = self.call(
+            f"/api/tasks/{task_id}/instruction-analysis", {"refresh": False}
+        )
+        self.assertEqual(result_status, 200, result)
+        self.assertTrue(result.get("cached"))
+        names = [item["name"] for item in result["analysis"]["recipients"]]
+        self.assertEqual(names, ["Itto Divine", "Michael Immortal"])
+        michael = result["analysis"]["recipients"][1]
+        self.assertEqual(michael["kind"], "person")
+        self.assertIn("ответчика", michael["evidence"].lower())
+        self.assertIn("defendant", michael["identityEvidence"].lower())
+
 if __name__ == "__main__":
     unittest.main()
