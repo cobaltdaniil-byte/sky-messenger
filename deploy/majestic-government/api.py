@@ -1375,6 +1375,48 @@ def _normalized_task_source_text(value: str) -> str:
     return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", str(value or ""))).casefold().strip()
 
 
+def _extract_task_field_notice_recipients(description: str) -> list[dict]:
+    """Treat full names explicitly listed in the task's dedicated name field as recipients."""
+    name_pattern = r"[A-Z][A-Za-z'-]{2,}\s+[A-Z][A-Za-z'-]{2,}"
+    name_re = re.compile(name_pattern)
+    recipients = []
+    seen = set()
+    for raw_line in str(description or "").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        line = re.sub(
+            r"^(?:адресаты|получатели|кому\s+направить(?:\s+уведомления?)?)\s*[:：]\s*",
+            "",
+            line,
+            flags=re.IGNORECASE,
+        )
+        line = re.sub(r"^[\s>*•-]+", "", line).strip()
+        matches = list(name_re.finditer(line))
+        if not matches:
+            continue
+        remainder = name_re.sub("", line)
+        if re.sub(r"[\s,;|/·—–-]", "", remainder):
+            continue
+        for match in matches:
+            name = " ".join(match.group(0).split())
+            key = name.casefold()
+            if key in seen:
+                continue
+            evidence = f"ФИО указано в отдельном поле задания: {name}"
+            recipients.append({
+                "name": name,
+                "kind": "person",
+                "explicit_notice": True,
+                "explicitTaskField": True,
+                "reason": "Имя и фамилия прямо указаны в поле адресатов задания.",
+                "evidence": evidence,
+                "role": "task_field",
+            })
+            seen.add(key)
+    return recipients
+
+
 def _task_instruction_recipient_has_confirmed_identity(item: dict) -> bool:
     """Mirror the staff UI's minimum evidence checks for a cached personal recipient."""
     if not isinstance(item, dict) or str(item.get("kind") or "").lower() != "person":
@@ -1387,6 +1429,8 @@ def _task_instruction_recipient_has_confirmed_identity(item: dict) -> bool:
         return False
     name_key = name.casefold()
     name_is_grounded = name_key in evidence.casefold() or name_key in identity_evidence.casefold()
+    if item.get("explicitTaskField") is True:
+        return bool(name_key in evidence.casefold())
     has_notice_verb = bool(re.search(
         r"(?:уведом|извест|направ|отправ|вруч|сообщ|переда)", evidence, re.IGNORECASE
     ))
@@ -5031,6 +5075,12 @@ class Handler(BaseHTTPRequestHandler):
                         *source_documents,
                     ]
                     grounded_recipients = _extract_grounded_task_notice_recipients(fallback_documents)
+                    task_field_recipients = _extract_task_field_notice_recipients(
+                        str(task["description"] or "")
+                    )
+                    grounded_recipients = _merge_grounded_task_notice_recipients(
+                        grounded_recipients, task_field_recipients
+                    )
                     existing_recipients = analysis.get("recipients", [])
                     if not isinstance(existing_recipients, list):
                         existing_recipients = []
@@ -5071,6 +5121,18 @@ class Handler(BaseHTTPRequestHandler):
         )
         if not analysis:
             raise RuntimeError("ИИ не смог подготовить подтверждённый разбор. Повторите попытку позже.")
+        # Names listed in the dedicated task field are authoritative recipients,
+        # even when the attached court document contains no notification clause.
+        task_field_recipients = _extract_task_field_notice_recipients(
+            str(task["description"] or "")
+        )
+        if task_field_recipients:
+            analysis = {
+                **analysis,
+                "recipients": _merge_grounded_task_notice_recipients(
+                    analysis.get("recipients", []), task_field_recipients
+                ),
+            }
         encoded = json.dumps(analysis, ensure_ascii=False, separators=(",", ":"))
         if len(encoded.encode("utf-8")) > 48_000:
             raise ValueError("Результат анализа поручения превышает допустимый размер.")

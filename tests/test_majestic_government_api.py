@@ -1931,6 +1931,7 @@ class Tests(unittest.TestCase):
                 / "deploy" / "majestic-government" / "index.html").read_text(encoding="utf-8")
         self.assertIn("function getConfirmedTaskNoticeRecipients(result)", page)
         self.assertIn("function getOcrGroundedTaskNoticeRecipients(result)", page)
+        self.assertIn("item.explicitTaskField === true", page)
         self.assertIn("const namedRecipients = getConfirmedTaskNoticeRecipientRecords(result);", page)
         self.assertIn("getOcrGroundedTaskNoticeRecipients(result)", page)
         self.assertIn('String(item.kind || "").toLowerCase() !== "person"', page)
@@ -2341,6 +2342,61 @@ class Tests(unittest.TestCase):
         )
         self.assertIsNotNone(candidate)
         self.assertEqual(candidate["recipients"], [])
+
+
+    def test_explicit_names_in_task_field_are_recipients_without_document_notice_clause(self):
+        employee, _ = self.register()
+        bootstrap_status, _ = self.bootstrap()
+        self.assertEqual(bootstrap_status, 201)
+        user_id = self.approve_registered_user(employee)
+        description = "Lin Fox  Jared Orlov Nero Cardero"
+        status, created = self.call("/api/admin/tasks", {
+            "title": "DC-828-04",
+            "description": description,
+            "files": [{
+                "documentName": "DC-828-04.txt",
+                "fileBase64": base64.b64encode(b"court order without a notice clause").decode("ascii"),
+            }],
+            "assignToAll": False,
+            "userIds": [user_id],
+        })
+        self.assertEqual(status, 201, created)
+        task_id = created["task"]["id"]
+
+        self.cookies = {}
+        login_status, login = self.call("/api/auth/login", {
+            "username": employee["username"], "password": employee["password"]
+        })
+        self.assertEqual(login_status, 200, login)
+
+        model_result = {
+            "summary": "Судебное определение по делу DC-828.",
+            "actions": [],
+            "recipients": [],
+            "uncertainties": [],
+        }
+        with mock.patch.object(service, "_call_task_instruction_model", return_value=model_result):
+            result_status, result = self.call(
+                f"/api/tasks/{task_id}/instruction-analysis", {"refresh": True}
+            )
+        self.assertEqual(result_status, 200, result)
+        self.assertEqual(
+            [item["name"] for item in result["analysis"]["recipients"]],
+            ["Lin Fox", "Jared Orlov", "Nero Cardero"],
+        )
+        for item in result["analysis"]["recipients"]:
+            self.assertTrue(item.get("explicitTaskField"))
+            self.assertTrue(service._task_instruction_recipient_has_confirmed_identity(item))
+
+        cached_status, cached = self.call(
+            f"/api/tasks/{task_id}/instruction-analysis", {"refresh": False}
+        )
+        self.assertEqual(cached_status, 200, cached)
+        self.assertTrue(cached.get("cached"))
+        self.assertEqual(
+            [item["name"] for item in cached["analysis"]["recipients"]],
+            ["Lin Fox", "Jared Orlov", "Nero Cardero"],
+        )
 
 if __name__ == "__main__":
     unittest.main()

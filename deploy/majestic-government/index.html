@@ -2746,8 +2746,10 @@
         const keyName = name.toLocaleLowerCase("en-US");
         const nameIsGrounded = evidence.toLocaleLowerCase("en-US").includes(keyName) ||
           identityEvidence.toLocaleLowerCase("en-US").includes(keyName);
+        const explicitTaskField = item.explicitTaskField === true &&
+          evidence.toLocaleLowerCase("en-US").includes(keyName);
         return namePattern.test(name) && nameIsGrounded &&
-          /(?:уведом|извест|направ|отправ|вруч|сообщ|переда)/iu.test(evidence);
+          (explicitTaskField || /(?:уведом|извест|направ|отправ|вруч|сообщ|переда)/iu.test(evidence));
       }
 
       function getOcrGroundedTaskNoticeRecipients(result) {
