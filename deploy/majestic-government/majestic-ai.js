@@ -141,19 +141,30 @@ function normalizeActIdentifier(value) {
 }
 
 function extractLabelledActNumber(text) {
+  // Appellate decisions in the MAJESTIC corpus place their own AC/АС identifier
+  // in the title block, while the body may later cite the challenged DC act.
+  // Prefer that issuing-document identifier only when the header identifies
+  // the issuing court as appellate; never promote a lower-court reference.
+  const heading = String(text || "").slice(0, 2400);
+  const appellateHeading = /апелляционн[а-яё]*\\s+суд[а-яё]*|appellate\\s+court/iu.test(heading);
+  const appellateIdentifier = heading.match(/\\b[AА][CС]\\s*[-/.]\\s*(\\d{1,8})\\s*[-/.]\\s*(\\d{1,8})(?!\\d)/iu);
+  if (appellateHeading && appellateIdentifier) {
+    return "AC-" + appellateIdentifier[1] + "-" + appellateIdentifier[2];
+  }
+
   const patterns = [
-    /(?:номер|№)\s*(?:судебного\s+)?(?:акта|документ[а-яё]*|постановлен[а-яё]*|определен[а-яё]*|решен[а-яё]*|приговора|ордера)\s*[:#№-]?\s*(SC\s*\d{2,8}(?:\s*[/.-]\s*\d{1,4})?|[A-ZА-ЯЁ0-9]+(?:\s*[-/.]\s*[A-ZА-ЯЁ0-9]+)*)/giu,
-    /(?:акт|документ|постановление|определение|решение|приговор|ордер)\s*(?:№|номер|no\.?)\s*[:#]?\s*(SC\s*\d{2,8}(?:\s*[/.-]\s*\d{1,4})?|[A-ZА-ЯЁ0-9]+(?:\s*[-/.]\s*[A-ZА-ЯЁ0-9]+)*)/giu,
-    /(?:act|document|order|judgment|decision|ruling)\s*(?:№|no\.?|number|#)\s*[:#]?\s*(SC\s*\d{2,8}(?:\s*[/.-]\s*\d{1,4})?|[A-ZА-ЯЁ0-9]+(?:\s*[-/.]\s*[A-ZА-ЯЁ0-9]+)*)/giu,
-    /(?:№|no\.?|number|#)\s*(?:of\s+)?(?:the\s+)?(?:act|document|order|judgment|decision|ruling)\s*[:#]?\s*(SC\s*\d{2,8}(?:\s*[/.-]\s*\d{1,4})?|[A-ZА-ЯЁ0-9]+(?:\s*[-/.]\s*[A-ZА-ЯЁ0-9]+)*)/giu
+    /(?:номер|№)\\s*(?:судебного\\s+)?(?:акта|документ[а-яё]*|постановлен[а-яё]*|определен[а-яё]*|решен[а-яё]*|приговора|ордера)\\s*[:#№-]?\\s*(SC\\s*\\d{2,8}(?:\\s*[/.-]\\s*\\d{1,4})?|[A-ZА-ЯЁ0-9]+(?:\\s*[-/.]\\s*[A-ZА-ЯЁ0-9]+)*)/giu,
+    /(?:акт|документ|постановление|определение|решение|приговор|ордер)\\s*(?:№|номер|no\\.?)\\s*[:#]?\\s*(SC\\s*\\d{2,8}(?:\\s*[/.-]\\s*\\d{1,4})?|[A-ZА-ЯЁ0-9]+(?:\\s*[-/.]\\s*[A-ZА-ЯЁ0-9]+)*)/giu,
+    /(?:act|document|order|judgment|decision|ruling)\\s*(?:№|no\\.?|number|#)\\s*[:#]?\\s*(SC\\s*\\d{2,8}(?:\\s*[/.-]\\s*\\d{1,4})?|[A-ZА-ЯЁ0-9]+(?:\\s*[-/.]\\s*[A-ZА-ЯЁ0-9]+)*)/giu,
+    /(?:№|no\\.?|number|#)\\s*(?:of\\s+)?(?:the\\s+)?(?:act|document|order|judgment|decision|ruling)\\s*[:#]?\\s*(SC\\s*\\d{2,8}(?:\\s*[/.-]\\s*\\d{1,4})?|[A-ZА-ЯЁ0-9]+(?:\\s*[-/.]\\s*[A-ZА-ЯЁ0-9]+)*)/giu
   ];
   const candidates = [];
   for (const pattern of patterns) {
     for (const match of text.matchAll(pattern)) {
       const identifier = normalizeActIdentifier(match[1]);
       if (!identifier) continue;
-      const digits = (identifier.match(/\d/g) || []).length;
-      const score = 50 + (/^SC\s/i.test(identifier) ? 35 : 0) +
+      const digits = (identifier.match(/\\d/g) || []).length;
+      const score = 50 + (/^SC\\s/i.test(identifier) ? 35 : 0) +
         (/^[A-ZА-ЯЁ]/iu.test(identifier) ? 10 : 0) + Math.min(12, digits);
       candidates.push({ identifier, score });
     }

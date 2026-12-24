@@ -982,3 +982,27 @@ test("saved task-analysis failures expose HTTP status and response content type"
   assert.match(page, /response\.headers\.get\(["']content-type["']\)/i);
   assert.ok(page.includes('response.status + " (" + contentType + ").'));
 });
+
+
+test("prefers the appellate AC act number over the challenged DC decision reference", () => {
+  const source = [
+    "ОПРЕДЕЛЕНИЕ от 23.12.2026 о принятии апелляционной жалобы № 42 к производству,",
+    "частичном удовлетворении ходатайства и истребовании материалов АС-42-01",
+    "Апелляционный Суд штата Сан-Андреас в лице Председателя Апелляционного Суда",
+    "Karakal (ID-карта № 115055), единолично рассмотрев апелляционную жалобу",
+    "Itto Divine на определение Окружного суда от 22.12.2026 № DC-830-01",
+    "по иску № 830 к Офису Генеральной прокуратуры штата Сан-Андреас."
+  ].join(" ");
+  const result = parseCourtDocuments(source);
+  assert.equal(result.court, "Апелляционный");
+  assert.equal(result.caseNumber, "DC-830");
+  assert.equal(result.actNumber, "AC-42-01");
+});
+
+test("normalizes Cyrillic AC prefix in an appellate act heading", () => {
+  const result = parseCourtDocuments(
+    "ОПРЕДЕЛЕНИЕ от 23.12.2026 АС-42-01. Апелляционный Суд штата Сан-Андреас. " +
+    "Жалоба подана на определение Окружного суда № DC-830-01."
+  );
+  assert.equal(result.actNumber, "AC-42-01");
+});
