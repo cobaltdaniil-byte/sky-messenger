@@ -8,14 +8,11 @@ AI_SOURCE="/tmp/majestic-government-ai.js"
 API_SOURCE="/tmp/majestic-government-api.py"
 LEGAL_CORPUS_SOURCE="/tmp/majestic-government-legal-corpus.json"
 LEXICON_SOURCE="/tmp/majestic-government-recognition-lexicon.json"
-OCR_ENGINE_SOURCE="/tmp/majestic-government-ocr-engine.py"
-OCR_CONFIG_SOURCE="/tmp/majestic-government-rapidocr-config.yaml"
-OCR_EN_CONFIG_SOURCE="/tmp/majestic-government-rapidocr-config-en.yaml"
 PAGE_DIR="/var/www/majestic-government"
 SNIPPET="/etc/nginx/snippets/majestic-government-cobaltinc.conf"
 
-if [[ ! -s "$PAGE_SOURCE" || ! -s "$ADMIN_SOURCE" || ! -s "$AI_SOURCE" || ! -s "$API_SOURCE" || ! -s "$LEGAL_CORPUS_SOURCE" || ! -s "$LEXICON_SOURCE" || ! -s "$OCR_ENGINE_SOURCE" || ! -s "$OCR_CONFIG_SOURCE" || ! -s "$OCR_EN_CONFIG_SOURCE" ]]; then
-  echo "Deployment stopped: staff/admin HTML, parser, private API, legal corpus, recognition lexicon, or local OCR engine/configuration is missing." >&2
+if [[ ! -s "$PAGE_SOURCE" || ! -s "$ADMIN_SOURCE" || ! -s "$AI_SOURCE" || ! -s "$API_SOURCE" || ! -s "$LEGAL_CORPUS_SOURCE" || ! -s "$LEXICON_SOURCE" ]]; then
+  echo "Deployment stopped: staff/admin HTML, parser, private API, legal corpus, or recognition lexicon is missing." >&2
   exit 2
 fi
 if [[ "$(id -u)" -ne 0 ]]; then
@@ -25,9 +22,7 @@ fi
 command -v nginx >/dev/null 2>&1 || { echo "Deployment stopped: Nginx is not installed." >&2; exit 4; }
 command -v python3 >/dev/null 2>&1 || { echo "Deployment stopped: Python 3 is required." >&2; exit 5; }
 
-# Keep the staff/admin API alive when a large local OCR scan spikes RAM.
-# This VDS has limited physical memory; persistent swap prevents the kernel
-# from killing the main authentication service during a document-recognition pass.
+# Keep persistent swap enabled on this limited-memory VDS. Document processing now runs through Gemini API, not a local OCR engine.
 command -v swapon >/dev/null 2>&1 || { echo "Deployment stopped: swapon is unavailable." >&2; exit 6; }
 command -v mkswap >/dev/null 2>&1 || { echo "Deployment stopped: mkswap is unavailable." >&2; exit 6; }
 SWAP_DIR="/var/swap"
@@ -443,7 +438,7 @@ systemctl reload nginx 2>/dev/null || service nginx reload
 command -v apt-get >/dev/null 2>&1 || { echo "Deployment stopped: required server packages are missing and apt-get is unavailable." >&2; exit 27; }
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq ca-certificates curl ffmpeg python3-venv antiword fonts-dejavu-core
+apt-get install -y -qq ca-certificates curl ffmpeg python3-venv antiword
 if ! command -v certbot >/dev/null 2>&1; then
   apt-get install -y -qq certbot
 fi
@@ -472,9 +467,6 @@ fi
 chown root:majestic-government "$API_ENV_DIR"
 chmod 0750 "$API_ENV_DIR"
 install -o root -g root -m 0644 "$API_SOURCE" "$API_DIR/api.py"
-install -o root -g majestic-government -m 0640 "$OCR_ENGINE_SOURCE" "$API_DIR/ocr_engine.py"
-install -o root -g majestic-government -m 0640 "$OCR_CONFIG_SOURCE" "$API_DIR/rapidocr-config.yaml"
-install -o root -g majestic-government -m 0640 "$OCR_EN_CONFIG_SOURCE" "$API_DIR/rapidocr-config-en.yaml"
 python3 - "$LEXICON_SOURCE" "$API_DIR/recognition-lexicon.json" <<'PY'
 import json, os, sys, tempfile
 source_path, target_path = sys.argv[1:]
@@ -504,31 +496,13 @@ chown majestic-government:majestic-government "$API_DATA"
 
 # Speech recognition runs on this VDS with the open-source Vosk runtime and Russian model.
 python3 -m venv "$API_DIR/venv"
+systemctl stop majestic-government.service 2>/dev/null || true
+rm -rf "$API_DIR/venv"
+python3 -m venv "$API_DIR/venv"
 "$API_DIR/venv/bin/python" -m pip install --disable-pip-version-check --no-cache-dir \
   "vosk==0.3.45" "cryptography==51.0.0" "urllib3[socks]==2.8.1" \
-  "rapidocr==3.10.1" "onnxruntime>=1.23.2,<1.33" "opencv-python-headless>=4.10,<5" "pypdfium2==5.16.0" "striprtf==0.0.35" "Pillow>=11,<13"
+  "striprtf==0.0.35" "Pillow>=11,<13"
 
-# Download only the selected small PP-OCRv5 model set into the private data directory.
-OCR_MODEL_ROOT="$API_DATA/ocr-models"
-install -d -m 0750 -o majestic-government -g majestic-government "$OCR_MODEL_ROOT"
-chown root:majestic-government "$API_DIR/ocr_engine.py" "$API_DIR/rapidocr-config.yaml" "$API_DIR/rapidocr-config-en.yaml"
-chmod 0640 "$API_DIR/ocr_engine.py" "$API_DIR/rapidocr-config.yaml" "$API_DIR/rapidocr-config-en.yaml"
-runuser -u majestic-government -- env \
-  HOME="$API_DATA" \
-  MAJESTIC_RAPIDOCR_CONFIG="$API_DIR/rapidocr-config.yaml" \
-  "$API_DIR/venv/bin/rapidocr" download_models --config "$API_DIR/rapidocr-config.yaml"
-runuser -u majestic-government -- env \
-  HOME="$API_DATA" \
-  MAJESTIC_RAPIDOCR_CONFIG="$API_DIR/rapidocr-config-en.yaml" \
-  "$API_DIR/venv/bin/rapidocr" download_models --config "$API_DIR/rapidocr-config-en.yaml"
-# Run one real ONNX inference before restarting the API; do not publish a half-working engine.
-runuser -u majestic-government -- env \
-  HOME="$API_DATA" \
-  PYTHONPATH="$API_DIR" \
-  MAJESTIC_RAPIDOCR_CONFIG="$API_DIR/rapidocr-config.yaml" \
-  MAJESTIC_RAPIDOCR_EN_CONFIG="$API_DIR/rapidocr-config-en.yaml" \
-  OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 \
-  "$API_DIR/venv/bin/python" -c 'from ocr_engine import warmup_ocr; import json; result = warmup_ocr(); print("MAJESTIC_LOCAL_OCR_SMOKE=" + json.dumps(result, ensure_ascii=False)); assert result["modelLoaded"] is True and result["russianSmoke"] and result["englishSmoke"], "Russian-English OCR smoke test failed"'
 PROXY_KEY_FILE="$API_ENV_DIR/proxy-credentials.key"
 "$API_DIR/venv/bin/python" - "$PROXY_KEY_FILE" "$API_DATA/app.sqlite3" <<'PY'
 import os
@@ -885,14 +859,6 @@ Environment=MAJESTIC_KNOWLEDGE_PATH=/var/lib/majestic-government/legal-corpus.js
 EnvironmentFile=-/etc/majestic-government/environment
 EnvironmentFile=-/etc/majestic-government/groq.env
 Environment=MAJESTIC_VOSK_MODEL_PATH=/var/lib/majestic-government/models/vosk-model-small-ru-0.22
-Environment=MAJESTIC_RAPIDOCR_CONFIG=/opt/majestic-government/rapidocr-config.yaml
-Environment=MAJESTIC_RAPIDOCR_EN_CONFIG=/opt/majestic-government/rapidocr-config-en.yaml
-Environment=MAJESTIC_OCR_MODEL_ROOT=/var/lib/majestic-government/ocr-models
-Environment=OMP_NUM_THREADS=1
-Environment=OPENBLAS_NUM_THREADS=1
-Environment=MKL_NUM_THREADS=1
-Environment=NUMEXPR_NUM_THREADS=1
-Environment=ORT_LOG_SEVERITY_LEVEL=3
 Environment=MAJESTIC_LLM_URL=http://127.0.0.1:9931/v1/chat/completions
 Environment=MAJESTIC_LLM_MODEL=majestic-gov
 Environment=MAJESTIC_LLM_TIMEOUT=100
@@ -952,6 +918,9 @@ python3 -c 'import json; p=json.load(open("/tmp/majestic-task-instruction-local.
 # Task instruction analysis is kept behind the assigned-staff session boundary and smoke-tested below.
 # The old browser OCR archives are no longer public; the model files live under private /var/lib.
 rm -rf /var/www/majestic-government/ocr-models
+rm -rf "$API_DATA/ocr-models"
+rm -f "$API_DIR/ocr_engine.py" "$API_DIR/rapidocr-config.yaml" "$API_DIR/rapidocr-config-en.yaml"
+echo "MAJESTIC_LOCAL_RAPIDOCR_REMOVED=1"
 # The local engine imports the verified corpus explicitly as the same service account.
 # This avoids depending on stale systemd environment overrides or an old startup import.
 runuser -u majestic-government -- env \
