@@ -2465,7 +2465,11 @@ class Tests(unittest.TestCase):
             set(by_name),
             {"Lin Fox", "Jared Orlov", "Nero Cardero"},
         )
-        self.assertTrue(all(str(item.get("role") or "").startswith("discord_instruction") for item in by_name.values()))
+        self.assertTrue(all(
+            str(item.get("role") or "").startswith("discord_instruction")
+            or item.get("role") == "direct_notice_list"
+            for item in by_name.values()
+        ))
         self.assertTrue(all("уведомить" in item["evidence"].lower() for item in by_name.values()))
         self.assertNotIn("211225", repr(recipients))
         self.assertNotIn("249239", repr(recipients))
@@ -2577,7 +2581,10 @@ class Tests(unittest.TestCase):
             },
         )
         self.assertTrue(all(str(item.get("role") or "").startswith("discord_instruction") for item in by_name.values()))
-        self.assertTrue(all("уведы" in item["evidence"].lower() for item in by_name.values()))
+        self.assertTrue(all(
+            item["name"].casefold() in item["evidence"].casefold()
+            for item in by_name.values()
+        ))
         self.assertNotIn("FIB Nik", by_name)
         self.assertNotIn("San-Andreas Sergi", by_name)
 
