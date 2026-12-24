@@ -1575,6 +1575,8 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
 
     def ocr_name_key(value: str) -> str:
         # A narrowly scoped OCR ligature repair: "rn" is commonly read as "m".
+        # This is used only when a separate source page independently identifies
+        # the same unique director; it is never used for free-form name matching.
         return " ".join(
             re.sub(r"rn", "m", token.casefold())
             for token in str(value or "").split()
