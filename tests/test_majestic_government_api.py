@@ -1977,12 +1977,12 @@ class Tests(unittest.TestCase):
         self.assertIn('descriptionToggle.setAttribute("aria-expanded", String(expanded));', page)
         self.assertIn("card.append(cardOverview,description,descriptionToggle,meta,taskMain,cardActions);", page)
 
-    def test_task_analysis_collapses_but_notifications_remain_a_separate_visible_block(self):
+    def test_task_notifications_expand_as_one_complete_section(self):
         page = (pathlib.Path(__file__).resolve().parents[1]
                 / "deploy" / "majestic-government" / "index.html").read_text(encoding="utf-8")
-        self.assertIn(".task-notice-analysis-details.is-collapsed", page)
-        self.assertIn(".task-notice-analysis-details.is-expanded", page)
-        self.assertNotIn(".task-notice-content.is-collapsed", page)
+        self.assertIn(".task-notice-content.is-collapsed", page)
+        self.assertIn(".task-notice-content.is-expanded", page)
+        self.assertNotIn(".task-notice-analysis-details.is-collapsed", page)
         self.assertIn(".task-notice-generated-block", page)
         self.assertIn("task-card-overview", page)
         self.assertIn("task-card-source-strip", page)
@@ -1993,11 +1993,12 @@ class Tests(unittest.TestCase):
         self.assertIn('noticeExpandToggle.textContent = "Показать всё";', page)
         self.assertIn('noticeExpandToggle.textContent = expanded ? "Свернуть" : "Показать всё";', page)
         self.assertIn('noticeExpandToggle.setAttribute("aria-controls", noticeContent.id);', page)
-        self.assertIn('const details = noticeContent.querySelector(".task-notice-analysis-details");', page)
+        self.assertIn('syncTaskNoticeExpansion(noticePanel, noticeContent);', page)
+        self.assertIn('noticePanel.append(noticeHeading,initialAnalysisBar,noticeContent);', page)
+        self.assertIn("content.append(notificationsBlock,analysisDetails);", page)
+        self.assertIn("syncTaskNoticeExpansion(panel,content);", page)
         self.assertIn('toggle.setAttribute("aria-controls", content.id);', page)
-        self.assertIn("content.append(notificationsBlock, analysisBar, analysisDetails);", page)
         self.assertIn('noticeExpandToggle.hidden = true;', page)
-        self.assertIn("syncTaskNoticeExpansion(panel, analysisDetails);", page)
         self.assertIn('const needsToggle = content.scrollHeight > 222;', page)
         self.assertIn("notificationsHead.append(copyAll);", page)
         self.assertIn("notificationsBlock.append(recipientGrid);", page)
