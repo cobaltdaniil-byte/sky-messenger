@@ -26,15 +26,12 @@ The workflow stages the HTML at `/tmp/majestic-government-index.html` and the in
 
 ## Document reader
 
-- Up to ten files can be attached to a staff task.
-- PNG, JPG/JPEG, WEBP, BMP and TIFF images are recognized in the browser with Tesseract.js 5.1.1 using Russian and English language data.
-- PDFs are read through PDF.js: the embedded text layer is preferred, and scanned/image pages are rendered locally and passed to Tesseract.js.
-- Tall, narrow image scans use the proven browser preparation path: proportional enlargement up to 3×, grayscale/contrast enhancement and up to six overlapping vertical OCR strips. The current reader does not force a 2000 px width or twelve fixed slices.
-- TXT is read directly. DOC/DOCX, ODT and RTF use the private VDS document extractor as a compatibility fallback; no external OCR provider receives documents.
-- Task attachments remain in the authenticated VDS file store. For image/PDF recognition the browser fetches the original attachment and performs OCR locally; the OCR script and language data are loaded from jsDelivr.
-- Browser PDF processing reads up to the first eight pages. The VDS compatibility extractor supports the additional office formats and its own file/page limits.
-- The browser extracts the case number, underlying case type, court, date, act code, and explicitly named participants. It creates a separate editable notice for each recipient and offers copy-one/copy-all actions.
-- Named judges and judicial secretaries are also included when the operative order explicitly directs that they be notified, sent the act, or otherwise informed. A judge mentioned only in the document heading or signature is not added as a recipient. Institution assignments such as USSS remain visible in the shared instruction block rather than being fabricated as a personal recipient.
+- Up to ten files can be attached to a staff task. Original attachments remain in the private VDS file store.
+- On the first analysis, the server sends the complete task attachment set to the configured Gemini model in one generateContent request. PDF and supported image files are sent as inline document/image parts. TXT is sent as text; DOCX and ODT use their existing text layer; DOC and RTF use lightweight text extraction before being included in the same request.
+- Gemini returns one structured response containing the recognized text for each source file. The response, source text, model name and attachment hash are stored in the private SQLite database.
+- Opening a task again, refreshing the analysis, or improving deterministic parsing rules reuses the saved response. The same attachment set is not uploaded to Gemini again. A new Gemini request is made only when the original attachment set changes or a legacy task has no saved text archive.
+- No local OCR engine, ONNX model, OpenCV runtime or PDF rasterizer is installed on the VDS. Failed or incomplete Gemini responses do not replace a previously saved analysis, and source files are never deleted by a failed recognition attempt.
+- The parser extracts the case number, court, date, current act code and explicitly named participants from the saved source text. It keeps the original text so parser corrections can be applied without resending the document.
 - Recognition is assistive, not a legal review: all extracted fields and recipients should be checked before using the RP notice.
 
 Task-card analysis uses cache key `20261223-tesseract-browser-restore-v1`. Existing saved analyses with an older OCR version are rebuilt from the original attachments using the restored browser path; an incomplete retry does not overwrite the previous saved result.
