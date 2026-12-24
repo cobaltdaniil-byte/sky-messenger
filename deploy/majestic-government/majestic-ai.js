@@ -146,8 +146,8 @@ function extractLabelledActNumber(text) {
   // Prefer that issuing-document identifier only when the header identifies
   // the issuing court as appellate; never promote a lower-court reference.
   const heading = String(text || "").slice(0, 2400);
-  const appellateHeading = /апелляционн[а-яё]*\\s+суд[а-яё]*|appellate\\s+court/iu.test(heading);
-  const appellateIdentifier = heading.match(/\\b[AА][CС]\\s*[-/.]\\s*(\\d{1,8})\\s*[-/.]\\s*(\\d{1,8})(?!\\d)/iu);
+  const appellateHeading = /апелляционн[а-яё]*\s+суд[а-яё]*|appellate\s+court/iu.test(heading);
+  const appellateIdentifier = heading.match(/\b[AА][CС]\s*[-/.]\s*(\d{1,8})\s*[-/.]\s*(\d{1,8})(?!\d)/iu);
   if (appellateHeading && appellateIdentifier) {
     return "AC-" + appellateIdentifier[1] + "-" + appellateIdentifier[2];
   }
