@@ -5514,6 +5514,7 @@ class Handler(BaseHTTPRequestHandler):
         source_identity = {
             "title": str(task["title"] or ""),
             "description": str(task["description"] or ""),
+            "discordInstruction": discord_instruction,
             "sourceDocuments": source_documents,
         }
         source_hash = hashlib.sha256(
@@ -5534,7 +5535,7 @@ class Handler(BaseHTTPRequestHandler):
                     ]
                     grounded_recipients = _extract_grounded_task_notice_recipients(fallback_documents)
                     task_field_recipients = _extract_task_field_notice_recipients(
-                        "\\n".join(filter(None, [discord_instruction, str(task["description"] or "")]))
+                        "\n".join(filter(None, [discord_instruction, str(task["description"] or "")]))
                     )
                     grounded_recipients = _merge_grounded_task_notice_recipients(
                         grounded_recipients, task_field_recipients
