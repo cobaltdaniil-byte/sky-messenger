@@ -1540,7 +1540,7 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
         if role == "plaintiff":
             patterns = [
                 re.compile(
-                    rf"(?P<name>{person_pattern})\s*\)?\s*(?:plaintiff|ист(?:ец|ца|цу|це|цом|цы|цов|цам|цами))\b",
+                    rf"(?P<name>{person_pattern})[^\n]{{0,48}}?\b(?:plaintiff|ист(?:ец|ца|цу|це|цом|цы|цов|цам|цами))\b",
                     re.IGNORECASE,
                 ),
                 re.compile(
