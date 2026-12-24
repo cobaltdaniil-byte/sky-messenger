@@ -1544,6 +1544,37 @@ def _validate_task_instruction_analysis(raw: dict, source_text: str) -> dict | N
                     same_role_is_grounded = bool(re.search(
                         claim_defendant_pattern, normalized_identity_evidence, re.IGNORECASE
                     ))
+                if not same_role_is_grounded and re.search(
+                    r"(?:заявител[а-яё]*|applicant|claimant)", normalized_evidence, re.IGNORECASE
+                ):
+                    # In a paired generic order, "applicant" maps to the named
+                    # plaintiff only when the case caption independently places
+                    # this exact name before "против".
+                    claim_applicant_pattern = (
+                        rf"(?:иск[а-яё]*\\s+заявлен[а-яё]*|claim\\s+(?:statement|petition))"
+                        rf"[\\s\\S]{{0,220}}?{re.escape(name)}"
+                        rf"\\s*\\(\\s*\\d{{3,}}\\s*\\)\\s*против"
+                    )
+                    same_role_is_grounded = bool(re.search(
+                        claim_applicant_pattern, normalized_identity_evidence, re.IGNORECASE
+                    ))
+                if not same_role_is_grounded and re.search(
+                    r"(?:противоположн[а-яё]*\\s+сторон[а-яё]*|opposing\\s+party)",
+                    normalized_evidence, re.IGNORECASE
+                ):
+                    # The exact opposite party must occupy the defendant position
+                    # after the explicit plaintiff-vs-defendant separator.
+                    identity_person_pattern = r"[A-Z][A-Za-z'-]{2,}\\s+[A-Z][A-Za-z'-]{2,}"
+                    claim_opposing_pattern = (
+                        rf"(?:иск[а-яё]*\\s+заявлен[а-яё]*|claim\\s+(?:statement|petition))"
+                        rf"[\\s\\S]{{0,220}}?{identity_person_pattern}"
+                        rf"\\s*\\(\\s*\\d{{3,}}\\s*\\)\\s*"
+                        rf"(?:против\\s*(?:\\(\\s*VS\\s*\\)\\s*)?|vs\\.?)"
+                        rf"{re.escape(name)}\\s*\\(\\s*\\d{{3,}}\\s*\\)"
+                    )
+                    same_role_is_grounded = bool(re.search(
+                        claim_opposing_pattern, normalized_identity_evidence, re.IGNORECASE
+                    ))
                 if not same_role_is_grounded:
                     continue
             if kind == "person":
@@ -1782,6 +1813,52 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
                             min(len(clause), defendant_role.end() + 90),
                             "defendant", identity["evidence"]
                         )
+
+            # Some orders use a generic group instruction rather than the
+            # literal words "plaintiff" and "defendant": "notify all participants,
+            # including the applicant and the opposing party". Resolve that pair
+            # only from an explicit case-caption formula with two English names
+            # and independent numeric IDs. Do not treat motion authors or judges
+            # mentioned elsewhere as notice recipients.
+            generic_party_scope = re.search(
+                r"(?:всех\\s+)?участник[а-яё]*[\\s\\S]{0,180}?"
+                r"(?:включая|в\\s+том\\s+числе)[\\s\\S]{0,70}?"
+                r"(?:заявител[а-яё]*|applicant|claimant)"
+                r"[\\s\\S]{0,70}?"
+                r"(?:противоположн[а-яё]*\\s+сторон[а-яё]*|opposing\\s+party)",
+                clause,
+                re.IGNORECASE,
+            )
+            if generic_party_scope:
+                caption_pattern = re.compile(
+                    rf"(?:иск[а-яё]*\\s+заявлен[а-яё]*|claim\\s+(?:statement|petition))"
+                    rf"[\\s\\S]{{0,220}}?(?P<plaintiff>{person_pattern})"
+                    rf"\\s*\\(\\s*\\d{{3,}}\\s*\\)\\s*"
+                    rf"(?:против\\s*(?:\\(\\s*VS\\s*\\)\\s*)?|vs\\.?)"
+                    rf"(?P<defendant>{person_pattern})\\s*\\(\\s*\\d{{3,}}\\s*\\)",
+                    re.IGNORECASE,
+                )
+                party_pairs = {}
+                for source_document in documents:
+                    for caption in caption_pattern.finditer(source_document):
+                        plaintiff_name = " ".join(caption.group("plaintiff").split())
+                        defendant_name = " ".join(caption.group("defendant").split())
+                        pair_key = (plaintiff_name.casefold(), defendant_name.casefold())
+                        party_pairs.setdefault(pair_key, {
+                            "plaintiff": plaintiff_name,
+                            "defendant": defendant_name,
+                            "evidence": caption.group(0).strip(),
+                        })
+                if len(party_pairs) == 1:
+                    pair = next(iter(party_pairs.values()))
+                    add_person(
+                        pair["plaintiff"], clause, generic_party_scope.end(),
+                        "plaintiff", pair["evidence"]
+                    )
+                    add_person(
+                        pair["defendant"], clause, generic_party_scope.end(),
+                        "defendant", pair["evidence"]
+                    )
 
             # Governor: skip the state label and place name before reading the
             # two-part personal name.
