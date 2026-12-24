@@ -1519,7 +1519,7 @@ def _validate_task_instruction_analysis(raw: dict, source_text: str) -> dict | N
             "administration", "governor", "government", "federal", "plaintiff",
             "defendant", "us", "usa", "usss", "fib", "majestic", "forum", "rp",
         }
-        for item in raw_recipients[:40]:
+        for item in raw_recipients[:100]:
             if not isinstance(item, dict) or item.get("explicit_notice") is not True:
                 continue
             name = clean(item.get("name"), 150)
@@ -1549,7 +1549,8 @@ def _validate_task_instruction_analysis(raw: dict, source_text: str) -> dict | N
                 "discord_instruction_party",
                 "discord_instruction_name",
             }
-            if (not has_notice_verb and not primary_instruction_name) or has_negated_notice:
+            full_document_name = source_role == "document_full_text_name"
+            if (not has_notice_verb and not primary_instruction_name and not full_document_name) or has_negated_notice:
                 continue
             # Usually the instruction quote must include the recipient's exact
             # name. When OCR damaged a name in the operative paragraph, allow a
@@ -1675,7 +1676,7 @@ def _validate_task_instruction_analysis(raw: dict, source_text: str) -> dict | N
                 recipient["identityEvidence"] = identity_evidence
             recipients.append(recipient)
             seen_recipients.add(key)
-            if len(recipients) >= 30:
+            if len(recipients) >= 100:
                 break
 
     raw_uncertainties = raw.get("uncertainties", [])
@@ -1830,6 +1831,8 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
             "reason": (
                 "ФИО прямо указано в основном тексте поручения как лицо, подлежащее оповещению."
                 if role.startswith("discord_instruction")
+                else "ФИО найдено в полном тексте судебного документа и включено по общему правилу списка имён."
+                if role == "document_full_text_name"
                 else "ФИО прямо перечислено после глагола уведомления в распорядительном пункте."
                 if role == "direct_notice_list"
                 else "В прямом поручении USSS названа эта роль; ФИО подтверждено цитатой из исходного документа."
@@ -2215,6 +2218,87 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
                 evidence,
                 len(evidence),
                 "discord_instruction_name",
+            )
+
+    # General recipient rule: every distinct English first-name + surname
+    # found anywhere in the attached judicial determination is included.
+    # This intentionally does not depend on a nearby "notify" verb, role label,
+    # or the language model's shortened recipient list. Explicit judges remain
+    # excluded, and the dedicated Discord roster remains authoritative when an
+    # OCR spelling conflicts with the same named party/office role.
+    document_name_stop_words = {
+        "united", "states", "america", "american", "secret", "service",
+        "supreme", "district", "court", "state", "san", "andreas", "of",
+        "office", "general", "prosecutor", "prosecution", "attorney", "bureau",
+        "administration", "governor", "government", "federal", "plaintiff",
+        "defendant", "applicant", "claimant", "respondent", "judge", "clerk",
+        "secretary", "president", "director", "agent", "officer", "department",
+        "police", "sheriff", "united", "states", "usa", "us", "usss", "fib",
+        "fbi", "lspd", "majestic", "forum", "roleplay", "rp",
+    }
+    primary_role_patterns = {
+        "plaintiff": re.compile(
+            r"(?:ист(?:ец|ца|цу|це|цом|цы|цов|цам|цами)|plaintiff)\\b",
+            re.IGNORECASE,
+        ),
+        "defendant": re.compile(r"(?:ответчик[а-яё]*|defendant)\\b", re.IGNORECASE),
+        "governor": re.compile(r"(?:губернатор[а-яё]*|governor)\\b", re.IGNORECASE),
+        "director": re.compile(r"(?:директор[а-яё]*|director)\\b", re.IGNORECASE),
+        "prosecutor": re.compile(r"(?:прокурор[а-яё]*|prosecutor)\\b", re.IGNORECASE),
+    }
+    primary_role_names = {role: set() for role in primary_role_patterns}
+    for item in raw_recipients:
+        if not str(item.get("role") or "").startswith("discord_instruction"):
+            continue
+        evidence = str(item.get("evidence") or "")
+        for role, pattern in primary_role_patterns.items():
+            if pattern.search(evidence):
+                primary_role_names[role].add(str(item.get("name") or "").casefold())
+
+    primary_instruction_name_set = {
+        str(item.get("name") or "").casefold()
+        for item in raw_recipients
+        if str(item.get("role") or "").startswith("discord_instruction")
+    }
+    primary_named_documents = primary_instruction_indexes
+    for document_index, document in enumerate(documents):
+        if document_index in primary_named_documents:
+            continue
+        # A look-ahead allows overlapping candidates. Thus "Governor Sergi
+        # Cardero" skips the label and still recognizes "Sergi Cardero".
+        full_name_pattern = re.compile(
+            rf"(?<![A-Za-z'-])(?=(?P<name>{person_pattern})(?![A-Za-z'-]))"
+        )
+        for name_match in full_name_pattern.finditer(document):
+            name = " ".join(name_match.group("name").split())
+            words = [word.casefold() for word in name.split()]
+            if any(word in document_name_stop_words for word in words):
+                continue
+            if name.casefold() in judge_names_global or name.casefold() in primary_instruction_name_set:
+                continue
+            start = name_match.start("name")
+            end = name_match.end("name")
+            context = document[max(0, start - 95):min(len(document), end + 95)].strip()
+            if not context:
+                context = name
+
+            # If Discord explicitly provides the name for this role, retain
+            # that spelling and do not create an OCR spelling duplicate.
+            conflicts_with_primary_role = False
+            for role, pattern in primary_role_patterns.items():
+                if primary_role_names[role] and pattern.search(context):
+                    if name.casefold() not in primary_role_names[role]:
+                        conflicts_with_primary_role = True
+                    break
+            if conflicts_with_primary_role:
+                continue
+
+            add_person(
+                name,
+                context,
+                len(context),
+                "document_full_text_name",
+                context,
             )
 
     if not raw_recipients:
