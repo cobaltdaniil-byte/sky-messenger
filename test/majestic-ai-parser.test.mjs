@@ -505,7 +505,7 @@ test("task analysis uses Gemini document intake and preserves classic parser boo
   assert.ok(page.includes('const TASK_OCR_VERSION = "20261224-gemini-single-response-v1"'));
   assert.ok(page.includes("window.__majesticModuleLoadError"));
   assert.ok(page.includes("Модуль анализа документов не запустился"));
-  assert.ok(page.includes("majestic-ai.browser.js?v=20261224-ac-act-number-precedence-v1"));
+  assert.ok(page.includes("majestic-ai.browser.js?v=20261224-sc-heading-act-number-v1"));
   assert.ok(page.includes("function taskGeminiDocumentsApi(taskId)"));
   assert.ok(page.includes("/gemini-documents"));
   assert.ok(!page.includes("tesseract.js@5.1.1"));
@@ -961,7 +961,7 @@ test("task analysis explicitly drains queued cards after the module becomes read
 
 test("classic parser bootstrap reports missing bundle and deduplicates task-list loads", () => {
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
-  assert.ok(page.includes('<script src="./majestic-ai.browser.js?v=20261224-ac-act-number-precedence-v1"></script>'));
+  assert.ok(page.includes('<script src="./majestic-ai.browser.js?v=20261224-sc-heading-act-number-v1"></script>'));
   assert.ok(page.includes("const majesticParserExports = window.MajesticAI"));
   assert.ok(page.includes("Классический парсер majestic-ai.browser.js не загрузился"));
   assert.ok(page.includes('window.addEventListener("majestic:task-analysis-error"'));
@@ -1027,6 +1027,32 @@ test("prefers the appellate AC act number over the challenged DC decision refere
   assert.equal(result.court, "Апелляционный");
   assert.equal(result.caseNumber, "DC-830");
   assert.equal(result.actNumber, "AC-42-01");
+});
+
+test("prefers the issuing Supreme Court document number over a cited prosecutor decree", () => {
+  const source = [
+    "SC/811/03 (Rev. 23/12/2026) / Order SUPREME COURT for the State of San Andreas",
+    "Itio Divine Applicant, Case No. SC/811/03",
+    "Walis Makleon, Ismail Immortal Defendants",
+    "ОПРЕДЕЛЕНИЕ о приобщении возражений ответчика №2",
+    "Верховный суд штата San-Andreas рассматривает материалы по делу №811.",
+    "В тексте исследуется Постановление Прокуратуры штата Сан-Андреас № DOJ-VL-213395-055 от 23.12.2026.",
+    "Постановление № DOJ-VL-213395-055 принимается к сведению, а пункт 5 определения № SC/811/03 признается исполненным."
+  ].join("\\n");
+  const result = parseCourtDocuments(source);
+  assert.equal(result.court, "Верховный");
+  assert.equal(result.caseNumber, "SC 811");
+  assert.equal(result.actNumber, "SC 811/03");
+});
+
+test("an explicitly labelled number of the current Supreme Court determination beats its case-number suffix", () => {
+  const result = parseCourtDocuments([
+    "SUPREME COURT OF THE STATE OF SAN ANDREAS",
+    "Case No. SC/811/02",
+    "Номер определения: VS-2026-0001",
+    "Верховный суд штата Сан-Андреас вынес определение."
+  ].join("\\n"));
+  assert.equal(result.actNumber, "VS-2026-0001");
 });
 
 test("normalizes Cyrillic AC prefix in an appellate act heading", () => {

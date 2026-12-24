@@ -152,6 +152,29 @@ function extractLabelledActNumber(text) {
     return "AC-" + appellateIdentifier[1] + "-" + appellateIdentifier[2];
   }
 
+  // Explicit act-number fields in the current document header outrank references
+  // to other rulings mentioned in the body (for example a prosecutor's DOJ-VL act).
+  const headerLabelPatterns = [
+    /(?:номер|№)\s*(?:судебного\s+)?(?:акта|документ[а-яё]*|постановлен[а-яё]*|определен[а-яё]*|решен[а-яё]*|приговора|ордера)\s*[:#№-]?\s*(SC\s*\d{2,8}(?:\s*[/.-]\s*\d{1,4})?|[A-ZА-ЯЁ0-9]+(?:\s*[-/.]\s*[A-ZА-ЯЁ0-9]+)*)/iu,
+    /(?:act|document|order|judgment|decision|ruling)\s*(?:№|no\.?|number|#)\s*[:#]?\s*(SC\s*\d{2,8}(?:\s*[/.-]\s*\d{1,4})?|[A-ZА-ЯЁ0-9]+(?:\s*[-/.]\s*[A-ZА-ЯЁ0-9]+)*)/iu
+  ];
+  for (const pattern of headerLabelPatterns) {
+    const match = heading.match(pattern);
+    const identifier = match ? normalizeActIdentifier(match[1]) : "";
+    if (identifier) return identifier;
+  }
+
+  // Supreme Court templates often place the issuing document's SC/NNN/NN
+  // identifier in the title block, while citing a separate DOJ-VL decree later.
+  // Read the current court document number from that header before scanning body citations.
+  const supremeCourtHeading = /верховн[а-яё]*\s+суд[а-яё]*|supreme\s+court/iu.test(heading);
+  const supremeCourtScIdentifier = heading.match(
+    /(?<![A-ZА-ЯЁ0-9])SC\s*\/?\s*(\d{2,8})\s*\/\s*(\d{1,3})(?!\d)/iu
+  );
+  if (supremeCourtHeading && supremeCourtScIdentifier) {
+    return "SC " + supremeCourtScIdentifier[1] + "/" + supremeCourtScIdentifier[2];
+  }
+
   const patterns = [
     /(?:номер|№)\s*(?:судебного\s+)?(?:акта|документ[а-яё]*|постановлен[а-яё]*|определен[а-яё]*|решен[а-яё]*|приговора|ордера)\s*[:#№-]?\s*(SC\s*\d{2,8}(?:\s*[/.-]\s*\d{1,4})?|[A-ZА-ЯЁ0-9]+(?:\s*[-/.]\s*[A-ZА-ЯЁ0-9]+)*)/giu,
     /(?:акт|документ|постановление|определение|решение|приговор|ордер)\s*(?:№|номер|no\.?)\s*[:#]?\s*(SC\s*\d{2,8}(?:\s*[/.-]\s*\d{1,4})?|[A-ZА-ЯЁ0-9]+(?:\s*[-/.]\s*[A-ZА-ЯЁ0-9]+)*)/giu,
