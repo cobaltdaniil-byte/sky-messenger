@@ -87,6 +87,42 @@ jobs:
             grep -E 'Max open files|Max processes' "/proc/$PID/limits" || true
             printf 'API_OPEN_FD_COUNT='; find "/proc/$PID/fd" -maxdepth 1 -type l 2>/dev/null | wc -l
             ps -o pid,ppid,rss,vsz,nlwp,stat,etime,cmd -p "$PID" || true
+            python3 - "$PID" <<'PY'
+          import collections, os, sys
+          pid = sys.argv[1]
+          types = collections.Counter()
+          samples = collections.defaultdict(list)
+          for name in os.listdir("/proc/" + pid + "/fd"):
+              try:
+                  target = os.readlink("/proc/" + pid + "/fd/" + name)
+              except OSError:
+                  continue
+              if target.startswith("socket:["):
+                  kind = "socket"
+              elif target.startswith("pipe:["):
+                  kind = "pipe"
+              elif target.startswith("anon_inode:"):
+                  kind = "anon_inode"
+              elif target.startswith("/"):
+                  kind = "file"
+              else:
+                  kind = "other"
+              types[kind] += 1
+              if len(samples[kind]) < 8:
+                  samples[kind].append(target)
+          for kind, count in types.most_common():
+              print("API_FD_TYPE_" + kind.upper() + "=" + str(count))
+              for target in samples[kind]:
+                  print("API_FD_SAMPLE_" + kind.upper() + "=" + target)
+          try:
+              with open("/proc/" + pid + "/status") as status:
+                  for line in status:
+                      if line.startswith(("Threads:", "FDSize:", "VmRSS:", "VmPeak:")):
+                          print("API_PROCESS_" + line.strip().replace(":", "="))
+          except OSError:
+              pass
+          PY
+            ss -tanp 2>/dev/null | grep -F "pid=$PID," | head -n 40 || true
           fi
           systemctl show majestic-government.service -p ProtectSystem -p ReadWritePaths -p ReadOnlyPaths -p PrivateUsers -p RootDirectory -p RootImage --no-pager
           echo "-- DATABASE READ-ONLY CHECK --"
