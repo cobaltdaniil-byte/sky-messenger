@@ -1717,6 +1717,15 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
         return []
 
     person_pattern = r"[A-Z][A-Za-z'-]{2,}\s+[A-Z][A-Za-z'-]{2,}"
+    judge_names_global = {
+        " ".join(match.group("name").split()).casefold()
+        for document in documents
+        for match in re.finditer(
+            rf"(?:судья|judge)\s+(?P<name>{person_pattern})",
+            document,
+            re.IGNORECASE,
+        )
+    }
     person_re = re.compile(person_pattern)
     notification_re = re.compile(
         r"(?:увед\w*|извест\w*|извещ\w*|оповест\w*|оповещ\w*|информир\w*|предупрежд\w*|сообщ\w*|направ\w*|вруч\w*|"
@@ -1806,6 +1815,8 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
     def add_person(name: str, clause: str, evidence_end: int, role: str, identity_evidence: str = ""):
         name = " ".join(str(name or "").split())
         name = " ".join(word.title() if word.isupper() else word for word in name.split())
+        if name.casefold() in judge_names_global:
+            return
         if not re.fullmatch(person_pattern, name):
             return
         evidence = clause[:evidence_end].strip()
