@@ -2047,6 +2047,10 @@ def _repair_task_instruction_analysis(analysis: dict, source_documents: list[dic
         existing_recipients if isinstance(existing_recipients, list) else [],
         grounded_recipients,
     )
+    discord_instruction_recipients = [
+        item for item in grounded_recipients
+        if item.get("role") == "discord_instruction"
+    ]
 
     negative_notice = re.compile(
         r"(?:отсутств\w*|нет\b|не\s+(?:содерж\w*|предусмотр\w*|указ\w*)).{0,180}"
@@ -2056,7 +2060,13 @@ def _repair_task_instruction_analysis(analysis: dict, source_documents: list[dic
         re.IGNORECASE,
     )
     summary = str(repaired.get("summary") or "").strip()
-    if negative_notice.search(summary):
+    if discord_instruction_recipients:
+        names = ", ".join(item["name"] for item in discord_instruction_recipients)
+        repaired["summary"] = (
+            "В основном сообщении Discord прямо указано оповестить следующих адресатов: "
+            + names + "."
+        )
+    elif negative_notice.search(summary):
         repaired["summary"] = (
             "В распорядительной части документа содержится прямое поручение USSS "
             "незамедлительно уведомить названных адресатов о вынесении судебного акта."
@@ -2085,7 +2095,18 @@ def _repair_task_instruction_analysis(analysis: dict, source_documents: list[dic
         for item in actions
     ):
         evidence = str(grounded_recipients[0].get("evidence") or "").strip()[:280]
-        if evidence:
+        if evidence and discord_instruction_recipients:
+            actions = actions[:7] + [{
+                "title": "Выполнить поручение по оповещению",
+                "detail": (
+                    "Оповестить адресатов, прямо перечисленных в основном сообщении Discord, "
+                    "соблюдая формулировку и условия исходного поручения."
+                ),
+                "responsible": "USSS",
+                "timing": "",
+                "evidence": evidence,
+            }]
+        elif evidence:
             actions = actions[:7] + [{
                 "title": "Незамедлительно уведомить адресатов",
                 "detail": (
