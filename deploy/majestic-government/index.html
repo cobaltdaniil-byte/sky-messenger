@@ -434,8 +434,12 @@
     .task-status{flex:0 0 auto;padding:5px 8px;border-radius:999px;background:#fff0f4;color:#c90048;font-size:8px;font-weight:900;letter-spacing:.08em}
     .task-card.completed .task-status{background:#e8f4ec;color:#39734c}
         .task-instruction-summary{margin:0 0 13px;padding:13px;border:1px solid #efc3d1;border-radius:12px;background:linear-gradient(145deg,#fff8fa,#fff)}
-    .task-instruction-summary-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:9px}
+    .task-instruction-summary-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:9px}
     .task-instruction-summary-title{color:#9e1745;font-size:12px;font-weight:900}
+    .task-instruction-summary-controls{display:flex;align-items:center;justify-content:flex-end;gap:12px;margin-left:auto}
+    .task-instruction-summary-toggle{padding:0;border:0;background:transparent;color:#b9154d;font-size:10px;font-weight:850;cursor:pointer;white-space:nowrap}
+    .task-instruction-summary-toggle:hover{text-decoration:underline}
+    .task-instruction-summary-body[hidden]{display:none!important}
     .task-instruction-refresh{min-height:31px;padding:0 9px;border:1px solid #e8b6c7;border-radius:8px;background:#fff;color:#b9154d;font-size:10px;font-weight:800}
     .task-instruction-refresh:disabled{opacity:.6;cursor:wait}
     .task-instruction-summary-text{color:#39323a;font-size:12px;line-height:1.65;white-space:pre-wrap}
@@ -2925,20 +2929,37 @@
             const warning = section.querySelector(".task-instruction-empty") || document.createElement("div");
             warning.className = "task-instruction-empty";
             warning.textContent = error?.message || "Не удалось обновить разбор.";
-            if (!warning.parentElement) section.append(warning);
+            if (!warning.parentElement) body.append(warning);
           } finally {
             refresh.disabled = false;
             refresh.textContent = "Обновить разбор";
           }
         });
-        head.append(title, refresh);
-        section.append(head);
+        const controls = document.createElement("div");
+        controls.className = "task-instruction-summary-controls";
+        const toggle = document.createElement("button");
+        toggle.type = "button";
+        toggle.className = "task-instruction-summary-toggle";
+        toggle.textContent = "Показать всё";
+        toggle.setAttribute("aria-expanded", "false");
+        const body = document.createElement("div");
+        body.className = "task-instruction-summary-body";
+        body.hidden = true;
+        toggle.addEventListener("click", () => {
+          const expanded = toggle.getAttribute("aria-expanded") !== "true";
+          body.hidden = !expanded;
+          toggle.setAttribute("aria-expanded", String(expanded));
+          toggle.textContent = expanded ? "Свернуть" : "Показать всё";
+        });
+        controls.append(toggle, refresh);
+        head.append(title, controls);
+        section.append(head, body);
 
         if (result.instructionAnalysisError) {
           const warning = document.createElement("div");
           warning.className = "task-instruction-empty";
           warning.textContent = result.instructionAnalysisError;
-          section.append(warning);
+          body.append(warning);
           content.append(section);
           return;
         }
@@ -2947,7 +2968,7 @@
           const waiting = document.createElement("div");
           waiting.className = "task-instruction-empty";
           waiting.textContent = "Разбор описания и инструкции пока не готов.";
-          section.append(waiting);
+          body.append(waiting);
           content.append(section);
           return;
         }
@@ -2957,7 +2978,7 @@
         const summary = document.createElement("div");
         summary.className = "task-instruction-summary-text";
         summary.textContent = analysis.summary || "Краткую суть не удалось сформулировать.";
-        section.append(summaryHeading, summary);
+        body.append(summaryHeading, summary);
 
         const actions = Array.isArray(analysis.actions) ? analysis.actions : [];
         if (actions.length) {
@@ -2993,7 +3014,7 @@
             }
             list.append(item);
           });
-          section.append(actionHeading, list);
+          body.append(actionHeading, list);
         }
 
         const recipients = Array.isArray(analysis.recipients) ? analysis.recipients : [];
@@ -3002,7 +3023,7 @@
         const recipientHeading = document.createElement("div");
         recipientHeading.className = "task-instruction-subhead";
         recipientHeading.textContent = "Кому направить персональные уведомления";
-        section.append(recipientHeading);
+        body.append(recipientHeading);
         if (namedRecipients.length) {
           const list = document.createElement("div");
           list.className = "task-instruction-list";
@@ -3024,12 +3045,12 @@
             item.append(name, reason, evidence);
             list.append(item);
           });
-          section.append(list);
+          body.append(list);
         } else {
           const empty = document.createElement("div");
           empty.className = "task-instruction-empty";
           empty.textContent = "В тексте нет подтверждённых ФИО конкретных адресатов. Упомянутые имена не включаются в персональные уведомления.";
-          section.append(empty);
+          body.append(empty);
         }
         if (unresolvedGroups.length) {
           const groupHeading = document.createElement("div");
@@ -3053,7 +3074,7 @@
             item.append(name, reason, evidence);
             groupList.append(item);
           });
-          section.append(groupHeading, groupList);
+          body.append(groupHeading, groupList);
         }
 
         const uncertainties = Array.isArray(analysis.uncertainties) ? analysis.uncertainties : [];
@@ -3061,12 +3082,12 @@
           const note = document.createElement("div");
           note.className = "task-instruction-empty";
           note.textContent = "Нужно проверить вручную: " + uncertainties.join("; ");
-          section.append(note);
+          body.append(note);
         }
         const disclaimer = document.createElement("div");
         disclaimer.className = "task-instruction-item-meta";
         disclaimer.textContent = "Это подготовленный разбор текста, а не отправка уведомлений. Перед отправкой проверьте адресатов.";
-        section.append(disclaimer);
+        body.append(disclaimer);
         content.append(section);
       }
 
