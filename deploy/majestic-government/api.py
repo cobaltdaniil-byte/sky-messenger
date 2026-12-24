@@ -1375,6 +1375,45 @@ def _normalized_task_source_text(value: str) -> str:
     return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", str(value or ""))).casefold().strip()
 
 
+def _task_instruction_recipient_has_confirmed_identity(item: dict) -> bool:
+    """Mirror the staff UI's minimum evidence checks for a cached personal recipient."""
+    if not isinstance(item, dict) or str(item.get("kind") or "").lower() != "person":
+        return False
+    name = str(item.get("name") or "").strip()
+    evidence = str(item.get("evidence") or "").strip()
+    identity_evidence = str(item.get("identityEvidence", item.get("identity_evidence", "")) or "").strip()
+    name_pattern = r"[A-Za-z][A-Za-z'-]{2,}(?:\s+[A-Za-z][A-Za-z'-]{2,}){1,2}
+    if not re.fullmatch(name_pattern, name):
+        return False
+    name_key = name.casefold()
+    name_is_grounded = name_key in evidence.casefold() or name_key in identity_evidence.casefold()
+    has_notice_verb = bool(re.search(
+        r"(?:уведом|извест|направ|отправ|вруч|сообщ|переда)", evidence, re.IGNORECASE
+    ))
+    return bool(name_is_grounded and has_notice_verb)
+
+
+def _merge_grounded_task_notice_recipients(existing: list, grounded: list) -> list:
+    """Append grounded recipients and replace same-name cached entries lacking UI-valid evidence."""
+    merged = list(existing) if isinstance(existing, list) else []
+    for candidate in grounded if isinstance(grounded, list) else []:
+        if not isinstance(candidate, dict):
+            continue
+        key = _normalized_task_source_text(candidate.get("name"))
+        if not key:
+            continue
+        match_index = next((
+            index for index, item in enumerate(merged)
+            if isinstance(item, dict)
+            and str(item.get("kind") or "").lower() == "person"
+            and _normalized_task_source_text(item.get("name")) == key
+        ), None)
+        if match_index is None:
+            merged.append(candidate)
+        elif not _task_instruction_recipient_has_confirmed_identity(merged[match_index]):
+            merged[match_index] = candidate
+    return merged
+
 def _validate_task_instruction_analysis(raw: dict, source_text: str) -> dict | None:
     """Keep task summaries grounded in source quotations and explicit notice directions."""
     if not isinstance(raw, dict):
@@ -4940,46 +4979,6 @@ class Handler(BaseHTTPRequestHandler):
             "requiresManualReview": raw.get("requiresManualReview") is True,
             "ocrParts": max(0, min(500, int(raw.get("ocrParts") or 0))),
         }
-
-def _task_instruction_recipient_has_confirmed_identity(item: dict) -> bool:
-    """Mirror the staff UI's minimum evidence checks for a cached personal recipient."""
-    if not isinstance(item, dict) or str(item.get("kind") or "").lower() != "person":
-        return False
-    name = str(item.get("name") or "").strip()
-    evidence = str(item.get("evidence") or "").strip()
-    identity_evidence = str(item.get("identityEvidence", item.get("identity_evidence", "")) or "").strip()
-    name_pattern = r"[A-Za-z][A-Za-z'-]{2,}(?:\\s+[A-Za-z][A-Za-z'-]{2,}){1,2}"
-    if not re.fullmatch(name_pattern, name):
-        return False
-    name_key = name.casefold()
-    name_is_grounded = name_key in evidence.casefold() or name_key in identity_evidence.casefold()
-    has_notice_verb = bool(re.search(
-        r"(?:уведом|извест|направ|отправ|вруч|сообщ|переда)", evidence, re.IGNORECASE
-    ))
-    return bool(name_is_grounded and has_notice_verb)
-
-
-def _merge_grounded_task_notice_recipients(existing: list, grounded: list) -> list:
-    """Append grounded recipients and replace same-name cached entries lacking UI-valid evidence."""
-    merged = list(existing) if isinstance(existing, list) else []
-    for candidate in grounded if isinstance(grounded, list) else []:
-        if not isinstance(candidate, dict):
-            continue
-        key = _normalized_task_source_text(candidate.get("name"))
-        if not key:
-            continue
-        match_index = next((
-            index for index, item in enumerate(merged)
-            if isinstance(item, dict)
-            and str(item.get("kind") or "").lower() == "person"
-            and _normalized_task_source_text(item.get("name")) == key
-        ), None)
-        if match_index is None:
-            merged.append(candidate)
-        elif not _task_instruction_recipient_has_confirmed_identity(merged[match_index]):
-            merged[match_index] = candidate
-    return merged
-
 
     def get_or_create_task_instruction_analysis(self, task_id: int, user_id: int, force: bool = False):
         with connect_db() as db:
