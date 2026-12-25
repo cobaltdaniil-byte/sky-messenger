@@ -624,6 +624,47 @@ def wanted_gemini_error_detail(exc: Exception) -> str:
     return (prefix + message)[:600]
 
 
+def normalize_wanted_person_identity(full_name: object, static_id: object = "") -> tuple[str, str]:
+    """Keep the real person's name/static ID; never treat Discord mentions as people or static IDs."""
+    name = unicodedata.normalize("NFKC", str(full_name or ""))
+    name = re.sub(r"<@!?\d{1,24}>|(?<![\w])@\d{1,24}\b", " ", name)
+    name = re.sub(r"\s+", " ", name).strip(" \t:;,.—-|")
+    resolved_static = str(static_id or "").strip()
+
+    labelled_static = re.search(
+        r"(?:[,;|]\s*)?(?:статик(?:\s*id|\s*номер)?|static(?:\s*id|\s*number)?)"
+        r"\s*[:#—-]?\s*([A-Za-zА-Яа-яЁё0-9._/#-]{1,32})\s*$",
+        name,
+        re.IGNORECASE,
+    )
+    if labelled_static:
+        if not resolved_static:
+            resolved_static = labelled_static.group(1)
+        name = name[:labelled_static.start()].strip(" \t:;,.—-|")
+    else:
+        trailing_number = re.search(r"(?:\s+|[,;|]\s*|#|\()([0-9]{1,12})\)?\s*$", name)
+        if trailing_number:
+            possible_name = name[:trailing_number.start()].strip(" \t:;,.—-|")
+            if re.fullmatch(
+                r"[A-Za-z][A-Za-z'.-]{1,}(?:\s+[A-Za-z][A-Za-z'.-]{1,}){1,3}",
+                possible_name,
+            ):
+                if not resolved_static:
+                    resolved_static = trailing_number.group(1)
+                name = possible_name
+
+    name = re.sub(r"\s+", " ", name).strip(" \t:;,.—-|")
+    if name.casefold() in {"розыск", "wanted", "wanted person", "разыскиваемый", "разыскиваемое лицо"}:
+        name = ""
+    if not name or re.fullmatch(r"\d+", name) or name.startswith("@") or "<@" in name:
+        name = ""
+
+    resolved_static = re.sub(r"\s+", "", resolved_static)
+    if not re.fullmatch(r"[A-Za-zА-Яа-яЁё0-9._/#-]{1,32}", resolved_static):
+        resolved_static = ""
+    return name, resolved_static
+
+
 def wanted_source_fallback_analysis(
     source_text: str, error_detail: str
 ) -> tuple[dict, str, str] | None:
@@ -707,7 +748,7 @@ def wanted_source_fallback_analysis(
 
     person_pattern = re.compile(
         r"^\s*(?:[-*•]\s*)?(?:\d+[.)]\s*)?"
-        r"(?:ФИО(?:\s+разыскиваемого(?:\s+лица)?)?|"
+        r"(?:ФИО(?:\s+разыскиваемого(?:\s+лица)?)?|розыск(?:\s+лица)?|"
         r"разыскиваем(?:ое\s+лицо|ые\s+лица|ый|ая)|"
         r"лицо\s*,?\s*подлежащее\s+розыску|лицо\s+в\s+розыске|"
         r"лица?\s*,?\s*объявленн(?:ое|ые)\s+в\s+розыск|"
@@ -721,11 +762,11 @@ def wanted_source_fallback_analysis(
         match = person_pattern.match(line)
         if not match:
             continue
-        candidates = re.split(r"\s*[|;]\s*|\s*,\s*(?=[A-Z])", match.group(1))
+        candidates = re.split(r"\s*;\s*|\s*\|\s*(?=[A-Z])|\s*,\s*(?=[A-Z])", match.group(1))
         for raw_candidate in candidates:
-            candidate = raw_candidate.strip(" .,:;—-")
+            candidate, static_id = normalize_wanted_person_identity(raw_candidate)
             # Case participants must be represented by their Latin-script names;
-            # ambiguous or non-name text remains visible in the verbatim source block.
+            # Discord mentions/account IDs and ambiguous text are never wanted persons.
             if not re.fullmatch(r"[A-Za-z][A-Za-z'.-]{1,}(?:\s+[A-Za-z][A-Za-z'.-]{1,}){1,3}", candidate):
                 continue
             key = candidate.casefold()
@@ -734,6 +775,7 @@ def wanted_source_fallback_analysis(
             seen_names.add(key)
             persons.append({
                 "fullName": candidate,
+                "staticId": static_id,
                 "role": "",
                 "status": "Указан в исходном сообщении как лицо, объявляемое в розыск",
                 "articles": articles if len(persons) == 0 else [],
@@ -751,6 +793,14 @@ def wanted_source_fallback_analysis(
                 break
         if len(persons) >= 50:
             break
+
+    if len(persons) == 1 and not persons[0].get("staticId"):
+        separate_static_id = labelled_value((
+            r"^(?:статик(?:\s*(?:id|номер))?|static(?:\s*(?:id|number))?|id\s+персонажа)\s*[:#—-]?\s*([A-Za-zА-Яа-яЁё0-9._/#-]{1,32})$",
+        ), 32)
+        if separate_static_id:
+            _, normalized_static_id = normalize_wanted_person_identity(persons[0]["fullName"], separate_static_id)
+            persons[0]["staticId"] = normalized_static_id
 
     reason = labelled_value((
         r"^(?:основание\s+розыска|причина\s+розыска|основание|reason)\s*[:—-]?\s*(.+)$",
@@ -6161,8 +6211,12 @@ class Handler(BaseHTTPRequestHandler):
             "разыскивать по BOLO/ориентировке или иным явным распоряжением. Не объявляй человека разыскиваемым только потому, что он ответчик, "
             "обвиняемый, подозреваемый, истец, потерпевший, свидетель, судья, подписант или упомянут в тексте. Если явного основания розыска нет, "
             "оставь список persons пустым и объясни это в reviewNotes. "
-            "Для каждого лица сохрани точное написание ФИО из документа, роль, прямо указанный статус розыска, основание/описание, "
-            "статьи и части закона (название кодекса, номер статьи и часть только если указаны), а также короткие дословные цитаты, подтверждающие вывод. "
+            "Для каждого лица сохрани точное написание ФИО, его игровой Static ID/статик, если он прямо указан в документе "
+            "(в том числе отдельными цифрами сразу после ФИО или в поле «Статик»). Не принимай Discord-упоминания, "
+            "например @486 или <@486>, за ФИО или Static ID и полностью игнорируй их. "
+            "Не включай заголовок «Розыск» как имя человека. Если статик не указан однозначно, верни пустую строку. "
+            "Сохрани роль, прямо указанный статус розыска, основание/описание, статьи и части закона "
+            "(название кодекса, номер статьи и часть только если указаны), а также короткие дословные цитаты, подтверждающие вывод. "
             "ОЧЕНЬ ВАЖНО: разделяй requestedPunishment (запрошенное наказание), imposedPunishment (назначенное судом наказание) и "
             "maximumPenalty (максимальная санкция статьи). Не подменяй одно другим и не вычисляй срок самостоятельно. "
             "Если количество лет/месяцев не указано или непонятно, верни пустую строку и добавь пояснение в reviewNote/reviewNotes. "
@@ -6195,7 +6249,8 @@ class Handler(BaseHTTPRequestHandler):
         person_schema = {
             "type": "OBJECT",
             "properties": {
-                "fullName": string_schema, "role": string_schema, "status": string_schema,
+                "fullName": string_schema, "staticId": string_schema,
+                "role": string_schema, "status": string_schema,
                 "articles": {"type": "ARRAY", "items": article_schema},
                 "requestedPunishment": string_schema, "imposedPunishment": string_schema,
                 "maximumPenalty": string_schema, "reason": string_schema,
@@ -6203,12 +6258,12 @@ class Handler(BaseHTTPRequestHandler):
                 "evidenceQuotes": string_array_schema, "reviewNote": string_schema,
             },
             "required": [
-                "fullName", "role", "status", "articles", "requestedPunishment",
+                "fullName", "staticId", "role", "status", "articles", "requestedPunishment",
                 "imposedPunishment", "maximumPenalty", "reason", "identifyingDetails",
                 "usssActions", "evidenceQuotes", "reviewNote",
             ],
             "propertyOrdering": [
-                "fullName", "role", "status", "articles", "requestedPunishment",
+                "fullName", "staticId", "role", "status", "articles", "requestedPunishment",
                 "imposedPunishment", "maximumPenalty", "reason", "identifyingDetails",
                 "usssActions", "evidenceQuotes", "reviewNote",
             ],
@@ -6304,7 +6359,10 @@ class Handler(BaseHTTPRequestHandler):
             for raw_person in raw_persons[:100]:
                 if not isinstance(raw_person, dict):
                     continue
-                full_name = clean_string(raw_person.get("fullName"), 180)
+                full_name, static_id = normalize_wanted_person_identity(
+                    clean_string(raw_person.get("fullName"), 180),
+                    clean_string(raw_person.get("staticId"), 32),
+                )
                 if not full_name:
                     continue
                 articles = []
@@ -6321,6 +6379,7 @@ class Handler(BaseHTTPRequestHandler):
                             articles.append(article)
                 persons.append({
                     "fullName": full_name,
+                    "staticId": static_id,
                     "role": clean_string(raw_person.get("role"), 240),
                     "status": clean_string(raw_person.get("status"), 160),
                     "articles": articles,
