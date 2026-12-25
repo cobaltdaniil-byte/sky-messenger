@@ -1973,6 +1973,26 @@ class Tests(unittest.TestCase):
         self.assertNotIn("card.append(title,meta,description,attachments,actions);", admin_page)
         self.assertIn("ЗАКРЫТО ДЛЯ ВСЕХ ПОСЛЕ ПЕРВОГО ВЫПОЛНЕНИЯ", admin_page)
 
+    def test_staff_statistics_and_laws_dropdown_are_available_in_member_navigation(self):
+        root = pathlib.Path(__file__).resolve().parents[1] / "deploy" / "majestic-government"
+        page = (root / "index.html").read_text(encoding="utf-8")
+        api = (root / "api.py").read_text(encoding="utf-8")
+        self.assertLess(page.index('data-view="builder"'), page.index('id="lawsDropdown"'))
+        self.assertLess(page.index('id="lawsDropdown"'), page.index('data-view="assistant"'))
+        self.assertLess(page.index('data-view="statistics"'), page.index('data-view="tasks"'))
+        self.assertIn('data-view="constitution"', page)
+        self.assertIn('data-view="procedural"', page)
+        self.assertIn('data-view="usss"', page)
+        self.assertIn('data-view="criminal"', page)
+        self.assertIn('data-view="administrative"', page)
+        self.assertIn('data-view-panel="statistics"', page)
+        self.assertIn('id="statsCopyWeekButton"', page)
+        self.assertIn('id="statsDays"', page)
+        self.assertIn('if(view==="statistics")loadStaffStatistics();', page)
+        self.assertIn('if path == "/api/statistics":', api)
+        self.assertIn('a.user_id = ?', api)
+        self.assertIn('a.completed_at >= ? AND a.completed_at < ?', api)
+
     def test_completed_staff_history_keeps_notice_cards_visible_and_admin_tasks_keep_edit_button(self):
         root = pathlib.Path(__file__).resolve().parents[1] / "deploy" / "majestic-government"
         staff_page = (root / "index.html").read_text(encoding="utf-8")
@@ -2139,7 +2159,7 @@ class Tests(unittest.TestCase):
         self.assertIn("Модуль анализа документов не запустился", page)
         self.assertIn("updateTaskCompletionSummary(task,panel,displayedResult)", page)
 
-    def test_one_assignee_completes_shared_task_for_all_assignees(self):
+    def test_each_assignee_completes_shared_task_independently(self):
         employee_one, _ = self.seed_pending_user()
         employee_two, _ = self.seed_pending_user()
         admin_status, admin = self.bootstrap()
@@ -2190,13 +2210,22 @@ class Tests(unittest.TestCase):
         self.assertIsNotNone(inbox_one_after["tasks"][0]["completed_at"])
         self.assertEqual(inbox_one_after["tasks"][0]["notice_number"], "DC-829")
         self.assertEqual(inbox_one_after["tasks"][0]["notice_count"], 5)
+        first_week_from = int(time.time()) - 3600
+        first_week_to = int(time.time()) + 3600
+        status, first_stats = self.call(
+            f"/api/statistics?from={first_week_from}&to={first_week_to}"
+        )
+        self.assertEqual(status, 200, first_stats)
+        self.assertEqual(len(first_stats["tasks"]), 1)
+        self.assertEqual(first_stats["tasks"][0]["notice_number"], "DC-829")
+        self.assertEqual(first_stats["tasks"][0]["notice_count"], 5)
 
         self.cookies = {"mg_admin_session": admin_cookie}
         status, admin_tasks = self.call("/api/admin/tasks")
         self.assertEqual(status, 200, admin_tasks)
         self.assertEqual(admin_tasks["tasks"][0]["assigned_count"], 2)
-        self.assertEqual(admin_tasks["tasks"][0]["completed_count"], 2)
-        self.assertTrue(admin_tasks["tasks"][0]["is_closed"])
+        self.assertEqual(admin_tasks["tasks"][0]["completed_count"], 1)
+        self.assertFalse(admin_tasks["tasks"][0]["is_closed"])
         self.assertEqual(admin_tasks["tasks"][0]["notice_number"], "DC-829")
         self.assertEqual(admin_tasks["tasks"][0]["notice_count"], 5)
         self.assertEqual(admin_tasks["tasks"][0]["completed_by_name"], employee_one["rpName"])
@@ -2209,14 +2238,26 @@ class Tests(unittest.TestCase):
         self.assertEqual(status, 200, login_two)
         status, inbox_two = self.call("/api/tasks")
         self.assertEqual(status, 200, inbox_two)
-        self.assertEqual(inbox_two["pending_count"], 0)
+        self.assertEqual(inbox_two["pending_count"], 1)
         self.assertEqual(len(inbox_two["tasks"]), 1)
-        self.assertIsNotNone(inbox_two["tasks"][0]["completed_at"])
+        self.assertIsNone(inbox_two["tasks"][0]["completed_at"])
 
-        # A second click is safe and cannot reopen or duplicate the shared task.
-        status, repeated = self.call(f"/api/tasks/{task_id}/complete", {})
-        self.assertEqual(status, 200, repeated)
-        self.assertEqual(repeated["completed_count"], 2)
+        # Another assigned employee completes their own copy; it then appears in their history.
+        status, completed_two = self.call(f"/api/tasks/{task_id}/complete", {})
+        self.assertEqual(status, 200, completed_two)
+        self.assertEqual(completed_two["completed_count"], 2)
+        status, inbox_two_after = self.call("/api/tasks")
+        self.assertEqual(status, 200, inbox_two_after)
+        self.assertEqual(inbox_two_after["pending_count"], 0)
+        self.assertIsNotNone(inbox_two_after["tasks"][0]["completed_at"])
+        second_week_from = int(time.time()) - 3600
+        second_week_to = int(time.time()) + 3600
+        status, second_stats = self.call(
+            f"/api/statistics?from={second_week_from}&to={second_week_to}"
+        )
+        self.assertEqual(status, 200, second_stats)
+        self.assertEqual(len(second_stats["tasks"]), 1)
+        self.assertEqual(second_stats["tasks"][0]["notice_number"], "DC-829")
 
     def test_grounded_notice_fallback_resolves_generic_party_roles_from_caption_and_claim_text(self):
         documents = [

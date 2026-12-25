@@ -5322,18 +5322,26 @@ class Handler(BaseHTTPRequestHandler):
                      WHERE task_id = staff_tasks.id AND completed_at IS NOT NULL
                  )"""
         )
+        # Older releases copied the first employee's completion timestamp to every
+        # assignment. Where the original performer is known, restore the other
+        # employees' assignments to pending so each person can complete it themselves.
         db.execute(
             """UPDATE staff_task_assignments
-               SET completed_at = (
-                   SELECT MIN(done.completed_at)
-                   FROM staff_task_assignments AS done
-                   WHERE done.task_id = staff_task_assignments.task_id
-                     AND done.completed_at IS NOT NULL
-               )
-               WHERE completed_at IS NULL
+               SET completed_at = NULL
+               WHERE completed_at IS NOT NULL
+                 AND user_id <> (
+                     SELECT t.completed_by FROM staff_tasks AS t
+                     WHERE t.id = staff_task_assignments.task_id
+                 )
                  AND task_id IN (
-                     SELECT task_id FROM staff_task_assignments
-                     WHERE completed_at IS NOT NULL
+                     SELECT t.id
+                     FROM staff_tasks AS t
+                     JOIN staff_task_assignments AS a ON a.task_id = t.id
+                     WHERE t.completed_by IS NOT NULL
+                     GROUP BY t.id
+                     HAVING COUNT(a.user_id) > 1
+                        AND COUNT(a.completed_at) > 1
+                        AND COUNT(DISTINCT a.completed_at) = 1
                  )"""
         )
 
@@ -5361,6 +5369,30 @@ class Handler(BaseHTTPRequestHandler):
                 "notice_count": len(recipients) if isinstance(recipients, list) else None,
             }
         return summaries
+
+    def user_completed_task_statistics(self, user_id: int, from_timestamp: int, to_timestamp: int):
+        """Return only this employee's own completed assignments for the selected period."""
+        with connect_db() as db:
+            self.sync_shared_task_completion(db)
+            rows = db.execute(
+                """SELECT t.id, t.title, a.completed_at
+                   FROM staff_tasks t
+                   JOIN staff_task_assignments a
+                     ON a.task_id = t.id
+                    AND a.user_id = ?
+                    AND a.completed_at IS NOT NULL
+                   WHERE a.completed_at >= ? AND a.completed_at < ?
+                   ORDER BY a.completed_at, t.id""",
+                (user_id, from_timestamp, to_timestamp),
+            ).fetchall()
+            tasks = [dict(row) for row in rows]
+            task_ids = [int(task["id"]) for task in tasks]
+            notice_summaries = self.task_notice_summaries(db, task_ids)
+            for task in tasks:
+                task.update(notice_summaries.get(int(task["id"]), {
+                    "notice_number": "", "notice_count": None
+                }))
+        return tasks
 
     def user_task_rows(self, user_id: int):
         with connect_db() as db:
@@ -6847,6 +6879,31 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self.send_json(200, result)
             return
+        if path == "/api/statistics":
+            user = self.require_user()
+            if not user:
+                return
+            query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            try:
+                from_timestamp = int(query.get("from", [""])[0])
+                to_timestamp = int(query.get("to", [""])[0])
+                if from_timestamp < 0 or to_timestamp <= from_timestamp:
+                    raise ValueError
+                if to_timestamp - from_timestamp > 8 * 24 * 60 * 60:
+                    raise ValueError
+            except (TypeError, ValueError, OverflowError):
+                self.send_json(400, {
+                    "error": "Укажите корректный период статистики продолжительностью не более восьми дней."
+                })
+                return
+            tasks = self.user_completed_task_statistics(
+                int(user["id"]), from_timestamp, to_timestamp
+            )
+            self.send_json(200, {
+                "employee": str(user.get("display_name") or user.get("username") or ""),
+                "tasks": tasks,
+            })
+            return
         if path == "/api/tasks":
             user = self.require_user()
             if not user:
@@ -7157,30 +7214,18 @@ class Handler(BaseHTTPRequestHandler):
                 if not assignment:
                     self.send_json(404, {"error": "Задание не найдено или не назначено вам."})
                     return
-                # Record the first employee who closed the shared task.
-                # Preserve a known legacy performer; if an older bulk write erased identity,
-                # leave it blank rather than attributing completion to the next click.
-                existing_done = db.execute(
-                    """SELECT user_id, completed_at FROM staff_task_assignments
-                       WHERE task_id = ? AND completed_at IS NOT NULL
-                       ORDER BY completed_at ASC, user_id ASC""",
-                    (task_id,),
-                ).fetchall()
-                if not existing_done:
-                    first_performer = int(user["id"])
-                    completed_at = now
-                else:
-                    first_completion = min(int(row["completed_at"]) for row in existing_done)
-                    completed_at = first_completion
-                    same_time_count = sum(1 for row in existing_done if int(row["completed_at"]) == first_completion)
-                    first_performer = int(existing_done[0]["user_id"]) if len(existing_done) == 1 or same_time_count == 1 else None
+                # Completion is individual: only this assignee moves their copy
+                # of the task to history. Other assignees keep it in their pending list.
+                completed_at = int(assignment["completed_at"] or now)
                 db.execute(
-                    "UPDATE staff_tasks SET completed_by = COALESCE(completed_by, ?) WHERE id = ?",
-                    (first_performer, task_id),
+                    """UPDATE staff_task_assignments
+                       SET completed_at = COALESCE(completed_at, ?)
+                       WHERE task_id = ? AND user_id = ?""",
+                    (completed_at, task_id, int(user["id"])),
                 )
                 db.execute(
-                    "UPDATE staff_task_assignments SET completed_at = ? WHERE task_id = ?",
-                    (completed_at, task_id),
+                    "UPDATE staff_tasks SET completed_by = COALESCE(completed_by, ?) WHERE id = ?",
+                    (int(user["id"]), task_id),
                 )
                 completed_count = int(db.execute(
                     "SELECT COUNT(*) FROM staff_task_assignments WHERE task_id = ? AND completed_at IS NOT NULL",
@@ -7191,7 +7236,7 @@ class Handler(BaseHTTPRequestHandler):
                 "task_id": task_id,
                 "completed_at": int(completed_at),
                 "completed_count": completed_count,
-                "message": "Задание закрыто для всех назначенных сотрудников и перенесено в историю.",
+                "message": "Задание отмечено выполненным и перенесено в вашу историю. У остальных сотрудников оно остаётся в активных заданиях.",
             })
             return
         if path == "/api/people/numbers/lookup":
