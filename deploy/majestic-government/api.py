@@ -645,23 +645,23 @@ def wanted_source_fallback_analysis(
         return ""
 
     case_number = labelled_value((
-        r"^(?:номер\\s+дела|дело|case(?:\\s+number|\\s+no\\.?|\\s*#))\\s*[:№#-]?\\s*(.+)$",
+        r"^(?:номер\s+дела|дело|case(?:\s+number|\s+no\.?|\s*#))\s*[:№#-]?\s*(.+)$",
     ), 120)
     document_number = labelled_value((
-        r"^(?:номер\\s+(?:постановления|ордера|документа)|постановление|ордер|документ)\\s*№?\\s*[:—-]?\\s*(.+)$",
-        r"^(?:document\\s+number|order\\s+number)\\s*[:#-]?\\s*(.+)$",
+        r"^(?:номер\s+(?:постановления|ордера|документа)|постановление|ордер|документ)\s*№?\s*[:—-]?\s*(.+)$",
+        r"^(?:document\s+number|order\s+number)\s*[:#-]?\s*(.+)$",
     ), 120)
     raw_date = labelled_value((
-        r"^(?:дата\\s+(?:документа|постановления|формирования|решения)|дата|document\\s+date)\\s*[:—-]?\\s*(.+)$",
+        r"^(?:дата\s+(?:документа|постановления|формирования|решения)|дата|document\s+date)\s*[:—-]?\s*(.+)$",
     ), 80)
     normalized_date, expires_on = wanted_document_expiry(raw_date)
-    court = labelled_value((r"^(?:суд|наименование\\s+суда|court)\\s*[:—-]?\\s*(.+)$",), 240)
-    document_type = labelled_value((r"^(?:вид\\s+документа|тип\\s+документа|document\\s+type)\\s*[:—-]?\\s*(.+)$",), 120)
+    court = labelled_value((r"^(?:суд|наименование\s+суда|court)\s*[:—-]?\s*(.+)$",), 240)
+    document_type = labelled_value((r"^(?:вид\s+документа|тип\s+документа|document\s+type)\s*[:—-]?\s*(.+)$",), 120)
 
     wanted_term = ""
     term_patterns = (
-        r"(?:срок(?:\\s+розыска)?|сроком\\s+на|на\\s+срок|duration|term)\\s*[:—-]?\\s*(\\d{1,3}\\s*(?:дней|дня|день|суток|сутки|месяц(?:а|ев)?|лет|года|год|час(?:а|ов)?))",
-        r"(?:сроком\\s+на)\\s+(\\d{1,3}\\s*(?:дней|дня|день|суток|сутки|месяц(?:а|ев)?|лет|года|год|час(?:а|ов)?))",
+        r"(?:срок(?:\s+розыска)?|сроком\s+на|на\s+срок|duration|term)\s*[:—-]?\s*(\d{1,3}\s*(?:дней|дня|день|суток|сутки|месяц(?:а|ев)?|лет|года|год|час(?:а|ов)?))",
+        r"(?:сроком\s+на)\s+(\d{1,3}\s*(?:дней|дня|день|суток|сутки|месяц(?:а|ев)?|лет|года|год|час(?:а|ов)?))",
     )
     for line in lines:
         for pattern in term_patterns:
@@ -673,8 +673,8 @@ def wanted_source_fallback_analysis(
             break
 
     article_pattern = re.compile(
-        r"(?:ст\\.?|статья|статьи|article)\\s*(?:№\\s*)?(\\d+(?:\\.\\d+)*(?:[/-]\\d+)?)"
-        r"(?:\\s*(?:ч\\.?|часть|part)\\s*(\\d+(?:\\.\\d+)*))?",
+        r"(?:ст\.?|статья|статьи|article)\s*(?:№\s*)?(\d+(?:\.\d+)*(?:[/-]\d+)?)"
+        r"(?:\s*(?:ч\.?|часть|part)\s*(\d+(?:\.\d+)*))?",
         re.IGNORECASE,
     )
     articles = []
@@ -688,8 +688,8 @@ def wanted_source_fallback_analysis(
                 continue
             seen_articles.add(key)
             code_match = re.search(
-                r"(УК(?:\\s*(?:SA|СА))?|КК(?:\\s*SA)?|КоАП(?:\\s*SA)?|"
-                r"Criminal\\s+Code|Administrative\\s+Code)",
+                r"(УК(?:\s*(?:SA|СА))?|КК(?:\s*SA)?|КоАП(?:\s*SA)?|"
+                r"Criminal\s+Code|Administrative\s+Code)",
                 line,
                 re.IGNORECASE,
             )
@@ -706,12 +706,12 @@ def wanted_source_fallback_analysis(
             break
 
     person_pattern = re.compile(
-        r"^\\s*(?:[-*•]\\s*)?(?:\\d+[.)]\\s*)?"
-        r"(?:ФИО(?:\\s+разыскиваемого(?:\\s+лица)?)?|"
-        r"разыскиваем(?:ое\\s+лицо|ый|ая)|"
-        r"лицо\\s*,?\\s*подлежащее\\s+розыску|"
-        r"объявить\\s+в\\s+розыск|объявлен[ао]?\\s+в\\s+розыск|"
-        r"wanted(?:\\s+person)?)\\s*[:—-]\\s*(.+?)\\s*$",
+        r"^\s*(?:[-*•]\s*)?(?:\d+[.)]\s*)?"
+        r"(?:ФИО(?:\s+разыскиваемого(?:\s+лица)?)?|"
+        r"разыскиваем(?:ое\s+лицо|ый|ая)|"
+        r"лицо\s*,?\s*подлежащее\s+розыску|"
+        r"объявить\s+в\s+розыск|объявлен[ао]?\s+в\s+розыск|"
+        r"wanted(?:\s+person)?)\s*[:—-]\s*(.+?)\s*$",
         re.IGNORECASE,
     )
     persons = []
@@ -720,10 +720,10 @@ def wanted_source_fallback_analysis(
         match = person_pattern.match(line)
         if not match:
             continue
-        candidate = re.split(r"\\s*[|;]\\s*", match.group(1), maxsplit=1)[0].strip(" .,:;—-")
+        candidate = re.split(r"\s*[|;]\s*", match.group(1), maxsplit=1)[0].strip(" .,:;—-")
         # Case participants must be represented by their Latin-script names;
         # ambiguous or non-name text remains visible in the verbatim source block.
-        if not re.fullmatch(r"[A-Za-z][A-Za-z'.-]{1,}(?:\\s+[A-Za-z][A-Za-z'.-]{1,}){1,3}", candidate):
+        if not re.fullmatch(r"[A-Za-z][A-Za-z'.-]{1,}(?:\s+[A-Za-z][A-Za-z'.-]{1,}){1,3}", candidate):
             continue
         key = candidate.casefold()
         if key in seen_names:
@@ -748,22 +748,22 @@ def wanted_source_fallback_analysis(
             break
 
     reason = labelled_value((
-        r"^(?:основание\\s+розыска|причина\\s+розыска|основание|reason)\\s*[:—-]?\\s*(.+)$",
+        r"^(?:основание\s+розыска|причина\s+розыска|основание|reason)\s*[:—-]?\s*(.+)$",
     ), 2000)
     identifying = labelled_value((
-        r"^(?:приметы|особые\\s+приметы|ориентировка|идентифицирующие\\s+признаки|identifying\\s+details)\\s*[:—-]?\\s*(.+)$",
+        r"^(?:приметы|особые\s+приметы|ориентировка|идентифицирующие\s+признаки|identifying\s+details)\s*[:—-]?\s*(.+)$",
     ), 1200)
     usss_actions = labelled_value((
-        r"^(?:действия\\s+(?:для|от)\\s+USSS|поручение\\s+USSS|USSS\\s+actions)\\s*[:—-]?\\s*(.+)$",
+        r"^(?:действия\s+(?:для|от)\s+USSS|поручение\s+USSS|USSS\s+actions)\s*[:—-]?\s*(.+)$",
     ), 2000)
     requested = labelled_value((
-        r"^(?:запрошенное\\s+наказание|запросили\\s+наказание|requested\\s+punishment)\\s*[:—-]?\\s*(.+)$",
+        r"^(?:запрошенное\s+наказание|запросили\s+наказание|requested\s+punishment)\s*[:—-]?\s*(.+)$",
     ), 500)
     imposed = labelled_value((
-        r"^(?:назначенное\\s+наказание|приговор|imposed\\s+punishment)\\s*[:—-]?\\s*(.+)$",
+        r"^(?:назначенное\s+наказание|приговор|imposed\s+punishment)\s*[:—-]?\s*(.+)$",
     ), 500)
     maximum = labelled_value((
-        r"^(?:максимальная\\s+санкция|максимальное\\s+наказание|maximum\\s+penalty)\\s*[:—-]?\\s*(.+)$",
+        r"^(?:максимальная\s+санкция|максимальное\s+наказание|maximum\s+penalty)\s*[:—-]?\s*(.+)$",
     ), 500)
     if len(persons) == 1:
         persons[0]["reason"] = reason
@@ -6375,6 +6375,38 @@ class Handler(BaseHTTPRequestHandler):
             )
         return {"analysis": analysis, "cached": False, "source_provider": "gemini"}
 
+    def save_wanted_source_fallback(self, case_id: int, error_detail: str) -> dict | None:
+        """Persist the original Discord message as a visible fallback analysis."""
+        with connect_db() as db:
+            row = db.execute(
+                "SELECT description FROM wanted_cases WHERE id = ?",
+                (case_id,),
+            ).fetchone()
+        if not row:
+            return None
+        fallback = wanted_source_fallback_analysis(
+            str(row["description"] or ""),
+            error_detail,
+        )
+        if not fallback:
+            return None
+        analysis, document_date, expires_on = fallback
+        encoded = json.dumps(analysis, ensure_ascii=False, separators=(",", ":"))
+        if len(encoded.encode("utf-8")) > MAX_TASK_ANALYSIS_BYTES:
+            return None
+        now = int(time.time())
+        with connect_db() as db:
+            db.execute(
+                """UPDATE wanted_cases
+                   SET analysis_json = ?,
+                       document_date = COALESCE(NULLIF(?, ''), document_date),
+                       expires_on = COALESCE(NULLIF(?, ''), expires_on),
+                       status = 'source_fallback', error_message = ?, analyzed_at = ?
+                   WHERE id = ?""",
+                (encoded, document_date, expires_on, str(error_detail or "")[:600], now, case_id),
+            )
+        return analysis
+
     def wanted_case_rows(self) -> list[dict]:
         today = date.today().isoformat()
         with connect_db() as db:
@@ -6524,22 +6556,30 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as exc:
             detail = wanted_gemini_error_detail(exc)
             print("MAJESTIC_DISCORD_WANTED_GEMINI_ERROR=" + detail.replace("\\n", " ")[:600], flush=True)
+            fallback = self.save_wanted_source_fallback(case_id, detail)
+            fallback_status = "source_fallback" if fallback else "gemini_failed"
             with connect_db() as db:
                 db.execute(
-                    """UPDATE wanted_cases SET status = 'gemini_failed', error_message = ?
+                    """UPDATE wanted_cases SET status = ?, error_message = ?
                        WHERE id = ?""",
-                    (detail, case_id),
+                    (fallback_status, detail, case_id),
                 )
                 db.execute(
-                    """UPDATE discord_intake_events SET status = 'gemini_failed',
-                       error_message = 'Gemini analysis failed; source files preserved.',
+                    """UPDATE discord_intake_events SET status = ?, error_message = ?,
                        updated_at = ? WHERE channel_id = ? AND message_id = ?""",
-                    (int(time.time()), channel_id, message_id),
+                    (fallback_status, detail[:600], int(time.time()), channel_id, message_id),
                 )
             self.send_json(202, {
-                "ok": True, "duplicate": not created_new_case, "analysis_status": "gemini_failed",
-                "wanted_case": {"id": case_id, "title": "Материалы розыска", "person_count": 0},
-                "message": "Материалы сохранены; анализ Gemini пока не завершён. Исходные файлы сохранены.",
+                "ok": True, "duplicate": not created_new_case, "analysis_status": fallback_status,
+                "wanted_case": {
+                    "id": case_id, "title": "Материалы розыска",
+                    "person_count": len(fallback.get("persons", [])) if fallback else 0,
+                },
+                "message": (
+                    "Gemini временно недоступен; сведения из исходного сообщения Discord сохранены в карточке розыска."
+                    if fallback else
+                    "Материалы сохранены; анализ Gemini не завершён. Исходные файлы сохранены."
+                ),
             })
 
     def handle_discord_intake(self):
@@ -7985,7 +8025,7 @@ class Handler(BaseHTTPRequestHandler):
             case_id = int(wanted_reanalyze_match.group(1))
             with connect_db() as db:
                 case = db.execute(
-                    """SELECT source_channel_id, source_message_id, status
+                    """SELECT source_channel_id, source_message_id, status, description
                        FROM wanted_cases WHERE id = ?""",
                     (case_id,),
                 ).fetchone()
@@ -8019,20 +8059,25 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as exc:
                 detail = wanted_gemini_error_detail(exc)
                 print("MAJESTIC_WANTED_REANALYZE_ERROR=" + detail.replace("\\n", " ")[:600], flush=True)
+                fallback = self.save_wanted_source_fallback(case_id, detail)
+                fallback_status = "source_fallback" if fallback else "gemini_failed"
                 with connect_db() as db:
                     db.execute(
-                        "UPDATE wanted_cases SET status = 'gemini_failed', error_message = ? WHERE id = ?",
-                        (detail, case_id),
-                    )
-                    db.execute(
                         """UPDATE discord_intake_events
-                           SET status = 'gemini_failed', error_message = ?, updated_at = ?
+                           SET status = ?, error_message = ?, updated_at = ?
                            WHERE channel_id = ? AND message_id = ?""",
-                        (detail[:600], int(time.time()), str(case["source_channel_id"] or ""),
-                         str(case["source_message_id"] or "")),
+                        (fallback_status, detail[:600], int(time.time()),
+                         str(case["source_channel_id"] or ""), str(case["source_message_id"] or "")),
                     )
-                status_code = 429 if "лимит" in detail.lower() else 502
-                self.send_json(status_code, {"error": detail, "status": "gemini_failed"})
+                if fallback:
+                    self.send_json(200, {
+                        "ok": True, "status": "source_fallback",
+                        "person_count": len(fallback.get("persons", [])),
+                        "message": "Gemini недоступен. Сведения из исходного сообщения Discord показаны в разделе «Розыск».",
+                    })
+                else:
+                    status_code = 429 if "лимит" in detail.lower() else 502
+                    self.send_json(status_code, {"error": detail, "status": "gemini_failed"})
             return
         delete_task_match = re.fullmatch(r"/api/admin/tasks/(\d+)/delete", path)
         if delete_task_match:
