@@ -2827,7 +2827,13 @@
       const personNumberSaved = new Set();
       const personNumberLookupDone = new Set();
       const personNumberLookupPending = new Set();
-      const normalizePersonKey = name => String(name || '').normalize('NFKC').replace(/\s+/g, ' ').trim().toLocaleLowerCase('ru').replace(/ё/g, 'е');
+      const normalizePersonDisplayName = name => String(name || '').normalize('NFKC')
+        .replace(/[‐‑‒–—]/g, '-').replace(/[’‘‛`]/g, "'")
+        .trim().split(/\s+/)
+        .map(word => word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ''))
+        .filter(Boolean).join(' ');
+      const normalizePersonKey = name => normalizePersonDisplayName(name)
+        .toLocaleLowerCase('ru').replace(/ё/g, 'е');
 
       // COURT_NOTICE_CONTACTS_BEGIN
       // Keep these locally saved RP contacts in sync with api.py's NOTIFICATION_CONTACTS.
@@ -3681,9 +3687,9 @@
             );
             const caption = sourceText.match(captionPattern);
             if (caption) {
-              const names = [caption[1], caption[2]].map(value => value.split(/\s+/)
+              const names = [caption[1], caption[2]].map(value => normalizePersonDisplayName(value.split(/\s+/)
                 .map(word => word.toUpperCase() === word ? word[0] + word.slice(1).toLowerCase() : word)
-                .join(" "));
+                .join(" ")));
               for (let index = 0; index < names.length; index += 1) {
                 recipients.push({
                   name: names[index],
@@ -3700,9 +3706,9 @@
           }
           const plaintiff = sourceText.match(plaintiffPattern);
           if (plaintiff?.[1]) {
-            const name = plaintiff[1].split(/\s+/)
+            const name = normalizePersonDisplayName(plaintiff[1].split(/\s+/)
               .map(word => word.toUpperCase() === word ? word[0] + word.slice(1).toLowerCase() : word)
-              .join(" ");
+              .join(" "));
             recipients.push({
               name,
               kind: "person",
@@ -3734,9 +3740,9 @@
             }
           }
           if (defendant?.[1]) {
-            const name = defendant[1].split(/\s+/)
+            const name = normalizePersonDisplayName(defendant[1].split(/\s+/)
               .map(word => word.toUpperCase() === word ? word[0] + word.slice(1).toLowerCase() : word)
-              .join(" ");
+              .join(" "));
             recipients.push({
               name,
               kind: "person",
@@ -3748,8 +3754,10 @@
         }
         const unique = new Map();
         for (const item of recipients) {
-          const key = item.name.toLocaleLowerCase("en-US");
-          if (!unique.has(key) && isConfirmedTaskNoticeRecipient(item)) unique.set(key, item);
+          const name = normalizePersonDisplayName(item.name);
+          const normalizedItem = { ...item, name };
+          const key = normalizePersonKey(name);
+          if (key && !unique.has(key) && isConfirmedTaskNoticeRecipient(normalizedItem)) unique.set(key, normalizedItem);
         }
         return [...unique.values()];
       }
@@ -3761,11 +3769,13 @@
         const merged = [];
         const seen = new Set();
         for (const item of [...raw, ...getOcrGroundedTaskNoticeRecipients(result)]) {
-          if (!isConfirmedTaskNoticeRecipient(item)) continue;
-          const key = String(item.name || "").trim().toLocaleLowerCase("en-US");
+          const name = normalizePersonDisplayName(item?.name);
+          const normalizedItem = item && typeof item === "object" ? { ...item, name } : item;
+          if (!name || !isConfirmedTaskNoticeRecipient(normalizedItem)) continue;
+          const key = normalizePersonKey(name);
           if (!key || seen.has(key)) continue;
           seen.add(key);
-          merged.push(item);
+          merged.push(normalizedItem);
         }
         return merged;
       }

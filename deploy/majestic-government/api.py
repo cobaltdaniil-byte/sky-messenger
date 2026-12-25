@@ -817,15 +817,46 @@ def clean_user(row: sqlite3.Row) -> dict:
     }
 
 
-def normalize_person_name(value: object) -> tuple[str, str]:
-    """Return a safe display name and a case/spacing-insensitive directory key."""
+def _canonical_person_name(value: object) -> str:
+    """Trim stray OCR punctuation around name tokens without changing internal hyphens."""
     name = unicodedata.normalize("NFKC", str(value or ""))
-    name = re.sub(r"\s+", " ", name).strip()
-    if not name or len(name) > 120 or any(not char.isprintable() for char in name):
+    name = name.translate(str.maketrans({
+        "‐": "-", "‑": "-", "‒": "-", "–": "-", "—": "-",
+        "’": "'", "‘": "'", "‛": "'", "`": "'",
+    }))
+    tokens = [
+        re.sub(r"^[^\w]+|[^\w]+$", "", token, flags=re.UNICODE)
+        for token in re.split(r"\s+", name.strip())
+    ]
+    return " ".join(token for token in tokens if token)
+
+
+def _normalized_person_name_key(value: object) -> str:
+    """Identity key tolerant of OCR punctuation at the beginning/end of name tokens."""
+    return _canonical_person_name(value).casefold().replace("ё", "е")
+
+
+def _contains_person_name(text: object, name: object) -> bool:
+    """Find a whole normalized person name while allowing punctuation after its last token."""
+    key = _normalized_person_name_key(name)
+    if not key:
+        return False
+    source = _normalized_task_source_text(str(text or ""))
+    return bool(re.search(r"(?<!\w)" + re.escape(key) + r"(?!\w)", source, flags=re.UNICODE))
+
+
+def normalize_person_name(value: object) -> tuple[str, str]:
+    """Return a clean display name and a punctuation-tolerant directory identity key."""
+    raw_name = unicodedata.normalize("NFKC", str(value or ""))
+    raw_name = re.sub(r"\s+", " ", raw_name).strip()
+    if not raw_name or len(raw_name) > 120 or any(not char.isprintable() for char in raw_name):
         raise ValueError("Укажите корректные имя и фамилию получателя.")
-    if not re.fullmatch(r"[\w .'-]+", name, flags=re.UNICODE):
+    if not re.fullmatch(r"[\w .'-]+", raw_name, flags=re.UNICODE):
         raise ValueError("Имя получателя содержит недопустимые символы.")
-    normalized = name.casefold().replace("ё", "е")
+    name = _canonical_person_name(raw_name)
+    normalized = _normalized_person_name_key(name)
+    if not name or not normalized:
+        raise ValueError("Укажите корректные имя и фамилию получателя.")
     return name, normalized
 
 
@@ -1410,8 +1441,10 @@ def _extract_task_field_notice_recipients(description: str) -> list[dict]:
         if re.sub(r"[\s,;|/·—–-]", "", remainder):
             continue
         for match in matches:
-            name = " ".join(match.group(0).split())
-            key = name.casefold()
+            name = _canonical_person_name(match.group(0))
+            key = _normalized_person_name_key(name)
+            if not name or not key:
+                continue
             if key in seen:
                 continue
             evidence = f"ФИО указано в отдельном поле задания: {name}"
@@ -1432,16 +1465,15 @@ def _task_instruction_recipient_has_confirmed_identity(item: dict) -> bool:
     """Mirror the staff UI's minimum evidence checks for a cached personal recipient."""
     if not isinstance(item, dict) or str(item.get("kind") or "").lower() != "person":
         return False
-    name = str(item.get("name") or "").strip()
+    name = _canonical_person_name(item.get("name") or "")
     evidence = str(item.get("evidence") or "").strip()
     identity_evidence = str(item.get("identityEvidence", item.get("identity_evidence", "")) or "").strip()
     name_pattern = r"[A-Za-z][A-Za-z'-]{2,}(?:\s+[A-Za-z][A-Za-z'-]{2,}){1,2}"
     if not re.fullmatch(name_pattern, name):
         return False
-    name_key = name.casefold()
-    name_is_grounded = name_key in evidence.casefold() or name_key in identity_evidence.casefold()
+    name_is_grounded = _contains_person_name(evidence, name) or _contains_person_name(identity_evidence, name)
     if item.get("explicitTaskField") is True:
-        return bool(name_key in evidence.casefold())
+        return _contains_person_name(evidence, name)
     has_notice_verb = bool(re.search(
         r"(?:увед|извест|извещ|оповест|информ|предупреж|направ|отправ|вруч|сообщ|переда|довести\s+до\s+сведени)", evidence, re.IGNORECASE
     ))
@@ -1454,19 +1486,35 @@ def _task_instruction_recipient_has_confirmed_identity(item: dict) -> bool:
 
 
 def _merge_grounded_task_notice_recipients(existing: list, grounded: list) -> list:
-    """Append grounded recipients and replace same-name cached entries lacking UI-valid evidence."""
-    merged = list(existing) if isinstance(existing, list) else []
-    for candidate in grounded if isinstance(grounded, list) else []:
-        if not isinstance(candidate, dict):
+    """Merge name variants that differ only by OCR punctuation and keep clean display names."""
+    merged = [
+        dict(item) if isinstance(item, dict) else item
+        for item in (existing if isinstance(existing, list) else [])
+    ]
+    for item in merged:
+        if isinstance(item, dict) and str(item.get("kind") or "").lower() == "person":
+            item["name"] = _canonical_person_name(item.get("name"))
+    for source_candidate in grounded if isinstance(grounded, list) else []:
+        if not isinstance(source_candidate, dict):
             continue
-        key = _normalized_task_source_text(candidate.get("name"))
+        candidate = dict(source_candidate)
+        kind = str(candidate.get("kind") or "").lower()
+        if kind == "person":
+            candidate["name"] = _canonical_person_name(candidate.get("name"))
+            key = _normalized_person_name_key(candidate["name"])
+        else:
+            key = _normalized_task_source_text(candidate.get("name"))
         if not key:
             continue
         match_index = next((
             index for index, item in enumerate(merged)
             if isinstance(item, dict)
-            and str(item.get("kind") or "").lower() == "person"
-            and _normalized_task_source_text(item.get("name")) == key
+            and str(item.get("kind") or "").lower() == kind
+            and (
+                _normalized_person_name_key(item.get("name"))
+                if kind == "person"
+                else _normalized_task_source_text(item.get("name"))
+            ) == key
         ), None)
         if match_index is None:
             merged.append(candidate)
@@ -1525,15 +1573,26 @@ def _validate_task_instruction_analysis(raw: dict, source_text: str) -> dict | N
             name = clean(item.get("name"), 150)
             kind = clean(item.get("kind"), 24).lower()
             evidence = clean(item.get("evidence"), 500)
+            if kind == "person":
+                name = _canonical_person_name(name)
             if not name or kind not in {"person", "organization", "department", "group"}:
                 continue
-            normalized_name = _normalized_task_source_text(name)
+            normalized_name = (
+                _normalized_person_name_key(name)
+                if kind == "person"
+                else _normalized_task_source_text(name)
+            )
             normalized_evidence = _normalized_task_source_text(evidence)
             identity_evidence = clean(
                 item.get("identity_evidence", item.get("identityEvidence")), 280
             )
             normalized_identity_evidence = _normalized_task_source_text(identity_evidence)
-            if normalized_name not in source or not quote_is_grounded(evidence):
+            is_name_in_source = (
+                _contains_person_name(source, name)
+                if kind == "person"
+                else normalized_name in source
+            )
+            if not is_name_in_source or not quote_is_grounded(evidence):
                 continue
             has_notice_verb = bool(re.search(
                 r"(?:увед|извест|извещ|оповест|информ|предупреж|направ|отправ|вруч|сообщ|переда|довести\s+до\s+сведени)", normalized_evidence
@@ -1556,7 +1615,12 @@ def _validate_task_instruction_analysis(raw: dict, source_text: str) -> dict | N
             # name. When OCR damaged a name in the operative paragraph, allow a
             # cross-page match only when a second exact quote contains that name
             # and both quotes carry the same explicit party/office role.
-            if normalized_name not in normalized_evidence:
+            name_in_evidence = (
+                _contains_person_name(normalized_evidence, name)
+                if kind == "person"
+                else normalized_name in normalized_evidence
+            )
+            if not name_in_evidence:
                 source_role = clean(item.get("role"), 40)
                 if source_role == "case_party_notice":
                     # The primary Discord task contains a complete, explicitly
@@ -1566,7 +1630,7 @@ def _validate_task_instruction_analysis(raw: dict, source_text: str) -> dict | N
                     party_identity_is_grounded = bool(
                         identity_evidence
                         and quote_is_grounded(identity_evidence)
-                        and normalized_name in normalized_identity_evidence
+                        and _contains_person_name(normalized_identity_evidence, name)
                         and re.search(
                             r"(?:plaintiff|defendant|ист(?:ец|ца|цу|це|цом|цы|цов|цам|цами)|ответчик[а-яё]*)\b",
                             normalized_identity_evidence,
@@ -1589,7 +1653,7 @@ def _validate_task_instruction_analysis(raw: dict, source_text: str) -> dict | N
                     if (
                         not identity_evidence
                         or not quote_is_grounded(identity_evidence)
-                        or normalized_name not in normalized_identity_evidence
+                        or not _contains_person_name(normalized_identity_evidence, name)
                     ):
                         continue
                     cross_reference_roles = (
@@ -1660,7 +1724,12 @@ def _validate_task_instruction_analysis(raw: dict, source_text: str) -> dict | N
                     continue
                 if any(word.casefold() in institutional_words for word in words):
                     continue
-            key = (kind, _normalized_task_source_text(name))
+            key = (
+                kind,
+                _normalized_person_name_key(name)
+                if kind == "person"
+                else _normalized_task_source_text(name),
+            )
             if key in seen_recipients:
                 continue
             recipient = {
@@ -1756,7 +1825,7 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
                     for word in candidate.split()
                 ):
                     continue
-                judge_names_global.add(candidate.casefold())
+                judge_names_global.add(_normalized_person_name_key(candidate))
                 break
     person_re = re.compile(person_pattern)
     notification_re = re.compile(
@@ -1826,35 +1895,34 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
             for pattern in patterns:
                 for match in pattern.finditer(document):
                     name = " ".join(match.group("name").split())
-                    found.setdefault(name.casefold(), {
+                    found.setdefault(_normalized_person_name_key(name), {
                         "name": name,
                         "evidence": match.group(0).strip(),
                     })
         return next(iter(found.values())) if len(found) == 1 else None
 
     def ocr_name_key(value: str) -> str:
-        # A narrowly scoped OCR ligature repair: "rn" is commonly read as "m".
-        # This is used only when a separate source page independently identifies
-        # the same unique director; it is never used for free-form name matching.
+        # First remove stray punctuation at name-token boundaries, then apply the
+        # existing narrowly scoped rn/m OCR repair only for a separately identified director.
         return " ".join(
-            re.sub(r"rn", "m", token.casefold())
-            for token in str(value or "").split()
+            re.sub(r"rn", "m", token)
+            for token in _normalized_person_name_key(value).split()
         )
 
     raw_recipients = []
     seen = set()
 
     def add_person(name: str, clause: str, evidence_end: int, role: str, identity_evidence: str = ""):
-        name = " ".join(str(name or "").split())
+        name = _canonical_person_name(name)
         name = " ".join(word.title() if word.isupper() else word for word in name.split())
-        if name.casefold() in judge_names_global:
+        if _normalized_person_name_key(name) in judge_names_global:
             return
         if not re.fullmatch(person_pattern, name):
             return
         evidence = clause[:evidence_end].strip()
         if not evidence or len(evidence) > 500:
             return
-        key = name.casefold()
+        key = _normalized_person_name_key(name)
         recipient = {
             "name": name,
             "kind": "person",
@@ -1876,7 +1944,7 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
         if key in seen:
             if role.startswith("discord_instruction"):
                 for existing in raw_recipients:
-                    if str(existing.get("name") or "").casefold() != key:
+                    if _normalized_person_name_key(existing.get("name")) != key:
                         continue
                     existing_role = str(existing.get("role") or "")
                     if (
@@ -2295,11 +2363,11 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
                         for word in candidate.split()
                     ):
                         continue
-                    primary_role_names[role].add(candidate.casefold())
+                    primary_role_names[role].add(_normalized_person_name_key(candidate))
                     break
 
     primary_instruction_name_set = {
-        str(item.get("name") or "").casefold()
+        _normalized_person_name_key(item.get("name"))
         for item in raw_recipients
         if str(item.get("role") or "").startswith("discord_instruction")
     }
@@ -2333,7 +2401,7 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
             conflicts_with_primary_role = False
             for role, pattern in primary_role_patterns.items():
                 if primary_role_names[role] and pattern.search(context):
-                    if name.casefold() not in primary_role_names[role]:
+                    if _normalized_person_name_key(name) not in primary_role_names[role]:
                         conflicts_with_primary_role = True
                     break
             if conflicts_with_primary_role:
@@ -2386,7 +2454,7 @@ def _repair_task_instruction_analysis(analysis: dict, source_documents: list[dic
             "prosecutor": r"(?:прокурор[а-яё]*|prosecutor)\b",
         }
         primary_names = {
-            _normalized_task_source_text(item.get("name"))
+            _normalized_person_name_key(item.get("name"))
             for item in discord_instruction_recipients
         }
         primary_roles = set()
@@ -2399,7 +2467,7 @@ def _repair_task_instruction_analysis(analysis: dict, source_documents: list[dic
         def conflicts_with_primary_instruction(item):
             if not isinstance(item, dict) or str(item.get("kind") or "").lower() != "person":
                 return False
-            if _normalized_task_source_text(item.get("name")) in primary_names:
+            if _normalized_person_name_key(item.get("name")) in primary_names:
                 return False
             evidence = str(item.get("evidence") or "")
             return any(

@@ -370,6 +370,18 @@ test("deduplicates repeated recipient names from the notification list", () => {
   );
 });
 
+test("deduplicates the same person when OCR attaches a trailing dash to the surname", () => {
+  assert.deepEqual(
+    deduplicateRecipients(["Nik Morn-", "Nik Morn"]),
+    ["Nik Morn"]
+  );
+  const result = parseCourtDocuments(
+    "ОПРЕДЕЛИЛ: 1. Уведомить директора FIB Nik Morn- о настоящем определении. " +
+    "2. Уведомить гражданина Nik Morn о публикации акта."
+  );
+  assert.deepEqual(result.recipients, ["Nik Morn"]);
+});
+
 test("deduplicates OCR names when one occurrence loses spaces or uses Cyrillic lookalikes", () => {
   assert.deepEqual(
     deduplicateRecipients(["Nari Carderono", "NariCarderono", "Narі Carderono"]),

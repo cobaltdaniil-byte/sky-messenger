@@ -1892,6 +1892,17 @@ class Tests(unittest.TestCase):
         self.assertEqual(status, 200, lookup)
         self.assertEqual(lookup["people"], [{"name": "nero cardero", "number": "27913543"}])
 
+        # An OCR-added trailing dash is punctuation, not a second directory identity.
+        status, saved_nik = self.call("/api/people/numbers/save", {
+            "name": "Nik Morn", "number": "12221222"
+        })
+        self.assertEqual(status, 200, saved_nik)
+        status, lookup_nik = self.call("/api/people/numbers/lookup", {
+            "names": ["Nik Morn-"]
+        })
+        self.assertEqual(status, 200, lookup_nik)
+        self.assertEqual(lookup_nik["people"], [{"name": "Nik Morn", "number": "12221222"}])
+
     def test_person_number_directory_is_not_available_to_guests(self):
         self.assertEqual(self.call("/api/people/numbers/save", {
             "name": "Nero Cardero", "number": "27913542"
@@ -2698,6 +2709,39 @@ class Tests(unittest.TestCase):
         self.assertEqual(names, {"Itto Divine", "Kez Orlov", "Valery Leontiev"})
         self.assertNotIn("Mark Stone", names, "An explicitly labelled judge is excluded")
         self.assertTrue(all(item.get("role") == "document_full_text_name" for item in recipients))
+
+    def test_trailing_ocr_dash_on_person_name_is_punctuation_across_documents(self):
+        documents = [
+            {
+                "name": "SC-811-06_page_1.png",
+                "text": "SUPREME COURT. Director FIB Nik Morn.",
+            },
+            {
+                "name": "SC-811-06_page_2.png",
+                "text": (
+                    "Поручить USSS уведомить директора FIB Nik Morn- "
+                    "о настоящем определении."
+                ),
+            },
+        ]
+        grounded = service._extract_grounded_task_notice_recipients(documents)
+        people = [item for item in grounded if item.get("kind") == "person"]
+        self.assertEqual([item["name"] for item in people], ["Nik Morn"])
+        self.assertIn("Nik Morn-", people[0]["evidence"])
+        self.assertIn("Nik Morn", people[0]["identityEvidence"])
+        self.assertTrue(service._task_instruction_recipient_has_confirmed_identity(people[0]))
+
+        # A previously cached/model result with the OCR dash is merged into the
+        # same identity and emitted with the clean spelling, not as a second notice.
+        cached = [{
+            "name": "Nik Morn-",
+            "kind": "person",
+            "explicit_notice": True,
+            "evidence": "Поручить USSS уведомить директора FIB Nik Morn- о настоящем определении.",
+            "identityEvidence": "SUPREME COURT. Director FIB Nik Morn.",
+        }]
+        repaired = service._merge_grounded_task_notice_recipients(cached, grounded)
+        self.assertEqual([item["name"] for item in repaired], ["Nik Morn"])
 
     def test_sc811_03_discord_short_uwedy_includes_director_and_governor_names(self):
         discord_text = (

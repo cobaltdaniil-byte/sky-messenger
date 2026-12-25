@@ -22,7 +22,11 @@ const englishInstitutionWords = new Set([
 ]);
 
 function normalizeEnglishPersonName(value, minimumWords = 2) {
-  const sourceWords = clean(value).replace(/[.,;:]+$/, "").split(" ").filter(Boolean);
+  // OCR may attach a stray dash/period to the final name token; trim only token-edge punctuation.
+  // Internal hyphens and apostrophes remain intact for legitimate compound names.
+  const sourceWords = clean(value).split(" ")
+    .map(word => word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ""))
+    .filter(Boolean);
   if (sourceWords.length < minimumWords || sourceWords.length > 3) return null;
 
   const normalizedWords = [];
@@ -53,11 +57,12 @@ const normalizePersonNameKey = value => clean(value)
     "о": "o", "р": "p", "с": "c", "т": "t", "х": "x", "у": "y", "ё": "e",
     "і": "i", "ј": "j", "ѕ": "s", "ӏ": "l"
   })[char] ?? char)
-  .replace(/[‐‑‒–—-]/g, " ")
+  .replace(/[‐‑‒–—]/g, "-")
   .replace(/[’`´]/g, "'")
-  .replace(/[^a-zа-яё']+/giu, " ")
-  .replace(/\s+/g, " ")
-  .trim();
+  .split(" ")
+  .map(word => word.replace(/^[^a-zа-яё]+|[^a-zа-яё]+$/giu, ""))
+  .filter(Boolean)
+  .join(" ");
 
 const samePersonName = (left, right) => {
   const a = normalizePersonNameKey(left).split(" ").filter(Boolean);
