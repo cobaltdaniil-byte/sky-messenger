@@ -2827,15 +2827,17 @@
       const personNumberSaved = new Set();
       const personNumberLookupDone = new Set();
       const personNumberLookupPending = new Set();
-      const normalizePersonDisplayName = name => String(name || '').normalize('NFKC')
-        .replace(/[‐‑‒–—]/g, '-').replace(/[’‘‛`]/g, "'")
-        .trim().split(/\s+/)
-        .map(word => word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ''))
-        .filter(Boolean).join(' ');
       const normalizePersonKey = name => normalizePersonDisplayName(name)
         .toLocaleLowerCase('ru').replace(/ё/g, 'е');
 
       // COURT_NOTICE_CONTACTS_BEGIN
+      function normalizePersonDisplayName(name) {
+        return String(name || '').normalize('NFKC')
+          .replace(/[‐‑‒–—]/g, '-').replace(/[’‘‛`]/g, "'")
+          .trim().split(/\s+/)
+          .map(word => word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ''))
+          .filter(Boolean).join(' ');
+      }
       // Keep these locally saved RP contacts in sync with api.py's NOTIFICATION_CONTACTS.
       const courtNoticeContacts = [
         {
