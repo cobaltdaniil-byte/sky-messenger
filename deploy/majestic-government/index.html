@@ -1753,36 +1753,39 @@
     .stats-toolbar { display:flex; align-items:flex-end; flex-wrap:wrap; gap:8px; width:100%; }
     .stats-toolbar .task-refresh { min-height:38px; padding:0 13px; white-space:nowrap; }
     .stats-toolbar .stats-week-step { width:38px; min-width:38px; padding:0; font-size:22px; line-height:1; }
-    .stats-date-field { display:flex; flex-direction:column; gap:5px; margin:0; color:#727580; font-size:10px; font-weight:800; }
+    .stats-date-field { display:flex; flex-direction:column; gap:5px; margin:0; color:#b8c5d6; font-size:10px; font-weight:800; }
     .stats-date-field input { width:170px; min-height:38px; padding:0 10px; font-size:12px; }
     .stats-toolbar .stats-copy-week { margin-left:auto; }
-    .stats-week-range { margin:0 0 13px; color:#777b85; font-size:12px; font-weight:750; }
+    .stats-week-range { margin:0 0 13px; color:#aab7c8; font-size:12px; font-weight:750; }
     .stats-summary { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:11px; margin:0 0 16px; }
-    .stats-summary-card { min-width:0; padding:16px 18px; border:1px solid #e1e2e7; border-radius:15px; background:#fff; box-shadow:0 8px 24px rgba(35,38,48,.045); }
-    .stats-summary-card span { display:block; color:#777b85; font-size:10px; font-weight:750; }
-    .stats-summary-card strong { display:block; margin-top:7px; overflow:hidden; color:#292b34; font-size:22px; font-weight:850; text-overflow:ellipsis; white-space:nowrap; }
+    .stats-summary-card { min-width:0; padding:16px 18px; border:1px solid rgba(137,164,190,.28); border-radius:15px; background:linear-gradient(145deg,rgba(34,51,70,.96),rgba(22,35,52,.98)); color:#edf3fa; box-shadow:0 12px 30px rgba(0,0,0,.2),inset 0 1px 0 rgba(255,255,255,.04); }
+    .stats-summary-card span { display:block; color:#aab7c8; font-size:10px; font-weight:750; }
+    .stats-summary-card strong { display:block; margin-top:7px; overflow:hidden; color:#f0dfb0; font-size:22px; font-weight:850; text-overflow:ellipsis; white-space:nowrap; }
     .stats-summary-card:last-child strong { font-size:15px; }
-    .stats-days { display:grid; gap:11px; }
-    .stats-day-card { padding:16px 17px; border:1px solid #e1e2e7; border-radius:16px; background:#fff; box-shadow:0 8px 24px rgba(35,38,48,.04); }
-    .stats-day-head { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; padding-bottom:12px; border-bottom:1px solid #ececf0; }
-    .stats-day-head h2 { margin:0; color:#34313a; font-size:14px; font-weight:850; text-transform:capitalize; }
-    .stats-day-meta { margin-top:4px; color:#858894; font-size:10px; }
-    .stats-copy-day { min-height:32px; padding:0 11px; border:1px solid #f1c0cf; border-radius:9px; background:#fff5f8; color:#c90048; font-size:10px; font-weight:800; }
-    .stats-task-list { display:grid; gap:0; padding-top:5px; }
-    .stats-task-row { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:7px 16px; padding:11px 2px; border-bottom:1px solid #f0f0f3; }
-    .stats-task-row:last-child { border-bottom:0; }
-    .stats-task-number { color:#34313a; font-size:12px; font-weight:850; }
-    .stats-task-detail { display:flex; align-items:center; gap:12px; color:#626671; font-size:11px; }
-    .stats-task-time { color:#9a9da6; font-size:10px; }
-    .stats-day-empty { padding:13px 2px 3px; color:#90939c; font-size:11px; }
-    .stats-day-total { padding-top:10px; color:#5c5f69; font-size:11px; font-weight:800; }
-    .stats-feedback { min-height:18px; margin:10px 0 0; color:#777b85; font-size:11px; }
+    .stats-days { display:grid; gap:8px; min-height:76px; padding:10px; border:1px solid rgba(137,164,190,.28); border-radius:16px; background:linear-gradient(145deg,rgba(20,33,49,.96),rgba(13,25,40,.98)); box-shadow:0 12px 30px rgba(0,0,0,.18); }
+    .stats-task-list { display:grid; gap:8px; }
+    .stats-task-row { display:grid; grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) auto; align-items:center; gap:8px 18px; padding:13px 15px; border:1px solid rgba(137,164,190,.22); border-radius:11px; background:linear-gradient(145deg,rgba(36,54,73,.92),rgba(24,38,56,.96)); box-shadow:inset 0 1px 0 rgba(255,255,255,.035); }
+    .stats-task-number { min-width:0; color:#f0dfb0; font-size:12px; font-weight:850; overflow-wrap:anywhere; }
+    .stats-task-count { color:#d5dfeb; font-size:11px; }
+    .stats-task-date { color:#a9bad0; font-size:11px; white-space:nowrap; }
+    .stats-empty { padding:22px 14px; border:1px solid rgba(137,164,190,.25); border-radius:12px; background:rgba(22,35,52,.92); color:#aab7c8; text-align:center; font-size:11px; line-height:1.6; }
+    .stats-feedback { min-height:18px; margin:10px 0 0; color:#9eacbf; font-size:11px; }
+    body.has-session #view-statistics .stats-page-head { position:relative; border-color:rgba(142,169,194,.34); border-radius:16px; background:radial-gradient(500px 220px at 100% 50%,rgba(68,105,130,.2),transparent 70%),linear-gradient(112deg,rgba(31,50,70,.96),rgba(29,43,62,.9)); color:#edf3fa; box-shadow:0 18px 42px rgba(0,0,0,.2),inset 0 1px 0 rgba(255,255,255,.055); backdrop-filter:blur(18px); }
+    body.has-session #view-statistics .library-kicker { color:#d7c491; }
+    body.has-session #view-statistics .task-page-title { color:#f4f6fb; }
+    body.has-session #view-statistics .task-page-description { color:#aebbd0; }
+    body.has-session #view-statistics .task-refresh { min-height:40px; border:1px solid rgba(139,164,190,.32); border-radius:10px; background:linear-gradient(145deg,rgba(62,91,117,.96),rgba(36,57,79,.98)); color:#edf3fa; box-shadow:0 8px 18px rgba(0,0,0,.18); }
+    body.has-session #view-statistics .task-refresh:hover { filter:brightness(1.12); }
+    body.has-session #view-statistics .stats-copy-week { border-color:rgba(205,184,133,.35); background:linear-gradient(145deg,rgba(119,103,68,.55),rgba(73,67,52,.72)); color:#f0dfb0; }
     @media (max-width: 700px) {
       .nav-dropdown-menu { width:min(270px,calc(100vw - 54px)); }
       .stats-summary { grid-template-columns:repeat(2,minmax(0,1fr)); }
       .stats-summary-card:last-child { grid-column:1/-1; }
       .stats-toolbar .stats-copy-week { margin-left:0; }
       .stats-date-field input { width:150px; }
+      .stats-task-row { grid-template-columns:minmax(0,1fr) auto; }
+      .stats-task-number { grid-column:1/-1; }
+      .stats-task-date { white-space:normal; text-align:right; }
     }
 </style>
 </head>
@@ -1869,7 +1872,7 @@
         <div class="stats-summary-card"><span>Уведомлений</span><strong id="statsNotificationTotal">0</strong></div>
         <div class="stats-summary-card"><span>Сотрудник</span><strong id="statsEmployeeTotal">—</strong></div>
       </div>
-      <div class="stats-days" id="statsDays"><div class="task-empty">Выберите неделю, чтобы сформировать отчёт.</div></div>
+      <div class="stats-days" id="statsDays"><div class="stats-empty">Выберите неделю, чтобы сформировать отчёт.</div></div>
       <p class="stats-feedback" id="statsFeedback" role="status" aria-live="polite"></p>
     </div>
 
@@ -2218,9 +2221,6 @@
       function statsDateLabel(date, options = {}) {
         return date.toLocaleDateString("ru-RU", options);
       }
-      function statsDayKey(date) {
-        return statsDateInputValue(date);
-      }
       function statsCountValue(task) {
         if (task.notice_count === null || typeof task.notice_count === "undefined" || task.notice_count === "") return null;
         const count = Number(task.notice_count);
@@ -2229,37 +2229,23 @@
       function statsTaskLabel(task) {
         return String(task.notice_number || task.title || "Номер не определён").trim();
       }
+      function statsTaskCompletedDate(task) {
+        const timestamp = Number(task.completed_at);
+        if (!Number.isFinite(timestamp) || timestamp <= 0) return "Дата не определена";
+        return new Date(timestamp * 1000).toLocaleDateString("ru-RU", {
+          day: "2-digit", month: "2-digit", year: "numeric"
+        });
+      }
       function statsReportLine(task) {
         const count = statsCountValue(task);
         return statsTaskLabel(task) + " — " + (count === null
           ? "количество уведомлений не определено"
-          : count + " " + statsPlural(count, "уведомление", "уведомления", "уведомлений"));
+          : count + " " + statsPlural(count, "уведомление", "уведомления", "уведомлений")) +
+          " — " + statsTaskCompletedDate(task);
       }
-      function statsDayTasks(date) {
-        const key = statsDayKey(date);
-        return staffStatisticsTasks.filter(task => {
-          if (!task.completed_at) return false;
-          return statsDayKey(new Date(Number(task.completed_at) * 1000)) === key;
-        });
-      }
-      function statsDayReport(date, tasks) {
-        const lines = [
-          "Отчёт о выполненных заданиях",
-          "Сотрудник: " + (staffStatisticsEmployee || "—"),
-          "Дата: " + statsDateLabel(date, { day: "2-digit", month: "2-digit", year: "numeric" }),
-          ""
-        ];
-        if (tasks.length) tasks.forEach(task => lines.push(statsReportLine(task)));
-        else lines.push("Выполненных заданий нет.");
-        const notices = tasks.reduce((sum, task) => sum + (statsCountValue(task) ?? 0), 0);
-        lines.push("", "Итого за день: " + tasks.length + " " +
-          statsPlural(tasks.length, "задание", "задания", "заданий") + ", " + notices + " " +
-          statsPlural(notices, "уведомление", "уведомления", "уведомлений") + ".");
-        return lines.join("\n");
-      }
-      function statsWeekReport(week, byDay) {
-        const tasksTotal = byDay.reduce((sum, day) => sum + day.tasks.length, 0);
-        const noticesTotal = byDay.reduce((sum, day) => sum + day.tasks.reduce((n, task) => n + (statsCountValue(task) ?? 0), 0), 0);
+      function statsWeekReport(week, tasks) {
+        const tasksTotal = tasks.length;
+        const noticesTotal = tasks.reduce((sum, task) => sum + (statsCountValue(task) ?? 0), 0);
         const lines = [
           "НЕДЕЛЬНЫЙ ОТЧЁТ О ВЫПОЛНЕННЫХ ЗАДАНИЯХ",
           "Сотрудник: " + (staffStatisticsEmployee || "—"),
@@ -2267,76 +2253,29 @@
             " — " + statsDateLabel(new Date(week.nextMonday.getTime() - 86400000), { day: "2-digit", month: "2-digit", year: "numeric" }),
           ""
         ];
-        byDay.forEach(day => {
-          lines.push(day.date.toLocaleDateString("ru-RU", { weekday: "long", day: "2-digit", month: "2-digit" }));
-          if (day.tasks.length) day.tasks.forEach(task => lines.push(statsReportLine(task)));
-          else lines.push("Выполненных заданий нет.");
-          const notices = day.tasks.reduce((sum, task) => sum + (statsCountValue(task) ?? 0), 0);
-          lines.push("Итого за день: " + day.tasks.length + " " +
-            statsPlural(day.tasks.length, "задание", "задания", "заданий") + ", " + notices + " " +
-            statsPlural(notices, "уведомление", "уведомления", "уведомлений") + ".", "");
-        });
-        lines.push("ИТОГО ЗА НЕДЕЛЮ: " + tasksTotal + " " +
+        if (tasks.length) tasks.forEach(task => lines.push(statsReportLine(task)));
+        else lines.push("Выполненных заданий нет.");
+        lines.push("", "ИТОГО ЗА НЕДЕЛЮ: " + tasksTotal + " " +
           statsPlural(tasksTotal, "задание", "задания", "заданий") + ", " + noticesTotal + " " +
           statsPlural(noticesTotal, "уведомление", "уведомления", "уведомлений") + ".");
         return lines.join("\n");
       }
-      function makeStatsDayCard(date, tasks) {
-        const card = document.createElement("section");
-        card.className = "stats-day-card";
-        const head = document.createElement("div");
-        head.className = "stats-day-head";
-        const titleWrap = document.createElement("div");
-        const title = document.createElement("h2");
-        title.textContent = statsDateLabel(date, { weekday: "long", day: "2-digit", month: "long" });
-        const meta = document.createElement("div");
-        meta.className = "stats-day-meta";
-        meta.textContent = statsDateLabel(date, { year: "numeric" });
-        titleWrap.append(title, meta);
-        const copy = document.createElement("button");
-        copy.type = "button";
-        copy.className = "stats-copy-day";
-        copy.textContent = "Скопировать за день";
-        copy.addEventListener("click", () => copyText(statsDayReport(date, tasks), copy));
-        head.append(titleWrap, copy);
-        card.append(head);
-        if (!tasks.length) {
-          const empty = document.createElement("div");
-          empty.className = "stats-day-empty";
-          empty.textContent = "В этот день выполненных заданий нет.";
-          card.append(empty);
-        } else {
-          const list = document.createElement("div");
-          list.className = "stats-task-list";
-          tasks.forEach(task => {
-            const row = document.createElement("div");
-            row.className = "stats-task-row";
-            const number = document.createElement("span");
-            number.className = "stats-task-number";
-            number.textContent = statsTaskLabel(task);
-            const detail = document.createElement("span");
-            detail.className = "stats-task-detail";
-            const count = statsCountValue(task);
-            detail.textContent = count === null ? "Уведомления: —" :
-              count + " " + statsPlural(count, "уведомление", "уведомления", "уведомлений");
-            const completedTime = document.createElement("span");
-            completedTime.className = "stats-task-time";
-            completedTime.textContent = new Date(Number(task.completed_at) * 1000)
-              .toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
-            detail.append(completedTime);
-            row.append(number, detail);
-            list.append(row);
-          });
-          card.append(list);
-        }
-        const total = document.createElement("div");
-        total.className = "stats-day-total";
-        const notices = tasks.reduce((sum, task) => sum + (statsCountValue(task) ?? 0), 0);
-        total.textContent = "Итого: " + tasks.length + " " +
-          statsPlural(tasks.length, "задание", "задания", "заданий") + " · " +
-          notices + " " + statsPlural(notices, "уведомление", "уведомления", "уведомлений");
-        card.append(total);
-        return card;
+      function makeStatsTaskRow(task) {
+        const row = document.createElement("div");
+        row.className = "stats-task-row";
+        const number = document.createElement("span");
+        number.className = "stats-task-number";
+        number.textContent = statsTaskLabel(task);
+        const count = document.createElement("span");
+        count.className = "stats-task-count";
+        const noticeCount = statsCountValue(task);
+        count.textContent = noticeCount === null ? "Уведомления: не определено" :
+          noticeCount + " " + statsPlural(noticeCount, "уведомление", "уведомления", "уведомлений");
+        const date = document.createElement("span");
+        date.className = "stats-task-date";
+        date.textContent = statsTaskCompletedDate(task);
+        row.append(number, count, date);
+        return row;
       }
       async function loadStaffStatistics() {
         const input = $("statsWeekDate");
@@ -2350,7 +2289,7 @@
         $("statsFeedback").textContent = "Формируем персональный отчёт…";
         list.replaceChildren();
         const loading = document.createElement("div");
-        loading.className = "task-empty";
+        loading.className = "stats-empty";
         loading.textContent = "Загружаем выполненные задания…";
         list.append(loading);
         try {
@@ -2358,13 +2297,7 @@
             "&to=" + encodeURIComponent(week.to));
           staffStatisticsEmployee = String(result.employee || "");
           staffStatisticsTasks = Array.isArray(result.tasks) ? result.tasks : [];
-          const byDay = [];
-          for (let offset = 0; offset < 7; offset += 1) {
-            const date = new Date(week.monday);
-            date.setDate(date.getDate() + offset);
-            const tasks = statsDayTasks(date);
-            byDay.push({ date, tasks });
-          }
+          staffStatisticsTasks.sort((left, right) => Number(left.completed_at || 0) - Number(right.completed_at || 0));
           const taskTotal = staffStatisticsTasks.length;
           const noticesTotal = staffStatisticsTasks.reduce((sum, task) => sum + (statsCountValue(task) ?? 0), 0);
           $("statsTaskTotal").textContent = String(taskTotal);
@@ -2373,15 +2306,25 @@
           $("statsWeekRange").textContent = statsDateLabel(week.monday, { day: "2-digit", month: "long", year: "numeric" }) +
             " — " + statsDateLabel(new Date(week.nextMonday.getTime() - 86400000), { day: "2-digit", month: "long", year: "numeric" });
           list.replaceChildren();
-          byDay.forEach(day => list.append(makeStatsDayCard(day.date, day.tasks)));
-          staffStatisticsWeek = { ...week, byDay, report: statsWeekReport(week, byDay) };
+          if (staffStatisticsTasks.length) {
+            const taskList = document.createElement("div");
+            taskList.className = "stats-task-list";
+            staffStatisticsTasks.forEach(task => taskList.append(makeStatsTaskRow(task)));
+            list.append(taskList);
+          } else {
+            const empty = document.createElement("div");
+            empty.className = "stats-empty";
+            empty.textContent = "За выбранную неделю выполненных вами заданий нет.";
+            list.append(empty);
+          }
+          staffStatisticsWeek = { ...week, report: statsWeekReport(week, staffStatisticsTasks) };
           $("statsFeedback").textContent = taskTotal
             ? "Отчёт готов. В статистику включены только задания, которые вы закрыли лично."
             : "За выбранную неделю выполненных вами заданий нет.";
         } catch (error) {
           list.replaceChildren();
           const failure = document.createElement("div");
-          failure.className = "task-empty";
+          failure.className = "stats-empty";
           failure.textContent = error.message || "Не удалось загрузить статистику.";
           list.append(failure);
           $("statsTaskTotal").textContent = "—";
