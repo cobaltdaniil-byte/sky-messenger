@@ -3040,7 +3040,7 @@
             }
             if (item.status === "gemini_failed" || item.status === "source_fallback") {
               if (item.error_message) {
-                addField(card, "Причина недоступности Gemini", item.error_message);
+                addField(card, "Почему показаны сведения из исходного сообщения", item.error_message);
               }
               const retryButton = document.createElement("button");
               retryButton.type = "button";
