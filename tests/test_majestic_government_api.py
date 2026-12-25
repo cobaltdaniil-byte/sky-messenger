@@ -3381,6 +3381,37 @@ class Tests(unittest.TestCase):
         self.assertEqual(service.extract_wanted_message_static_ids("Static\n73519"), ["73519"])
         self.assertEqual(service.extract_wanted_message_static_ids("Floyd Midnight 73519"), [])
         self.assertEqual(
+            service.extract_wanted_message_static_ids("**Static ID:** 73519"),
+            ["73519"],
+        )
+        self.assertEqual(
+            service.extract_wanted_message_static_ids("Статик игрока — #73519"),
+            ["73519"],
+        )
+        staff_and_wanted = (
+            "ФИО разыскиваемого: Floyd Midnight\n"
+            "Статик: 73519\n"
+            "Статик агента: 11111"
+        )
+        self.assertEqual(
+            service.extract_wanted_message_static_ids(staff_and_wanted),
+            ["73519"],
+        )
+        multi_person_message = (
+            "ФИО разыскиваемого: Floyd Midnight\n"
+            "Статик: 73519\n"
+            "ФИО разыскиваемого: John Smith\n"
+            "Статик: 82461"
+        )
+        self.assertEqual(
+            service.extract_wanted_message_static_ids_for_person(multi_person_message, "Floyd Midnight"),
+            ["73519"],
+        )
+        self.assertEqual(
+            service.extract_wanted_message_static_ids_for_person(multi_person_message, "John Smith"),
+            ["82461"],
+        )
+        self.assertEqual(
             service.extract_wanted_source_static_ids("Static: 73519", "ID карта № 215267"),
             ["73519"],
         )
@@ -3704,6 +3735,22 @@ class TestMajesticEagleWatermark(unittest.TestCase):
         self.assertIn('"запрошено"', page)
         self.assertIn('"максимальная санкция"', page)
         self.assertNotIn('addField(fields, "Статик", person.staticId);', page)
+
+
+    def test_wanted_gemini_analysis_maps_discord_static_per_person(self):
+        source_text = (
+            "ФИО разыскиваемого: Floyd Midnight\n"
+            "Статик: 73519\n"
+            "Статик агента: 11111"
+        )
+        self.assertEqual(
+            service.extract_wanted_message_static_ids_for_person(source_text, "Floyd Midnight"),
+            ["73519"],
+        )
+        self.assertEqual(
+            service.extract_wanted_message_static_ids(source_text),
+            ["73519"],
+        )
 
 
 if __name__ == "__main__":
