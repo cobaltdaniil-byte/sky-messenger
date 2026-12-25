@@ -685,8 +685,56 @@ def extract_wanted_document_static_ids(source_text: object) -> list[str]:
     return sorted(set(found))
 
 
+def extract_wanted_message_static_ids(source_text: object) -> list[str]:
+    """Extract explicitly labelled Static values from the original Discord message."""
+    text_value = unicodedata.normalize("NFKC", str(source_text or ""))
+    label = (
+        r"(?:(?:игровой|rp)\s+)?"
+        r"(?:статик(?:\s+(?:персонажа|человека))?|static\b)"
+        r"(?:\s*(?:id|номер|number|no\.?))?"
+    )
+    labelled_number = re.compile(
+        r"(?<![\w])" + label + r"\s*[:#№=—–-]?\s*([0-9]{4,16})\b",
+        re.IGNORECASE,
+    )
+    label_only = re.compile(
+        r"(?<![\w])" + label + r"\s*[:#№=—–-]?\s*$",
+        re.IGNORECASE,
+    )
+    found = []
+    lines = text_value.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    for index, line in enumerate(lines):
+        for match in labelled_number.finditer(line):
+            found.append(match.group(1))
+        if label_only.search(line) and index + 1 < len(lines):
+            next_value = re.fullmatch(r"\s*[:#№=—–-]?\s*([0-9]{4,16})\s*", lines[index + 1])
+            if next_value:
+                found.append(next_value.group(1))
+        reverse = re.search(
+            r"(?<![\w])([0-9]{4,16})\s*(?:[:#№=—–-]\s*)?(?:статик|static)\b",
+            line,
+            re.IGNORECASE,
+        )
+        if reverse:
+            found.append(reverse.group(1))
+    return sorted(set(found))
+
+
+def extract_wanted_source_static_ids(
+    discord_source_text: object, document_source_text: object = ""
+) -> list[str]:
+    """Prefer a labelled Discord Static field; otherwise use a labelled document ID/passport number."""
+    discord_static_ids = extract_wanted_message_static_ids(discord_source_text)
+    if discord_static_ids:
+        return discord_static_ids
+    combined_text = "\n".join(
+        value for value in (str(discord_source_text or ""), str(document_source_text or "")) if value
+    )
+    return extract_wanted_document_static_ids(combined_text)
+
+
 def normalize_wanted_person_identity(full_name: object, static_id: object = "") -> tuple[str, str]:
-    """Clean a name and a separately verified ID-card/passport Static ID."""
+    """Clean a name and a separately verified Static ID from an explicit source field."""
     name = unicodedata.normalize("NFKC", str(full_name or ""))
     name = re.sub(r"<@!?[0-9]{1,24}>|<@&[0-9]{1,24}>|(?<![\w])@[0-9]{1,24}\b", " ", name)
     name = re.sub(r"^\s*#{1,6}\s*", "", name)
@@ -908,7 +956,7 @@ def wanted_source_fallback_analysis(
         if len(persons) >= 50:
             break
 
-    source_static_ids = extract_wanted_document_static_ids(text_value)
+    source_static_ids = extract_wanted_source_static_ids(text_value)
     if len(persons) == 1 and len(source_static_ids) == 1:
         persons[0]["staticId"] = source_static_ids[0]
 
@@ -6322,9 +6370,11 @@ class Handler(BaseHTTPRequestHandler):
             "разыскивать по BOLO/ориентировке или иным явным распоряжением. Не объявляй человека разыскиваемым только потому, что он ответчик, "
             "обвиняемый, подозреваемый, истец, потерпевший, свидетель, судья, подписант или упомянут в тексте. Если явного основания розыска нет, "
             "оставь список persons пустым и объясни это в reviewNotes. "
-            "Для каждого лица сохрани точное написание ФИО. Static ID — это ТОЛЬКО явно указанный в документе номер ID-карты или паспорта "
+            "Для каждого лица сохрани точное написание ФИО. Static ID в первую очередь бери из явно подписанного поля «Статик/Static» в исходном сообщении Discord. "
+            "Если такого поля в Discord нет, используй явно подписанный номер ID-карты или паспорта в приложенном документе "
             "(например, «ID карта номер 215267», «ID-карта № 215267», «номер паспорта 215267», «Passport No. 215267»). "
-            "Извлекай его только из соответствующего поля документа. Цифры после ФИО, номер дела, номер постановления, другие числа и Discord ID НЕ являются Static ID. "
+            "Если в Discord-сообщении найдено несколько разных значений Статик/Static, оставь Static ID пустым и отметь неоднозначность. "
+            "Цифры после ФИО, номер дела, номер постановления, другие не подписанные числа и Discord ID НЕ являются Static ID. "
             "Не принимай Discord-упоминания, "
             "например @486 или <@486>, за ФИО или Static ID и полностью игнорируй их. "
             "Не включай заголовок «Розыск» как имя человека. Строка вида «## Розыск — <@...> <@...>» является только служебным списком Discord-упоминаний: полностью игнорируй её, "
@@ -6468,11 +6518,15 @@ class Handler(BaseHTTPRequestHandler):
         def clean_string(value, limit=2000):
             return str(value or "").strip()[:limit]
         raw_persons = model_result.get("persons")
-        source_identity_text = "\n".join(
-            [str(case["description"] or "")]
-            + [str(item.get("text") or "") for item in source_documents if isinstance(item, dict)]
+        discord_source_text = str(case["description"] or "")
+        document_source_text = "\n".join(
+            str(item.get("text") or "")
+            for item in source_documents
+            if isinstance(item, dict)
         )
-        verified_static_ids = extract_wanted_document_static_ids(source_identity_text)
+        verified_static_ids = extract_wanted_source_static_ids(
+            discord_source_text, document_source_text
+        )
         persons = []
         if isinstance(raw_persons, list):
             for raw_person in raw_persons[:100]:
@@ -6648,20 +6702,22 @@ class Handler(BaseHTTPRequestHandler):
                     ).fetchall()
                 ]
 
-                # Re-validate saved identities from archived OCR text on every list load.
-                # Old model guesses / trailing numbers are discarded; only an explicit
-                # ID-card or passport number can become Static ID.
+                # Re-validate saved identities from the original Discord message and archived OCR.
+                # An explicit Discord Static field is authoritative; otherwise use a labelled
+                # ID-card/passport number. Never promote trailing or unrelated numbers.
                 archived_sources = analysis.get("sourceDocuments")
                 archived_texts = [
                     str(source.get("text") or "")
                     for source in archived_sources
                     if isinstance(source, dict)
                 ] if isinstance(archived_sources, list) else []
-                identity_source_text = "\n".join(
+                discord_identity_text = "\n".join(
                     [str(item.get("description") or ""), str(analysis.get("sourceMessageText") or "")]
-                    + archived_texts
                 )
-                verified_static_ids = extract_wanted_document_static_ids(identity_source_text)
+                document_identity_text = "\n".join(archived_texts)
+                verified_static_ids = extract_wanted_source_static_ids(
+                    discord_identity_text, document_identity_text
+                )
                 people = analysis.get("persons")
                 identity_changed = False
                 if isinstance(people, list) and people:
@@ -6692,8 +6748,9 @@ class Handler(BaseHTTPRequestHandler):
                 if identity_changed:
                     analysis.setdefault("reviewNotes", [])
                     identity_note = (
-                        "Static ID проверен по оригинальному тексту: допускается только номер ID-карты или паспорта. "
-                        "Цифры после ФИО и другие номера документа не используются как Static ID."
+                        "Static ID повторно проверен по оригинальному сообщению Discord и OCR: "
+                        "явно подписанный Статик/Static в Discord имеет приоритет; иначе используется "
+                        "явно подписанный номер ID-карты или паспорта. Цифры после ФИО и Discord ID игнорируются."
                     )
                     if isinstance(analysis["reviewNotes"], list) and identity_note not in analysis["reviewNotes"]:
                         analysis["reviewNotes"].append(identity_note)

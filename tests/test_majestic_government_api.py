@@ -3365,12 +3365,29 @@ class Tests(unittest.TestCase):
         self.assertEqual(clean_name, "Floyd Midnight")
         self.assertEqual(clean_static, "")
 
-        # Only ID-card/passport number is Static ID; a trailing number or "Статик" label is not.
+        # A bare suffix is ignored, but an explicitly labelled Static field in Discord is trusted.
         no_identity_number = service.wanted_source_fallback_analysis(
-            "ФИО разыскиваемого: Floyd Midnight 73519\nСтатик: 73519", "Gemini HTTP 503"
+            "ФИО разыскиваемого: Floyd Midnight 73519", "Gemini HTTP 503"
         )
         self.assertEqual(no_identity_number[0]["persons"][0]["fullName"], "Floyd Midnight")
         self.assertEqual(no_identity_number[0]["persons"][0]["staticId"], "")
+
+        explicit_static = service.wanted_source_fallback_analysis(
+            "ФИО разыскиваемого: Floyd Midnight 73519\nСтатик: 73519", "Gemini HTTP 503"
+        )
+        self.assertEqual(explicit_static[0]["persons"][0]["fullName"], "Floyd Midnight")
+        self.assertEqual(explicit_static[0]["persons"][0]["staticId"], "73519")
+        self.assertEqual(service.extract_wanted_message_static_ids("Static ID: 73519"), ["73519"])
+        self.assertEqual(service.extract_wanted_message_static_ids("Static\n73519"), ["73519"])
+        self.assertEqual(service.extract_wanted_message_static_ids("Floyd Midnight 73519"), [])
+        self.assertEqual(
+            service.extract_wanted_source_static_ids("Static: 73519", "ID карта № 215267"),
+            ["73519"],
+        )
+        self.assertEqual(
+            service.extract_wanted_source_static_ids("Static: 73519\nStatic: 73520", "ID карта № 215267"),
+            ["73519", "73520"],
+        )
 
         id_card = service.wanted_source_fallback_analysis(
             "ФИО разыскиваемого: Floyd Midnight\nID карта номер 215267", "Gemini HTTP 503"
@@ -3621,9 +3638,10 @@ class Tests(unittest.TestCase):
                    (title, description, source_channel_id, source_message_id, source_url,
                     forwarded_by, source_timestamp, document_date, expires_on, status,
                     source_files_hash, analysis_json, error_message, created_at, analyzed_at)
-                   VALUES (?, '', ?, ?, ?, ?, '', ?, ?, 'ready', 'hash', ?, '', ?, ?)""",
+                   VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, 'ready', 'hash', ?, '', ?, ?)""",
                 (
                     "## Розыск — <@486441916091858965> <@1409192239611252859> <@533986702667153418> <@523877918204755968>",
+                    "Статик: 73519",
                     "1585955545276485633",
                     "100000000000000001",
                     "https://discord.com/channels/1/2/3",
@@ -3651,15 +3669,15 @@ class Tests(unittest.TestCase):
         self.assertEqual(len(result["cases"]), 1)
         self.assertEqual(result["cases"][0]["id"], case_id)
         self.assertEqual(result["cases"][0]["analysis"]["persons"][0]["fullName"], "John Smith")
-        self.assertEqual(result["cases"][0]["analysis"]["persons"][0]["staticId"], "215267")
-        self.assertEqual(result["cases"][0]["title"], "John Smith · Статик 215267")
+        self.assertEqual(result["cases"][0]["analysis"]["persons"][0]["staticId"], "73519")
+        self.assertEqual(result["cases"][0]["title"], "John Smith · Статик 73519")
         self.assertNotIn("<@", result["cases"][0]["analysis"]["sourceMessageText"])
         self.assertNotIn("Розыск", result["cases"][0]["analysis"]["sourceMessageText"])
         with service.connect_db() as db:
             saved_title = db.execute(
                 "SELECT title FROM wanted_cases WHERE id = ?", (case_id,)
             ).fetchone()["title"]
-        self.assertEqual(saved_title, "John Smith · Статик 215267")
+        self.assertEqual(saved_title, "John Smith · Статик 73519")
         self.assertEqual(result["cases"][0]["expires_on"], active_expiry)
         self.assertNotIn("sourceDocuments", result["cases"][0]["analysis"])
 
