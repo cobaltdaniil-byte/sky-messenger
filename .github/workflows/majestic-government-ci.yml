@@ -302,7 +302,7 @@ jobs:
               "def get_or_create_task_instruction_analysis", "def _call_task_instruction_model",
               "def _validate_task_instruction_analysis", "/instruction-analysis",
               "explicit_notice", "renderTaskInstructionSummary", "Что требуется выполнить",
-              "Исходный текст поручения из Discord", "Как ИИ понял поручение", "Конкретные действия", "Кому направить персональные уведомления", "Круг адресатов — нужно уточнить конкретных лиц",
+              "Исходное сообщение из Discord", "Как ИИ понял поручение", "Конкретные действия", "Кому направить персональные уведомления", "Круг адресатов — нужно уточнить конкретных лиц",
               "Основание в тексте:", "Обновить разбор",
               "Обновить распознавание", "window.__majesticAnalyzeTaskCard(task,noticePanel,{force:true})",
               "generated.documentsRead === generated.documentsTotal", "rebuildFromSources: true",
