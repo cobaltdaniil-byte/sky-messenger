@@ -114,10 +114,10 @@ class DiscordIntakeTests(unittest.TestCase):
             reference=None,
             jump_url="https://discord.com/channels/1/2/3",
         )
-        with mock.patch.object(discord_intake, "CHANNEL_ID", "1585660264290717726"), \\
-             mock.patch.object(discord_intake, "WANTED_CHANNEL_ID", "1585955545276485633"):
-            payload = asyncio.run(discord_intake.build_intake_payload(message))
-            self.assertEqual(discord_intake.intake_channel_id_for(channel), "1585955545276485633")
+        with mock.patch.object(discord_intake, "CHANNEL_ID", "1585660264290717726"):
+            with mock.patch.object(discord_intake, "WANTED_CHANNEL_ID", "1585955545276485633"):
+                payload = asyncio.run(discord_intake.build_intake_payload(message))
+                self.assertEqual(discord_intake.intake_channel_id_for(channel), "1585955545276485633")
 
         self.assertEqual(payload["channelId"], "1585955545276485633")
         self.assertEqual(payload["intakeType"], "wanted")
