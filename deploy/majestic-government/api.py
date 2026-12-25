@@ -5226,7 +5226,14 @@ class Handler(BaseHTTPRequestHandler):
                 params = [task_id]
             else:
                 access_join = "JOIN staff_task_assignments a ON a.task_id = t.id"
-                access_filter = "WHERE t.id = ? AND a.user_id = ?"
+                access_filter = """WHERE t.id = ? AND a.user_id = ?
+                    AND (
+                        (t.completed_by IS NULL AND NOT EXISTS (
+                            SELECT 1 FROM staff_task_assignments AS done
+                            WHERE done.task_id = t.id AND done.completed_at IS NOT NULL
+                        ))
+                        OR t.completed_by = a.user_id
+                    )"""
                 params = [task_id, user_id]
 
             document_filter = " AND d.id = ?" if document_id is not None else ""
@@ -5253,7 +5260,14 @@ class Handler(BaseHTTPRequestHandler):
                         """SELECT t.document_name, t.document_storage_name, t.document_mime_type
                            FROM staff_tasks t
                            JOIN staff_task_assignments a ON a.task_id = t.id
-                           WHERE t.id = ? AND a.user_id = ?""",
+                           WHERE t.id = ? AND a.user_id = ?
+                             AND (
+                                 (t.completed_by IS NULL AND NOT EXISTS (
+                                     SELECT 1 FROM staff_task_assignments AS done
+                                     WHERE done.task_id = t.id AND done.completed_at IS NOT NULL
+                                 ))
+                                 OR t.completed_by = a.user_id
+                             )""",
                         (task_id, user_id),
                     ).fetchone()
         if not row:
@@ -5409,6 +5423,13 @@ class Handler(BaseHTTPRequestHandler):
                    JOIN staff_task_assignments a ON a.task_id = t.id
                    LEFT JOIN users creator ON creator.id = t.created_by
                    WHERE a.user_id = ?
+                     AND (
+                         (t.completed_by IS NULL AND NOT EXISTS (
+                             SELECT 1 FROM staff_task_assignments AS done
+                             WHERE done.task_id = t.id AND done.completed_at IS NOT NULL
+                         ))
+                         OR t.completed_by = a.user_id
+                     )
                    ORDER BY CASE WHEN a.completed_at IS NULL THEN 0 ELSE 1 END,
                             t.created_at DESC, t.id DESC""",
                 (user_id,),
@@ -5435,6 +5456,7 @@ class Handler(BaseHTTPRequestHandler):
                           t.document_mime_type, t.document_size, t.created_at,
                           creator.display_name AS created_by_name,
                           closer.display_name AS completed_by_name,
+                          t.completed_by AS completed_by_id,
                           MIN(a.completed_at) AS completed_at,
                           COUNT(a.user_id) AS assigned_count,
                           SUM(CASE WHEN a.completed_at IS NOT NULL THEN 1 ELSE 0 END) AS completed_count
@@ -5454,9 +5476,7 @@ class Handler(BaseHTTPRequestHandler):
                 task.update(notice_summaries.get(int(task["id"]), {
                     "notice_number": "", "notice_count": None
                 }))
-                assigned_count = int(task["assigned_count"] or 0)
-                completed_count = int(task["completed_count"] or 0)
-                task["is_closed"] = assigned_count > 0 and completed_count >= assigned_count
+                task["is_closed"] = task.get("completed_by_id") is not None
         return tasks
 
     def create_staff_task(self, admin: dict, data: dict):
@@ -6401,7 +6421,17 @@ class Handler(BaseHTTPRequestHandler):
     def get_task_notice_analysis(self, task_id: int, user_id: int):
         with connect_db() as db:
             assigned = db.execute(
-                "SELECT 1 FROM staff_task_assignments WHERE task_id = ? AND user_id = ?",
+                """SELECT 1
+                   FROM staff_task_assignments a
+                   JOIN staff_tasks t ON t.id = a.task_id
+                   WHERE a.task_id = ? AND a.user_id = ?
+                     AND (
+                         (t.completed_by IS NULL AND NOT EXISTS (
+                             SELECT 1 FROM staff_task_assignments AS done
+                             WHERE done.task_id = t.id AND done.completed_at IS NOT NULL
+                         ))
+                         OR t.completed_by = a.user_id
+                     )""",
                 (task_id, user_id),
             ).fetchone()
             if not assigned:
@@ -7207,25 +7237,41 @@ class Handler(BaseHTTPRequestHandler):
             task_id = int(complete_match.group(1))
             now = int(time.time())
             with connect_db() as db:
+                self.sync_shared_task_completion(db)
                 assignment = db.execute(
-                    "SELECT completed_at FROM staff_task_assignments WHERE task_id = ? AND user_id = ?",
+                    """SELECT a.completed_at, t.completed_by
+                       FROM staff_task_assignments a
+                       JOIN staff_tasks t ON t.id = a.task_id
+                       WHERE a.task_id = ? AND a.user_id = ?""",
                     (task_id, int(user["id"])),
                 ).fetchone()
                 if not assignment:
-                    self.send_json(404, {"error": "Задание не найдено или не назначено вам."})
+                    self.send_json(404, {"error": "Задание не найдено или больше недоступно вам."})
                     return
-                # Completion is individual: only this assignee moves their copy
-                # of the task to history. Other assignees keep it in their pending list.
+                if assignment["completed_by"] is not None and int(assignment["completed_by"]) != int(user["id"]):
+                    self.send_json(409, {
+                        "error": "Задание уже выполнено другим сотрудником и убрано из ваших заданий."
+                    })
+                    return
+                claimed = db.execute(
+                    "UPDATE staff_tasks SET completed_by = ? WHERE id = ? AND completed_by IS NULL",
+                    (int(user["id"]), task_id),
+                )
+                if claimed.rowcount == 0:
+                    current = db.execute(
+                        "SELECT completed_by FROM staff_tasks WHERE id = ?", (task_id,)
+                    ).fetchone()
+                    if not current or current["completed_by"] is None or int(current["completed_by"]) != int(user["id"]):
+                        self.send_json(409, {
+                            "error": "Задание уже выполнено другим сотрудником и убрано из ваших заданий."
+                        })
+                        return
                 completed_at = int(assignment["completed_at"] or now)
                 db.execute(
                     """UPDATE staff_task_assignments
                        SET completed_at = COALESCE(completed_at, ?)
                        WHERE task_id = ? AND user_id = ?""",
                     (completed_at, task_id, int(user["id"])),
-                )
-                db.execute(
-                    "UPDATE staff_tasks SET completed_by = COALESCE(completed_by, ?) WHERE id = ?",
-                    (int(user["id"]), task_id),
                 )
                 completed_count = int(db.execute(
                     "SELECT COUNT(*) FROM staff_task_assignments WHERE task_id = ? AND completed_at IS NOT NULL",
@@ -7236,7 +7282,7 @@ class Handler(BaseHTTPRequestHandler):
                 "task_id": task_id,
                 "completed_at": int(completed_at),
                 "completed_count": completed_count,
-                "message": "Задание отмечено выполненным и перенесено в вашу историю. У остальных сотрудников оно остаётся в активных заданиях.",
+                "message": "Задание выполнено. Оно сохранено в вашей истории и удалено из списка остальных назначенных сотрудников.",
             })
             return
         if path == "/api/people/numbers/lookup":

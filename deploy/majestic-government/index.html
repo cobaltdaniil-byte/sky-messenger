@@ -2197,7 +2197,7 @@
           String(date.getDate()).padStart(2, "0");
       }
       function statsWeekForValue(value) {
-        const match = /^(\\d{4})-(\\d{2})-(\\d{2})$/.exec(value || "");
+        const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value || "");
         const selected = match
           ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
           : new Date();
@@ -2246,7 +2246,7 @@
         lines.push("", "Итого за день: " + tasks.length + " " +
           statsPlural(tasks.length, "задание", "задания", "заданий") + ", " + notices + " " +
           statsPlural(notices, "уведомление", "уведомления", "уведомлений") + ".");
-        return lines.join("\\n");
+        return lines.join("\n");
       }
       function statsWeekReport(week, byDay) {
         const tasksTotal = byDay.reduce((sum, day) => sum + day.tasks.length, 0);
@@ -2270,7 +2270,7 @@
         lines.push("ИТОГО ЗА НЕДЕЛЮ: " + tasksTotal + " " +
           statsPlural(tasksTotal, "задание", "задания", "заданий") + ", " + noticesTotal + " " +
           statsPlural(noticesTotal, "уведомление", "уведомления", "уведомлений") + ".");
-        return lines.join("\\n");
+        return lines.join("\n");
       }
       function makeStatsDayCard(date, tasks) {
         const card = document.createElement("section");
