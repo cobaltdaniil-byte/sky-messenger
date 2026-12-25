@@ -3275,6 +3275,33 @@ class Tests(unittest.TestCase):
         self.assertEqual(service.wanted_document_expiry("25.12.2026"), ("2026-12-25", "2027-01-09"))
         self.assertEqual(service.wanted_document_expiry("дата не читается"), ("", ""))
 
+    def test_wanted_card_title_removes_legacy_discord_routing_header(self):
+        routing_header = (
+            "## Розыск — <@486441916091858965> <@1409192239611252859> "
+            "<@533986702667153418> <@523877918204755968>"
+        )
+        self.assertEqual(
+            service.wanted_card_display_title(routing_header, {}, ["DC-830-01.pdf"], 17),
+            "DC-830-01.pdf",
+        )
+        self.assertEqual(
+            service.wanted_card_display_title(
+                routing_header,
+                {"persons": [{"fullName": "Floyd Midnight", "staticId": "73519"}]},
+                [],
+                17,
+            ),
+            "Floyd Midnight · Статик 73519",
+        )
+        self.assertEqual(
+            service.wanted_card_display_title("Розыск — Floyd Midnight 73519", {}, [], 17),
+            "Floyd Midnight · Статик 73519",
+        )
+        self.assertEqual(
+            service.wanted_card_display_title("Ориентировка DC-830-01", {}, [], 17),
+            "Ориентировка DC-830-01",
+        )
+
     def test_wanted_source_fallback_extracts_only_explicit_discord_fields(self):
         source_text = (
             "Дело: SC-830-01\n"
@@ -3549,6 +3576,7 @@ class Tests(unittest.TestCase):
             "case": {"caseNumber": "SC/811/03", "documentNumber": "DC-811", "summary": "Проверка дела."},
             "persons": [{
                 "fullName": "John Smith",
+                "staticId": "73519",
                 "status": "объявлен в розыск",
                 "requestedPunishment": "",
                 "imposedPunishment": "5 лет",
@@ -3557,6 +3585,11 @@ class Tests(unittest.TestCase):
             }],
             "reviewNotes": ["Сверить точное основание розыска."],
             "sourceDocuments": [{"name": "order.pdf", "text": "PRIVATE FULL OCR TEXT"}],
+            "sourceMessageText": (
+                "## Розыск — <@486441916091858965> <@1409192239611252859> "
+                "<@533986702667153418> <@523877918204755968>\n"
+                "ФИО разыскиваемого: John Smith 73519"
+            ),
         }
         now = int(service.time.time())
         today = service.date.today()
@@ -3571,7 +3604,7 @@ class Tests(unittest.TestCase):
                     source_files_hash, analysis_json, error_message, created_at, analyzed_at)
                    VALUES (?, '', ?, ?, ?, ?, '', ?, ?, 'ready', 'hash', ?, '', ?, ?)""",
                 (
-                    "Розыск — DC-811",
+                    "## Розыск — <@486441916091858965> <@1409192239611252859> <@533986702667153418> <@523877918204755968>",
                     "1585955545276485633",
                     "100000000000000001",
                     "https://discord.com/channels/1/2/3",
@@ -3599,6 +3632,14 @@ class Tests(unittest.TestCase):
         self.assertEqual(len(result["cases"]), 1)
         self.assertEqual(result["cases"][0]["id"], case_id)
         self.assertEqual(result["cases"][0]["analysis"]["persons"][0]["fullName"], "John Smith")
+        self.assertEqual(result["cases"][0]["title"], "John Smith · Статик 73519")
+        self.assertNotIn("<@", result["cases"][0]["analysis"]["sourceMessageText"])
+        self.assertNotIn("Розыск", result["cases"][0]["analysis"]["sourceMessageText"])
+        with service.connect_db() as db:
+            saved_title = db.execute(
+                "SELECT title FROM wanted_cases WHERE id = ?", (case_id,)
+            ).fetchone()["title"]
+        self.assertEqual(saved_title, "John Smith · Статик 73519")
         self.assertEqual(result["cases"][0]["expires_on"], active_expiry)
         self.assertNotIn("sourceDocuments", result["cases"][0]["analysis"])
 
