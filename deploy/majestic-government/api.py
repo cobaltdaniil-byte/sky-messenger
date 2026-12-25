@@ -5395,6 +5395,7 @@ class Handler(BaseHTTPRequestHandler):
                      ON a.task_id = t.id
                     AND a.user_id = ?
                     AND a.completed_at IS NOT NULL
+                    AND t.completed_by = a.user_id
                    WHERE a.completed_at >= ? AND a.completed_at < ?
                    ORDER BY a.completed_at, t.id""",
                 (user_id, from_timestamp, to_timestamp),

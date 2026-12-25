@@ -1979,7 +1979,10 @@ class Tests(unittest.TestCase):
         api = (root / "api.py").read_text(encoding="utf-8")
         self.assertLess(page.index('data-view="builder"'), page.index('id="lawsDropdown"'))
         self.assertLess(page.index('id="lawsDropdown"'), page.index('data-view="assistant"'))
-        self.assertLess(page.index('data-view="statistics"'), page.index('data-view="tasks"'))
+        nav_start = page.index('<nav class="member-nav"')
+        nav_end = page.index('</nav>', nav_start)
+        member_nav = page[nav_start:nav_end]
+        self.assertLess(member_nav.index('data-view="statistics"'), member_nav.index('data-view="tasks"'))
         self.assertIn('data-view="constitution"', page)
         self.assertIn('data-view="procedural"', page)
         self.assertIn('data-view="usss"', page)
@@ -2212,8 +2215,8 @@ class Tests(unittest.TestCase):
         self.assertIsNotNone(inbox_one_after["tasks"][0]["completed_at"])
         self.assertEqual(inbox_one_after["tasks"][0]["notice_number"], "DC-829")
         self.assertEqual(inbox_one_after["tasks"][0]["notice_count"], 5)
-        first_week_from = int(time.time()) - 3600
-        first_week_to = int(time.time()) + 3600
+        first_week_from = int(service.time.time()) - 3600
+        first_week_to = int(service.time.time()) + 3600
         status, first_stats = self.call(
             f"/api/statistics?from={first_week_from}&to={first_week_to}"
         )
@@ -2250,8 +2253,8 @@ class Tests(unittest.TestCase):
         self.assertEqual(status, 200, inbox_two_after)
         self.assertEqual(inbox_two_after["pending_count"], 0)
         self.assertEqual(len(inbox_two_after["tasks"]), 0)
-        second_week_from = int(time.time()) - 3600
-        second_week_to = int(time.time()) + 3600
+        second_week_from = int(service.time.time()) - 3600
+        second_week_to = int(service.time.time()) + 3600
         status, second_stats = self.call(
             f"/api/statistics?from={second_week_from}&to={second_week_to}"
         )

@@ -1726,58 +1726,7 @@
       .member-nav button { transition: none; }
     }
 
-  
-    .member-nav { position:relative; overflow:visible; }
-    .nav-dropdown { position:relative; display:flex; align-items:center; }
-    .member-nav .nav-dropdown-trigger { display:flex; align-items:center; gap:8px; }
-    .nav-dropdown-trigger .nav-chevron { width:12px; height:12px; fill:none; stroke:currentColor; stroke-width:1.6; transition:transform .16s ease; }
-    .nav-dropdown.open .nav-dropdown-trigger .nav-chevron,
-    .nav-dropdown:hover .nav-dropdown-trigger .nav-chevron,
-    .nav-dropdown:focus-within .nav-dropdown-trigger .nav-chevron { transform:rotate(180deg); }
-    .nav-dropdown.active .nav-dropdown-trigger { color:#c90048; background:#ffe1ea; box-shadow:inset 0 0 0 1px #ffc5d5; }
-    .nav-dropdown-menu { display:none; position:absolute; z-index:90; top:calc(100% + 7px); left:0; width:250px; max-height:min(65vh,460px); overflow:auto; padding:7px; border:1px solid #eadfe4; border-radius:14px; background:#fff; box-shadow:0 18px 42px rgba(27,32,48,.20); }
-    .nav-dropdown:hover .nav-dropdown-menu,
-    .nav-dropdown:focus-within .nav-dropdown-menu,
-    .nav-dropdown.open .nav-dropdown-menu { display:grid; gap:3px; }
-    .member-nav .nav-dropdown-menu button { display:flex; width:100%; min-height:39px; justify-content:flex-start; padding:0 12px; border-radius:9px; color:#5f626d; text-align:left; font-size:11px; }
-    .member-nav .nav-dropdown-menu button:hover,
-    .member-nav .nav-dropdown-menu button.active { color:#c90048; background:#fff1f5; box-shadow:none; }
-    .stats-page-head { align-items:flex-start; flex-direction:column; gap:18px; }
-    .stats-toolbar { display:flex; align-items:flex-end; flex-wrap:wrap; gap:8px; width:100%; }
-    .stats-toolbar .task-refresh { min-height:38px; padding:0 13px; white-space:nowrap; }
-    .stats-toolbar .stats-week-step { width:38px; min-width:38px; padding:0; font-size:22px; line-height:1; }
-    .stats-date-field { display:flex; flex-direction:column; gap:5px; margin:0; color:#727580; font-size:10px; font-weight:800; }
-    .stats-date-field input { width:170px; min-height:38px; padding:0 10px; font-size:12px; }
-    .stats-toolbar .stats-copy-week { margin-left:auto; }
-    .stats-week-range { margin:0 0 13px; color:#777b85; font-size:12px; font-weight:750; }
-    .stats-summary { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:11px; margin:0 0 16px; }
-    .stats-summary-card { min-width:0; padding:16px 18px; border:1px solid #e1e2e7; border-radius:15px; background:#fff; box-shadow:0 8px 24px rgba(35,38,48,.045); }
-    .stats-summary-card span { display:block; color:#777b85; font-size:10px; font-weight:750; }
-    .stats-summary-card strong { display:block; margin-top:7px; overflow:hidden; color:#292b34; font-size:22px; font-weight:850; text-overflow:ellipsis; white-space:nowrap; }
-    .stats-summary-card:last-child strong { font-size:15px; }
-    .stats-days { display:grid; gap:11px; }
-    .stats-day-card { padding:16px 17px; border:1px solid #e1e2e7; border-radius:16px; background:#fff; box-shadow:0 8px 24px rgba(35,38,48,.04); }
-    .stats-day-head { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; padding-bottom:12px; border-bottom:1px solid #ececf0; }
-    .stats-day-head h2 { margin:0; color:#34313a; font-size:14px; font-weight:850; text-transform:capitalize; }
-    .stats-day-meta { margin-top:4px; color:#858894; font-size:10px; }
-    .stats-copy-day { min-height:32px; padding:0 11px; border:1px solid #f1c0cf; border-radius:9px; background:#fff5f8; color:#c90048; font-size:10px; font-weight:800; }
-    .stats-task-list { display:grid; gap:0; padding-top:5px; }
-    .stats-task-row { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:7px 16px; padding:11px 2px; border-bottom:1px solid #f0f0f3; }
-    .stats-task-row:last-child { border-bottom:0; }
-    .stats-task-number { color:#34313a; font-size:12px; font-weight:850; }
-    .stats-task-detail { display:flex; align-items:center; gap:12px; color:#626671; font-size:11px; }
-    .stats-task-time { color:#9a9da6; font-size:10px; }
-    .stats-day-empty { padding:13px 2px 3px; color:#90939c; font-size:11px; }
-    .stats-day-total { padding-top:10px; color:#5c5f69; font-size:11px; font-weight:800; }
-    .stats-feedback { min-height:18px; margin:10px 0 0; color:#777b85; font-size:11px; }
-    @media (max-width: 700px) {
-      .nav-dropdown-menu { width:min(270px,calc(100vw - 54px)); }
-      .stats-summary { grid-template-columns:repeat(2,minmax(0,1fr)); }
-      .stats-summary-card:last-child { grid-column:1/-1; }
-      .stats-toolbar .stats-copy-week { margin-left:0; }
-      .stats-date-field input { width:150px; }
-    }
-</style>
+  </style>
 </head>
 <body>
   <section class="auth-screen" id="authScreen" aria-label="Вход в MAJESTIC GOVERNMENT">
@@ -1804,24 +1753,7 @@
     </header>
 
       <nav class="member-nav" aria-label="Разделы кабинета">
-        <button type="button" class="active" data-view="builder"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14.7 6.3 3-3a5 5 0 0 1-6.5 6.5L5 16l3 3 6.2-6.2a5 5 0 0 1 6.5-6.5l-3 3-3-3Z"/><path d="m5 16-2 2 3 3 2-2"/></svg><span>Конструктор</span></button>
-        <div class="nav-dropdown" id="lawsDropdown">
-          <button type="button" class="nav-dropdown-trigger" id="lawsDropdownTrigger" aria-haspopup="true" aria-expanded="false">
-            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v17H6.5A2.5 2.5 0 0 0 4 22V5.5Z"/><path d="M4 6h13M8 8.5v6M11 8.5v6"/></svg>
-            <span>Законы</span><svg class="nav-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m3 6 5 5 5-5"/></svg>
-          </button>
-          <div class="nav-dropdown-menu" id="lawsDropdownMenu" aria-label="Нормативные документы">
-            <button type="button" data-view="constitution"><span>Конституция</span></button>
-            <button type="button" data-view="procedural"><span>Процессуальный кодекс</span></button>
-            <button type="button" data-view="ethics"><span>Этический кодекс</span></button>
-            <button type="button" data-view="usss"><span>Закон о USSS</span></button>
-            <button type="button" data-view="criminal"><span>Уголовный кодекс</span></button>
-            <button type="button" data-view="administrative"><span>Административный кодекс</span></button>
-          </div>
-        </div>
-        <button type="button" data-view="assistant"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 4 5 5M4 20l5.5-1.2L20 8.3 15.7 4 5.2 14.5 4 20Z"/><path d="m13 6 5 5M4 4v3M2.5 5.5h3M19 16v4M17 18h4"/></svg><span>ИИ-помощник</span></button>
-        <button type="button" data-view="statistics"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19V5M4 19h17"/><path d="M8 15v-4M13 15V7M18 15V3"/></svg><span>Статистика</span></button>
-        <button type="button" data-view="tasks"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 2.5 2.5L16 9"/></svg><span>Задания</span></button>
+        <button type="button" class="active" data-view="builder"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14.7 6.3 3-3a5 5 0 0 1-6.5 6.5L5 16l3 3 6.2-6.2a5 5 0 0 1 6.5-6.5l-3 3-3-3Z"/><path d="m5 16-2 2 3 3 2-2"/></svg><span>Конструктор</span></button><button type="button" data-view="constitution"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v17H6.5A2.5 2.5 0 0 0 4 22V5.5Z"/><path d="M4 6h13M8 8.5v6M11 8.5v6"/></svg><span>Конституция</span></button><button type="button" data-view="procedural"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5h9l3 3v14H6z"/><path d="M15 3.5v4h3M9 12h6M9 16h6"/></svg><span>Процессуальный кодекс</span></button><button type="button" data-view="ethics"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 19 6v5c0 4.5-3 7.7-7 10-4-2.3-7-5.5-7-10V6z"/><path d="m9 12 2 2 4-4"/></svg><span>Этический кодекс</span></button><button type="button" data-view="usss"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v18M5 6h14M5 6l-3 7h6L5 6Zm14 0-3 7h6l-3-7ZM8 21h8"/></svg><span>Закон о USSS</span></button><button type="button" data-view="criminal"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v17H6.5A2.5 2.5 0 0 0 4 22V5.5Z"/><path d="M4 6h13M8 10h8M8 14h8"/></svg><span>Уголовный кодекс</span></button><button type="button" data-view="administrative"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h14v17H5z"/><path d="M8 8h8M8 12h8M8 16h5"/></svg><span>Административный кодекс</span></button><button type="button" data-view="assistant"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 4 5 5M4 20l5.5-1.2L20 8.3 15.7 4 5.2 14.5 4 20Z"/><path d="m13 6 5 5M4 4v3M2.5 5.5h3M19 16v4M17 18h4"/></svg><span>ИИ-помощник</span></button><button type="button" data-view="tasks"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 2.5 2.5L16 9"/></svg><span>Задания</span></button>
       </nav>
 
     <div class="view-panel" id="view-tasks" data-view-panel="tasks" hidden>
@@ -1841,32 +1773,7 @@
       </div>
     </div>
 
-    <div class="view-panel" id="view-statistics" data-view-panel="statistics" hidden>
-      <section class="task-page-head stats-page-head">
-        <div>
-          <div class="library-kicker">ЛИЧНАЯ ОТЧЁТНОСТЬ USSS</div>
-          <h1 class="task-page-title">Статистика выполнения</h1>
-          <p class="task-page-description">Персональный отчёт по заданиям, которые именно вы закрыли. Неделя считается с понедельника по воскресенье.</p>
-        </div>
-        <div class="stats-toolbar">
-          <button class="task-refresh stats-week-step" id="statsPreviousWeek" type="button" aria-label="Предыдущая неделя" title="Предыдущая неделя">‹</button>
-          <label class="stats-date-field" for="statsWeekDate">Выберите дату недели<input id="statsWeekDate" type="date" /></label>
-          <button class="task-refresh stats-week-step" id="statsNextWeek" type="button" aria-label="Следующая неделя" title="Следующая неделя">›</button>
-          <button class="task-refresh" id="statsRefreshButton" type="button">Обновить</button>
-          <button class="task-refresh stats-copy-week" id="statsCopyWeekButton" type="button">Скопировать отчёт за неделю</button>
-        </div>
-      </section>
-      <div class="stats-week-range" id="statsWeekRange">Загружаем период…</div>
-      <div class="stats-summary">
-        <div class="stats-summary-card"><span>Выполнено заданий</span><strong id="statsTaskTotal">0</strong></div>
-        <div class="stats-summary-card"><span>Уведомлений</span><strong id="statsNotificationTotal">0</strong></div>
-        <div class="stats-summary-card"><span>Сотрудник</span><strong id="statsEmployeeTotal">—</strong></div>
-      </div>
-      <div class="stats-days" id="statsDays"><div class="task-empty">Выберите неделю, чтобы сформировать отчёт.</div></div>
-      <p class="stats-feedback" id="statsFeedback" role="status" aria-live="polite"></p>
-    </div>
-
-<div class="view-panel" id="view-builder" data-view-panel="builder">
+    <div class="view-panel" id="view-builder" data-view-panel="builder">
     <section class="intro">
       <div class="eyebrow">Система подготовки документов</div>
       <h1>Конструктор уведомлений</h1>
@@ -2122,11 +2029,7 @@
         }
         document.querySelectorAll("[data-view-panel]").forEach(p=>p.hidden=p.dataset.viewPanel!==view);
         document.querySelectorAll("[data-view]").forEach(b=>{const yes=b.dataset.view===view;b.classList.toggle("active",yes);b.setAttribute("aria-current",yes?"page":"false");});
-        const legalViews = ["constitution","procedural","ethics","usss","criminal","administrative"];
-        const lawsDropdown = $("lawsDropdown");
-        if (lawsDropdown) lawsDropdown.classList.toggle("active", legalViews.includes(view));
         if(view==="tasks")loadTaskCenter();
-        else if(view==="statistics")loadStaffStatistics();
         else if(view!=="builder"&&view!=="assistant")loadLibrary(view);
       }
       window.__majesticModuleInitStage = "Ожидаем загрузки классического парсера документов";
@@ -2179,218 +2082,6 @@
         if (!timestamp) return "";
         return new Date(Number(timestamp) * 1000).toLocaleString("ru-RU", { dateStyle:"short", timeStyle:"short" });
       }
-      let staffStatisticsTasks = [];
-      let staffStatisticsEmployee = "";
-      let staffStatisticsWeek = null;
-
-      function statsPlural(value, one, few, many) {
-        const number = Math.abs(Number(value) || 0);
-        const mod10 = number % 10;
-        const mod100 = number % 100;
-        if (mod10 === 1 && mod100 !== 11) return one;
-        if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return few;
-        return many;
-      }
-      function statsDateInputValue(date) {
-        return String(date.getFullYear()).padStart(4, "0") + "-" +
-          String(date.getMonth() + 1).padStart(2, "0") + "-" +
-          String(date.getDate()).padStart(2, "0");
-      }
-      function statsWeekForValue(value) {
-        const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value || "");
-        const selected = match
-          ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
-          : new Date();
-        selected.setHours(0, 0, 0, 0);
-        const monday = new Date(selected);
-        monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
-        const nextMonday = new Date(monday);
-        nextMonday.setDate(nextMonday.getDate() + 7);
-        return { monday, nextMonday, from: Math.floor(monday.getTime() / 1000), to: Math.floor(nextMonday.getTime() / 1000) };
-      }
-      function statsDateLabel(date, options = {}) {
-        return date.toLocaleDateString("ru-RU", options);
-      }
-      function statsDayKey(date) {
-        return statsDateInputValue(date);
-      }
-      function statsCountValue(task) {
-        return Number.isFinite(Number(task.notice_count)) ? Math.max(0, Number(task.notice_count)) : null;
-      }
-      function statsTaskLabel(task) {
-        return String(task.notice_number || task.title || "Номер не определён").trim();
-      }
-      function statsReportLine(task) {
-        const count = statsCountValue(task);
-        return statsTaskLabel(task) + " — " + (count === null
-          ? "количество уведомлений не определено"
-          : count + " " + statsPlural(count, "уведомление", "уведомления", "уведомлений"));
-      }
-      function statsDayTasks(date) {
-        const key = statsDayKey(date);
-        return staffStatisticsTasks.filter(task => {
-          if (!task.completed_at) return false;
-          return statsDayKey(new Date(Number(task.completed_at) * 1000)) === key;
-        });
-      }
-      function statsDayReport(date, tasks) {
-        const lines = [
-          "Отчёт о выполненных заданиях",
-          "Сотрудник: " + (staffStatisticsEmployee || "—"),
-          "Дата: " + statsDateLabel(date, { day: "2-digit", month: "2-digit", year: "numeric" }),
-          ""
-        ];
-        if (tasks.length) tasks.forEach(task => lines.push(statsReportLine(task)));
-        else lines.push("Выполненных заданий нет.");
-        const notices = tasks.reduce((sum, task) => sum + (statsCountValue(task) ?? 0), 0);
-        lines.push("", "Итого за день: " + tasks.length + " " +
-          statsPlural(tasks.length, "задание", "задания", "заданий") + ", " + notices + " " +
-          statsPlural(notices, "уведомление", "уведомления", "уведомлений") + ".");
-        return lines.join("\n");
-      }
-      function statsWeekReport(week, byDay) {
-        const tasksTotal = byDay.reduce((sum, day) => sum + day.tasks.length, 0);
-        const noticesTotal = byDay.reduce((sum, day) => sum + day.tasks.reduce((n, task) => n + (statsCountValue(task) ?? 0), 0), 0);
-        const lines = [
-          "НЕДЕЛЬНЫЙ ОТЧЁТ О ВЫПОЛНЕННЫХ ЗАДАНИЯХ",
-          "Сотрудник: " + (staffStatisticsEmployee || "—"),
-          "Период: " + statsDateLabel(week.monday, { day: "2-digit", month: "2-digit", year: "numeric" }) +
-            " — " + statsDateLabel(new Date(week.nextMonday.getTime() - 86400000), { day: "2-digit", month: "2-digit", year: "numeric" }),
-          ""
-        ];
-        byDay.forEach(day => {
-          lines.push(day.date.toLocaleDateString("ru-RU", { weekday: "long", day: "2-digit", month: "2-digit" }));
-          if (day.tasks.length) day.tasks.forEach(task => lines.push(statsReportLine(task)));
-          else lines.push("Выполненных заданий нет.");
-          const notices = day.tasks.reduce((sum, task) => sum + (statsCountValue(task) ?? 0), 0);
-          lines.push("Итого за день: " + day.tasks.length + " " +
-            statsPlural(day.tasks.length, "задание", "задания", "заданий") + ", " + notices + " " +
-            statsPlural(notices, "уведомление", "уведомления", "уведомлений") + ".", "");
-        });
-        lines.push("ИТОГО ЗА НЕДЕЛЮ: " + tasksTotal + " " +
-          statsPlural(tasksTotal, "задание", "задания", "заданий") + ", " + noticesTotal + " " +
-          statsPlural(noticesTotal, "уведомление", "уведомления", "уведомлений") + ".");
-        return lines.join("\n");
-      }
-      function makeStatsDayCard(date, tasks) {
-        const card = document.createElement("section");
-        card.className = "stats-day-card";
-        const head = document.createElement("div");
-        head.className = "stats-day-head";
-        const titleWrap = document.createElement("div");
-        const title = document.createElement("h2");
-        title.textContent = statsDateLabel(date, { weekday: "long", day: "2-digit", month: "long" });
-        const meta = document.createElement("div");
-        meta.className = "stats-day-meta";
-        meta.textContent = statsDateLabel(date, { year: "numeric" });
-        titleWrap.append(title, meta);
-        const copy = document.createElement("button");
-        copy.type = "button";
-        copy.className = "stats-copy-day";
-        copy.textContent = "Скопировать за день";
-        copy.addEventListener("click", () => copyText(statsDayReport(date, tasks), copy));
-        head.append(titleWrap, copy);
-        card.append(head);
-        if (!tasks.length) {
-          const empty = document.createElement("div");
-          empty.className = "stats-day-empty";
-          empty.textContent = "В этот день выполненных заданий нет.";
-          card.append(empty);
-        } else {
-          const list = document.createElement("div");
-          list.className = "stats-task-list";
-          tasks.forEach(task => {
-            const row = document.createElement("div");
-            row.className = "stats-task-row";
-            const number = document.createElement("span");
-            number.className = "stats-task-number";
-            number.textContent = statsTaskLabel(task);
-            const detail = document.createElement("span");
-            detail.className = "stats-task-detail";
-            const count = statsCountValue(task);
-            detail.textContent = count === null ? "Уведомления: —" :
-              count + " " + statsPlural(count, "уведомление", "уведомления", "уведомлений");
-            const completedTime = document.createElement("span");
-            completedTime.className = "stats-task-time";
-            completedTime.textContent = new Date(Number(task.completed_at) * 1000)
-              .toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
-            detail.append(completedTime);
-            row.append(number, detail);
-            list.append(row);
-          });
-          card.append(list);
-        }
-        const total = document.createElement("div");
-        total.className = "stats-day-total";
-        const notices = tasks.reduce((sum, task) => sum + (statsCountValue(task) ?? 0), 0);
-        total.textContent = "Итого: " + tasks.length + " " +
-          statsPlural(tasks.length, "задание", "задания", "заданий") + " · " +
-          notices + " " + statsPlural(notices, "уведомление", "уведомления", "уведомлений");
-        card.append(total);
-        return card;
-      }
-      async function loadStaffStatistics() {
-        const input = $("statsWeekDate");
-        const list = $("statsDays");
-        if (!input || !list || !document.body.classList.contains("has-session")) return;
-        if (!input.value) input.value = statsDateInputValue(new Date());
-        const week = statsWeekForValue(input.value);
-        staffStatisticsWeek = week;
-        $("statsWeekRange").textContent = statsDateLabel(week.monday, { day: "2-digit", month: "long", year: "numeric" }) +
-          " — " + statsDateLabel(new Date(week.nextMonday.getTime() - 86400000), { day: "2-digit", month: "long", year: "numeric" });
-        $("statsFeedback").textContent = "Формируем персональный отчёт…";
-        list.replaceChildren();
-        const loading = document.createElement("div");
-        loading.className = "task-empty";
-        loading.textContent = "Загружаем выполненные задания…";
-        list.append(loading);
-        try {
-          const result = await api("/api/statistics?from=" + encodeURIComponent(week.from) +
-            "&to=" + encodeURIComponent(week.to));
-          staffStatisticsEmployee = String(result.employee || "");
-          staffStatisticsTasks = Array.isArray(result.tasks) ? result.tasks : [];
-          const byDay = [];
-          for (let offset = 0; offset < 7; offset += 1) {
-            const date = new Date(week.monday);
-            date.setDate(date.getDate() + offset);
-            const tasks = statsDayTasks(date);
-            byDay.push({ date, tasks });
-          }
-          const taskTotal = staffStatisticsTasks.length;
-          const noticesTotal = staffStatisticsTasks.reduce((sum, task) => sum + (statsCountValue(task) ?? 0), 0);
-          $("statsTaskTotal").textContent = String(taskTotal);
-          $("statsNotificationTotal").textContent = String(noticesTotal);
-          $("statsEmployeeTotal").textContent = staffStatisticsEmployee || "—";
-          $("statsWeekRange").textContent = statsDateLabel(week.monday, { day: "2-digit", month: "long", year: "numeric" }) +
-            " — " + statsDateLabel(new Date(week.nextMonday.getTime() - 86400000), { day: "2-digit", month: "long", year: "numeric" });
-          list.replaceChildren();
-          byDay.forEach(day => list.append(makeStatsDayCard(day.date, day.tasks)));
-          staffStatisticsWeek = { ...week, byDay, report: statsWeekReport(week, byDay) };
-          $("statsFeedback").textContent = taskTotal
-            ? "Отчёт готов. В статистику включены только задания, которые вы закрыли лично."
-            : "За выбранную неделю выполненных вами заданий нет.";
-        } catch (error) {
-          list.replaceChildren();
-          const failure = document.createElement("div");
-          failure.className = "task-empty";
-          failure.textContent = error.message || "Не удалось загрузить статистику.";
-          list.append(failure);
-          $("statsTaskTotal").textContent = "—";
-          $("statsNotificationTotal").textContent = "—";
-          $("statsEmployeeTotal").textContent = "—";
-          $("statsFeedback").textContent = "Не удалось сформировать отчёт.";
-          staffStatisticsWeek = null;
-        }
-      }
-      function shiftStatisticsWeek(amount) {
-        const input = $("statsWeekDate");
-        if (!input) return;
-        const chosen = input.value ? statsWeekForValue(input.value).monday : new Date();
-        chosen.setDate(chosen.getDate() + amount * 7);
-        input.value = statsDateInputValue(chosen);
-        void loadStaffStatistics();
-      }
-
       function setTaskBadge(count) {
         const amount = Math.max(0, Number(count) || 0);
         const badge = $("taskBellBadge");
@@ -2859,13 +2550,6 @@
         }
       }
       $("taskRefreshButton").addEventListener("click",loadTaskCenter);
-      $("statsWeekDate").addEventListener("change",loadStaffStatistics);
-      $("statsPreviousWeek").addEventListener("click",() => shiftStatisticsWeek(-1));
-      $("statsNextWeek").addEventListener("click",() => shiftStatisticsWeek(1));
-      $("statsRefreshButton").addEventListener("click",loadStaffStatistics);
-      $("statsCopyWeekButton").addEventListener("click",() => {
-        if (staffStatisticsWeek?.report) copyText(staffStatisticsWeek.report, $("statsCopyWeekButton"));
-      });
       async function loadLibrary(category) {
         if(loaded.has(category))return;
         const list=$("library-"+category);if(!list)return;
@@ -2883,32 +2567,7 @@
         catch(err){message(err.message);}finally{b.disabled=false;}
       });
       $("logoutButton").addEventListener("click",async()=>{try{await api("/api/auth/logout",{method:"POST",body:"{}"});}catch(e){}loaded.clear();$("loginPassword").value="";loginView();});
-      function closeLawsDropdown() {
-        const dropdown = $("lawsDropdown");
-        const trigger = $("lawsDropdownTrigger");
-        if (!dropdown || !trigger) return;
-        dropdown.classList.remove("open");
-        trigger.setAttribute("aria-expanded", "false");
-      }
-      document.querySelectorAll("[data-view]").forEach(b=>b.addEventListener("click",()=>{
-        setView(b.dataset.view);
-        closeLawsDropdown();
-      }));
-      const lawsDropdown = $("lawsDropdown");
-      const lawsDropdownTrigger = $("lawsDropdownTrigger");
-      if (lawsDropdown && lawsDropdownTrigger) {
-        lawsDropdownTrigger.addEventListener("click",()=>{
-          const opened = !lawsDropdown.classList.contains("open");
-          lawsDropdown.classList.toggle("open", opened);
-          lawsDropdownTrigger.setAttribute("aria-expanded", String(opened));
-        });
-        document.addEventListener("click",event=>{
-          if (!lawsDropdown.contains(event.target)) closeLawsDropdown();
-        });
-        document.addEventListener("keydown",event=>{
-          if (event.key === "Escape") closeLawsDropdown();
-        });
-      }
+      document.querySelectorAll("[data-view]").forEach(b=>b.addEventListener("click",()=>setView(b.dataset.view)));
       function releaseMicrophone(){
         if(mediaStream){mediaStream.getTracks().forEach(track=>track.stop());mediaStream=null;}
         if(recordingTimer){clearInterval(recordingTimer);recordingTimer=null;}
