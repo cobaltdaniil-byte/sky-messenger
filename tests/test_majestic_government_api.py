@@ -3304,6 +3304,31 @@ class Tests(unittest.TestCase):
         self.assertEqual(analysis["sourceProvider"], "discord-message-fallback")
         self.assertIsNone(service.wanted_source_fallback_analysis("", "Gemini HTTP 503"))
 
+    def test_wanted_source_fallback_keeps_static_id_and_ignores_discord_mention(self):
+        source_text = (
+            "Розыск: @486\n"
+            "ФИО разыскиваемого: Floyd Midnight 73519\n"
+            "Срок розыска: 15 дней"
+        )
+        fallback = service.wanted_source_fallback_analysis(source_text, "Gemini HTTP 503")
+        self.assertIsNotNone(fallback)
+        analysis, _, _ = fallback
+        self.assertEqual(len(analysis["persons"]), 1)
+        self.assertEqual(analysis["persons"][0]["fullName"], "Floyd Midnight")
+        self.assertEqual(analysis["persons"][0]["staticId"], "73519")
+        self.assertNotIn("@486", analysis["persons"][0]["fullName"])
+
+        # A Discord mention returned by the model is stripped, not stored as a person or static ID.
+        clean_name, clean_static = service.normalize_wanted_person_identity("Floyd Midnight <@486>")
+        self.assertEqual(clean_name, "Floyd Midnight")
+        self.assertEqual(clean_static, "")
+
+        # A separately labelled static is attached when the source has one wanted person.
+        labelled = service.wanted_source_fallback_analysis(
+            "ФИО разыскиваемого: Floyd Midnight\nСтатик: 73519", "Gemini HTTP 503"
+        )
+        self.assertEqual(labelled[0]["persons"][0]["staticId"], "73519")
+
     def test_wanted_reanalysis_shows_discord_source_when_gemini_returns_503(self):
         staff, _ = self.seed_pending_user()
         admin_status, admin = self.bootstrap()
