@@ -1985,6 +1985,13 @@ class Tests(unittest.TestCase):
         self.assertLess(member_nav.index('data-view="statistics"'), member_nav.index('data-view="wanted"'))
         self.assertLess(member_nav.index('data-view="wanted"'), member_nav.index('data-view="tasks"'))
         self.assertIn('data-view-panel="wanted"', page)
+        self.assertIn('/api/wanted', api)
+        self.assertIn('def get_or_create_wanted_analysis', api)
+        self.assertIn('DISCORD_WANTED_CHANNEL_ID', api)
+        self.assertIn('loadWantedCases()', page)
+        self.assertIn('requestedPunishment', api)
+        self.assertIn('maximumPenalty', api)
+        self.assertIn('else if(view==="wanted")loadWantedCases();', page)
         self.assertIn('else if(view!=="builder"&&view!=="assistant"&&view!=="wanted")loadLibrary(view);', page)
         self.assertIn('data-view="constitution"', page)
         self.assertIn('data-view="procedural"', page)
@@ -3256,6 +3263,62 @@ class Tests(unittest.TestCase):
         first_get_status, first_get = self.call(f"/api/tasks/{task_id}/analysis")
         self.assertEqual(first_get_status, 200, first_get)
         self.assertEqual(first_get["analysis"]["parsed"]["actNumber"], "SC 811/03")
+
+
+    def test_wanted_case_list_requires_approved_staff_and_returns_structured_gemini_analysis(self):
+        status, _ = self.call("/api/wanted")
+        self.assertEqual(status, 401)
+
+        staff, _ = self.seed_pending_user()
+        admin_status, admin = self.bootstrap()
+        self.assertEqual(admin_status, 201, admin)
+        self.approve_registered_user(staff)
+        self.cookies = {}
+        status, logged = self.call("/api/auth/login", {
+            "username": staff["username"], "password": staff["password"]
+        })
+        self.assertEqual(status, 200, logged)
+
+        analysis = {
+            "case": {"caseNumber": "SC/811/03", "documentNumber": "DC-811", "summary": "Проверка дела."},
+            "persons": [{
+                "fullName": "John Smith",
+                "status": "объявлен в розыск",
+                "requestedPunishment": "",
+                "imposedPunishment": "5 лет",
+                "maximumPenalty": "10 лет",
+                "articles": []
+            }],
+            "reviewNotes": ["Сверить точное основание розыска."],
+            "sourceDocuments": [{"name": "order.pdf", "text": "PRIVATE FULL OCR TEXT"}],
+        }
+        now = int(service.time.time())
+        with service.connect_db() as db:
+            cursor = db.execute(
+                """INSERT INTO wanted_cases
+                   (title, description, source_channel_id, source_message_id, source_url,
+                    forwarded_by, source_timestamp, status, source_files_hash, analysis_json,
+                    error_message, created_at, analyzed_at)
+                   VALUES (?, '', ?, ?, ?, ?, '', 'ready', 'hash', ?, '', ?, ?)""",
+                (
+                    "Розыск — DC-811",
+                    "1585955545276485633",
+                    "100000000000000001",
+                    "https://discord.com/channels/1/2/3",
+                    "Officer One",
+                    json.dumps(analysis, ensure_ascii=False),
+                    now,
+                    now,
+                ),
+            )
+            case_id = int(cursor.lastrowid)
+
+        status, result = self.call("/api/wanted")
+        self.assertEqual(status, 200, result)
+        self.assertEqual(len(result["cases"]), 1)
+        self.assertEqual(result["cases"][0]["id"], case_id)
+        self.assertEqual(result["cases"][0]["analysis"]["persons"][0]["fullName"], "John Smith")
+        self.assertNotIn("sourceDocuments", result["cases"][0]["analysis"])
 
 
 class TestMajesticEagleWatermark(unittest.TestCase):

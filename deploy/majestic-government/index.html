@@ -1770,6 +1770,35 @@
     .stats-task-date { color:#a9bad0; font-size:11px; white-space:nowrap; }
     .stats-empty { padding:22px 14px; border:1px solid rgba(137,164,190,.25); border-radius:12px; background:rgba(22,35,52,.92); color:#aab7c8; text-align:center; font-size:11px; line-height:1.6; }
     .stats-feedback { min-height:18px; margin:10px 0 0; color:#9eacbf; font-size:11px; }
+    .wanted-feed-meta { margin:0 0 12px; color:#9eacbf; font-size:11px; }
+    .wanted-case-list { display:grid; gap:13px; }
+    .wanted-case-card { padding:18px; border:1px solid rgba(137,164,190,.28); border-radius:16px; background:linear-gradient(145deg,rgba(23,39,57,.98),rgba(14,27,43,.99)); box-shadow:0 12px 30px rgba(0,0,0,.18),inset 0 1px 0 rgba(255,255,255,.035); }
+    .wanted-case-top { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+    .wanted-case-title { margin:0; color:#f0dfb0; font-size:14px; font-weight:850; }
+    .wanted-case-status { padding:6px 9px; border:1px solid rgba(174,194,214,.24); border-radius:999px; background:rgba(66,91,115,.35); color:#d5dfeb; font-size:9px; font-weight:800; }
+    .wanted-case-meta { margin-top:9px; color:#a9bad0; font-size:10px; line-height:1.6; }
+    .wanted-source-link { display:inline-block; margin-top:8px; color:#e4c985; font-size:10px; font-weight:800; text-decoration:none; }
+    .wanted-source-link:hover { text-decoration:underline; }
+    .wanted-documents { display:flex; gap:7px; flex-wrap:wrap; margin-top:10px; }
+    .wanted-document-chip { padding:5px 8px; border:1px solid rgba(137,164,190,.22); border-radius:8px; background:rgba(30,48,68,.8); color:#c2cede; font-size:9px; }
+    .wanted-case-summary { margin-top:12px; padding:12px 13px; border:1px solid rgba(137,164,190,.18); border-radius:11px; background:rgba(9,20,34,.5); color:#d5dfeb; font-size:11px; line-height:1.65; white-space:pre-wrap; }
+    .wanted-person-list { display:grid; gap:9px; margin-top:13px; }
+    .wanted-person-card { padding:14px; border:1px solid rgba(145,169,194,.24); border-radius:12px; background:linear-gradient(145deg,rgba(32,50,69,.96),rgba(22,36,53,.98)); }
+    .wanted-person-name { margin:0; color:#f4f6fb; font-size:13px; font-weight:850; }
+    .wanted-person-status { margin-top:5px; color:#e4c985; font-size:10px; font-weight:800; }
+    .wanted-person-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 14px; margin-top:11px; }
+    .wanted-field { min-width:0; }
+    .wanted-field-label { color:#90a4ba; font-size:9px; font-weight:800; letter-spacing:.04em; }
+    .wanted-field-value { margin-top:3px; color:#d5dfeb; font-size:10px; line-height:1.55; white-space:pre-wrap; overflow-wrap:anywhere; }
+    .wanted-evidence { margin-top:11px; padding-top:9px; border-top:1px solid rgba(145,169,194,.16); color:#a9bad0; font-size:10px; line-height:1.6; white-space:pre-wrap; }
+    .wanted-review-notes { margin-top:12px; padding:10px 12px; border:1px solid rgba(210,172,105,.26); border-radius:10px; background:rgba(95,72,37,.2); color:#dfc99d; font-size:10px; line-height:1.6; }
+    .wanted-empty { padding:22px 14px; border:1px solid rgba(137,164,190,.25); border-radius:12px; background:rgba(22,35,52,.92); color:#aab7c8; text-align:center; font-size:11px; line-height:1.6; }
+    @media (max-width:700px) { .wanted-person-fields { grid-template-columns:1fr; } }
+    body.has-session #view-wanted .wanted-page-head { border-color:rgba(142,169,194,.34); border-radius:16px; background:radial-gradient(500px 220px at 100% 50%,rgba(68,105,130,.2),transparent 70%),linear-gradient(112deg,rgba(31,50,70,.96),rgba(29,43,62,.9)); color:#edf3fa; box-shadow:0 18px 42px rgba(0,0,0,.2),inset 0 1px 0 rgba(255,255,255,.055); backdrop-filter:blur(18px); }
+    body.has-session #view-wanted .library-kicker { color:#d7c491; }
+    body.has-session #view-wanted .task-page-title { color:#f4f6fb; }
+    body.has-session #view-wanted .task-page-description { color:#aebbd0; }
+    body.has-session #view-wanted .task-refresh { border:1px solid rgba(139,164,190,.32); border-radius:10px; background:linear-gradient(145deg,rgba(62,91,117,.96),rgba(36,57,79,.98)); color:#edf3fa; box-shadow:0 8px 18px rgba(0,0,0,.18); }
     body.has-session #view-statistics .stats-page-head { position:relative; border-color:rgba(142,169,194,.34); border-radius:16px; background:radial-gradient(500px 220px at 100% 50%,rgba(68,105,130,.2),transparent 70%),linear-gradient(112deg,rgba(31,50,70,.96),rgba(29,43,62,.9)); color:#edf3fa; box-shadow:0 18px 42px rgba(0,0,0,.2),inset 0 1px 0 rgba(255,255,255,.055); backdrop-filter:blur(18px); }
     body.has-session #view-statistics .library-kicker { color:#d7c491; }
     body.has-session #view-statistics .task-page-title { color:#f4f6fb; }
@@ -1878,10 +1907,12 @@
     </div>
 
 <section class="view-panel" id="view-wanted" data-view-panel="wanted" hidden>
-      <section class="task-page-head">
-        <div><div class="library-kicker">РОЗЫСК USSS</div><h1 class="task-page-title">Розыск</h1><p class="task-page-description">Рабочий раздел USSS для материалов розыска.</p></div>
+      <section class="task-page-head wanted-page-head">
+        <div><div class="library-kicker">РОЗЫСК USSS</div><h1 class="task-page-title">Розыск</h1><p class="task-page-description">Документы поступают из выделенного канала Discord. Gemini извлекает разыскиваемых лиц, статьи, сроки наказания и конкретные сведения для USSS.</p></div>
+        <button class="task-refresh" id="wantedRefreshButton" type="button">Обновить</button>
       </section>
-      <div class="library-empty">Раздел розыска создан. Его инструменты и содержимое будут добавлены отдельно.</div>
+      <div class="wanted-feed-meta" id="wantedFeedMeta">Загружаем материалы розыска…</div>
+      <div class="wanted-case-list" id="wantedCaseList"><div class="wanted-empty">Загружаем документы из Discord…</div></div>
     </section>
 
     <div class="view-panel" id="view-builder" data-view-panel="builder">
@@ -2145,7 +2176,8 @@
         if (lawsDropdown) lawsDropdown.classList.toggle("active", legalViews.includes(view));
         if(view==="tasks")loadTaskCenter();
         else if(view==="statistics")loadStaffStatistics();
-        else if(view!=="builder"&&view!=="assistant"&&view!=="wanted")loadLibrary(view);
+        else if(view==="wanted")loadWantedCases();
+        else if(view!=="builder"&&view!=="assistant")loadLibrary(view);
       }
       window.__majesticModuleInitStage = "Ожидаем загрузки классического парсера документов";
       function reportTaskModuleFailure(message) {
@@ -2826,6 +2858,166 @@
       $("statsCopyWeekButton").addEventListener("click",() => {
         if (staffStatisticsWeek?.report) copyText(staffStatisticsWeek.report, $("statsCopyWeekButton"));
       });
+      async function loadWantedCases() {
+        const list = $("wantedCaseList");
+        const meta = $("wantedFeedMeta");
+        if (!list || !document.body.classList.contains("has-session")) return;
+        list.replaceChildren();
+        const loading = document.createElement("div");
+        loading.className = "wanted-empty";
+        loading.textContent = "Загружаем и проверяем материалы розыска…";
+        list.append(loading);
+        try {
+          const result = await api("/api/wanted");
+          const cases = Array.isArray(result.cases) ? result.cases : [];
+          meta.textContent = cases.length
+            ? "Материалов: " + cases.length + ". Источник — выделенный канал Discord; оригиналы и полный распознанный текст хранятся на VDS."
+            : "Пока нет документов из канала розыска Discord.";
+          list.replaceChildren();
+          if (!cases.length) {
+            const empty = document.createElement("div");
+            empty.className = "wanted-empty";
+            empty.textContent = "Документы появятся здесь автоматически после пересылки в Discord-канал розыска.";
+            list.append(empty);
+            return;
+          }
+          const addField = (parent, labelText, value) => {
+            const field = document.createElement("div");
+            field.className = "wanted-field";
+            const label = document.createElement("div");
+            label.className = "wanted-field-label";
+            label.textContent = labelText;
+            const content = document.createElement("div");
+            content.className = "wanted-field-value";
+            content.textContent = value || "Не указано в документе";
+            field.append(label, content);
+            parent.append(field);
+          };
+          cases.forEach(item => {
+            const analysis = item.analysis && typeof item.analysis === "object" ? item.analysis : {};
+            const caseInfo = analysis.case && typeof analysis.case === "object" ? analysis.case : {};
+            const card = document.createElement("article");
+            card.className = "wanted-case-card";
+            const top = document.createElement("div");
+            top.className = "wanted-case-top";
+            const title = document.createElement("h2");
+            title.className = "wanted-case-title";
+            title.textContent = item.title || ("Материалы розыска №" + item.id);
+            const status = document.createElement("span");
+            status.className = "wanted-case-status";
+            status.textContent = item.status === "ready" ? "Разбор Gemini готов"
+              : item.status === "needs_review" ? "Требуется проверка"
+              : item.status === "gemini_failed" ? "Ошибка анализа Gemini"
+              : "Ожидает анализа";
+            top.append(title, status);
+            card.append(top);
+            const metaLine = document.createElement("div");
+            metaLine.className = "wanted-case-meta";
+            const metaParts = [];
+            if (caseInfo.caseNumber) metaParts.push("Дело: " + caseInfo.caseNumber);
+            if (caseInfo.documentNumber) metaParts.push("Документ: " + caseInfo.documentNumber);
+            if (caseInfo.documentDate) metaParts.push("Дата: " + caseInfo.documentDate);
+            if (caseInfo.court) metaParts.push("Суд: " + caseInfo.court);
+            if (item.forwarded_by) metaParts.push("Переслал: " + item.forwarded_by);
+            metaParts.push("Получено: " + new Date(Number(item.created_at || 0) * 1000).toLocaleString("ru-RU"));
+            metaLine.textContent = metaParts.join(" · ");
+            card.append(metaLine);
+            if (Array.isArray(item.documents) && item.documents.length) {
+              const documents = document.createElement("div");
+              documents.className = "wanted-documents";
+              item.documents.forEach(documentItem => {
+                const chip = document.createElement("span");
+                chip.className = "wanted-document-chip";
+                chip.textContent = documentItem.document_name || "Документ";
+                documents.append(chip);
+              });
+              card.append(documents);
+            }
+            if (item.source_url) {
+              const source = document.createElement("a");
+              source.className = "wanted-source-link";
+              source.href = item.source_url;
+              source.target = "_blank";
+              source.rel = "noopener noreferrer";
+              source.textContent = "Открыть исходное сообщение Discord ↗";
+              card.append(source);
+            }
+            if (caseInfo.summary) {
+              const summary = document.createElement("div");
+              summary.className = "wanted-case-summary";
+              summary.textContent = caseInfo.summary;
+              card.append(summary);
+            }
+            const persons = Array.isArray(analysis.persons) ? analysis.persons : [];
+            if (persons.length) {
+              const personList = document.createElement("div");
+              personList.className = "wanted-person-list";
+              persons.forEach(person => {
+                const personCard = document.createElement("section");
+                personCard.className = "wanted-person-card";
+                const name = document.createElement("h3");
+                name.className = "wanted-person-name";
+                name.textContent = person.fullName || "Лицо не установлено";
+                const personStatus = document.createElement("div");
+                personStatus.className = "wanted-person-status";
+                personStatus.textContent = [person.status, person.role].filter(Boolean).join(" · ") || "Статус требует проверки";
+                personCard.append(name, personStatus);
+                const fields = document.createElement("div");
+                fields.className = "wanted-person-fields";
+                const articleText = (Array.isArray(person.articles) ? person.articles : []).map(article => {
+                  if (!article || typeof article !== "object") return String(article || "");
+                  return [article.code, article.article ? "ст. " + article.article : "", article.part ? "ч. " + article.part : "", article.title]
+                    .filter(Boolean).join(" ");
+                }).filter(Boolean).join("; ");
+                addField(fields, "Статьи", articleText);
+                addField(fields, "Запрошенное наказание", person.requestedPunishment);
+                addField(fields, "Назначенное наказание", person.imposedPunishment);
+                addField(fields, "Максимальная санкция", person.maximumPenalty);
+                addField(fields, "Причина розыска", person.reason);
+                addField(fields, "Приметы / ориентировка", person.identifyingDetails);
+                addField(fields, "Действия для USSS", person.usssActions);
+                personCard.append(fields);
+                const quotes = [];
+                (Array.isArray(person.evidenceQuotes) ? person.evidenceQuotes : []).forEach(value => quotes.push(value));
+                (Array.isArray(person.articles) ? person.articles : []).forEach(article => {
+                  if (article && article.sourceQuote) quotes.push(article.sourceQuote);
+                });
+                if (person.reviewNote) quotes.push("Проверить: " + person.reviewNote);
+                if (quotes.length) {
+                  const evidence = document.createElement("div");
+                  evidence.className = "wanted-evidence";
+                  evidence.textContent = "Подтверждения из документа:\n" + quotes.join("\n");
+                  personCard.append(evidence);
+                }
+                personList.append(personCard);
+              });
+              card.append(personList);
+            } else {
+              const empty = document.createElement("div");
+              empty.className = "wanted-empty";
+              empty.textContent = item.status === "gemini_failed"
+                ? "Документы сохранены, но анализ Gemini не завершён. Исходное сообщение и файлы не удалены."
+                : "Gemini не подтвердил конкретных лиц, прямо объявленных в розыск. Проверьте раздел примечаний и исходный документ.";
+              card.append(empty);
+            }
+            if (Array.isArray(analysis.reviewNotes) && analysis.reviewNotes.length) {
+              const notes = document.createElement("div");
+              notes.className = "wanted-review-notes";
+              notes.textContent = "Примечания для проверки:\n" + analysis.reviewNotes.join("\n");
+              card.append(notes);
+            }
+            list.append(card);
+          });
+        } catch (error) {
+          list.replaceChildren();
+          const failure = document.createElement("div");
+          failure.className = "wanted-empty";
+          failure.textContent = error.message || "Не удалось загрузить материалы розыска.";
+          list.append(failure);
+          meta.textContent = "Не удалось обновить раздел розыска.";
+        }
+      }
+
       async function loadLibrary(category) {
         if(loaded.has(category))return;
         const list=$("library-"+category);if(!list)return;
@@ -2837,6 +3029,7 @@
           loaded.add(category);
         }catch(e){list.replaceChildren();const fail=document.createElement("div");fail.className="library-empty";fail.textContent=e.message;list.append(fail);}
       }
+      $("wantedRefreshButton")?.addEventListener("click", () => loadWantedCases());
       $("loginForm").addEventListener("submit",async e=>{
         e.preventDefault();const b=$("loginForm").querySelector("button[type=submit]");b.disabled=true;message("Проверяем данные…");
         try{const data=await api("/api/auth/login",{method:"POST",body:JSON.stringify({username:$("loginUsername").value.trim(),password:$("loginPassword").value})});$("loginPassword").value="";show(data.user);}

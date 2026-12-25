@@ -30,6 +30,7 @@ jobs:
       MAJESTIC_SAMBANOVA_API_KEY: ${{ secrets.MAJESTIC_SAMBANOVA_API_KEY }}
       MAJESTIC_DISCORD_BOT_TOKEN: ${{ secrets.MAJESTIC_DISCORD_BOT_TOKEN }}
       MAJESTIC_DISCORD_CHANNEL_ID: "1585660264290717726"
+      MAJESTIC_DISCORD_WANTED_CHANNEL_ID: "1585955545276485633"
     steps:
       - uses: actions/checkout@v4
 
@@ -67,7 +68,7 @@ jobs:
           set -Eeuo pipefail
           umask 077
           printf '%s\n' "MAJESTIC_GEMINI_API_KEY=$MAJESTIC_GEMINI_API_KEY" "MAJESTIC_GEMINI_ENABLED=1" "MAJESTIC_GROQ_API_KEY=$MAJESTIC_GROQ_API_KEY" "MAJESTIC_SAMBANOVA_API_KEY=$MAJESTIC_SAMBANOVA_API_KEY" > "$RUNNER_TEMP/provider.env"
-          printf '%s\n' "MAJESTIC_DISCORD_BOT_TOKEN=$MAJESTIC_DISCORD_BOT_TOKEN" "MAJESTIC_DISCORD_CHANNEL_ID=$MAJESTIC_DISCORD_CHANNEL_ID" > "$RUNNER_TEMP/discord-bot.env"
+          printf '%s\n' "MAJESTIC_DISCORD_BOT_TOKEN=$MAJESTIC_DISCORD_BOT_TOKEN" "MAJESTIC_DISCORD_CHANNEL_ID=$MAJESTIC_DISCORD_CHANNEL_ID" "MAJESTIC_DISCORD_WANTED_CHANNEL_ID=$MAJESTIC_DISCORD_WANTED_CHANNEL_ID" > "$RUNNER_TEMP/discord-bot.env"
           export SSHPASS="$VPS_ROOT_PASSWORD"
           ship() { sshpass -e scp -P "$VPS_SSH_PORT" -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" -o PreferredAuthentications=password -o PubkeyAuthentication=no -o ConnectTimeout=10 -o LogLevel=ERROR "$1" "root@$VPS_HOST:$2"; }
           ship "$RUNNER_TEMP/provider.env" /tmp/majestic-groq.env

@@ -475,8 +475,9 @@ install -o root -g root -m 0644 "$API_SOURCE" "$API_DIR/api.py"
 install -o root -g root -m 0644 "$DISCORD_SOURCE" "$API_DIR/discord_intake.py"
 install -o root -g majestic-government -m 0640 "$DISCORD_BOT_ENV_SOURCE" "$API_ENV_DIR/discord-bot.env"
 DISCORD_CHANNEL_ID="$(sed -n 's/^MAJESTIC_DISCORD_CHANNEL_ID=//p' "$API_ENV_DIR/discord-bot.env" | head -n 1)"
-if [[ ! "$DISCORD_CHANNEL_ID" =~ ^[0-9]{5,25}$ ]]; then
-  echo "Deployment stopped: MAJESTIC_DISCORD_CHANNEL_ID is missing or invalid." >&2
+WANTED_CHANNEL_ID="$(sed -n 's/^MAJESTIC_DISCORD_WANTED_CHANNEL_ID=//p' "$API_ENV_DIR/discord-bot.env" | head -n 1)"
+if [[ ! "$DISCORD_CHANNEL_ID" =~ ^[0-9]{5,25}$ || ! "$WANTED_CHANNEL_ID" =~ ^[0-9]{5,25}$ || "$DISCORD_CHANNEL_ID" == "$WANTED_CHANNEL_ID" ]]; then
+  echo "Deployment stopped: both Discord channel IDs must be valid and different." >&2
   exit 5
 fi
 DISCORD_INTAKE_TOKEN=""
@@ -489,6 +490,7 @@ fi
 umask 077
 cat > "$API_ENV_DIR/discord-api.env.new" <<ENV
 MAJESTIC_DISCORD_CHANNEL_ID=$DISCORD_CHANNEL_ID
+MAJESTIC_DISCORD_WANTED_CHANNEL_ID=$WANTED_CHANNEL_ID
 MAJESTIC_DISCORD_INTAKE_TOKEN=$DISCORD_INTAKE_TOKEN
 ENV
 install -o root -g majestic-government -m 0640 "$API_ENV_DIR/discord-api.env.new" "$API_ENV_DIR/discord-api.env"

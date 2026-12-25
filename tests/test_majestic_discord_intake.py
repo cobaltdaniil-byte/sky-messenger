@@ -76,6 +76,7 @@ class DiscordIntakeTests(unittest.TestCase):
         payload = asyncio.run(discord_intake.build_intake_payload(message))
 
         self.assertEqual(payload["channelId"], "1585660264290717726")
+        self.assertEqual(payload["intakeType"], "task")
         self.assertEqual(payload["messageId"], "111111111111111111")
         self.assertEqual(payload["forwarderName"], "Officer One")
         self.assertEqual(len(payload["files"]), 1)
@@ -87,6 +88,14 @@ class DiscordIntakeTests(unittest.TestCase):
         )
         self.assertIn("Источник: Discord", payload["description"])
         self.assertNotIn("Что требуется выполнить:", payload["description"])
+
+    def test_wanted_channel_is_routed_to_separate_intake(self):
+        from unittest import mock
+        with mock.patch.object(discord_intake, "WANTED_CHANNEL_ID", "1585955545276485633"):
+            self.assertEqual(discord_intake.intake_type_for_channel("1585955545276485633"), "wanted")
+            self.assertTrue(discord_intake.is_intake_channel("1585955545276485633"))
+            self.assertEqual(discord_intake.intake_type_for_channel("1585660264290717726"), "task")
+            self.assertFalse(discord_intake.is_intake_channel("999999999999999999"))
 
     def test_text_only_message_becomes_a_txt_source_document(self):
         message = SimpleNamespace(

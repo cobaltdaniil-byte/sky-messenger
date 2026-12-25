@@ -18,6 +18,7 @@ API_URL = os.environ.get(
 API_TOKEN = os.environ.get("MAJESTIC_DISCORD_INTAKE_TOKEN", "").strip()
 BOT_TOKEN = os.environ.get("MAJESTIC_DISCORD_BOT_TOKEN", "").strip()
 CHANNEL_ID = os.environ.get("MAJESTIC_DISCORD_CHANNEL_ID", "").strip()
+WANTED_CHANNEL_ID = os.environ.get("MAJESTIC_DISCORD_WANTED_CHANNEL_ID", "").strip()
 MAX_FILE_BYTES = 12 * 1024 * 1024
 MAX_TOTAL_BYTES = 40 * 1024 * 1024
 MAX_FILES = 10
@@ -118,6 +119,19 @@ def collect_message_parts(message: Any) -> dict:
         "source_timestamp": source_timestamp,
         "is_forwarded": is_forwarded,
     }
+
+
+def intake_type_for_channel(channel_id: Any) -> str:
+    """Choose the dedicated intake pipeline for a Discord channel."""
+    value = str(channel_id or "").strip()
+    if WANTED_CHANNEL_ID and value == WANTED_CHANNEL_ID:
+        return "wanted"
+    return "task"
+
+
+def is_intake_channel(channel_id: Any) -> bool:
+    value = str(channel_id or "").strip()
+    return bool(value and value in {item for item in (CHANNEL_ID, WANTED_CHANNEL_ID) if item})
 
 
 def safe_filename(value: Any) -> str:
@@ -227,7 +241,8 @@ async def build_intake_payload(message: Any) -> dict:
         "sourceUrl": source_url,
         "sourceTimestamp": source_timestamp,
         "isForwarded": collected["is_forwarded"],
-        "title": _message_title(text, [item["documentName"] for item in files]),
+        "title": ("Розыск — " if intake_type_for_channel(channel_id) == "wanted" else "") + _message_title(text, [item["documentName"] for item in files]),
+        "intakeType": intake_type_for_channel(channel_id),
         "instructionText": text,
         "description": description,
         "files": files,
@@ -258,7 +273,9 @@ async def submit_to_majestic(session: Any, payload: dict) -> dict:
 
 
 async def run_bot() -> None:
-    if not BOT_TOKEN or not API_TOKEN or not CHANNEL_ID.isdigit():
+    if (not BOT_TOKEN or not API_TOKEN or not CHANNEL_ID.isdigit()
+            or (WANTED_CHANNEL_ID and not WANTED_CHANNEL_ID.isdigit())
+            or (WANTED_CHANNEL_ID and WANTED_CHANNEL_ID == CHANNEL_ID)):
         raise RuntimeError("Discord intake is not configured: check the service environment files.")
 
     import aiohttp
@@ -271,18 +288,28 @@ async def run_bot() -> None:
 
     class IntakeClient(discord.Client):
         async def on_ready(self) -> None:
-            logging.info("Connected to Discord; intake channel ID=%s", CHANNEL_ID)
+            logging.info("Connected to Discord; task channel ID=%s; wanted channel ID=%s", CHANNEL_ID, WANTED_CHANNEL_ID or "disabled")
 
         async def on_message(self, message: Any) -> None:
-            if message.author.bot or str(message.channel.id) != CHANNEL_ID:
+            if message.author.bot or not is_intake_channel(message.channel.id):
                 return
             try:
                 payload = await build_intake_payload(message)
                 async with aiohttp.ClientSession() as session:
                     result = await submit_to_majestic(session, payload)
+                wanted_case = result.get("wanted_case") or {}
                 task = result.get("task") or {}
                 task_id = task.get("id", "?")
-                if result.get("processing"):
+                if wanted_case:
+                    case_id = wanted_case.get("id", "?")
+                    people = int(wanted_case.get("person_count") or 0)
+                    if result.get("processing"):
+                        reply = "Материалы розыска уже обрабатываются Gemini."
+                    elif result.get("analysis_status") in {"ready", "needs_review"}:
+                        reply = "Материалы розыска приняты и проанализированы Gemini. Запись №" + str(case_id) + "; лиц в разборе: " + str(people) + "."
+                    else:
+                        reply = "Материалы розыска сохранены (запись №" + str(case_id) + "), но Gemini пока не завершил анализ. Исходные файлы сохранены; статус можно проверить в кабинете USSS."
+                elif result.get("processing"):
                     reply = "Это сообщение уже обрабатывается. Новую карточку не создавал."
                 elif result.get("duplicate"):
                     reply = "Это сообщение уже было принято. Повторную карточку не создавал; задание №" + str(task_id) + "."

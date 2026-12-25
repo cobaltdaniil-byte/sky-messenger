@@ -156,3 +156,12 @@ The public HTTPS smoke test is pinned to the current v4 dynamic parser import an
 Task recognition no longer requires ES-module execution. Deployment derives a classic `majestic-ai.browser.js` bundle from the same tested `majestic-ai.js` parser source, publishes it atomically with the page, and the staff analyzer runs as a regular script. The task list loader is single-flight so overlapping view/session initialization cannot replace task cards before startup diagnostics run.
 
 The task-card initialization request is single-flight: entering the Tasks view and the authenticated-session bootstrap share one list load, so a second response cannot detach a card before the recognition runner starts.
+
+
+## Discord intake for wanted persons
+
+The existing Discord channel `1585660264290717726` remains the intake for ordinary staff tasks. A second dedicated channel, `1585955545276485633`, is configured for wanted-person documents and is routed into the private `Розыск` section; it does not create assignments in the ordinary `Задания` list.
+
+For each wanted message, the Discord worker captures forward snapshots, attachments, source message link, sender and timestamp. The VDS stores original files privately and sends the complete attachment set to Gemini in one structured request. Gemini returns the full source text plus a structured extraction for each explicitly identified wanted person: status, exact cited articles and parts, requested, imposed and maximum punishment kept separate, basis/reason, identifying details and concrete USSS actions. Unsupported or ambiguous information is left blank and surfaced as a review note; an ordinary case participant is not automatically classified as wanted.
+
+The structured analysis is stored on the VDS and reused by the staff page. Reopening the `Розыск` section does not resend source files to Gemini. Staff access is protected by the same approved-user session gate as the rest of the portal. The original source remains accessible through the Discord message link.
