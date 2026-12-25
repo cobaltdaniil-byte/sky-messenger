@@ -708,9 +708,10 @@ def wanted_source_fallback_analysis(
     person_pattern = re.compile(
         r"^\s*(?:[-*•]\s*)?(?:\d+[.)]\s*)?"
         r"(?:ФИО(?:\s+разыскиваемого(?:\s+лица)?)?|"
-        r"разыскиваем(?:ое\s+лицо|ый|ая)|"
-        r"лицо\s*,?\s*подлежащее\s+розыску|"
-        r"объявить\s+в\s+розыск|объявлен[ао]?\s+в\s+розыск|"
+        r"разыскиваем(?:ое\s+лицо|ые\s+лица|ый|ая)|"
+        r"лицо\s*,?\s*подлежащее\s+розыску|лицо\s+в\s+розыске|"
+        r"лица?\s*,?\s*объявленн(?:ое|ые)\s+в\s+розыск|"
+        r"объявить\s+в\s+розыск|объявлен[аыо]?\s+в\s+розыск|"
         r"wanted(?:\s+person)?)\s*[:—-]\s*(.+?)\s*$",
         re.IGNORECASE,
     )
@@ -720,30 +721,34 @@ def wanted_source_fallback_analysis(
         match = person_pattern.match(line)
         if not match:
             continue
-        candidate = re.split(r"\s*[|;]\s*", match.group(1), maxsplit=1)[0].strip(" .,:;—-")
-        # Case participants must be represented by their Latin-script names;
-        # ambiguous or non-name text remains visible in the verbatim source block.
-        if not re.fullmatch(r"[A-Za-z][A-Za-z'.-]{1,}(?:\s+[A-Za-z][A-Za-z'.-]{1,}){1,3}", candidate):
-            continue
-        key = candidate.casefold()
-        if key in seen_names:
-            continue
-        seen_names.add(key)
-        persons.append({
-            "fullName": candidate,
-            "role": "",
-            "status": "Указан в исходном сообщении как лицо, объявляемое в розыск",
-            "articles": articles if len(persons) == 0 else [],
-            "wantedTerm": wanted_term if len(persons) == 0 else "",
-            "requestedPunishment": "",
-            "imposedPunishment": "",
-            "maximumPenalty": "",
-            "reason": "",
-            "identifyingDetails": "",
-            "usssActions": "",
-            "evidenceQuotes": [line[:1200]],
-            "reviewNote": "Показано по явно подписанной строке исходного сообщения Discord; требуется сверка с приложенным документом.",
-        })
+        candidates = re.split(r"\s*[|;]\s*|\s*,\s*(?=[A-Z])", match.group(1))
+        for raw_candidate in candidates:
+            candidate = raw_candidate.strip(" .,:;—-")
+            # Case participants must be represented by their Latin-script names;
+            # ambiguous or non-name text remains visible in the verbatim source block.
+            if not re.fullmatch(r"[A-Za-z][A-Za-z'.-]{1,}(?:\s+[A-Za-z][A-Za-z'.-]{1,}){1,3}", candidate):
+                continue
+            key = candidate.casefold()
+            if key in seen_names:
+                continue
+            seen_names.add(key)
+            persons.append({
+                "fullName": candidate,
+                "role": "",
+                "status": "Указан в исходном сообщении как лицо, объявляемое в розыск",
+                "articles": articles if len(persons) == 0 else [],
+                "wantedTerm": wanted_term if len(persons) == 0 else "",
+                "requestedPunishment": "",
+                "imposedPunishment": "",
+                "maximumPenalty": "",
+                "reason": "",
+                "identifyingDetails": "",
+                "usssActions": "",
+                "evidenceQuotes": [line[:1200]],
+                "reviewNote": "Показано по явно подписанной строке исходного сообщения Discord; требуется сверка с приложенным документом.",
+            })
+            if len(persons) >= 50:
+                break
         if len(persons) >= 50:
             break
 
@@ -6540,7 +6545,18 @@ class Handler(BaseHTTPRequestHandler):
             with WANTED_ANALYSIS_LOCK:
                 result = self.get_or_create_wanted_analysis(case_id)
             analysis = result.get("analysis") if isinstance(result, dict) else {}
-            status = "ready" if isinstance(analysis, dict) and analysis.get("persons") else "needs_review"
+            if isinstance(analysis, dict) and not analysis.get("persons"):
+                fallback = self.save_wanted_source_fallback(
+                    case_id, "Gemini завершил анализ, но не выделил лиц, объявленных в розыск."
+                )
+                if fallback:
+                    analysis = fallback
+            status = (
+                "source_fallback" if isinstance(analysis, dict)
+                and analysis.get("sourceProvider") == "discord-message-fallback"
+                else "ready" if isinstance(analysis, dict) and analysis.get("persons")
+                else "needs_review"
+            )
             with connect_db() as db:
                 db.execute(
                     """UPDATE discord_intake_events SET status = ?, error_message = '',
@@ -8042,7 +8058,18 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(analysis, dict):
                     raise RuntimeError("Gemini вернул некорректную структуру анализа.")
                 case_info = analysis.get("case") if isinstance(analysis.get("case"), dict) else {}
-                status = "ready" if analysis.get("persons") and case_info.get("documentDate") else "needs_review"
+                if not analysis.get("persons"):
+                    fallback = self.save_wanted_source_fallback(
+                        case_id, "Gemini завершил анализ, но не выделил лиц, объявленных в розыск."
+                    )
+                    if fallback:
+                        analysis = fallback
+                case_info = analysis.get("case") if isinstance(analysis.get("case"), dict) else {}
+                status = (
+                    "source_fallback" if analysis.get("sourceProvider") == "discord-message-fallback"
+                    else "ready" if analysis.get("persons") and case_info.get("documentDate")
+                    else "needs_review"
+                )
                 with connect_db() as db:
                     db.execute(
                         """UPDATE discord_intake_events
