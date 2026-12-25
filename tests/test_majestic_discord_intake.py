@@ -121,8 +121,36 @@ class DiscordIntakeTests(unittest.TestCase):
 
         self.assertEqual(payload["channelId"], "1585955545276485633")
         self.assertEqual(payload["intakeType"], "wanted")
-        self.assertTrue(payload["title"].startswith("Розыск — "))
+        self.assertEqual(payload["title"], "Ориентировка DC-830-01. Требуется установить местонахождение лица.")
+        self.assertNotIn("Розыск — ", payload["title"])
+        self.assertNotIn("<@", payload["title"])
         self.assertEqual(payload["files"][0]["documentName"], "discord-message.txt")
+
+    def test_wanted_routing_heading_and_mentions_are_not_used_as_card_title(self):
+        attachment = FakeAttachment("DC-830-01.pdf", b"%PDF-1.7", "30")
+        message = SimpleNamespace(
+            id=111111111111111111,
+            guild=SimpleNamespace(id=987654321),
+            channel=SimpleNamespace(id=1585955545276485633),
+            author=SimpleNamespace(id=123456789, display_name="Officer One"),
+            message_snapshots=[],
+            content=(
+                "## Розыск — <@486441916091858965> <@1409192239611252859> "
+                "<@533986702667153418> <@523877918204755968>"
+            ),
+            attachments=[attachment],
+            embeds=[],
+            created_at=datetime(2026, 12, 25, tzinfo=timezone.utc),
+            reference=None,
+            jump_url="",
+        )
+
+        payload = asyncio.run(discord_intake.build_intake_payload(message))
+
+        self.assertEqual(payload["intakeType"], "wanted")
+        self.assertEqual(payload["title"], "DC-830-01.pdf")
+        self.assertNotIn("Розыск", payload["title"])
+        self.assertNotIn("<@", payload["title"])
 
     def test_text_only_message_becomes_a_txt_source_document(self):
         message = SimpleNamespace(
