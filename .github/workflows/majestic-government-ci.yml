@@ -254,6 +254,7 @@ jobs:
               '"local-legal-rules-v4-lexicon-context"', '"local-relationship-and-element-gate-v2"', '"legal_validation": legal_validation',
               "def transcribe_recording", "def transcribe_assistant_audio", "def _gemini_transcribe_audio", '"audio/flac"',
               "def create_staff(self, admin)", "/api/admin/users/create",
+              "PUBLIC_SIGNUP_STATUS", "PUBLIC_STAFF_REGISTRATION=disabled",
               "from vosk import Model, SetLogLevel",
               'ADMIN_LAW_TITLE = "Административный кодекс штата Сан-Андреас"',
               'CONSTITUTION_LAW_TITLE = "Конституция штата Сан-Андреас"',

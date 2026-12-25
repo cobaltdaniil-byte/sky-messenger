@@ -1214,12 +1214,18 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.call("/api/auth/me")[1]["user"]["rpName"], "John Smith")
 
     def test_staff_login_page_has_no_public_registration_controls(self):
-        page = (pathlib.Path(__file__).resolve().parents[1] / "deploy" / "majestic-government" / "index.html").read_text(encoding="utf-8")
+        root = pathlib.Path(__file__).resolve().parents[1] / "deploy" / "majestic-government"
+        page = (root / "index.html").read_text(encoding="utf-8")
+        installer = (root / "install-nginx.sh").read_text(encoding="utf-8")
         self.assertIn('id="loginForm"', page)
         self.assertNotIn('id="registerForm"', page)
         self.assertNotIn("data-auth-mode", page)
         self.assertNotIn('/api/auth/register', page)
         self.assertIn("Введите логин и пароль, выданные администратором.", page)
+        self.assertIn("PUBLIC_SIGNUP_STATUS", installer)
+        self.assertIn('test "$PUBLIC_SIGNUP_STATUS" = "404"', installer)
+        self.assertIn('id="registerForm"', installer)
+        self.assertIn("PUBLIC_STAFF_REGISTRATION=disabled", installer)
 
     def test_notice_builder_refreshes_sender_profile_after_each_login(self):
         page = (pathlib.Path(__file__).resolve().parents[1] / "deploy" / "majestic-government" / "index.html").read_text(encoding="utf-8")

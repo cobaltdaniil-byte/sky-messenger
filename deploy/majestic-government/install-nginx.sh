@@ -1175,7 +1175,17 @@ python3 -c 'import json; p=json.load(open("/tmp/majestic-task-analysis-public.js
 TASK_INSTRUCTION_ANALYSIS_PUBLIC_STATUS="$(curl --noproxy '*' -4 -sS --max-time 10 -X POST -H 'Content-Type: application/json' --data '{}' --resolve "$GOV_DOMAIN:443:$GOV_IPV4" -o /tmp/majestic-task-instruction-public.json -w "%{http_code}" "https://$GOV_DOMAIN/api/tasks/0/instruction-analysis")"
 test "$TASK_INSTRUCTION_ANALYSIS_PUBLIC_STATUS" = "401"
 python3 -c 'import json; p=json.load(open("/tmp/majestic-task-instruction-public.json", encoding="utf-8")); assert "error" in p'
-grep -q 'registerForm' /tmp/majestic-gov-public-smoke.html
+if grep -Fq 'id="registerForm"' /tmp/majestic-gov-public-smoke.html; then
+  echo "Deployment stopped: public staff self-registration is still present." >&2
+  exit 35
+fi
+grep -Fq 'Введите логин и пароль, выданные администратором.' /tmp/majestic-gov-public-smoke.html
+PUBLIC_SIGNUP_STATUS="$(curl --noproxy '*' -4 -sS --max-time 10 -X POST -H 'Content-Type: application/json' --data '{}' --resolve "$GOV_DOMAIN:443:$GOV_IPV4" -o /tmp/majestic-public-signup.json -w "%{http_code}" "https://$GOV_DOMAIN/api/auth/register")"
+test "$PUBLIC_SIGNUP_STATUS" = "404" || {
+  echo "Deployment stopped: public account creation endpoint is still accessible; HTTP=$PUBLIC_SIGNUP_STATUS." >&2
+  exit 36
+}
+echo "PUBLIC_STAFF_REGISTRATION=disabled"
 echo "PRIVATE_API_HEALTH=ok"
 echo "UNAUTHENTICATED_SESSION_STATUS=$AUTH_STATUS"
 echo "UNAUTHENTICATED_ADMIN_SESSION_STATUS=$ADMIN_AUTH_STATUS"
