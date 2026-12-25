@@ -1831,6 +1831,7 @@
         </div>
         <button type="button" data-view="assistant"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 4 5 5M4 20l5.5-1.2L20 8.3 15.7 4 5.2 14.5 4 20Z"/><path d="m13 6 5 5M4 4v3M2.5 5.5h3M19 16v4M17 18h4"/></svg><span>ИИ-помощник</span></button>
         <button type="button" data-view="statistics"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19V5M4 19h17"/><path d="M8 15v-4M13 15V7M18 15V3"/></svg><span>Статистика</span></button>
+        <button type="button" data-view="wanted"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.5 4.5"/></svg><span>Розыск</span></button>
         <button type="button" data-view="tasks"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 2.5 2.5L16 9"/></svg><span>Задания</span></button>
       </nav>
 
@@ -1876,7 +1877,14 @@
       <p class="stats-feedback" id="statsFeedback" role="status" aria-live="polite"></p>
     </div>
 
-<div class="view-panel" id="view-builder" data-view-panel="builder">
+<section class="view-panel" id="view-wanted" data-view-panel="wanted" hidden>
+      <section class="task-page-head">
+        <div><div class="library-kicker">РОЗЫСК USSS</div><h1 class="task-page-title">Розыск</h1><p class="task-page-description">Рабочий раздел USSS для материалов розыска.</p></div>
+      </section>
+      <div class="library-empty">Раздел розыска создан. Его инструменты и содержимое будут добавлены отдельно.</div>
+    </section>
+
+    <div class="view-panel" id="view-builder" data-view-panel="builder">
     <section class="intro">
       <div class="eyebrow">Система подготовки документов</div>
       <h1>Конструктор уведомлений</h1>
@@ -2137,7 +2145,7 @@
         if (lawsDropdown) lawsDropdown.classList.toggle("active", legalViews.includes(view));
         if(view==="tasks")loadTaskCenter();
         else if(view==="statistics")loadStaffStatistics();
-        else if(view!=="builder"&&view!=="assistant")loadLibrary(view);
+        else if(view!=="builder"&&view!=="assistant"&&view!=="wanted")loadLibrary(view);
       }
       window.__majesticModuleInitStage = "Ожидаем загрузки классического парсера документов";
       function reportTaskModuleFailure(message) {
