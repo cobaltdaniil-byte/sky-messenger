@@ -685,38 +685,101 @@ def extract_wanted_document_static_ids(source_text: object) -> list[str]:
     return sorted(set(found))
 
 
+def _wanted_static_line_belongs_to_staff(line: object) -> bool:
+    """Do not treat the forwarder's/agent's own Static as the wanted person's ID."""
+    value = unicodedata.normalize("NFKC", str(line or ""))
+    has_static = re.search(r"статик|static", value, re.IGNORECASE)
+    has_staff_role = re.search(
+        r"агент\w*|сотрудник\w*|автор\w*|отправител\w*|переславш\w*|офицер\w*|"
+        r"agent\b|officer\b|staff\b|sender\b|author\b|reporter\b",
+        value,
+        re.IGNORECASE,
+    )
+    return bool(has_static and has_staff_role)
+
+
 def extract_wanted_message_static_ids(source_text: object) -> list[str]:
-    """Extract explicitly labelled Static values from the original Discord message."""
+    """Extract explicitly labelled wanted-person Static values from the original Discord message."""
     text_value = unicodedata.normalize("NFKC", str(source_text or ""))
+    subject = r"(?:\s+(?:игрока|персонажа|человека|лица|разыскиваемого(?:\s+лица)?))?"
     label = (
         r"(?:(?:игровой|rp)\s+)?"
-        r"(?:статик(?:\s+(?:персонажа|человека))?|static\b)"
+        r"(?:статик|static\b)" + subject +
         r"(?:\s*(?:id|номер|number|no\.?))?"
     )
+    number = r"([0-9]{4,16})"
+    delimiters = r"\s*[:#№=—–-]*\s*"
     labelled_number = re.compile(
-        r"(?<![\w])" + label + r"\s*[:#№=—–-]?\s*([0-9]{4,16})\b",
+        r"(?<![\w])" + label + delimiters + r"#?\s*" + number + r"\b",
         re.IGNORECASE,
     )
     label_only = re.compile(
-        r"(?<![\w])" + label + r"\s*[:#№=—–-]?\s*$",
+        r"(?<![\w])" + label + delimiters + r"[*_\s]*$",
         re.IGNORECASE,
     )
     found = []
     lines = text_value.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     for index, line in enumerate(lines):
-        for match in labelled_number.finditer(line):
+        if _wanted_static_line_belongs_to_staff(line):
+            continue
+        cleaned_line = line.replace(chr(96), "").replace("**", "").replace("__", "")
+        for match in labelled_number.finditer(cleaned_line):
             found.append(match.group(1))
-        if label_only.search(line) and index + 1 < len(lines):
-            next_value = re.fullmatch(r"\s*[:#№=—–-]?\s*([0-9]{4,16})\s*", lines[index + 1])
+        if label_only.search(cleaned_line) and index + 1 < len(lines):
+            next_line = lines[index + 1].replace(chr(96), "").replace("**", "").replace("__", "")
+            next_value = re.fullmatch(r"\s*[*_#№:=—–-]*\s*([0-9]{4,16})\s*[*_]*\s*", next_line)
             if next_value:
                 found.append(next_value.group(1))
         reverse = re.search(
             r"(?<![\w])([0-9]{4,16})\s*(?:[:#№=—–-]\s*)?(?:статик|static)\b",
-            line,
+            cleaned_line,
             re.IGNORECASE,
         )
         if reverse:
             found.append(reverse.group(1))
+    return sorted(set(found))
+
+
+def extract_wanted_message_static_ids_for_person(
+    source_text: object, full_name: object
+) -> list[str]:
+    """Bind a labelled Discord Static to the named wanted person, not to staff or another person."""
+    name, _ = normalize_wanted_person_identity(full_name, "")
+    if not name:
+        return []
+    name_pattern = re.compile(
+        r"(?<![A-Za-z0-9])" + re.escape(name) + r"(?![A-Za-z0-9])",
+        re.IGNORECASE,
+    )
+    lines = unicodedata.normalize("NFKC", str(source_text or "")).replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    next_person_heading = re.compile(
+        r"^\s*(?:[-*•]\s*)?(?:ф\.?и\.?о\.?|имя|person|wanted(?:\s+person)?|"
+        r"разыскиваем(?:ое\s+лицо|ый|ая)|лицо\s*,?\s*подлежащее\s+розыску)\b",
+        re.IGNORECASE,
+    )
+    found = []
+    for index, line in enumerate(lines):
+        if not name_pattern.search(line):
+            continue
+        end = min(len(lines), index + 6)
+        for cursor in range(index + 1, end):
+            if next_person_heading.search(lines[cursor]) and not name_pattern.search(lines[cursor]):
+                end = cursor
+                break
+        segment = lines[index:end]
+        for offset, segment_line in enumerate(segment):
+            if _wanted_static_line_belongs_to_staff(segment_line):
+                continue
+            if re.search(r"статик|static", segment_line, re.IGNORECASE):
+                found.extend(extract_wanted_message_static_ids(segment_line))
+            elif offset + 1 < len(segment) and re.search(
+                r"(?<![\w])(?:статик|static)(?:\s+(?:id|номер|number|no\.?))?\s*[:#№=—–-]*\s*$",
+                segment_line,
+                re.IGNORECASE,
+            ):
+                found.extend(extract_wanted_message_static_ids(
+                    segment_line + "\n" + segment[offset + 1]
+                ))
     return sorted(set(found))
 
 
@@ -957,8 +1020,14 @@ def wanted_source_fallback_analysis(
             break
 
     source_static_ids = extract_wanted_source_static_ids(text_value)
-    if len(persons) == 1 and len(source_static_ids) == 1:
-        persons[0]["staticId"] = source_static_ids[0]
+    if len(persons) == 1:
+        person_discord_static_ids = extract_wanted_message_static_ids_for_person(
+            text_value, persons[0]["fullName"]
+        )
+        if len(person_discord_static_ids) == 1:
+            persons[0]["staticId"] = person_discord_static_ids[0]
+        elif len(source_static_ids) == 1:
+            persons[0]["staticId"] = source_static_ids[0]
 
     reason = labelled_value((
         r"^(?:основание\s+розыска|причина\s+розыска|основание|reason)\s*[:—-]?\s*(.+)$",
@@ -6536,11 +6605,15 @@ class Handler(BaseHTTPRequestHandler):
                     clean_string(raw_person.get("fullName"), 180),
                     "",
                 )
-                static_id = (
-                    verified_static_ids[0]
-                    if len(raw_persons) == 1 and len(verified_static_ids) == 1
-                    else ""
+                person_discord_static_ids = extract_wanted_message_static_ids_for_person(
+                    discord_source_text, full_name
                 )
+                if len(person_discord_static_ids) == 1:
+                    static_id = person_discord_static_ids[0]
+                elif len(raw_persons) == 1 and len(verified_static_ids) == 1:
+                    static_id = verified_static_ids[0]
+                else:
+                    static_id = ""
                 if not re.fullmatch(
                     r"[A-Za-z][A-Za-z'.-]{1,}(?:\s+[A-Za-z][A-Za-z'.-]{1,}){1,3}",
                     full_name,
@@ -6721,29 +6794,26 @@ class Handler(BaseHTTPRequestHandler):
                 people = analysis.get("persons")
                 identity_changed = False
                 if isinstance(people, list) and people:
-                    if len(people) == 1 and isinstance(people[0], dict):
-                        person = people[0]
+                    for person in people:
+                        if not isinstance(person, dict):
+                            continue
                         clean_name, _ = normalize_wanted_person_identity(person.get("fullName"), "")
-                        clean_static = verified_static_ids[0] if len(verified_static_ids) == 1 else ""
                         if person.get("fullName") != clean_name:
                             person["fullName"] = clean_name
                             identity_changed = True
+                        person_discord_static_ids = extract_wanted_message_static_ids_for_person(
+                            discord_identity_text, clean_name
+                        )
+                        if len(person_discord_static_ids) == 1:
+                            clean_static = person_discord_static_ids[0]
+                        elif len(people) == 1 and len(verified_static_ids) == 1:
+                            # ID-card/passport fallback is safe only when a single person exists.
+                            clean_static = verified_static_ids[0]
+                        else:
+                            clean_static = ""
                         if str(person.get("staticId") or "") != clean_static:
                             person["staticId"] = clean_static
                             identity_changed = True
-                    else:
-                        # Without an unambiguous person-to-document match, never guess which
-                        # person's ID-card/passport number belongs to whom.
-                        for person in people:
-                            if not isinstance(person, dict):
-                                continue
-                            clean_name, _ = normalize_wanted_person_identity(person.get("fullName"), "")
-                            if person.get("fullName") != clean_name:
-                                person["fullName"] = clean_name
-                                identity_changed = True
-                            if person.get("staticId"):
-                                person["staticId"] = ""
-                                identity_changed = True
 
                 if identity_changed:
                     analysis.setdefault("reviewNotes", [])
