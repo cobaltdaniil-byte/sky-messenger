@@ -696,6 +696,55 @@ def normalize_wanted_person_identity(full_name: object, static_id: object = "") 
     return name, resolved_static
 
 
+def wanted_card_display_title(
+    value: object,
+    analysis: object = None,
+    document_names: object = None,
+    case_id: object = None,
+) -> str:
+    """Remove obsolete Discord routing headers from both new and already-saved wanted cards."""
+    title = unicodedata.normalize("NFKC", str(value or "")).strip()
+    title = re.sub(r"^\s*#{1,6}\s*", "", title)
+    title = re.sub(r"<@!?[0-9]{1,24}>|<@&[0-9]{1,24}>|(?<![\w])@[0-9]{1,24}\b", " ", title)
+    title = re.sub(
+        r"^\s*(?:розыск|wanted)(?:\s+лица?)?\s*[:—–-]?\s*",
+        "",
+        title,
+        flags=re.IGNORECASE,
+    )
+    title = re.sub(r"\s+", " ", title).strip(" \t:;,.—–-|#")
+
+    # If the old title contained the routing prefix, make a clean person label when grounded.
+    if title and re.fullmatch(
+        r"[A-Za-z][A-Za-z'.-]{1,}(?:\s+[A-Za-z][A-Za-z'.-]{1,}){1,3}\s+[0-9]{1,12}",
+        title,
+    ):
+        full_name, static_id = normalize_wanted_person_identity(title)
+        if full_name and static_id:
+            return f"{full_name} · Статик {static_id}"[:160]
+    if title:
+        return title[:160]
+
+    analysis_obj = analysis if isinstance(analysis, dict) else {}
+    persons = analysis_obj.get("persons")
+    if isinstance(persons, list) and len(persons) == 1 and isinstance(persons[0], dict):
+        full_name, static_id = normalize_wanted_person_identity(
+            persons[0].get("fullName"), persons[0].get("staticId")
+        )
+        if re.fullmatch(
+            r"[A-Za-z][A-Za-z'.-]{1,}(?:\s+[A-Za-z][A-Za-z'.-]{1,}){1,3}",
+            full_name,
+        ):
+            return (full_name + (f" · Статик {static_id}" if static_id else ""))[:160]
+
+    names = document_names if isinstance(document_names, (list, tuple)) else []
+    first_document = next((str(name).strip() for name in names if str(name).strip()), "")
+    if first_document:
+        return first_document[:160]
+    suffix = str(case_id or "").strip()
+    return ("Материалы №" + suffix)[:160] if suffix else "Материалы"
+
+
 def wanted_source_fallback_analysis(
     source_text: str, error_detail: str
 ) -> tuple[dict, str, str] | None:
@@ -6072,7 +6121,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
     def create_wanted_case(self, data: dict, channel_id: str, message_id: str) -> dict:
-        title = str(data.get("title") or "Материалы розыска").strip()[:160]
+        title = str(data.get("title") or "").strip()[:160]
         description = str(data.get("instructionText") or data.get("description") or "").strip()
         if len(description) > 10000:
             raise ValueError("Текст сообщения Discord превышает 10 000 символов.")
@@ -6137,6 +6186,7 @@ class Handler(BaseHTTPRequestHandler):
                     "size": len(item["payload"]),
                 })
 
+            title = wanted_card_display_title(title, {}, [item["name"] for item in stored])
             now = int(time.time())
             with connect_db() as db:
                 cursor = db.execute(
@@ -6548,15 +6598,37 @@ class Handler(BaseHTTPRequestHandler):
                     expiry_note = "Дата формирования не распознана — автоматическое истечение через 15 дней не рассчитано. Проверьте дату в оригинале."
                     if expiry_note not in analysis["reviewNotes"]:
                         analysis["reviewNotes"].append(expiry_note)
-                analysis.pop("sourceDocuments", None)
-                item["analysis"] = analysis
-                item["documents"] = [
+                documents = [
                     dict(document) for document in db.execute(
                         """SELECT id, document_name, document_size
                            FROM wanted_case_documents WHERE wanted_case_id = ? ORDER BY id""",
                         (int(row["id"]),),
                     ).fetchall()
                 ]
+                clean_title = wanted_card_display_title(
+                    item.get("title"),
+                    analysis,
+                    [document.get("document_name", "") for document in documents],
+                    item.get("id"),
+                )
+                if clean_title != str(item.get("title") or ""):
+                    db.execute(
+                        "UPDATE wanted_cases SET title = ? WHERE id = ?",
+                        (clean_title, int(row["id"])),
+                    )
+                    item["title"] = clean_title
+
+                # Hide routing-only Discord mention lines from archived fallback previews too.
+                if "sourceMessageText" in analysis:
+                    clean_source_text = strip_wanted_routing_mentions(analysis.get("sourceMessageText"))
+                    if clean_source_text:
+                        analysis["sourceMessageText"] = clean_source_text
+                    else:
+                        analysis.pop("sourceMessageText", None)
+
+                analysis.pop("sourceDocuments", None)
+                item["analysis"] = analysis
+                item["documents"] = documents
                 cases.append(item)
         return cases
 
