@@ -97,6 +97,33 @@ class DiscordIntakeTests(unittest.TestCase):
             self.assertEqual(discord_intake.intake_type_for_channel("1585660264290717726"), "task")
             self.assertFalse(discord_intake.is_intake_channel("999999999999999999"))
 
+    def test_wanted_thread_is_routed_to_its_parent_intake_channel(self):
+        from unittest import mock
+
+        channel = SimpleNamespace(id=222222222222222222, parent_id=1585955545276485633)
+        message = SimpleNamespace(
+            id=111111111111111111,
+            guild=SimpleNamespace(id=987654321),
+            channel=channel,
+            author=SimpleNamespace(id=123456789, display_name="Officer One"),
+            message_snapshots=[],
+            content="Ориентировка DC-830-01. Требуется установить местонахождение лица.",
+            attachments=[],
+            embeds=[],
+            created_at=datetime(2026, 12, 25, tzinfo=timezone.utc),
+            reference=None,
+            jump_url="https://discord.com/channels/1/2/3",
+        )
+        with mock.patch.object(discord_intake, "CHANNEL_ID", "1585660264290717726"), \\
+             mock.patch.object(discord_intake, "WANTED_CHANNEL_ID", "1585955545276485633"):
+            payload = asyncio.run(discord_intake.build_intake_payload(message))
+            self.assertEqual(discord_intake.intake_channel_id_for(channel), "1585955545276485633")
+
+        self.assertEqual(payload["channelId"], "1585955545276485633")
+        self.assertEqual(payload["intakeType"], "wanted")
+        self.assertTrue(payload["title"].startswith("Розыск — "))
+        self.assertEqual(payload["files"][0]["documentName"], "discord-message.txt")
+
     def test_text_only_message_becomes_a_txt_source_document(self):
         message = SimpleNamespace(
             id=111111111111111111,
