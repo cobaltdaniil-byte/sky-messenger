@@ -89,6 +89,13 @@ jobs:
           export SSHPASS="$VPS_ROOT_PASSWORD"
           sshpass -e ssh -p "$VPS_SSH_PORT" -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" -o PreferredAuthentications=password -o PubkeyAuthentication=no -o ConnectTimeout=10 -o LogLevel=ERROR "root@$VPS_HOST" 'set -Eeuo pipefail; install -d -o root -g root -m 0700 /etc/majestic-government; install -o root -g root -m 0600 /tmp/majestic-groq.env /etc/majestic-government/groq.env; rm -f /tmp/majestic-groq.env; chmod 700 /tmp/install-nginx.sh; /tmp/install-nginx.sh'
 
+      - name: Verify Discord wanted-channel worker registration
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e ssh -p "$VPS_SSH_PORT" -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" -o PreferredAuthentications=password -o PubkeyAuthentication=no -o ConnectTimeout=10 -o LogLevel=ERROR "root@$VPS_HOST" 'set -Eeuo pipefail; BOT_ENV=/etc/majestic-government/discord-bot.env; API_ENV=/etc/majestic-government/discord-api.env; test -s "$BOT_ENV" && test -s "$API_ENV"; test "$(sed -n "s/^MAJESTIC_DISCORD_CHANNEL_ID=//p" "$BOT_ENV" | head -n 1)" = "1585660264290717726"; test "$(sed -n "s/^MAJESTIC_DISCORD_WANTED_CHANNEL_ID=//p" "$BOT_ENV" | head -n 1)" = "1585955545276485633"; grep -q "^MAJESTIC_DISCORD_BOT_TOKEN=." "$BOT_ENV"; grep -q "^MAJESTIC_DISCORD_INTAKE_TOKEN=." "$API_ENV"; systemctl is-active --quiet majestic-government-discord.service; echo "MAJESTIC_DISCORD_WANTED_CHANNEL=1585955545276485633"; echo "MAJESTIC_DISCORD_WORKER=active"; journalctl -u majestic-government-discord.service --since "15 minutes ago" -n 35 --no-pager -o cat || true'
+
       - name: Verify Gemini, local OCR removal and API authentication
         shell: bash
         run: |
