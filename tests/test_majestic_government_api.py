@@ -3287,15 +3287,15 @@ class Tests(unittest.TestCase):
         self.assertEqual(
             service.wanted_card_display_title(
                 routing_header,
-                {"persons": [{"fullName": "Floyd Midnight", "staticId": "73519"}]},
+                {"persons": [{"fullName": "Floyd Midnight", "staticId": "215267"}]},
                 [],
                 17,
             ),
-            "Floyd Midnight · Статик 73519",
+            "Floyd Midnight · Статик 215267",
         )
         self.assertEqual(
             service.wanted_card_display_title("Розыск — Floyd Midnight 73519", {}, [], 17),
-            "Floyd Midnight · Статик 73519",
+            "Floyd Midnight",
         )
         self.assertEqual(
             service.wanted_card_display_title("Ориентировка DC-830-01", {}, [], 17),
@@ -3336,6 +3336,7 @@ class Tests(unittest.TestCase):
             "## Розыск — <@486441916091858965> <@1409192239611252859> "
             "<@533986702667153418> <@523877918204755968>\n"
             "ФИО разыскиваемого: Floyd Midnight 73519\n"
+            "ID карта номер: 215267\n"
             "Срок розыска: 15 дней"
         )
         fallback = service.wanted_source_fallback_analysis(source_text, "Gemini HTTP 503")
@@ -3343,7 +3344,7 @@ class Tests(unittest.TestCase):
         analysis, _, _ = fallback
         self.assertEqual(len(analysis["persons"]), 1)
         self.assertEqual(analysis["persons"][0]["fullName"], "Floyd Midnight")
-        self.assertEqual(analysis["persons"][0]["staticId"], "73519")
+        self.assertEqual(analysis["persons"][0]["staticId"], "215267")
         self.assertNotIn("@486", analysis["persons"][0]["fullName"])
         self.assertNotIn("<@", analysis["sourceMessageText"])
 
@@ -3364,11 +3365,26 @@ class Tests(unittest.TestCase):
         self.assertEqual(clean_name, "Floyd Midnight")
         self.assertEqual(clean_static, "")
 
-        # A separately labelled static is attached when the source has one wanted person.
-        labelled = service.wanted_source_fallback_analysis(
-            "ФИО разыскиваемого: Floyd Midnight\nСтатик: 73519", "Gemini HTTP 503"
+        # Only ID-card/passport number is Static ID; a trailing number or "Статик" label is not.
+        no_identity_number = service.wanted_source_fallback_analysis(
+            "ФИО разыскиваемого: Floyd Midnight 73519\nСтатик: 73519", "Gemini HTTP 503"
         )
-        self.assertEqual(labelled[0]["persons"][0]["staticId"], "73519")
+        self.assertEqual(no_identity_number[0]["persons"][0]["fullName"], "Floyd Midnight")
+        self.assertEqual(no_identity_number[0]["persons"][0]["staticId"], "")
+
+        id_card = service.wanted_source_fallback_analysis(
+            "ФИО разыскиваемого: Floyd Midnight\nID карта номер 215267", "Gemini HTTP 503"
+        )
+        self.assertEqual(id_card[0]["persons"][0]["staticId"], "215267")
+
+        passport = service.wanted_source_fallback_analysis(
+            "ФИО разыскиваемого: Floyd Midnight\nНомер паспорта: 215267", "Gemini HTTP 503"
+        )
+        self.assertEqual(passport[0]["persons"][0]["staticId"], "215267")
+
+        self.assertEqual(service.extract_wanted_document_static_ids("Floyd Midnight 73519"), [])
+        self.assertEqual(service.extract_wanted_document_static_ids("ID карта № 215267"), ["215267"])
+        self.assertEqual(service.extract_wanted_document_static_ids("Passport No. 215267"), ["215267"])
 
     def test_wanted_reanalysis_shows_discord_source_when_gemini_returns_503(self):
         staff, _ = self.seed_pending_user()
@@ -3575,7 +3591,7 @@ class Tests(unittest.TestCase):
         analysis = {
             "case": {"caseNumber": "SC/811/03", "documentNumber": "DC-811", "summary": "Проверка дела."},
             "persons": [{
-                "fullName": "John Smith",
+                "fullName": "John Smith 73519",
                 "staticId": "73519",
                 "status": "объявлен в розыск",
                 "requestedPunishment": "",
@@ -3584,7 +3600,10 @@ class Tests(unittest.TestCase):
                 "articles": []
             }],
             "reviewNotes": ["Сверить точное основание розыска."],
-            "sourceDocuments": [{"name": "order.pdf", "text": "PRIVATE FULL OCR TEXT"}],
+            "sourceDocuments": [{
+                "name": "order.pdf",
+                "text": "ФИО разыскиваемого: John Smith 73519\nID-карта номер: 215267"
+            }],
             "sourceMessageText": (
                 "## Розыск — <@486441916091858965> <@1409192239611252859> "
                 "<@533986702667153418> <@523877918204755968>\n"
@@ -3632,14 +3651,15 @@ class Tests(unittest.TestCase):
         self.assertEqual(len(result["cases"]), 1)
         self.assertEqual(result["cases"][0]["id"], case_id)
         self.assertEqual(result["cases"][0]["analysis"]["persons"][0]["fullName"], "John Smith")
-        self.assertEqual(result["cases"][0]["title"], "John Smith · Статик 73519")
+        self.assertEqual(result["cases"][0]["analysis"]["persons"][0]["staticId"], "215267")
+        self.assertEqual(result["cases"][0]["title"], "John Smith · Статик 215267")
         self.assertNotIn("<@", result["cases"][0]["analysis"]["sourceMessageText"])
         self.assertNotIn("Розыск", result["cases"][0]["analysis"]["sourceMessageText"])
         with service.connect_db() as db:
             saved_title = db.execute(
                 "SELECT title FROM wanted_cases WHERE id = ?", (case_id,)
             ).fetchone()["title"]
-        self.assertEqual(saved_title, "John Smith · Статик 73519")
+        self.assertEqual(saved_title, "John Smith · Статик 215267")
         self.assertEqual(result["cases"][0]["expires_on"], active_expiry)
         self.assertNotIn("sourceDocuments", result["cases"][0]["analysis"])
 
