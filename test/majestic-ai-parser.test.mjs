@@ -517,7 +517,7 @@ test("task analysis uses Gemini document intake and preserves classic parser boo
   assert.ok(page.includes('const TASK_OCR_VERSION = "20261224-gemini-single-response-v1"'));
   assert.ok(page.includes("window.__majesticModuleLoadError"));
   assert.ok(page.includes("Модуль анализа документов не запустился"));
-  assert.ok(page.includes("majestic-ai.browser.js?v=20261224-shared-task-analysis-v1"));
+  assert.ok(page.includes("majestic-ai.browser.js?v=20261225-name-edge-punctuation-v1"));
   assert.ok(page.includes("function taskGeminiDocumentsApi(taskId)"));
   assert.ok(page.includes("/gemini-documents"));
   assert.ok(!page.includes("tesseract.js@5.1.1"));
@@ -980,7 +980,7 @@ test("task analysis explicitly drains queued cards after the module becomes read
 
 test("classic parser bootstrap reports missing bundle and deduplicates task-list loads", () => {
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
-  assert.ok(page.includes('<script src="./majestic-ai.browser.js?v=20261224-shared-task-analysis-v1"></script>'));
+  assert.ok(page.includes('<script src="./majestic-ai.browser.js?v=20261225-name-edge-punctuation-v1"></script>'));
   assert.ok(page.includes("const majesticParserExports = window.MajesticAI"));
   assert.ok(page.includes("Классический парсер majestic-ai.browser.js не загрузился"));
   assert.ok(page.includes('window.addEventListener("majestic:task-analysis-error"'));
@@ -1081,7 +1081,7 @@ test("an explicitly labelled number of the current Supreme Court determination b
 
 test("task cards use one server-canonical parser result across employee browsers", () => {
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
-  assert.match(page, /const TASK_PARSER_VERSION = "20261224-shared-task-analysis-v1"/);
+  assert.match(page, /const TASK_PARSER_VERSION = "20261225-name-edge-punctuation-v1"/);
   assert.match(page, /saved\.analysis\.parserVersion === TASK_PARSER_VERSION/);
   assert.match(page, /parserVersion: TASK_PARSER_VERSION/);
   assert.match(page, /Every employee reads the same server-canonical parse/);

@@ -201,10 +201,8 @@ jobs:
           if not required_refs.issubset(refs):
               raise SystemExit("Legal corpus is missing detention-related legal articles: " + repr(required_refs - refs))
           required_home = [
-              'id="authScreen"', 'id="registerForm"', 'id="loginForm"',
-              'id="registerFirstName"', 'id="registerLastName"',
-              'id="registerRpName"', 'id="registerStaticId"',
-              'id="registerUsername"', 'id="registerPasswordConfirm"',
+              'id="authScreen"', 'id="loginForm"',
+              'Введите логин и пароль, выданные администратором.',
               'data-view="constitution"', 'data-view="procedural"', 'data-view="ethics"',
               'data-view="usss"', 'data-view="criminal"',
               'data-view="administrative"', 'data-view="assistant"', 'id="assistantLegalValidation"', 'id="assistantLegalRelationships"',
@@ -219,10 +217,12 @@ jobs:
               'data.scenario?.incidents', 'Одновременно: ',
               'MediaRecorder', '/api/assistant/transcribe',
               'Запись обрабатывается сервером через Gemini', 'api("/api/auth/me")', 'api("/api/assistant"',
-              'button.addEventListener("click", () => mode(button.dataset.authMode))',
           ]
           forbidden_home = [
               'data-view="laws"', 'data-view-panel="laws"', 'id="view-laws"',
+              'id="registerForm"', 'id="registerFirstName"', 'id="registerLastName"',
+              'id="registerRpName"', 'id="registerStaticId"', 'id="registerUsername"',
+              'id="registerPasswordConfirm"', 'data-auth-mode', '/api/auth/register',
               'bootstrapForm',
               'adminSetupLink', 'adminNavButton', 'data-view="admin"',
               '/api/assistant/audio', 'MAJESTIC_AI_API_KEY', 'SpeechRecognition',
@@ -253,6 +253,7 @@ jobs:
               "MAJESTIC_GROQ_API_KEY", "https://api.groq.com/openai/v1/chat/completions", "openai/gpt-oss-120b", "reasoning_format",
               '"local-legal-rules-v4-lexicon-context"', '"local-relationship-and-element-gate-v2"', '"legal_validation": legal_validation',
               "def transcribe_recording", "def transcribe_assistant_audio", "def _gemini_transcribe_audio", '"audio/flac"',
+              "def create_staff(self, admin)", "/api/admin/users/create",
               "from vosk import Model, SetLogLevel",
               'ADMIN_LAW_TITLE = "Административный кодекс штата Сан-Андреас"',
               'CONSTITUTION_LAW_TITLE = "Конституция штата Сан-Андреас"',
@@ -262,6 +263,7 @@ jobs:
           forbidden_api = [
               "MAJESTIC_AI_API_KEY", "MAJESTIC_AI_MODEL",
               "https://api.openai.com", "/api/assistant/audio", "def transcribe_audio",
+              'if path == "/api/auth/register":', "def register(self):",
           ]
           missing += [item for item in required_api if item not in api_source]
           forbidden += [item for item in forbidden_api if item in api_source]
@@ -305,7 +307,7 @@ jobs:
               "Обновить распознавание", "window.__majesticAnalyzeTaskCard(task,noticePanel,{force:true})",
               "generated.documentsRead === generated.documentsTotal", "rebuildFromSources: true",
               "majestic:task-analysis-error", "majestic-ai.browser.js", "window.MajesticAI",
-              "20261224-shared-task-analysis-v1", "Ожидаем загрузки классического парсера документов",
+              "20261225-name-edge-punctuation-v1", "Ожидаем загрузки классического парсера документов",
               "taskCenterLoadPromise", "loadTaskCenterOnce()",
               "browser_ai_source = re.sub", "atomic_write(browser_ai_path, browser_ai)",
               "/gemini-documents", "get_or_create_gemini_document_analysis",
