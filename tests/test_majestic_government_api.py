@@ -1982,7 +1982,10 @@ class Tests(unittest.TestCase):
         nav_start = page.index('<nav class="member-nav"')
         nav_end = page.index('</nav>', nav_start)
         member_nav = page[nav_start:nav_end]
-        self.assertLess(member_nav.index('data-view="statistics"'), member_nav.index('data-view="tasks"'))
+        self.assertLess(member_nav.index('data-view="statistics"'), member_nav.index('data-view="wanted"'))
+        self.assertLess(member_nav.index('data-view="wanted"'), member_nav.index('data-view="tasks"'))
+        self.assertIn('data-view-panel="wanted"', page)
+        self.assertIn('else if(view!=="builder"&&view!=="assistant"&&view!=="wanted")loadLibrary(view);', page)
         self.assertIn('data-view="constitution"', page)
         self.assertIn('data-view="procedural"', page)
         self.assertIn('data-view="usss"', page)
