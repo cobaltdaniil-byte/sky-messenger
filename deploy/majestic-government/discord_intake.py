@@ -394,6 +394,8 @@ async def run_bot() -> None:
                         reply = "Материалы розыска уже обрабатываются Gemini."
                     elif result.get("analysis_status") in {"ready", "needs_review"}:
                         reply = "Материалы розыска приняты и проанализированы Gemini. Запись №" + str(case_id) + "; лиц в разборе: " + str(people) + "."
+                    elif result.get("analysis_status") == "source_fallback":
+                        reply = "Материалы розыска приняты. Gemini не выделил лиц или временно недоступен; сведения из исходного сообщения Discord сохранены в карточке №" + str(case_id) + "."
                     else:
                         reply = "Материалы розыска сохранены (запись №" + str(case_id) + "), но Gemini пока не завершил анализ. Исходные файлы сохранены; статус можно проверить в кабинете USSS."
                 elif result.get("processing"):
