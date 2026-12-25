@@ -3336,11 +3336,23 @@ class Tests(unittest.TestCase):
             "reviewNotes": [],
             "sourceDocuments": [{"name": "court-order.pdf", "text": "Полный исходный текст"}],
         }
+        def persist_test_analysis(handler, requested_case_id, force=False):
+            with service.connect_db() as db:
+                db.execute(
+                    """UPDATE wanted_cases
+                       SET analysis_json = ?, source_files_hash = ?, document_date = ?,
+                           expires_on = ?, status = 'ready', error_message = '', analyzed_at = ?
+                       WHERE id = ?""",
+                    (json.dumps(analysis, ensure_ascii=False), "test-source-hash",
+                     source_date, expiry, now, requested_case_id),
+                )
+            return {"analysis": analysis, "cached": False, "source_provider": "gemini"}
+
         with mock.patch.object(
             service.Handler,
             "get_or_create_wanted_analysis",
             autospec=True,
-            return_value={"analysis": analysis, "cached": False, "source_provider": "gemini"},
+            side_effect=persist_test_analysis,
         ) as analyze:
             status, result = self.call(f"/api/wanted/{case_id}/reanalyze", {})
         self.assertEqual(status, 200, result)
