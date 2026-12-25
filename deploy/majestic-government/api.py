@@ -624,11 +624,39 @@ def wanted_gemini_error_detail(exc: Exception) -> str:
     return (prefix + message)[:600]
 
 
+def strip_wanted_routing_mentions(source_text: object) -> str:
+    """Remove Discord routing-only 'Wanted' heading lines without changing stored originals."""
+    text_value = str(source_text or "").replace("\r\n", "\n").replace("\r", "\n")
+    mention_pattern = re.compile(r"<@!?[0-9]{1,24}>|<@&[0-9]{1,24}>|(?<![\w])@[0-9]{1,24}\b")
+    kept_lines = []
+    for line in text_value.split("\n"):
+        if mention_pattern.search(line):
+            remainder = mention_pattern.sub(" ", line)
+            remainder = re.sub(r"^\s*#{1,6}\s*", "", remainder)
+            remainder = re.sub(
+                r"^\s*(?:розыск|wanted)(?:\s+лица?)?\s*[:—–-]?\s*",
+                "",
+                remainder,
+                flags=re.IGNORECASE,
+            )
+            if not remainder.strip(" \t:;,.—–-|#"):
+                continue
+        kept_lines.append(line)
+    return "\n".join(kept_lines).strip()
+
+
 def normalize_wanted_person_identity(full_name: object, static_id: object = "") -> tuple[str, str]:
-    """Keep the real person's name/static ID; never treat Discord mentions as people or static IDs."""
+    """Keep only an actual person's name and explicitly supplied Static ID."""
     name = unicodedata.normalize("NFKC", str(full_name or ""))
-    name = re.sub(r"<@!?\d{1,24}>|(?<![\w])@\d{1,24}\b", " ", name)
-    name = re.sub(r"\s+", " ", name).strip(" \t:;,.—-|")
+    name = re.sub(r"<@!?[0-9]{1,24}>|<@&[0-9]{1,24}>|(?<![\w])@[0-9]{1,24}\b", " ", name)
+    name = re.sub(r"^\s*#{1,6}\s*", "", name)
+    name = re.sub(
+        r"^\s*(?:розыск|wanted)(?:\s+лица?)?\s*[:—–-]?\s*",
+        "",
+        name,
+        flags=re.IGNORECASE,
+    )
+    name = re.sub(r"\s+", " ", name).strip(" \t:;,.—–-|#")
     resolved_static = str(static_id or "").strip()
 
     labelled_static = re.search(
@@ -640,11 +668,11 @@ def normalize_wanted_person_identity(full_name: object, static_id: object = "") 
     if labelled_static:
         if not resolved_static:
             resolved_static = labelled_static.group(1)
-        name = name[:labelled_static.start()].strip(" \t:;,.—-|")
+        name = name[:labelled_static.start()].strip(" \t:;,.—–-|#")
     else:
         trailing_number = re.search(r"(?:\s+|[,;|]\s*|#|\()([0-9]{1,12})\)?\s*$", name)
         if trailing_number:
-            possible_name = name[:trailing_number.start()].strip(" \t:;,.—-|")
+            possible_name = name[:trailing_number.start()].strip(" \t:;,.—–-|#")
             if re.fullmatch(
                 r"[A-Za-z][A-Za-z'.-]{1,}(?:\s+[A-Za-z][A-Za-z'.-]{1,}){1,3}",
                 possible_name,
@@ -653,12 +681,15 @@ def normalize_wanted_person_identity(full_name: object, static_id: object = "") 
                     resolved_static = trailing_number.group(1)
                 name = possible_name
 
-    name = re.sub(r"\s+", " ", name).strip(" \t:;,.—-|")
+    name = re.sub(r"\s+", " ", name).strip(" \t:;,.—–-|#")
     if name.casefold() in {"розыск", "wanted", "wanted person", "разыскиваемый", "разыскиваемое лицо"}:
         name = ""
     if not name or re.fullmatch(r"\d+", name) or name.startswith("@") or "<@" in name:
         name = ""
 
+    # A numeric ID without a validated person's name is never a wanted-person record.
+    if not name:
+        resolved_static = ""
     resolved_static = re.sub(r"\s+", "", resolved_static)
     if not re.fullmatch(r"[A-Za-zА-Яа-яЁё0-9._/#-]{1,32}", resolved_static):
         resolved_static = ""
@@ -669,7 +700,7 @@ def wanted_source_fallback_analysis(
     source_text: str, error_detail: str
 ) -> tuple[dict, str, str] | None:
     """Build a transparent, source-only wanted summary when Gemini is unavailable."""
-    text_value = str(source_text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+    text_value = strip_wanted_routing_mentions(source_text)
     if not text_value:
         return None
     text_value = text_value[:10000]
@@ -747,7 +778,7 @@ def wanted_source_fallback_analysis(
             break
 
     person_pattern = re.compile(
-        r"^\s*(?:[-*•]\s*)?(?:\d+[.)]\s*)?"
+        r"^\s*(?:#{1,6}\s*)?(?:[-*•]\s*)?(?:\d+[.)]\s*)?"
         r"(?:ФИО(?:\s+разыскиваемого(?:\s+лица)?)?|розыск(?:\s+лица)?|"
         r"разыскиваем(?:ое\s+лицо|ые\s+лица|ый|ая)|"
         r"лицо\s*,?\s*подлежащее\s+розыску|лицо\s+в\s+розыске|"
@@ -6214,7 +6245,8 @@ class Handler(BaseHTTPRequestHandler):
             "Для каждого лица сохрани точное написание ФИО, его игровой Static ID/статик, если он прямо указан в документе "
             "(в том числе отдельными цифрами сразу после ФИО или в поле «Статик»). Не принимай Discord-упоминания, "
             "например @486 или <@486>, за ФИО или Static ID и полностью игнорируй их. "
-            "Не включай заголовок «Розыск» как имя человека. Если статик не указан однозначно, верни пустую строку. "
+            "Не включай заголовок «Розыск» как имя человека. Строка вида «## Розыск — <@...> <@...>» является только служебным списком Discord-упоминаний: полностью игнорируй её, "
+            "не создавай по ней лиц и не используй числовые ID упоминаний как Static ID. Если статик не указан однозначно, верни пустую строку. "
             "Сохрани роль, прямо указанный статус розыска, основание/описание, статьи и части закона "
             "(название кодекса, номер статьи и часть только если указаны), а также короткие дословные цитаты, подтверждающие вывод. "
             "ОЧЕНЬ ВАЖНО: разделяй requestedPunishment (запрошенное наказание), imposedPunishment (назначенное судом наказание) и "
@@ -6230,7 +6262,7 @@ class Handler(BaseHTTPRequestHandler):
             "Для каждого исходного файла верни точное имя и полный распознанный текст в исходном порядке страниц. "
             "Не используй Markdown. Верни только JSON по предоставленной схеме. "
             "Служебное сообщение переславшего (если есть):\n"
-            + str(case["description"] or "")[:10000]
+            + strip_wanted_routing_mentions(case["description"])[:10000]
         )
         parts = [{"text": prompt}]
         for path, name, mime_type in prepared:
@@ -6363,7 +6395,10 @@ class Handler(BaseHTTPRequestHandler):
                     clean_string(raw_person.get("fullName"), 180),
                     clean_string(raw_person.get("staticId"), 32),
                 )
-                if not full_name:
+                if not re.fullmatch(
+                    r"[A-Za-z][A-Za-z'.-]{1,}(?:\s+[A-Za-z][A-Za-z'.-]{1,}){1,3}",
+                    full_name,
+                ):
                     continue
                 articles = []
                 for raw_article in (raw_person.get("articles") or [])[:25]:
