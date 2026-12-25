@@ -160,7 +160,8 @@ def _message_title(text: str, filenames: list[str]) -> str:
     mention_pattern = re.compile(r"<@!?[0-9]{1,24}>|<@&[0-9]{1,24}>|(?<![\w])@[0-9]{1,24}\b")
     meaningful_lines = []
     for raw_line in text.splitlines():
-        line = raw_line.strip(" #>*\t")
+        line = raw_line.strip()
+        line = re.sub(r"^\s*#{1,6}\s*", "", line)
         if not line:
             continue
         line = mention_pattern.sub(" ", line)
@@ -170,7 +171,7 @@ def _message_title(text: str, filenames: list[str]) -> str:
             line,
             flags=re.IGNORECASE,
         )
-        line = line.strip(" \t:;,.—–-|#")
+        line = line.strip()
         if line:
             meaningful_lines.append(line)
 
