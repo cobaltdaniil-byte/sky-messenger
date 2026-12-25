@@ -2215,7 +2215,9 @@
         return statsDateInputValue(date);
       }
       function statsCountValue(task) {
-        return Number.isFinite(Number(task.notice_count)) ? Math.max(0, Number(task.notice_count)) : null;
+        if (task.notice_count === null || typeof task.notice_count === "undefined" || task.notice_count === "") return null;
+        const count = Number(task.notice_count);
+        return Number.isFinite(count) ? Math.max(0, count) : null;
       }
       function statsTaskLabel(task) {
         return String(task.notice_number || task.title || "Номер не определён").trim();

@@ -7249,6 +7249,16 @@ class Handler(BaseHTTPRequestHandler):
                 if not assignment:
                     self.send_json(404, {"error": "Задание не найдено или больше недоступно вам."})
                     return
+                if assignment["completed_by"] is None:
+                    legacy_done = db.execute(
+                        "SELECT 1 FROM staff_task_assignments WHERE task_id = ? AND completed_at IS NOT NULL LIMIT 1",
+                        (task_id,),
+                    ).fetchone()
+                    if legacy_done:
+                        self.send_json(409, {
+                            "error": "Это задание уже было закрыто ранее, но исполнитель не сохранён. Оно скрыто, чтобы не приписывать выполнение неверному сотруднику."
+                        })
+                        return
                 if assignment["completed_by"] is not None and int(assignment["completed_by"]) != int(user["id"]):
                     self.send_json(409, {
                         "error": "Задание уже выполнено другим сотрудником и убрано из ваших заданий."
