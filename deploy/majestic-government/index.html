@@ -3006,6 +3006,31 @@
                 : "Gemini не подтвердил конкретных лиц, прямо объявленных в розыск. Проверьте раздел примечаний и исходный документ.";
               card.append(empty);
             }
+            if (item.status === "gemini_failed") {
+              if (item.error_message) {
+                addField(card, "Причина ошибки Gemini", item.error_message);
+              }
+              const retryButton = document.createElement("button");
+              retryButton.type = "button";
+              retryButton.className = "task-refresh";
+              retryButton.textContent = "Повторить анализ сохранённых файлов";
+              retryButton.addEventListener("click", async () => {
+                retryButton.disabled = true;
+                retryButton.textContent = "Gemini анализирует документы…";
+                try {
+                  await api("/api/wanted/" + encodeURIComponent(item.id) + "/reanalyze", {
+                    method: "POST",
+                    body: "{}"
+                  });
+                  await loadWantedCases();
+                } catch (retryError) {
+                  retryButton.disabled = false;
+                  retryButton.textContent = "Повторить анализ сохранённых файлов";
+                  addField(card, "Ошибка повторного анализа", retryError.message || "Не удалось повторить анализ Gemini.");
+                }
+              });
+              card.append(retryButton);
+            }
             if (Array.isArray(analysis.reviewNotes) && analysis.reviewNotes.length) {
               const notes = document.createElement("div");
               notes.className = "wanted-review-notes";
