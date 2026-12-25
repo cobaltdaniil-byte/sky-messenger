@@ -3674,5 +3674,19 @@ class TestMajesticEagleWatermark(unittest.TestCase):
         self.assertIn("body.has-session #view-tasks .task-page-head::after", page)
 
 
+    def test_wanted_person_card_shows_static_and_grounded_sentence_beside_name(self):
+        page = (pathlib.Path(__file__).resolve().parents[1]
+                / "deploy" / "majestic-government" / "index.html").read_text(encoding="utf-8")
+        self.assertIn(".wanted-person-heading", page)
+        self.assertIn(".wanted-person-inline-meta", page)
+        self.assertIn('addWantedMeta("Static", String(person.staticId || "").trim() || "не указан");', page)
+        self.assertIn('addWantedMeta("Срок", sentenceValue || "Не указан в документе", sentenceKind);', page)
+        self.assertIn('const sentenceValue = String(person.imposedPunishment || person.requestedPunishment || person.maximumPenalty || "").trim();', page)
+        self.assertIn('"назначено судом"', page)
+        self.assertIn('"запрошено"', page)
+        self.assertIn('"максимальная санкция"', page)
+        self.assertNotIn('addField(fields, "Статик", person.staticId);', page)
+
+
 if __name__ == "__main__":
     unittest.main()
