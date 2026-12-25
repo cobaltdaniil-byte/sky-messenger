@@ -645,8 +645,48 @@ def strip_wanted_routing_mentions(source_text: object) -> str:
     return "\n".join(kept_lines).strip()
 
 
+def extract_wanted_document_static_ids(source_text: object) -> list[str]:
+    """Extract Static ID only from an explicitly labelled identity-card or passport number."""
+    text_value = unicodedata.normalize("NFKC", str(source_text or ""))
+    label = (
+        r"(?:"
+        r"\bID\s*[- ]?\s*карт(?:а|ы|у|е|ой)?\b"
+        r"|\bID\s*[- ]?card(?:\s*(?:number|no\.?))?\b"
+        r"|\bпаспорт(?:а|у|е)?\b"
+        r"|\bpassport(?:\s*(?:number|no\.?))?\b"
+        r")"
+    )
+    labelled_number = re.compile(
+        label + r"\s*(?:(?:номер|number|no\.?)\s*)?[:#№-]?\s*([0-9]{4,16})\b",
+        re.IGNORECASE,
+    )
+    label_only = re.compile(
+        label + r"\s*(?:(?:номер|number|no\.?)\s*)?[:#№-]?\s*$",
+        re.IGNORECASE,
+    )
+    found = []
+    lines = text_value.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    for index, line in enumerate(lines):
+        for match in labelled_number.finditer(line):
+            found.append(match.group(1))
+        if label_only.search(line) and index + 1 < len(lines):
+            next_value = re.fullmatch(r"\s*[:#№-]?\s*([0-9]{4,16})\s*", lines[index + 1])
+            if next_value:
+                found.append(next_value.group(1))
+        # Also accept OCR layouts where the number is placed before the ID-card/passport label.
+        reverse = re.search(
+            r"\b([0-9]{4,16})\s*(?:[-—,:]\s*)?(?:номер\s+)?"
+            + label + r"\b",
+            line,
+            re.IGNORECASE,
+        )
+        if reverse:
+            found.append(reverse.group(1))
+    return sorted(set(found))
+
+
 def normalize_wanted_person_identity(full_name: object, static_id: object = "") -> tuple[str, str]:
-    """Keep only an actual person's name and explicitly supplied Static ID."""
+    """Clean a name and a separately verified ID-card/passport Static ID."""
     name = unicodedata.normalize("NFKC", str(full_name or ""))
     name = re.sub(r"<@!?[0-9]{1,24}>|<@&[0-9]{1,24}>|(?<![\w])@[0-9]{1,24}\b", " ", name)
     name = re.sub(r"^\s*#{1,6}\s*", "", name)
@@ -656,42 +696,29 @@ def normalize_wanted_person_identity(full_name: object, static_id: object = "") 
         name,
         flags=re.IGNORECASE,
     )
-    name = re.sub(r"\s+", " ", name).strip(" \t:;,.—–-|#")
-    resolved_static = str(static_id or "").strip()
+    name = re.sub(r"\s+", " ", name).strip(" \t:;,.—–-|#<>")
 
-    labelled_static = re.search(
-        r"(?:[,;|]\s*)?(?:статик(?:\s*id|\s*номер)?|static(?:\s*id|\s*number)?)"
-        r"\s*[:#—-]?\s*([A-Za-zА-Яа-яЁё0-9._/#-]{1,32})\s*$",
-        name,
-        re.IGNORECASE,
-    )
-    if labelled_static:
-        if not resolved_static:
-            resolved_static = labelled_static.group(1)
-        name = name[:labelled_static.start()].strip(" \t:;,.—–-|#")
-    else:
-        trailing_number = re.search(r"(?:\s+|[,;|]\s*|#|\()([0-9]{1,12})\)?\s*$", name)
-        if trailing_number:
-            possible_name = name[:trailing_number.start()].strip(" \t:;,.—–-|#")
-            if re.fullmatch(
-                r"[A-Za-z][A-Za-z'.-]{1,}(?:\s+[A-Za-z][A-Za-z'.-]{1,}){1,3}",
-                possible_name,
-            ):
-                if not resolved_static:
-                    resolved_static = trailing_number.group(1)
-                name = possible_name
+    # A trailing number beside a name is not Static ID; drop it rather than guessing.
+    trailing_number = re.search(r"(?:\s+|[,;|]\s*|#|\()([0-9]{1,16})\)?\s*$", name)
+    if trailing_number:
+        possible_name = name[:trailing_number.start()].strip(" \t:;,.—–-|#<>")
+        if re.fullmatch(
+            r"[A-Za-z][A-Za-z'.-]{1,}(?:\s+[A-Za-z][A-Za-z'.-]{1,}){1,3}",
+            possible_name,
+        ):
+            name = possible_name
 
-    name = re.sub(r"\s+", " ", name).strip(" \t:;,.—–-|#")
+    name = re.sub(r"\s+", " ", name).strip(" \t:;,.—–-|#<>")
     if name.casefold() in {"розыск", "wanted", "wanted person", "разыскиваемый", "разыскиваемое лицо"}:
         name = ""
-    if not name or re.fullmatch(r"\d+", name) or name.startswith("@") or "<@" in name:
+    if not name or re.fullmatch(r"[\W_]+", name) or re.fullmatch(r"\d+", name):
         name = ""
 
-    # A numeric ID without a validated person's name is never a wanted-person record.
-    if not name:
+    # Static ID is a numeric identity-card/passport number, never a free-form suffix or mention.
+    resolved_static = re.sub(r"\s+", "", str(static_id or ""))
+    if not re.fullmatch(r"[0-9]{4,16}", resolved_static):
         resolved_static = ""
-    resolved_static = re.sub(r"\s+", "", resolved_static)
-    if not re.fullmatch(r"[A-Za-zА-Яа-яЁё0-9._/#-]{1,32}", resolved_static):
+    if not name:
         resolved_static = ""
     return name, resolved_static
 
@@ -702,47 +729,46 @@ def wanted_card_display_title(
     document_names: object = None,
     case_id: object = None,
 ) -> str:
-    """Remove obsolete Discord routing headers from both new and already-saved wanted cards."""
-    title = unicodedata.normalize("NFKC", str(value or "")).strip()
-    title = re.sub(r"^\s*#{1,6}\s*", "", title)
-    title = re.sub(r"<@!?[0-9]{1,24}>|<@&[0-9]{1,24}>|(?<![\w])@[0-9]{1,24}\b", " ", title)
-    title = re.sub(
-        r"^\s*(?:розыск|wanted)(?:\s+лица?)?\s*[:—–-]?\s*",
-        "",
-        title,
-        flags=re.IGNORECASE,
-    )
-    title = re.sub(r"\s+", " ", title).strip(" \t:;,.—–-|#")
-
-    # If the old title contained the routing prefix, make a clean person label when grounded.
-    if title and re.fullmatch(
-        r"[A-Za-z][A-Za-z'.-]{1,}(?:\s+[A-Za-z][A-Za-z'.-]{1,}){1,3}\s+[0-9]{1,12}",
-        title,
-    ):
-        full_name, static_id = normalize_wanted_person_identity(title)
-        if full_name and static_id:
-            return f"{full_name} · Статик {static_id}"[:160]
-    if title:
-        return title[:160]
-
+    """Return a meaningful title; never expose Discord/Markdown routing fragments."""
     analysis_obj = analysis if isinstance(analysis, dict) else {}
     persons = analysis_obj.get("persons")
     if isinstance(persons, list) and len(persons) == 1 and isinstance(persons[0], dict):
-        full_name, static_id = normalize_wanted_person_identity(
-            persons[0].get("fullName"), persons[0].get("staticId")
-        )
+        full_name, _ = normalize_wanted_person_identity(persons[0].get("fullName"), "")
+        static_id = re.sub(r"\s+", "", str(persons[0].get("staticId") or ""))
+        if not re.fullmatch(r"[0-9]{4,16}", static_id):
+            static_id = ""
         if re.fullmatch(
             r"[A-Za-z][A-Za-z'.-]{1,}(?:\s+[A-Za-z][A-Za-z'.-]{1,}){1,3}",
             full_name,
         ):
             return (full_name + (f" · Статик {static_id}" if static_id else ""))[:160]
 
+    title = unicodedata.normalize("NFKC", str(value or "")).strip()
+    title = re.sub(r"^\s*#{1,6}\s*", "", title)
+    title = re.sub(r"<@!?[0-9]{1,24}>|<@&[0-9]{1,24}>|(?<![\w])@[0-9]{1,24}\b", " ", title)
+    title = re.sub(r"<[^>]*>", " ", title)
+    title = re.sub(
+        r"^\s*(?:розыск|wanted)(?:\s+лица?)?\s*[:—–-]?\s*",
+        "",
+        title,
+        flags=re.IGNORECASE,
+    )
+    title = re.sub(r"\s+", " ", title).strip(" \t:;,.—–-|#<>")
+    if not re.search(r"[A-Za-zА-Яа-яЁё0-9]", title):
+        title = ""
+    if title and not re.fullmatch(r"[\W_]+", title):
+        return title[:160]
+
+    case_info = analysis_obj.get("case") if isinstance(analysis_obj.get("case"), dict) else {}
+    document_number = str(case_info.get("documentNumber") or "").strip()
+    if document_number:
+        return ("Документ " + document_number)[:160]
     names = document_names if isinstance(document_names, (list, tuple)) else []
     first_document = next((str(name).strip() for name in names if str(name).strip()), "")
     if first_document:
         return first_document[:160]
     suffix = str(case_id or "").strip()
-    return ("Материалы №" + suffix)[:160] if suffix else "Материалы"
+    return ("Материалы розыска №" + suffix)[:160] if suffix else "Материалы розыска"
 
 
 def wanted_source_fallback_analysis(
@@ -874,13 +900,9 @@ def wanted_source_fallback_analysis(
         if len(persons) >= 50:
             break
 
-    if len(persons) == 1 and not persons[0].get("staticId"):
-        separate_static_id = labelled_value((
-            r"^(?:статик(?:\s*(?:id|номер))?|static(?:\s*(?:id|number))?|id\s+персонажа)\s*[:#—-]?\s*([A-Za-zА-Яа-яЁё0-9._/#-]{1,32})$",
-        ), 32)
-        if separate_static_id:
-            _, normalized_static_id = normalize_wanted_person_identity(persons[0]["fullName"], separate_static_id)
-            persons[0]["staticId"] = normalized_static_id
+    source_static_ids = extract_wanted_document_static_ids(text_value)
+    if len(persons) == 1 and len(source_static_ids) == 1:
+        persons[0]["staticId"] = source_static_ids[0]
 
     reason = labelled_value((
         r"^(?:основание\s+розыска|причина\s+розыска|основание|reason)\s*[:—-]?\s*(.+)$",
@@ -941,7 +963,7 @@ def wanted_source_fallback_analysis(
         "sourceProvider": "discord-message-fallback",
         "sourceModel": "",
         "sourceFilesHash": "",
-        "analysisVersion": "20261225-discord-source-fallback-v1",
+        "analysisVersion": "20261225-discord-source-fallback-v2-id-card-passport-static",
     }
     return analysis, normalized_date, expires_on
 
@@ -6292,8 +6314,10 @@ class Handler(BaseHTTPRequestHandler):
             "разыскивать по BOLO/ориентировке или иным явным распоряжением. Не объявляй человека разыскиваемым только потому, что он ответчик, "
             "обвиняемый, подозреваемый, истец, потерпевший, свидетель, судья, подписант или упомянут в тексте. Если явного основания розыска нет, "
             "оставь список persons пустым и объясни это в reviewNotes. "
-            "Для каждого лица сохрани точное написание ФИО, его игровой Static ID/статик, если он прямо указан в документе "
-            "(в том числе отдельными цифрами сразу после ФИО или в поле «Статик»). Не принимай Discord-упоминания, "
+            "Для каждого лица сохрани точное написание ФИО. Static ID — это ТОЛЬКО явно указанный в документе номер ID-карты или паспорта "
+            "(например, «ID карта номер 215267», «ID-карта № 215267», «номер паспорта 215267», «Passport No. 215267»). "
+            "Извлекай его только из соответствующего поля документа. Цифры после ФИО, номер дела, номер постановления, другие числа и Discord ID НЕ являются Static ID. "
+            "Не принимай Discord-упоминания, "
             "например @486 или <@486>, за ФИО или Static ID и полностью игнорируй их. "
             "Не включай заголовок «Розыск» как имя человека. Строка вида «## Розыск — <@...> <@...>» является только служебным списком Discord-упоминаний: полностью игнорируй её, "
             "не создавай по ней лиц и не используй числовые ID упоминаний как Static ID. Если статик не указан однозначно, верни пустую строку. "
@@ -6436,14 +6460,24 @@ class Handler(BaseHTTPRequestHandler):
         def clean_string(value, limit=2000):
             return str(value or "").strip()[:limit]
         raw_persons = model_result.get("persons")
+        source_identity_text = "\n".join(
+            [str(case["description"] or "")]
+            + [str(item.get("text") or "") for item in source_documents if isinstance(item, dict)]
+        )
+        verified_static_ids = extract_wanted_document_static_ids(source_identity_text)
         persons = []
         if isinstance(raw_persons, list):
             for raw_person in raw_persons[:100]:
                 if not isinstance(raw_person, dict):
                     continue
-                full_name, static_id = normalize_wanted_person_identity(
+                full_name, _unverified_static_id = normalize_wanted_person_identity(
                     clean_string(raw_person.get("fullName"), 180),
-                    clean_string(raw_person.get("staticId"), 32),
+                    "",
+                )
+                static_id = (
+                    verified_static_ids[0]
+                    if len(raw_persons) == 1 and len(verified_static_ids) == 1
+                    else ""
                 )
                 if not re.fullmatch(
                     r"[A-Za-z][A-Za-z'.-]{1,}(?:\s+[A-Za-z][A-Za-z'.-]{1,}){1,3}",
