@@ -156,12 +156,38 @@ def safe_filename(value: Any) -> str:
 
 
 def _message_title(text: str, filenames: list[str]) -> str:
-    first_line = next((line.strip(" #>*\t") for line in text.splitlines() if line.strip()), "")
-    if first_line:
-        return first_line[:160]
+    """Choose a useful title while ignoring the Discord wanted-routing header."""
+    mention_pattern = re.compile(r"<@!?[0-9]{1,24}>|<@&[0-9]{1,24}>|(?<![\w])@[0-9]{1,24}\b")
+    meaningful_lines = []
+    for raw_line in text.splitlines():
+        line = raw_line.strip(" #>*\t")
+        if not line:
+            continue
+        line = mention_pattern.sub(" ", line)
+        line = re.sub(
+            r"^\s*(?:розыск|wanted)(?:\s+лица?)?\s*[:—–-]?\s*",
+            "",
+            line,
+            flags=re.IGNORECASE,
+        )
+        line = line.strip(" \t:;,.—–-|#")
+        if line:
+            meaningful_lines.append(line)
+
+    # Prefer an explicit wanted person's identity over a generic first line.
+    for line in meaningful_lines:
+        match = re.match(
+            r"^(?:ФИО(?:\s+разыскиваемого(?:\s+лица)?)?|full\s*name|person)\s*[:—-]\s*(.+)$",
+            line,
+            re.IGNORECASE,
+        )
+        if match and match.group(1).strip():
+            return match.group(1).strip()[:160]
+    if meaningful_lines:
+        return meaningful_lines[0][:160]
     if filenames:
-        return ("Входящее заявление — " + filenames[0])[:160]
-    return "Входящее заявление из Discord"
+        return filenames[0][:160]
+    return "Материалы из Discord"
 
 
 def _display_name(author: Any) -> str:
@@ -252,7 +278,7 @@ async def build_intake_payload(message: Any) -> dict:
         "sourceUrl": source_url,
         "sourceTimestamp": source_timestamp,
         "isForwarded": collected["is_forwarded"],
-        "title": ("Розыск — " if intake_type_for_channel(channel_id) == "wanted" else "") + _message_title(text, [item["documentName"] for item in files]),
+        "title": _message_title(text, [item["documentName"] for item in files]),
         "intakeType": intake_type_for_channel(channel_id),
         "instructionText": text,
         "description": description,
