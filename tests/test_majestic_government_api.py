@@ -3306,7 +3306,8 @@ class Tests(unittest.TestCase):
 
     def test_wanted_source_fallback_keeps_static_id_and_ignores_discord_mention(self):
         source_text = (
-            "Розыск: @486\n"
+            "## Розыск — <@486441916091858965> <@1409192239611252859> "
+            "<@533986702667153418> <@523877918204755968>\n"
             "ФИО разыскиваемого: Floyd Midnight 73519\n"
             "Срок розыска: 15 дней"
         )
@@ -3317,6 +3318,19 @@ class Tests(unittest.TestCase):
         self.assertEqual(analysis["persons"][0]["fullName"], "Floyd Midnight")
         self.assertEqual(analysis["persons"][0]["staticId"], "73519")
         self.assertNotIn("@486", analysis["persons"][0]["fullName"])
+        self.assertNotIn("<@", analysis["sourceMessageText"])
+
+        # A routing-only Discord heading is not a wanted person and carries no Static ID.
+        routing_only = (
+            "## Розыск — <@486441916091858965> <@1409192239611252859> "
+            "<@533986702667153418> <@523877918204755968>"
+        )
+        self.assertEqual(service.strip_wanted_routing_mentions(routing_only), "")
+        self.assertIsNone(service.wanted_source_fallback_analysis(routing_only, "Gemini HTTP 503"))
+        self.assertEqual(
+            service.normalize_wanted_person_identity(routing_only, "486441916091858965"),
+            ("", ""),
+        )
 
         # A Discord mention returned by the model is stripped, not stored as a person or static ID.
         clean_name, clean_static = service.normalize_wanted_person_identity("Floyd Midnight <@486>")
