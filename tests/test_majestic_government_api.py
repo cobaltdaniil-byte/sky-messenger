@@ -3277,15 +3277,15 @@ class Tests(unittest.TestCase):
 
     def test_wanted_source_fallback_extracts_only_explicit_discord_fields(self):
         source_text = (
-            "Дело: SC-830-01\\n"
-            "Постановление № DC-830-01\\n"
-            "Дата документа: 25.12.2026\\n"
-            "Суд: Superior Court\\n"
-            "ФИО разыскиваемого: John Smith\\n"
-            "Срок розыска: 30 дней\\n"
-            "Статьи: УК SA ст. 15.2 ч. 1\\n"
-            "Основание розыска: Не явился на слушание\\n"
-            "Приметы: Чёрная куртка, рост 180 см\\n"
+            "Дело: SC-830-01\n"
+            "Постановление № DC-830-01\n"
+            "Дата документа: 25.12.2026\n"
+            "Суд: Superior Court\n"
+            "ФИО разыскиваемого: John Smith\n"
+            "Срок розыска: 30 дней\n"
+            "Статьи: УК SA ст. 15.2 ч. 1\n"
+            "Основание розыска: Не явился на слушание\n"
+            "Приметы: Чёрная куртка, рост 180 см\n"
             "Действия для USSS: Установить местонахождение"
         )
         fallback = service.wanted_source_fallback_analysis(source_text, "Gemini HTTP 503")
@@ -3316,9 +3316,9 @@ class Tests(unittest.TestCase):
         self.assertEqual(login_status, 200, logged)
 
         source_text = (
-            "Дело: SC-830-01\\n"
-            "ФИО разыскиваемого: John Smith\\n"
-            "Срок розыска: 30 дней\\n"
+            "Дело: SC-830-01\n"
+            "ФИО разыскиваемого: John Smith\n"
+            "Срок розыска: 30 дней\n"
             "Статьи: УК SA ст. 15.2 ч. 1"
         )
         now = int(service.time.time())
