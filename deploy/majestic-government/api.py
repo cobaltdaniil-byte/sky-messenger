@@ -583,6 +583,44 @@ def _open_provider_request(request, timeout: int, provider: str):
         manager.clear()
 
 
+def wanted_gemini_error_detail(exc: Exception) -> str:
+    """Return a short provider diagnostic without exposing credentials or document content."""
+    status = ""
+    message = ""
+    if isinstance(exc, urllib.error.HTTPError):
+        status = "HTTP " + str(exc.code)
+        raw = ""
+        try:
+            raw = exc.read(16_000).decode("utf-8", errors="replace")
+        except Exception:
+            raw = ""
+        try:
+            envelope = json.loads(raw) if raw else {}
+        except (TypeError, json.JSONDecodeError):
+            envelope = {}
+        error = envelope.get("error") if isinstance(envelope, dict) else None
+        if isinstance(error, dict):
+            message = str(error.get("message") or error.get("status") or "").strip()
+            if error.get("status"):
+                status += " " + str(error.get("status")).strip()
+        if not message:
+            message = str(exc.reason or "запрос отклонён").strip()
+    elif isinstance(exc, urllib.error.URLError):
+        message = "сетевая ошибка: " + str(exc.reason or "соединение не установлено")
+    else:
+        message = str(exc).strip() or type(exc).__name__
+        if not message or message == type(exc).__name__:
+            message = type(exc).__name__
+    message = re.sub(
+        r"(?i)(x-goog-api-key|api[_ -]?key|authorization|access[_ -]?token)\\s*[:=]\\s*[^,\\s]+",
+        r"\\1=[скрыто]",
+        message,
+    )
+    message = " ".join(message.split())[:520]
+    prefix = "Gemini API " + status + ": " if status else "Gemini: "
+    return (prefix + message)[:600]
+
+
 def init_db() -> None:
     with connect_db() as db:
         db.execute("PRAGMA journal_mode = WAL")
@@ -5975,8 +6013,16 @@ class Handler(BaseHTTPRequestHandler):
             },
             method="POST",
         )
-        with _open_provider_request(request, GEMINI_DOCUMENT_TIMEOUT, "gemini") as response:
-            envelope = json.loads(response.read(5_500_000).decode("utf-8"))
+        try:
+            with _open_provider_request(request, GEMINI_DOCUMENT_TIMEOUT, "gemini") as response:
+                envelope = json.loads(response.read(5_500_000).decode("utf-8"))
+        except Exception as exc:
+            raise RuntimeError(wanted_gemini_error_detail(exc)) from exc
+        if isinstance(envelope, dict) and isinstance(envelope.get("error"), dict):
+            provider_error = envelope["error"]
+            provider_status = str(provider_error.get("status") or provider_error.get("code") or "").strip()
+            provider_message = str(provider_error.get("message") or "запрос отклонён").strip()
+            raise RuntimeError(("Gemini API " + provider_status + ": " + provider_message).strip(": "))
         candidates = envelope.get("candidates") if isinstance(envelope, dict) else None
         candidate = candidates[0] if isinstance(candidates, list) and candidates else {}
         finish_reason = str(candidate.get("finishReason") or "").upper() if isinstance(candidate, dict) else ""
@@ -5989,7 +6035,14 @@ class Handler(BaseHTTPRequestHandler):
         if finish_reason in {"MAX_TOKENS", "LENGTH"}:
             raise RuntimeError("Gemini достиг лимита длины ответа. Полный разбор не сохранён; исходные файлы остались на месте.")
         if not response_text:
-            raise RuntimeError("Gemini не вернул разбор документов. Исходные файлы не изменены.")
+            feedback = envelope.get("promptFeedback") if isinstance(envelope, dict) else {}
+            feedback = feedback if isinstance(feedback, dict) else {}
+            block_reason = str(feedback.get("blockReason") or "").strip()
+            block_message = str(feedback.get("blockReasonMessage") or "").strip()
+            detail = ": ".join(value for value in (block_reason, block_message) if value)
+            if not detail:
+                detail = "finishReason=" + finish_reason if finish_reason else "ответ без текстовой части"
+            raise RuntimeError("Gemini не вернул разбор документов: " + detail[:420])
         json_text = response_text.strip()
         fence = chr(96) * 3
         if json_text.startswith(fence):
@@ -6250,12 +6303,13 @@ class Handler(BaseHTTPRequestHandler):
                 "message": "Материалы розыска сохранены и обработаны Gemini.",
             })
         except Exception as exc:
-            print("MAJESTIC_DISCORD_WANTED_GEMINI_ERROR=" + type(exc).__name__, flush=True)
+            detail = wanted_gemini_error_detail(exc)
+            print("MAJESTIC_DISCORD_WANTED_GEMINI_ERROR=" + detail.replace("\\n", " ")[:600], flush=True)
             with connect_db() as db:
                 db.execute(
                     """UPDATE wanted_cases SET status = 'gemini_failed', error_message = ?
                        WHERE id = ?""",
-                    ("Gemini не завершил анализ: " + type(exc).__name__, case_id),
+                    (detail, case_id),
                 )
                 db.execute(
                     """UPDATE discord_intake_events SET status = 'gemini_failed',
@@ -7699,6 +7753,67 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/internal/discord/intake":
             self.handle_discord_intake()
+            return
+        wanted_reanalyze_match = re.fullmatch(r"/api/wanted/(\\d+)/reanalyze", path)
+        if wanted_reanalyze_match:
+            user = self.require_user()
+            if not user:
+                return
+            user_id = int(user["id"])
+            if not limited("wanted-analysis-retry-user:" + str(user_id), 5, 3600):
+                self.send_json(429, {"error": "Слишком много повторных анализов. Повторите позже."})
+                return
+            case_id = int(wanted_reanalyze_match.group(1))
+            with connect_db() as db:
+                case = db.execute(
+                    """SELECT source_channel_id, source_message_id, status
+                       FROM wanted_cases WHERE id = ?""",
+                    (case_id,),
+                ).fetchone()
+            if not case:
+                self.send_json(404, {"error": "Материалы розыска не найдены."})
+                return
+            if str(case["status"] or "") == "gemini_running":
+                self.send_json(409, {"error": "Этот документ уже анализируется Gemini."})
+                return
+            try:
+                with WANTED_ANALYSIS_LOCK:
+                    result = self.get_or_create_wanted_analysis(case_id, force=True)
+                analysis = result.get("analysis") if isinstance(result, dict) else {}
+                if not isinstance(analysis, dict):
+                    raise RuntimeError("Gemini вернул некорректную структуру анализа.")
+                case_info = analysis.get("case") if isinstance(analysis.get("case"), dict) else {}
+                status = "ready" if analysis.get("persons") and case_info.get("documentDate") else "needs_review"
+                with connect_db() as db:
+                    db.execute(
+                        """UPDATE discord_intake_events
+                           SET status = ?, error_message = '', updated_at = ?
+                           WHERE channel_id = ? AND message_id = ?""",
+                        (status, int(time.time()), str(case["source_channel_id"] or ""),
+                         str(case["source_message_id"] or "")),
+                    )
+                self.send_json(200, {
+                    "ok": True, "status": status,
+                    "person_count": len(analysis.get("persons", [])),
+                    "message": "Сохранённые документы повторно обработаны Gemini.",
+                })
+            except Exception as exc:
+                detail = wanted_gemini_error_detail(exc)
+                print("MAJESTIC_WANTED_REANALYZE_ERROR=" + detail.replace("\\n", " ")[:600], flush=True)
+                with connect_db() as db:
+                    db.execute(
+                        "UPDATE wanted_cases SET status = 'gemini_failed', error_message = ? WHERE id = ?",
+                        (detail, case_id),
+                    )
+                    db.execute(
+                        """UPDATE discord_intake_events
+                           SET status = 'gemini_failed', error_message = ?, updated_at = ?
+                           WHERE channel_id = ? AND message_id = ?""",
+                        (detail[:600], int(time.time()), str(case["source_channel_id"] or ""),
+                         str(case["source_message_id"] or "")),
+                    )
+                status_code = 429 if "лимит" in detail.lower() else 502
+                self.send_json(status_code, {"error": detail, "status": "gemini_failed"})
             return
         delete_task_match = re.fullmatch(r"/api/admin/tasks/(\d+)/delete", path)
         if delete_task_match:
