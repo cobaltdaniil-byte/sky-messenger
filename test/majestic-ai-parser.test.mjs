@@ -909,10 +909,17 @@ test("UI fallback resolves generic applicant and opposing-party instructions fro
   const page = readFileSync(new URL("../deploy/majestic-government/index.html", import.meta.url), "utf8");
   const start = page.indexOf("function isConfirmedTaskNoticeRecipient(item)");
   const end = page.indexOf("function getConfirmedTaskNoticeRecipientRecords(result)", start);
+  const displayStart = page.indexOf("function normalizePersonDisplayName(name)");
+  const displayEnd = page.indexOf("\n      // Keep these locally saved RP contacts", displayStart);
+  const keyStart = page.indexOf("const normalizePersonKey =");
+  const keyEnd = page.indexOf(";", keyStart) + 1;
   assert.ok(start >= 0 && end > start, "recipient confirmation and OCR fallback helpers must be present");
+  assert.ok(displayStart >= 0 && displayEnd > displayStart, "canonical person display normalizer must be present");
+  assert.ok(keyStart >= 0 && keyEnd > keyStart, "canonical person identity key must be present");
   const context = {};
+  const dependencies = page.slice(displayStart, displayEnd) + "\n" + page.slice(keyStart, keyEnd);
   runInNewContext(
-    page.slice(start, end) + "\nthis.resolveRecipients = getOcrGroundedTaskNoticeRecipients;",
+    dependencies + "\n" + page.slice(start, end) + "\nthis.resolveRecipients = getOcrGroundedTaskNoticeRecipients;",
     context
   );
   const evidence =
