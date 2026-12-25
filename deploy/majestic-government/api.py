@@ -49,6 +49,9 @@ GEMINI_API_KEY = os.environ.get("MAJESTIC_GEMINI_API_KEY", "").strip()
 GEMINI_ENABLED = os.environ.get("MAJESTIC_GEMINI_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
 GEMINI_API_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
 GEMINI_MODEL = os.environ.get("MAJESTIC_GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
+GEMINI_WANTED_FALLBACK_MODEL = os.environ.get(
+    "MAJESTIC_GEMINI_WANTED_FALLBACK_MODEL", "gemini-3.8-flash"
+).strip()
 GEMINI_ASR_MODEL = os.environ.get("MAJESTIC_GEMINI_ASR_MODEL", GEMINI_MODEL).strip()
 GEMINI_ASR_TIMEOUT = min(110, max(20, int(os.environ.get("MAJESTIC_GEMINI_ASR_TIMEOUT", "95"))))
 GEMINI_TIMEOUT = min(90, max(15, int(os.environ.get("MAJESTIC_GEMINI_TIMEOUT", "75"))))
@@ -619,6 +622,54 @@ def wanted_gemini_error_detail(exc: Exception) -> str:
     message = " ".join(message.split())[:520]
     prefix = "Gemini API " + status + ": " if status else "Gemini: "
     return (prefix + message)[:600]
+
+
+def gemini_wanted_generate_content(request_payload: dict) -> tuple[dict, str]:
+    """Retry transient Gemini overloads and fail over to another Gemini model only."""
+    models = []
+    for model in (GEMINI_MODEL, GEMINI_WANTED_FALLBACK_MODEL):
+        value = str(model or "").strip()
+        if value and value not in models and re.fullmatch(r"[A-Za-z0-9._-]{3,100}", value):
+            models.append(value)
+    if not models:
+        raise RuntimeError("В настройках не указана допустимая модель Gemini.")
+
+    last_error: Exception | None = None
+    for model_index, model in enumerate(models):
+        attempts = 3 if model_index == 0 else 2
+        for attempt in range(attempts):
+            if attempt or model_index:
+                time.sleep(min(8, 2 ** (attempt + 1)))
+            request = urllib.request.Request(
+                "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent",
+                data=json.dumps(request_payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
+                headers={
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                    "x-goog-api-key": GEMINI_API_KEY,
+                    "User-Agent": "MAJESTIC-GOVERNMENT-WANTED/1.0 (+https://gov.cobaltinc.ru)",
+                },
+                method="POST",
+            )
+            try:
+                with _open_provider_request(request, GEMINI_DOCUMENT_TIMEOUT, "gemini") as response:
+                    envelope = json.loads(response.read(5_500_000).decode("utf-8"))
+                if isinstance(envelope, dict) and isinstance(envelope.get("error"), dict):
+                    provider_error = envelope["error"]
+                    provider_status = str(provider_error.get("status") or provider_error.get("code") or "").strip()
+                    provider_message = str(provider_error.get("message") or "запрос отклонён").strip()
+                    raise RuntimeError(("Gemini API " + provider_status + ": " + provider_message).strip(": "))
+                return envelope, model
+            except urllib.error.HTTPError as exc:
+                last_error = exc
+                if exc.code not in {500, 502, 503, 504}:
+                    raise RuntimeError(wanted_gemini_error_detail(exc)) from exc
+            except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
+                last_error = exc
+
+    if last_error is None:
+        raise RuntimeError("Gemini не вернул ответ после ограниченных попыток.")
+    raise RuntimeError(wanted_gemini_error_detail(last_error)) from last_error
 
 
 def init_db() -> None:
@@ -6003,26 +6054,7 @@ class Handler(BaseHTTPRequestHandler):
                 },
             },
         }
-        request = urllib.request.Request(
-            "https://generativelanguage.googleapis.com/v1beta/models/" + GEMINI_MODEL + ":generateContent",
-            data=json.dumps(request_payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
-            headers={
-                "Content-Type": "application/json", "Accept": "application/json",
-                "x-goog-api-key": GEMINI_API_KEY,
-                "User-Agent": "MAJESTIC-GOVERNMENT-WANTED/1.0 (+https://gov.cobaltinc.ru)",
-            },
-            method="POST",
-        )
-        try:
-            with _open_provider_request(request, GEMINI_DOCUMENT_TIMEOUT, "gemini") as response:
-                envelope = json.loads(response.read(5_500_000).decode("utf-8"))
-        except Exception as exc:
-            raise RuntimeError(wanted_gemini_error_detail(exc)) from exc
-        if isinstance(envelope, dict) and isinstance(envelope.get("error"), dict):
-            provider_error = envelope["error"]
-            provider_status = str(provider_error.get("status") or provider_error.get("code") or "").strip()
-            provider_message = str(provider_error.get("message") or "запрос отклонён").strip()
-            raise RuntimeError(("Gemini API " + provider_status + ": " + provider_message).strip(": "))
+        envelope, used_model = gemini_wanted_generate_content(request_payload)
         candidates = envelope.get("candidates") if isinstance(envelope, dict) else None
         candidate = candidates[0] if isinstance(candidates, list) and candidates else {}
         finish_reason = str(candidate.get("finishReason") or "").upper() if isinstance(candidate, dict) else ""
@@ -6137,7 +6169,7 @@ class Handler(BaseHTTPRequestHandler):
             "documentsTotal": len(prepared),
             "sourceDocuments": source_documents,
             "sourceProvider": "gemini",
-            "sourceModel": GEMINI_MODEL,
+            "sourceModel": used_model,
             "sourceFilesHash": source_hash,
             "analysisVersion": "20261225-wanted-gemini-v1",
         }
