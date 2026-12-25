@@ -754,6 +754,14 @@ def wanted_card_display_title(
         flags=re.IGNORECASE,
     )
     title = re.sub(r"\s+", " ", title).strip(" \t:;,.—–-|#<>")
+    trailing_number = re.search(r"(?:\s+|[,;|]\s*|#|\()([0-9]{1,16})\)?\s*$", title)
+    if trailing_number:
+        possible_name = title[:trailing_number.start()].strip(" \t:;,.—–-|#<>")
+        if re.fullmatch(
+            r"[A-Za-z][A-Za-z'.-]{1,}(?:\s+[A-Za-z][A-Za-z'.-]{1,}){1,3}",
+            possible_name,
+        ):
+            title = possible_name
     if not re.search(r"[A-Za-zА-Яа-яЁё0-9]", title):
         title = ""
     if title and not re.fullmatch(r"[\W_]+", title):
@@ -6639,6 +6647,61 @@ class Handler(BaseHTTPRequestHandler):
                         (int(row["id"]),),
                     ).fetchall()
                 ]
+
+                # Re-validate saved identities from archived OCR text on every list load.
+                # Old model guesses / trailing numbers are discarded; only an explicit
+                # ID-card or passport number can become Static ID.
+                archived_sources = analysis.get("sourceDocuments")
+                archived_texts = [
+                    str(source.get("text") or "")
+                    for source in archived_sources
+                    if isinstance(source, dict)
+                ] if isinstance(archived_sources, list) else []
+                identity_source_text = "\n".join(
+                    [str(item.get("description") or ""), str(analysis.get("sourceMessageText") or "")]
+                    + archived_texts
+                )
+                verified_static_ids = extract_wanted_document_static_ids(identity_source_text)
+                people = analysis.get("persons")
+                identity_changed = False
+                if isinstance(people, list) and people:
+                    if len(people) == 1 and isinstance(people[0], dict):
+                        person = people[0]
+                        clean_name, _ = normalize_wanted_person_identity(person.get("fullName"), "")
+                        clean_static = verified_static_ids[0] if len(verified_static_ids) == 1 else ""
+                        if person.get("fullName") != clean_name:
+                            person["fullName"] = clean_name
+                            identity_changed = True
+                        if str(person.get("staticId") or "") != clean_static:
+                            person["staticId"] = clean_static
+                            identity_changed = True
+                    else:
+                        # Without an unambiguous person-to-document match, never guess which
+                        # person's ID-card/passport number belongs to whom.
+                        for person in people:
+                            if not isinstance(person, dict):
+                                continue
+                            clean_name, _ = normalize_wanted_person_identity(person.get("fullName"), "")
+                            if person.get("fullName") != clean_name:
+                                person["fullName"] = clean_name
+                                identity_changed = True
+                            if person.get("staticId"):
+                                person["staticId"] = ""
+                                identity_changed = True
+
+                if identity_changed:
+                    analysis.setdefault("reviewNotes", [])
+                    identity_note = (
+                        "Static ID проверен по оригинальному тексту: допускается только номер ID-карты или паспорта. "
+                        "Цифры после ФИО и другие номера документа не используются как Static ID."
+                    )
+                    if isinstance(analysis["reviewNotes"], list) and identity_note not in analysis["reviewNotes"]:
+                        analysis["reviewNotes"].append(identity_note)
+                    db.execute(
+                        "UPDATE wanted_cases SET analysis_json = ? WHERE id = ?",
+                        (json.dumps(analysis, ensure_ascii=False, separators=(",", ":")), int(row["id"])),
+                    )
+
                 clean_title = wanted_card_display_title(
                     item.get("title"),
                     analysis,
