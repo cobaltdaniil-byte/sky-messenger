@@ -6931,7 +6931,7 @@ class Handler(BaseHTTPRequestHandler):
                 int(user["id"]), from_timestamp, to_timestamp
             )
             self.send_json(200, {
-                "employee": str(user.get("display_name") or user.get("username") or ""),
+                "employee": str(user["display_name"] or user["username"] or ""),
                 "tasks": tasks,
             })
             return
