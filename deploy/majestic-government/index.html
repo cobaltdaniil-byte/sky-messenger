@@ -1782,6 +1782,9 @@
     .wanted-documents { display:flex; gap:7px; flex-wrap:wrap; margin-top:10px; }
     .wanted-document-chip { padding:5px 8px; border:1px solid rgba(137,164,190,.22); border-radius:8px; background:rgba(30,48,68,.8); color:#c2cede; font-size:9px; }
     .wanted-case-summary { margin-top:12px; padding:12px 13px; border:1px solid rgba(137,164,190,.18); border-radius:11px; background:rgba(9,20,34,.5); color:#d5dfeb; font-size:11px; line-height:1.65; white-space:pre-wrap; }
+    .wanted-source-message { margin-top:12px; border:1px solid rgba(228,201,133,.28); border-radius:11px; background:rgba(9,20,34,.62); overflow:hidden; }
+    .wanted-source-message-title { padding:9px 12px; color:#e4c985; font-size:10px; font-weight:850; letter-spacing:.03em; border-bottom:1px solid rgba(145,169,194,.16); }
+    .wanted-source-message-text { margin:0; padding:12px; color:#d5dfeb; font:10px/1.65 inherit; white-space:pre-wrap; overflow-wrap:anywhere; max-height:520px; overflow:auto; }
     .wanted-person-list { display:grid; gap:9px; margin-top:13px; }
     .wanted-person-card { padding:14px; border:1px solid rgba(145,169,194,.24); border-radius:12px; background:linear-gradient(145deg,rgba(32,50,69,.96),rgba(22,36,53,.98)); }
     .wanted-person-name { margin:0; color:#f4f6fb; font-size:13px; font-weight:850; }
@@ -2907,6 +2910,7 @@
             status.className = "wanted-case-status";
             status.textContent = item.status === "ready" ? "Разбор Gemini готов"
               : item.status === "needs_review" ? "Требуется проверка"
+              : item.status === "source_fallback" ? "Данные из исходного сообщения Discord"
               : item.status === "gemini_failed" ? "Ошибка анализа Gemini"
               : "Ожидает анализа";
             top.append(title, status);
@@ -2953,6 +2957,32 @@
               summary.className = "wanted-case-summary";
               summary.textContent = caseInfo.summary;
               card.append(summary);
+            }
+            const sourceFacts = analysis.sourceFacts && typeof analysis.sourceFacts === "object" ? analysis.sourceFacts : {};
+            if (item.status === "source_fallback") {
+              if (sourceFacts.wantedTerm) addField(card, "Срок розыска из исходного сообщения", sourceFacts.wantedTerm);
+              const sourceArticles = Array.isArray(sourceFacts.articles) ? sourceFacts.articles : [];
+              if (sourceArticles.length) {
+                addField(card, "Статьи из исходного сообщения", sourceArticles.map(article =>
+                  [article.code, article.article ? "ст. " + article.article : "", article.part ? "ч. " + article.part : ""]
+                    .filter(Boolean).join(" ")
+                ).filter(Boolean).join("; "));
+              }
+              if (sourceFacts.reason) addField(card, "Основание розыска из сообщения", sourceFacts.reason);
+              if (sourceFacts.identifyingDetails) addField(card, "Приметы / ориентировка из сообщения", sourceFacts.identifyingDetails);
+              if (sourceFacts.usssActions) addField(card, "Поручение USSS из сообщения", sourceFacts.usssActions);
+              if (analysis.sourceMessageText) {
+                const sourceBlock = document.createElement("section");
+                sourceBlock.className = "wanted-source-message";
+                const sourceHeading = document.createElement("div");
+                sourceHeading.className = "wanted-source-message-title";
+                sourceHeading.textContent = "ПОЛНЫЙ ТЕКСТ ИСХОДНОГО СООБЩЕНИЯ DISCORD";
+                const sourceText = document.createElement("pre");
+                sourceText.className = "wanted-source-message-text";
+                sourceText.textContent = analysis.sourceMessageText;
+                sourceBlock.append(sourceHeading, sourceText);
+                card.append(sourceBlock);
+              }
             }
             const persons = Array.isArray(analysis.persons) ? analysis.persons : [];
             if (persons.length) {
@@ -3001,14 +3031,16 @@
             } else {
               const empty = document.createElement("div");
               empty.className = "wanted-empty";
-              empty.textContent = item.status === "gemini_failed"
-                ? "Документы сохранены, но анализ Gemini не завершён. Исходное сообщение и файлы не удалены."
-                : "Gemini не подтвердил конкретных лиц, прямо объявленных в розыск. Проверьте раздел примечаний и исходный документ.";
+              empty.textContent = item.status === "source_fallback"
+                ? "Автоматически выделить ФИО не удалось. Сведения из исходного сообщения показаны ниже — проверьте их по оригиналу."
+                : item.status === "gemini_failed"
+                  ? "Документы сохранены, но анализ Gemini не завершён. Исходное сообщение и файлы не удалены."
+                  : "Gemini не подтвердил конкретных лиц, прямо объявленных в розыск. Проверьте раздел примечаний и исходный документ.";
               card.append(empty);
             }
-            if (item.status === "gemini_failed") {
+            if (item.status === "gemini_failed" || item.status === "source_fallback") {
               if (item.error_message) {
-                addField(card, "Причина ошибки Gemini", item.error_message);
+                addField(card, "Причина недоступности Gemini", item.error_message);
               }
               const retryButton = document.createElement("button");
               retryButton.type = "button";
