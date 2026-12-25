@@ -3275,6 +3275,86 @@ class Tests(unittest.TestCase):
         self.assertEqual(service.wanted_document_expiry("25.12.2026"), ("2026-12-25", "2027-01-09"))
         self.assertEqual(service.wanted_document_expiry("дата не читается"), ("", ""))
 
+    def test_wanted_gemini_error_detail_preserves_provider_http_reason(self):
+        body = json.dumps({
+            "error": {
+                "code": 429,
+                "status": "RESOURCE_EXHAUSTED",
+                "message": "Gemini request quota exceeded"
+            }
+        }).encode("utf-8")
+        error = urllib.error.HTTPError(
+            "https://generativelanguage.googleapis.com/v1beta/models/test:generateContent",
+            429,
+            "Too Many Requests",
+            {},
+            io.BytesIO(body),
+        )
+        detail = service.wanted_gemini_error_detail(error)
+        self.assertIn("HTTP 429", detail)
+        self.assertIn("RESOURCE_EXHAUSTED", detail)
+        self.assertIn("quota exceeded", detail)
+
+    def test_wanted_reanalysis_reuses_vds_files_and_returns_person_cards(self):
+        staff, _ = self.seed_pending_user()
+        admin_status, admin = self.bootstrap()
+        self.assertEqual(admin_status, 201, admin)
+        self.approve_registered_user(staff)
+        self.cookies = {}
+        login_status, logged = self.call("/api/auth/login", {
+            "username": staff["username"], "password": staff["password"]
+        })
+        self.assertEqual(login_status, 200, logged)
+
+        service.TASK_DOCUMENTS_PATH.mkdir(parents=True, exist_ok=True)
+        storage_name = "wanted-" + uuid.uuid4().hex + ".pdf"
+        stored_file = service.TASK_DOCUMENTS_PATH / storage_name
+        stored_file.write_bytes(b"%PDF-1.7 saved source")
+        now = int(service.time.time())
+        source_date, expiry = service.wanted_document_expiry(service.date.today().isoformat())
+        with service.connect_db() as db:
+            cursor = db.execute(
+                """INSERT INTO wanted_cases
+                   (title, description, source_channel_id, source_message_id, source_url,
+                    forwarded_by, source_timestamp, document_date, expires_on, status, created_at)
+                   VALUES (?, '', ?, ?, ?, ?, '', ?, ?, 'gemini_failed', ?)""",
+                ("Розыск — тест", "1585955545276485633", "100000000000000111",
+                 "https://discord.com/channels/1/2/3", "Officer One", source_date, expiry, now),
+            )
+            case_id = int(cursor.lastrowid)
+            db.execute(
+                """INSERT INTO wanted_case_documents
+                   (wanted_case_id, document_name, document_storage_name,
+                    document_mime_type, document_size, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (case_id, "court-order.pdf", storage_name, "application/pdf", stored_file.stat().st_size, now),
+            )
+
+        analysis = {
+            "case": {"documentDate": source_date, "documentNumber": "DC-830-01"},
+            "persons": [{"fullName": "John Smith", "status": "Прямо объявлен в розыск"}],
+            "reviewNotes": [],
+            "sourceDocuments": [{"name": "court-order.pdf", "text": "Полный исходный текст"}],
+        }
+        with mock.patch.object(
+            service.Handler,
+            "get_or_create_wanted_analysis",
+            autospec=True,
+            return_value={"analysis": analysis, "cached": False, "source_provider": "gemini"},
+        ) as analyze:
+            status, result = self.call(f"/api/wanted/{case_id}/reanalyze", {})
+        self.assertEqual(status, 200, result)
+        self.assertEqual(result["person_count"], 1)
+        self.assertEqual(result["status"], "ready")
+        self.assertEqual(analyze.call_args.args[1], case_id)
+        self.assertTrue(analyze.call_args.kwargs["force"])
+        self.assertTrue(stored_file.is_file())
+
+        list_status, listed = self.call("/api/wanted")
+        self.assertEqual(list_status, 200, listed)
+        self.assertEqual(listed["cases"][0]["analysis"]["persons"][0]["fullName"], "John Smith")
+        self.assertEqual(listed["cases"][0]["status"], "ready")
+
     def test_wanted_case_list_requires_approved_staff_and_returns_structured_gemini_analysis(self):
         status, _ = self.call("/api/wanted")
         self.assertEqual(status, 401)
