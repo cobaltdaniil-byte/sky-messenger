@@ -1787,6 +1787,12 @@
     .wanted-source-message-text { margin:0; padding:12px; color:#d5dfeb; font:10px/1.65 inherit; white-space:pre-wrap; overflow-wrap:anywhere; max-height:520px; overflow:auto; }
     .wanted-person-list { display:grid; gap:9px; margin-top:13px; }
     .wanted-person-card { padding:14px; border:1px solid rgba(145,169,194,.24); border-radius:12px; background:linear-gradient(145deg,rgba(32,50,69,.96),rgba(22,36,53,.98)); }
+    .wanted-person-heading { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px 14px; }
+    .wanted-person-inline-meta { display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:7px; min-width:0; }
+    .wanted-person-meta-item { display:inline-flex; align-items:center; flex-wrap:wrap; gap:6px; min-height:30px; padding:5px 9px; border:1px solid rgba(145,169,194,.24); border-radius:999px; background:rgba(13,25,39,.48); }
+    .wanted-person-meta-label { color:#90a4ba; font-size:9px; font-weight:850; letter-spacing:.06em; text-transform:uppercase; }
+    .wanted-person-meta-value { color:#f4f6fb; font-size:10px; font-weight:850; }
+    .wanted-person-meta-note { color:#d7c491; font-size:9px; font-weight:750; }
     .wanted-person-name { margin:0; color:#f4f6fb; font-size:13px; font-weight:850; }
     .wanted-person-status { margin-top:5px; color:#e4c985; font-size:10px; font-weight:800; }
     .wanted-person-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 14px; margin-top:11px; }
@@ -1796,7 +1802,7 @@
     .wanted-evidence { margin-top:11px; padding-top:9px; border-top:1px solid rgba(145,169,194,.16); color:#a9bad0; font-size:10px; line-height:1.6; white-space:pre-wrap; }
     .wanted-review-notes { margin-top:12px; padding:10px 12px; border:1px solid rgba(210,172,105,.26); border-radius:10px; background:rgba(95,72,37,.2); color:#dfc99d; font-size:10px; line-height:1.6; }
     .wanted-empty { padding:22px 14px; border:1px solid rgba(137,164,190,.25); border-radius:12px; background:rgba(22,35,52,.92); color:#aab7c8; text-align:center; font-size:11px; line-height:1.6; }
-    @media (max-width:700px) { .wanted-person-fields { grid-template-columns:1fr; } }
+    @media (max-width:700px) { .wanted-person-fields { grid-template-columns:1fr; } .wanted-person-inline-meta { justify-content:flex-start; width:100%; } }
     body.has-session #view-wanted .wanted-page-head { border-color:rgba(142,169,194,.34); border-radius:16px; background:radial-gradient(500px 220px at 100% 50%,rgba(68,105,130,.2),transparent 70%),linear-gradient(112deg,rgba(31,50,70,.96),rgba(29,43,62,.9)); color:#edf3fa; box-shadow:0 18px 42px rgba(0,0,0,.2),inset 0 1px 0 rgba(255,255,255,.055); backdrop-filter:blur(18px); }
     body.has-session #view-wanted .library-kicker { color:#d7c491; }
     body.has-session #view-wanted .task-page-title { color:#f4f6fb; }
@@ -2994,10 +3000,43 @@
                 const name = document.createElement("h3");
                 name.className = "wanted-person-name";
                 name.textContent = person.fullName || "Лицо не установлено";
+                const heading = document.createElement("div");
+                heading.className = "wanted-person-heading";
+                const inlineMeta = document.createElement("div");
+                inlineMeta.className = "wanted-person-inline-meta";
+                function addWantedMeta(label, value, note) {
+                  const item = document.createElement("div");
+                  item.className = "wanted-person-meta-item";
+                  const labelNode = document.createElement("span");
+                  labelNode.className = "wanted-person-meta-label";
+                  labelNode.textContent = label;
+                  const valueNode = document.createElement("span");
+                  valueNode.className = "wanted-person-meta-value";
+                  valueNode.textContent = value;
+                  item.append(labelNode, valueNode);
+                  if (note) {
+                    const noteNode = document.createElement("span");
+                    noteNode.className = "wanted-person-meta-note";
+                    noteNode.textContent = note;
+                    item.append(noteNode);
+                  }
+                  inlineMeta.append(item);
+                }
+                const sentenceValue = String(person.imposedPunishment || person.requestedPunishment || person.maximumPenalty || "").trim();
+                const sentenceKind = person.imposedPunishment
+                  ? "назначено судом"
+                  : person.requestedPunishment
+                    ? "запрошено"
+                    : person.maximumPenalty
+                      ? "максимальная санкция"
+                      : "";
+                addWantedMeta("Static", String(person.staticId || "").trim() || "не указан");
+                addWantedMeta("Срок", sentenceValue || "Не указан в документе", sentenceKind);
+                heading.append(name, inlineMeta);
                 const personStatus = document.createElement("div");
                 personStatus.className = "wanted-person-status";
                 personStatus.textContent = [person.status, person.role].filter(Boolean).join(" · ") || "Статус требует проверки";
-                personCard.append(name, personStatus);
+                personCard.append(heading, personStatus);
                 const fields = document.createElement("div");
                 fields.className = "wanted-person-fields";
                 const articleText = (Array.isArray(person.articles) ? person.articles : []).map(article => {
@@ -3005,11 +3044,7 @@
                   return [article.code, article.article ? "ст. " + article.article : "", article.part ? "ч. " + article.part : "", article.title]
                     .filter(Boolean).join(" ");
                 }).filter(Boolean).join("; ");
-                addField(fields, "Статик", person.staticId);
                 addField(fields, "Статьи", articleText);
-                addField(fields, "Запрошенное наказание", person.requestedPunishment);
-                addField(fields, "Назначенное наказание", person.imposedPunishment);
-                addField(fields, "Максимальная санкция", person.maximumPenalty);
                 addField(fields, "Причина розыска", person.reason);
                 addField(fields, "Приметы / ориентировка", person.identifyingDetails);
                 addField(fields, "Действия для USSS", person.usssActions);
