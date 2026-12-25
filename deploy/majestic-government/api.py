@@ -612,8 +612,8 @@ def wanted_gemini_error_detail(exc: Exception) -> str:
         if not message or message == type(exc).__name__:
             message = type(exc).__name__
     message = re.sub(
-        r"(?i)(x-goog-api-key|api[_ -]?key|authorization|access[_ -]?token)\\s*[:=]\\s*[^,\\s]+",
-        r"\\1=[скрыто]",
+        r"(?i)(x-goog-api-key|api[_ -]?key|authorization|access[_ -]?token)\s*[:=]\s*[^,\s]+",
+        r"\1=[скрыто]",
         message,
     )
     message = " ".join(message.split())[:520]
@@ -7754,7 +7754,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/internal/discord/intake":
             self.handle_discord_intake()
             return
-        wanted_reanalyze_match = re.fullmatch(r"/api/wanted/(\\d+)/reanalyze", path)
+        wanted_reanalyze_match = re.fullmatch(r"/api/wanted/(\d+)/reanalyze", path)
         if wanted_reanalyze_match:
             user = self.require_user()
             if not user:
