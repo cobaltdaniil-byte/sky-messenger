@@ -624,6 +624,193 @@ def wanted_gemini_error_detail(exc: Exception) -> str:
     return (prefix + message)[:600]
 
 
+def wanted_source_fallback_analysis(
+    source_text: str, error_detail: str
+) -> tuple[dict, str, str] | None:
+    """Build a transparent, source-only wanted summary when Gemini is unavailable."""
+    text_value = str(source_text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not text_value:
+        return None
+    text_value = text_value[:10000]
+    lines = [line.strip() for line in text_value.split("\n") if line.strip()]
+
+    def labelled_value(patterns: tuple[str, ...], limit: int = 500) -> str:
+        for line in lines:
+            for pattern in patterns:
+                match = re.match(pattern, line, re.IGNORECASE)
+                if match:
+                    value = str(match.group(1) or "").strip(" \t:;,.—-")
+                    if value:
+                        return value[:limit]
+        return ""
+
+    case_number = labelled_value((
+        r"^(?:номер\\s+дела|дело|case(?:\\s+number|\\s+no\\.?|\\s*#))\\s*[:№#-]?\\s*(.+)$",
+    ), 120)
+    document_number = labelled_value((
+        r"^(?:номер\\s+(?:постановления|ордера|документа)|постановление|ордер|документ)\\s*№?\\s*[:—-]?\\s*(.+)$",
+        r"^(?:document\\s+number|order\\s+number)\\s*[:#-]?\\s*(.+)$",
+    ), 120)
+    raw_date = labelled_value((
+        r"^(?:дата\\s+(?:документа|постановления|формирования|решения)|дата|document\\s+date)\\s*[:—-]?\\s*(.+)$",
+    ), 80)
+    normalized_date, expires_on = wanted_document_expiry(raw_date)
+    court = labelled_value((r"^(?:суд|наименование\\s+суда|court)\\s*[:—-]?\\s*(.+)$",), 240)
+    document_type = labelled_value((r"^(?:вид\\s+документа|тип\\s+документа|document\\s+type)\\s*[:—-]?\\s*(.+)$",), 120)
+
+    wanted_term = ""
+    term_patterns = (
+        r"(?:срок(?:\\s+розыска)?|сроком\\s+на|на\\s+срок|duration|term)\\s*[:—-]?\\s*(\\d{1,3}\\s*(?:дней|дня|день|суток|сутки|месяц(?:а|ев)?|лет|года|год|час(?:а|ов)?))",
+        r"(?:сроком\\s+на)\\s+(\\d{1,3}\\s*(?:дней|дня|день|суток|сутки|месяц(?:а|ев)?|лет|года|год|час(?:а|ов)?))",
+    )
+    for line in lines:
+        for pattern in term_patterns:
+            match = re.search(pattern, line, re.IGNORECASE)
+            if match:
+                wanted_term = " ".join(match.group(1).split())
+                break
+        if wanted_term:
+            break
+
+    article_pattern = re.compile(
+        r"(?:ст\\.?|статья|статьи|article)\\s*(?:№\\s*)?(\\d+(?:\\.\\d+)*(?:[/-]\\d+)?)"
+        r"(?:\\s*(?:ч\\.?|часть|part)\\s*(\\d+(?:\\.\\d+)*))?",
+        re.IGNORECASE,
+    )
+    articles = []
+    seen_articles = set()
+    for line in lines:
+        for match in article_pattern.finditer(line):
+            article_number = match.group(1)
+            part_number = match.group(2) or ""
+            key = (article_number, part_number, line)
+            if key in seen_articles:
+                continue
+            seen_articles.add(key)
+            code_match = re.search(
+                r"(УК(?:\\s*(?:SA|СА))?|КК(?:\\s*SA)?|КоАП(?:\\s*SA)?|"
+                r"Criminal\\s+Code|Administrative\\s+Code)",
+                line,
+                re.IGNORECASE,
+            )
+            articles.append({
+                "code": code_match.group(1) if code_match else "",
+                "article": article_number,
+                "part": part_number,
+                "title": "",
+                "sourceQuote": line[:1200],
+            })
+            if len(articles) >= 25:
+                break
+        if len(articles) >= 25:
+            break
+
+    person_pattern = re.compile(
+        r"^\\s*(?:[-*•]\\s*)?(?:\\d+[.)]\\s*)?"
+        r"(?:ФИО(?:\\s+разыскиваемого(?:\\s+лица)?)?|"
+        r"разыскиваем(?:ое\\s+лицо|ый|ая)|"
+        r"лицо\\s*,?\\s*подлежащее\\s+розыску|"
+        r"объявить\\s+в\\s+розыск|объявлен[ао]?\\s+в\\s+розыск|"
+        r"wanted(?:\\s+person)?)\\s*[:—-]\\s*(.+?)\\s*$",
+        re.IGNORECASE,
+    )
+    persons = []
+    seen_names = set()
+    for line in lines:
+        match = person_pattern.match(line)
+        if not match:
+            continue
+        candidate = re.split(r"\\s*[|;]\\s*", match.group(1), maxsplit=1)[0].strip(" .,:;—-")
+        # Case participants must be represented by their Latin-script names;
+        # ambiguous or non-name text remains visible in the verbatim source block.
+        if not re.fullmatch(r"[A-Za-z][A-Za-z'.-]{1,}(?:\\s+[A-Za-z][A-Za-z'.-]{1,}){1,3}", candidate):
+            continue
+        key = candidate.casefold()
+        if key in seen_names:
+            continue
+        seen_names.add(key)
+        persons.append({
+            "fullName": candidate,
+            "role": "",
+            "status": "Указан в исходном сообщении как лицо, объявляемое в розыск",
+            "articles": articles if len(persons) == 0 else [],
+            "wantedTerm": wanted_term if len(persons) == 0 else "",
+            "requestedPunishment": "",
+            "imposedPunishment": "",
+            "maximumPenalty": "",
+            "reason": "",
+            "identifyingDetails": "",
+            "usssActions": "",
+            "evidenceQuotes": [line[:1200]],
+            "reviewNote": "Показано по явно подписанной строке исходного сообщения Discord; требуется сверка с приложенным документом.",
+        })
+        if len(persons) >= 50:
+            break
+
+    reason = labelled_value((
+        r"^(?:основание\\s+розыска|причина\\s+розыска|основание|reason)\\s*[:—-]?\\s*(.+)$",
+    ), 2000)
+    identifying = labelled_value((
+        r"^(?:приметы|особые\\s+приметы|ориентировка|идентифицирующие\\s+признаки|identifying\\s+details)\\s*[:—-]?\\s*(.+)$",
+    ), 1200)
+    usss_actions = labelled_value((
+        r"^(?:действия\\s+(?:для|от)\\s+USSS|поручение\\s+USSS|USSS\\s+actions)\\s*[:—-]?\\s*(.+)$",
+    ), 2000)
+    requested = labelled_value((
+        r"^(?:запрошенное\\s+наказание|запросили\\s+наказание|requested\\s+punishment)\\s*[:—-]?\\s*(.+)$",
+    ), 500)
+    imposed = labelled_value((
+        r"^(?:назначенное\\s+наказание|приговор|imposed\\s+punishment)\\s*[:—-]?\\s*(.+)$",
+    ), 500)
+    maximum = labelled_value((
+        r"^(?:максимальная\\s+санкция|максимальное\\s+наказание|maximum\\s+penalty)\\s*[:—-]?\\s*(.+)$",
+    ), 500)
+    if len(persons) == 1:
+        persons[0]["reason"] = reason
+        persons[0]["identifyingDetails"] = identifying
+        persons[0]["usssActions"] = usss_actions
+        persons[0]["requestedPunishment"] = requested
+        persons[0]["imposedPunishment"] = imposed
+        persons[0]["maximumPenalty"] = maximum
+
+    review_notes = [
+        "Режим источника Discord: Gemini временно недоступен (" + str(error_detail or "ошибка анализа")[:400] + ").",
+        "Показан текст исходного сообщения. Структурные поля выделены только из явно подписанных строк; обязательно сверьте сведения с оригиналом и приложенными документами.",
+    ]
+    if not normalized_date:
+        review_notes.append("Дата формирования документа не была явно распознана — автоматический срок хранения розыска не рассчитан.")
+    analysis = {
+        "case": {
+            "caseNumber": case_number,
+            "documentNumber": document_number,
+            "documentDate": normalized_date or raw_date,
+            "court": court,
+            "documentType": document_type,
+            "summary": "Резервная выписка из исходного сообщения Discord. Смотрите полный текст ниже.",
+        },
+        "persons": persons,
+        "sourceFacts": {
+            "wantedTerm": wanted_term,
+            "articles": articles,
+            "reason": reason,
+            "identifyingDetails": identifying,
+            "usssActions": usss_actions,
+            "requestedPunishment": requested,
+            "imposedPunishment": imposed,
+            "maximumPenalty": maximum,
+        },
+        "sourceMessageText": text_value,
+        "reviewNotes": review_notes,
+        "documentsRead": 0,
+        "documentsTotal": 0,
+        "sourceProvider": "discord-message-fallback",
+        "sourceModel": "",
+        "sourceFilesHash": "",
+        "analysisVersion": "20261225-discord-source-fallback-v1",
+    }
+    return analysis, normalized_date, expires_on
+
+
 def gemini_wanted_generate_content(request_payload: dict) -> tuple[dict, str]:
     """Retry transient Gemini overloads and fail over to another Gemini model only."""
     models = []
