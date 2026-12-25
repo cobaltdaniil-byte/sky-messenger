@@ -3275,6 +3275,82 @@ class Tests(unittest.TestCase):
         self.assertEqual(service.wanted_document_expiry("25.12.2026"), ("2026-12-25", "2027-01-09"))
         self.assertEqual(service.wanted_document_expiry("дата не читается"), ("", ""))
 
+    def test_wanted_source_fallback_extracts_only_explicit_discord_fields(self):
+        source_text = (
+            "Дело: SC-830-01\\n"
+            "Постановление № DC-830-01\\n"
+            "Дата документа: 25.12.2026\\n"
+            "Суд: Superior Court\\n"
+            "ФИО разыскиваемого: John Smith\\n"
+            "Срок розыска: 30 дней\\n"
+            "Статьи: УК SA ст. 15.2 ч. 1\\n"
+            "Основание розыска: Не явился на слушание\\n"
+            "Приметы: Чёрная куртка, рост 180 см\\n"
+            "Действия для USSS: Установить местонахождение"
+        )
+        fallback = service.wanted_source_fallback_analysis(source_text, "Gemini HTTP 503")
+        self.assertIsNotNone(fallback)
+        analysis, document_date, expires_on = fallback
+        self.assertEqual(document_date, "2026-12-25")
+        self.assertEqual(expires_on, "2027-01-09")
+        self.assertEqual(analysis["case"]["caseNumber"], "SC-830-01")
+        self.assertEqual(analysis["case"]["documentNumber"], "DC-830-01")
+        self.assertEqual(analysis["persons"][0]["fullName"], "John Smith")
+        self.assertEqual(analysis["persons"][0]["wantedTerm"], "30 дней")
+        self.assertEqual(analysis["sourceFacts"]["articles"][0]["article"], "15.2")
+        self.assertEqual(analysis["sourceFacts"]["articles"][0]["part"], "1")
+        self.assertEqual(analysis["sourceFacts"]["reason"], "Не явился на слушание")
+        self.assertIn("John Smith", analysis["sourceMessageText"])
+        self.assertEqual(analysis["sourceProvider"], "discord-message-fallback")
+        self.assertIsNone(service.wanted_source_fallback_analysis("", "Gemini HTTP 503"))
+
+    def test_wanted_reanalysis_shows_discord_source_when_gemini_returns_503(self):
+        staff, _ = self.seed_pending_user()
+        admin_status, admin = self.bootstrap()
+        self.assertEqual(admin_status, 201, admin)
+        self.approve_registered_user(staff)
+        self.cookies = {}
+        login_status, logged = self.call("/api/auth/login", {
+            "username": staff["username"], "password": staff["password"]
+        })
+        self.assertEqual(login_status, 200, logged)
+
+        source_text = (
+            "Дело: SC-830-01\\n"
+            "ФИО разыскиваемого: John Smith\\n"
+            "Срок розыска: 30 дней\\n"
+            "Статьи: УК SA ст. 15.2 ч. 1"
+        )
+        now = int(service.time.time())
+        with service.connect_db() as db:
+            cursor = db.execute(
+                """INSERT INTO wanted_cases
+                   (title, description, source_channel_id, source_message_id, status, created_at)
+                   VALUES (?, ?, ?, ?, 'gemini_failed', ?)""",
+                ("Розыск — DC-830-01", source_text, "1585955545276485633",
+                 "100000000000000211", now),
+            )
+            case_id = int(cursor.lastrowid)
+
+        with mock.patch.object(
+            service.Handler,
+            "get_or_create_wanted_analysis",
+            autospec=True,
+            side_effect=RuntimeError("Gemini API HTTP 503 UNAVAILABLE: high demand"),
+        ):
+            status, result = self.call(f"/api/wanted/{case_id}/reanalyze", {})
+        self.assertEqual(status, 200, result)
+        self.assertEqual(result["status"], "source_fallback")
+        self.assertEqual(result["person_count"], 1)
+
+        list_status, listed = self.call("/api/wanted")
+        self.assertEqual(list_status, 200, listed)
+        case = next(item for item in listed["cases"] if item["id"] == case_id)
+        self.assertEqual(case["status"], "source_fallback")
+        self.assertEqual(case["analysis"]["persons"][0]["fullName"], "John Smith")
+        self.assertIn("Дело: SC-830-01", case["analysis"]["sourceMessageText"])
+        self.assertIn("HTTP 503", case["error_message"])
+
     def test_wanted_gemini_overload_retries_same_model_before_success(self):
         overload = urllib.error.HTTPError(
             "https://generativelanguage.googleapis.com/v1beta/models/test:generateContent",
