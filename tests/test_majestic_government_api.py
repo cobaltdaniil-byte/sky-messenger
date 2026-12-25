@@ -1985,12 +1985,16 @@ class Tests(unittest.TestCase):
         self.assertLess(member_nav.index('data-view="statistics"'), member_nav.index('data-view="wanted"'))
         self.assertLess(member_nav.index('data-view="wanted"'), member_nav.index('data-view="tasks"'))
         self.assertIn('data-view-panel="wanted"', page)
+        self.assertIn('В розыске до:', page)
+        self.assertIn('60 * 1000', page)
         self.assertIn('/api/wanted', api)
         self.assertIn('def get_or_create_wanted_analysis', api)
         self.assertIn('DISCORD_WANTED_CHANNEL_ID', api)
         self.assertIn('loadWantedCases()', page)
         self.assertIn('requestedPunishment', api)
         self.assertIn('maximumPenalty', api)
+        self.assertIn('WANTED_VALIDITY_DAYS = 15', api)
+        self.assertIn('if expiry_date and expiry_date <= today:', api)
         self.assertIn('else if(view==="wanted")loadWantedCases();', page)
         self.assertIn('else if(view==="wanted")loadWantedCases();', page)
         self.assertIn('else if(view!=="builder"&&view!=="assistant")loadLibrary(view);', page)
@@ -3266,6 +3270,11 @@ class Tests(unittest.TestCase):
         self.assertEqual(first_get["analysis"]["parsed"]["actNumber"], "SC 811/03")
 
 
+    def test_wanted_document_expiry_uses_source_date_plus_fifteen_calendar_days(self):
+        self.assertEqual(service.wanted_document_expiry("2026-12-25"), ("2026-12-25", "2027-01-09"))
+        self.assertEqual(service.wanted_document_expiry("25.12.2026"), ("2026-12-25", "2027-01-09"))
+        self.assertEqual(service.wanted_document_expiry("дата не читается"), ("", ""))
+
     def test_wanted_case_list_requires_approved_staff_and_returns_structured_gemini_analysis(self):
         status, _ = self.call("/api/wanted")
         self.assertEqual(status, 401)
@@ -3294,19 +3303,25 @@ class Tests(unittest.TestCase):
             "sourceDocuments": [{"name": "order.pdf", "text": "PRIVATE FULL OCR TEXT"}],
         }
         now = int(service.time.time())
+        today = service.date.today()
+        active_expiry = (today + service.timedelta(days=15)).isoformat()
+        expired_source_date = (today - service.timedelta(days=16)).isoformat()
+        expired_on = (today - service.timedelta(days=1)).isoformat()
         with service.connect_db() as db:
             cursor = db.execute(
                 """INSERT INTO wanted_cases
                    (title, description, source_channel_id, source_message_id, source_url,
-                    forwarded_by, source_timestamp, status, source_files_hash, analysis_json,
-                    error_message, created_at, analyzed_at)
-                   VALUES (?, '', ?, ?, ?, ?, '', 'ready', 'hash', ?, '', ?, ?)""",
+                    forwarded_by, source_timestamp, document_date, expires_on, status,
+                    source_files_hash, analysis_json, error_message, created_at, analyzed_at)
+                   VALUES (?, '', ?, ?, ?, ?, '', ?, ?, 'ready', 'hash', ?, '', ?, ?)""",
                 (
                     "Розыск — DC-811",
                     "1585955545276485633",
                     "100000000000000001",
                     "https://discord.com/channels/1/2/3",
                     "Officer One",
+                    today.isoformat(),
+                    active_expiry,
                     json.dumps(analysis, ensure_ascii=False),
                     now,
                     now,
@@ -3314,11 +3329,21 @@ class Tests(unittest.TestCase):
             )
             case_id = int(cursor.lastrowid)
 
+        with service.connect_db() as db:
+            db.execute(
+                """INSERT INTO wanted_cases
+                   (title, description, source_channel_id, source_message_id,
+                    source_timestamp, document_date, expires_on, status,
+                    source_files_hash, analysis_json, created_at)
+                   VALUES ('Устаревший розыск', '', ?, ?, '', ?, ?, 'ready', 'old-hash', '{}', ?)""",
+                ("1585955545276485633", "100000000000000002", expired_source_date, expired_on, now),
+            )
         status, result = self.call("/api/wanted")
         self.assertEqual(status, 200, result)
         self.assertEqual(len(result["cases"]), 1)
         self.assertEqual(result["cases"][0]["id"], case_id)
         self.assertEqual(result["cases"][0]["analysis"]["persons"][0]["fullName"], "John Smith")
+        self.assertEqual(result["cases"][0]["expires_on"], active_expiry)
         self.assertNotIn("sourceDocuments", result["cases"][0]["analysis"])
 
 

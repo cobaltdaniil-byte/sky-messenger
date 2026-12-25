@@ -32,6 +32,7 @@ import zipfile
 import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from datetime import date, datetime, timedelta
 import wave
 
 HOST = os.environ.get("MAJESTIC_BIND", "127.0.0.1")
@@ -76,6 +77,7 @@ MAX_TASK_FILE_BYTES = 12 * 1024 * 1024
 MAX_TASK_TOTAL_BYTES = 40 * 1024 * 1024
 MAX_TASK_FILES = 10
 MAX_TASK_ANALYSIS_BYTES = 5 * 1024 * 1024
+WANTED_VALIDITY_DAYS = 15
 TASK_NOTICE_PARSER_VERSION = "20261225-name-edge-punctuation-v1"
 MAX_TASK_REQUEST_BODY = 56 * 1024 * 1024
 DISCORD_INTAKE_CHANNEL_ID = os.environ.get("MAJESTIC_DISCORD_CHANNEL_ID", "").strip()
@@ -139,6 +141,42 @@ def _load_vosk_model():
         except Exception as exc:
             raise SpeechRecognitionUnavailable("Не удалось загрузить локальную русскую модель распознавания речи.") from exc
     return VOSK_MODEL
+
+
+def wanted_document_expiry(document_date: str) -> tuple[str, str]:
+    """Return normalized source date and expiry date (15 calendar days later)."""
+    raw = str(document_date or "").strip()
+    if not raw:
+        return "", ""
+    parsed = None
+    # Prefer unambiguous ISO dates, then the common day-first court formats.
+    formats = ("%Y-%m-%d", "%Y.%m.%d", "%d.%m.%Y", "%d/%m/%Y", "%d-%m-%Y")
+    for fmt in formats:
+        try:
+            if fmt == "%Y-%m-%d":
+                parsed = date.fromisoformat(raw[:10])
+            else:
+                parsed = datetime.strptime(raw, fmt).date()
+            break
+        except ValueError:
+            parsed = None
+    if parsed is None:
+        match = re.search(r"(?<!\d)(\d{1,2})\s+([А-Яа-яЁё]+)\s+(20\d{2})(?!\d)", raw, re.IGNORECASE)
+        if match:
+            month_names = {
+                "января": 1, "февраля": 2, "марта": 3, "апреля": 4,
+                "мая": 5, "июня": 6, "июля": 7, "августа": 8,
+                "сентября": 9, "октября": 10, "ноября": 11, "декабря": 12,
+            }
+            month = month_names.get(match.group(2).lower())
+            if month:
+                try:
+                    parsed = date(int(match.group(3)), month, int(match.group(1)))
+                except ValueError:
+                    parsed = None
+    if parsed is None:
+        return "", ""
+    return parsed.isoformat(), (parsed + timedelta(days=WANTED_VALIDITY_DAYS)).isoformat()
 
 
 def _gemini_transcribe_audio(audio_path: Path) -> str:
@@ -656,6 +694,8 @@ def init_db() -> None:
                 source_url TEXT NOT NULL DEFAULT '',
                 forwarded_by TEXT NOT NULL DEFAULT '',
                 source_timestamp TEXT NOT NULL DEFAULT '',
+                document_date TEXT NOT NULL DEFAULT '',
+                expires_on TEXT NOT NULL DEFAULT '',
                 status TEXT NOT NULL DEFAULT 'pending_analysis',
                 source_files_hash TEXT NOT NULL DEFAULT '',
                 analysis_json TEXT NOT NULL DEFAULT '',
@@ -702,6 +742,11 @@ def init_db() -> None:
             )
         if "wanted_case_id" not in discord_event_columns:
             db.execute("ALTER TABLE discord_intake_events ADD COLUMN wanted_case_id INTEGER")
+        wanted_columns = {row["name"] for row in db.execute("PRAGMA table_info(wanted_cases)").fetchall()}
+        if "document_date" not in wanted_columns:
+            db.execute("ALTER TABLE wanted_cases ADD COLUMN document_date TEXT NOT NULL DEFAULT ''")
+        if "expires_on" not in wanted_columns:
+            db.execute("ALTER TABLE wanted_cases ADD COLUMN expires_on TEXT NOT NULL DEFAULT ''")
         # Migrate attachments from the original single-file task format without changing
         # any existing assignments, completion timestamps, or stored document bytes.
         db.execute(
@@ -5843,6 +5888,8 @@ class Handler(BaseHTTPRequestHandler):
             "Выдели краткую причину розыска, известные ориентировки/приметы и конкретные действия, прямо порученные USSS. "
             "Не превращай общую правовую норму в поручение USSS; если прямое действие для USSS не дано, напиши это. "
             "Сохраняй номера дел и документов, даты, наименования суда и исходные номера статей. "
+            "Поле case.documentDate возвращай строго в формате YYYY-MM-DD по дате формирования самого документа; "
+            "если дата в исходнике отсутствует или неразборчива, верни пустую строку, не используй дату получения сообщения и не угадывай. "
             "Если разные документы противоречат друг другу, не выбирай один наугад — укажи конфликт в reviewNotes. "
             "Все строки должны быть на русском языке, кроме собственных имён и официальных обозначений, которые сохраняй в исходном написании. "
             "Для каждого исходного файла верни точное имя и полный распознанный текст в исходном порядке страниц. "
@@ -6013,21 +6060,26 @@ class Handler(BaseHTTPRequestHandler):
                     ],
                     "reviewNote": clean_string(raw_person.get("reviewNote"), 1200),
                 })
+        raw_document_date = clean_string(raw_case.get("documentDate"), 80)
+        normalized_document_date, expires_on = wanted_document_expiry(raw_document_date)
+        review_notes = [
+            clean_string(value, 1200)
+            for value in (model_result.get("reviewNotes") or [])[:30]
+            if clean_string(value, 1200)
+        ]
+        if not normalized_document_date:
+            review_notes.append("Не удалось достоверно определить дату формирования документа. Срок общего розыска не рассчитан; требуется ручная проверка даты.")
         analysis = {
             "case": {
                 "caseNumber": clean_string(raw_case.get("caseNumber"), 120),
                 "documentNumber": clean_string(raw_case.get("documentNumber"), 120),
-                "documentDate": clean_string(raw_case.get("documentDate"), 80),
+                "documentDate": normalized_document_date or raw_document_date,
                 "court": clean_string(raw_case.get("court"), 240),
                 "documentType": clean_string(raw_case.get("documentType"), 120),
                 "summary": clean_string(raw_case.get("summary"), 3000),
             },
             "persons": persons,
-            "reviewNotes": [
-                clean_string(value, 1200)
-                for value in (model_result.get("reviewNotes") or [])[:30]
-                if clean_string(value, 1200)
-            ],
+            "reviewNotes": review_notes,
             "documentsRead": len(source_documents),
             "documentsTotal": len(prepared),
             "sourceDocuments": source_documents,
@@ -6039,25 +6091,26 @@ class Handler(BaseHTTPRequestHandler):
         encoded = json.dumps(analysis, ensure_ascii=False, separators=(",", ":"))
         if len(encoded.encode("utf-8")) > MAX_TASK_ANALYSIS_BYTES:
             raise ValueError("Результат анализа розыска превышает допустимый размер хранения.")
-        status = "ready" if persons else "needs_review"
+        status = "ready" if persons and normalized_document_date else "needs_review"
         now = int(time.time())
         with connect_db() as db:
             db.execute(
                 """UPDATE wanted_cases
-                   SET analysis_json = ?, source_files_hash = ?, status = ?,
-                       error_message = '', analyzed_at = ?
+                   SET analysis_json = ?, source_files_hash = ?, document_date = ?,
+                       expires_on = ?, status = ?, error_message = '', analyzed_at = ?
                    WHERE id = ?""",
-                (encoded, source_hash, status, now, case_id),
+                (encoded, source_hash, normalized_document_date, expires_on, status, now, case_id),
             )
         return {"analysis": analysis, "cached": False, "source_provider": "gemini"}
 
     def wanted_case_rows(self) -> list[dict]:
+        today = date.today().isoformat()
         with connect_db() as db:
             rows = db.execute(
                 """SELECT id, title, description, source_url, forwarded_by,
-                          source_timestamp, status, error_message, created_at,
-                          analysis_json
-                   FROM wanted_cases ORDER BY created_at DESC, id DESC LIMIT 200"""
+                          source_timestamp, document_date, expires_on, status,
+                          error_message, created_at, analysis_json
+                   FROM wanted_cases ORDER BY created_at DESC, id DESC LIMIT 500"""
             ).fetchall()
             cases = []
             for row in rows:
@@ -6069,6 +6122,29 @@ class Handler(BaseHTTPRequestHandler):
                     analysis = {}
                 if not isinstance(analysis, dict):
                     analysis = {}
+                case_info = analysis.get("case") if isinstance(analysis.get("case"), dict) else {}
+                source_date = str(item.get("document_date") or "").strip()
+                expiry_date = str(item.get("expires_on") or "").strip()
+                if not expiry_date:
+                    source_date, expiry_date = wanted_document_expiry(
+                        source_date or str(case_info.get("documentDate") or "")
+                    )
+                    if source_date:
+                        db.execute(
+                            "UPDATE wanted_cases SET document_date = ?, expires_on = ? WHERE id = ?",
+                            (source_date, expiry_date, int(row["id"])),
+                        )
+                        item["document_date"] = source_date
+                        item["expires_on"] = expiry_date
+                # A date-less/ambiguous document stays visible with an explicit review note;
+                # it is never given an invented expiry based on its Discord arrival time.
+                if expiry_date and expiry_date <= today:
+                    continue
+                if not expiry_date:
+                    analysis.setdefault("reviewNotes", [])
+                    expiry_note = "Дата формирования не распознана — автоматическое истечение через 15 дней не рассчитано. Проверьте дату в оригинале."
+                    if expiry_note not in analysis["reviewNotes"]:
+                        analysis["reviewNotes"].append(expiry_note)
                 analysis.pop("sourceDocuments", None)
                 item["analysis"] = analysis
                 item["documents"] = [

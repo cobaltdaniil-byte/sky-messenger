@@ -2916,7 +2916,13 @@
             const metaParts = [];
             if (caseInfo.caseNumber) metaParts.push("Дело: " + caseInfo.caseNumber);
             if (caseInfo.documentNumber) metaParts.push("Документ: " + caseInfo.documentNumber);
-            if (caseInfo.documentDate) metaParts.push("Дата: " + caseInfo.documentDate);
+            if (caseInfo.documentDate) metaParts.push("Дата формирования: " + caseInfo.documentDate);
+            if (item.expires_on) {
+              const expiresDate = new Date(String(item.expires_on) + "T00:00:00");
+              metaParts.push("В розыске до: " + expiresDate.toLocaleDateString("ru-RU"));
+            } else {
+              metaParts.push("Срок розыска: требуется проверка даты документа");
+            }
             if (caseInfo.court) metaParts.push("Суд: " + caseInfo.court);
             if (item.forwarded_by) metaParts.push("Переслал: " + item.forwarded_by);
             metaParts.push("Получено: " + new Date(Number(item.created_at || 0) * 1000).toLocaleString("ru-RU"));
@@ -3030,6 +3036,12 @@
         }catch(e){list.replaceChildren();const fail=document.createElement("div");fail.className="library-empty";fail.textContent=e.message;list.append(fail);}
       }
       $("wantedRefreshButton")?.addEventListener("click", () => loadWantedCases());
+      window.setInterval(() => {
+        const wantedPanel = $("view-wanted");
+        if (wantedPanel && !wantedPanel.hidden && document.body.classList.contains("has-session")) {
+          loadWantedCases();
+        }
+      }, 60 * 1000);
       $("loginForm").addEventListener("submit",async e=>{
         e.preventDefault();const b=$("loginForm").querySelector("button[type=submit]");b.disabled=true;message("Проверяем данные…");
         try{const data=await api("/api/auth/login",{method:"POST",body:JSON.stringify({username:$("loginUsername").value.trim(),password:$("loginPassword").value})});$("loginPassword").value="";show(data.user);}
