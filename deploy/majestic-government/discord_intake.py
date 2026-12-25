@@ -303,6 +303,52 @@ async def run_bot() -> None:
                 "Connected to Discord; task channel ID=%s; wanted channel ID=%s; message_content_intent_requested=%s",
                 CHANNEL_ID, WANTED_CHANNEL_ID or "disabled", bool(self.intents.message_content),
             )
+            for label, configured_id in (("tasks", CHANNEL_ID), ("wanted", WANTED_CHANNEL_ID)):
+                if not configured_id:
+                    continue
+                try:
+                    channel = self.get_channel(int(configured_id))
+                    if channel is None:
+                        channel = await self.fetch_channel(int(configured_id))
+                    guild = _value(channel, "guild", None)
+                    permissions = channel.permissions_for(guild.me) if guild and guild.me else None
+                    if permissions is None:
+                        logging.warning(
+                            "Discord %s channel resolved but permissions are unavailable channel=%s type=%s",
+                            label, configured_id, type(channel).__name__,
+                        )
+                        continue
+                    logging.info(
+                        "Discord %s channel accessible channel=%s name=%s type=%s view_channel=%s read_message_history=%s send_messages=%s",
+                        label, configured_id, _value(channel, "name", ""),
+                        type(channel).__name__, permissions.view_channel,
+                        permissions.read_message_history, permissions.send_messages,
+                    )
+                    if not permissions.view_channel or not permissions.read_message_history:
+                        logging.error(
+                            "Discord bot lacks required read permissions in %s channel=%s",
+                            label, configured_id,
+                        )
+                    if not permissions.send_messages:
+                        logging.warning(
+                            "Discord bot cannot send acknowledgement in %s channel=%s",
+                            label, configured_id,
+                        )
+                except discord.Forbidden:
+                    logging.error(
+                        "Discord bot is not permitted to access %s channel=%s; grant View Channel and Read Message History",
+                        label, configured_id,
+                    )
+                except discord.NotFound:
+                    logging.error(
+                        "Discord %s channel=%s was not found; verify server membership and channel ID",
+                        label, configured_id,
+                    )
+                except Exception:
+                    logging.exception(
+                        "Could not verify Discord %s channel access channel=%s",
+                        label, configured_id,
+                    )
 
         async def on_message(self, message: Any) -> None:
             if message.author.bot:
