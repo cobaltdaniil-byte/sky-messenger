@@ -3275,6 +3275,55 @@ class Tests(unittest.TestCase):
         self.assertEqual(service.wanted_document_expiry("25.12.2026"), ("2026-12-25", "2027-01-09"))
         self.assertEqual(service.wanted_document_expiry("дата не читается"), ("", ""))
 
+    def test_wanted_gemini_overload_retries_same_model_before_success(self):
+        overload = urllib.error.HTTPError(
+            "https://generativelanguage.googleapis.com/v1beta/models/test:generateContent",
+            503, "Service Unavailable", {}, io.BytesIO(b'{"error":{"status":"UNAVAILABLE","message":"high demand"}}'),
+        )
+        with mock.patch.object(service, "GEMINI_MODEL", "gemini-3.5-flash-lite"), \
+             mock.patch.object(service, "GEMINI_WANTED_FALLBACK_MODEL", "gemini-3.8-flash"), \
+             mock.patch.object(service, "GEMINI_API_KEY", "test-key"), \
+             mock.patch.object(service, "_open_provider_request",
+                               side_effect=[overload, io.BytesIO(b'{"candidates":[]}')]) as opener, \
+             mock.patch.object(service.time, "sleep") as sleep:
+            envelope, model = service.gemini_wanted_generate_content({"contents": []})
+        self.assertEqual(model, "gemini-3.5-flash-lite")
+        self.assertEqual(envelope, {"candidates": []})
+        self.assertEqual(opener.call_count, 2)
+        self.assertIn("/gemini-3.5-flash-lite:generateContent", opener.call_args_list[0].args[0].full_url)
+        self.assertEqual(sleep.call_count, 1)
+
+    def test_wanted_gemini_overload_falls_back_to_second_gemini_model(self):
+        def overload():
+            return urllib.error.HTTPError(
+                "https://generativelanguage.googleapis.com/v1beta/models/test:generateContent",
+                503, "Service Unavailable", {}, io.BytesIO(b'{"error":{"status":"UNAVAILABLE","message":"high demand"}}'),
+            )
+        with mock.patch.object(service, "GEMINI_MODEL", "gemini-3.5-flash-lite"), \
+             mock.patch.object(service, "GEMINI_WANTED_FALLBACK_MODEL", "gemini-3.8-flash"), \
+             mock.patch.object(service, "GEMINI_API_KEY", "test-key"), \
+             mock.patch.object(service, "_open_provider_request",
+                               side_effect=[overload(), overload(), overload(), io.BytesIO(b'{"candidates":[]}')]) as opener, \
+             mock.patch.object(service.time, "sleep"):
+            envelope, model = service.gemini_wanted_generate_content({"contents": []})
+        self.assertEqual(model, "gemini-3.8-flash")
+        self.assertEqual(opener.call_count, 4)
+        self.assertIn("/gemini-3.8-flash:generateContent", opener.call_args_list[-1].args[0].full_url)
+        self.assertEqual(envelope, {"candidates": []})
+
+    def test_wanted_gemini_quota_error_does_not_retry_or_switch_models(self):
+        quota_error = urllib.error.HTTPError(
+            "https://generativelanguage.googleapis.com/v1beta/models/test:generateContent",
+            429, "Too Many Requests", {}, io.BytesIO(b'{"error":{"status":"RESOURCE_EXHAUSTED","message":"quota exceeded"}}'),
+        )
+        with mock.patch.object(service, "GEMINI_API_KEY", "test-key"), \
+             mock.patch.object(service, "_open_provider_request", side_effect=quota_error) as opener, \
+             mock.patch.object(service.time, "sleep") as sleep:
+            with self.assertRaisesRegex(RuntimeError, "HTTP 429"):
+                service.gemini_wanted_generate_content({"contents": []})
+        self.assertEqual(opener.call_count, 1)
+        sleep.assert_not_called()
+
     def test_wanted_gemini_error_detail_preserves_provider_http_reason(self):
         body = json.dumps({
             "error": {
