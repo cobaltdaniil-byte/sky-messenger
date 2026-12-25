@@ -134,6 +134,17 @@ def is_intake_channel(channel_id: Any) -> bool:
     return bool(value and value in {item for item in (CHANNEL_ID, WANTED_CHANNEL_ID) if item})
 
 
+def intake_channel_id_for(channel: Any) -> str:
+    """Resolve a Discord thread to its configured parent intake channel."""
+    channel_id = str(_value(channel, "id", channel) or "").strip()
+    if is_intake_channel(channel_id):
+        return channel_id
+    parent_id = str(_value(channel, "parent_id", "") or "").strip()
+    if is_intake_channel(parent_id):
+        return parent_id
+    return channel_id
+
+
 def safe_filename(value: Any) -> str:
     raw = str(value or "document").replace("\\", "/").split("/")[-1].strip()
     raw = re.sub(r"[^A-Za-z0-9А-Яа-яЁё._ -]+", "_", raw)
@@ -214,7 +225,7 @@ async def build_intake_payload(message: Any) -> dict:
     channel = _value(message, "channel", None)
     author = _value(message, "author", None)
     guild_id = str(_value(guild, "id", "") or "")
-    channel_id = str(_value(channel, "id", "") or "")
+    channel_id = intake_channel_id_for(channel)
     message_id = str(_value(message, "id", "") or "")
     if not all(re.fullmatch(r"[0-9]{5,25}", item) for item in (channel_id, message_id)):
         raise ValueError("Discord не передал корректный ID канала или сообщения.")
@@ -288,10 +299,40 @@ async def run_bot() -> None:
 
     class IntakeClient(discord.Client):
         async def on_ready(self) -> None:
-            logging.info("Connected to Discord; task channel ID=%s; wanted channel ID=%s", CHANNEL_ID, WANTED_CHANNEL_ID or "disabled")
+            logging.info(
+                "Connected to Discord; task channel ID=%s; wanted channel ID=%s; message_content_intent_requested=%s",
+                CHANNEL_ID, WANTED_CHANNEL_ID or "disabled", bool(self.intents.message_content),
+            )
 
         async def on_message(self, message: Any) -> None:
-            if message.author.bot or not is_intake_channel(message.channel.id):
+            if message.author.bot:
+                return
+            intake_channel_id = intake_channel_id_for(message.channel)
+            if not is_intake_channel(intake_channel_id):
+                return
+            collected = collect_message_parts(message)
+            logging.info(
+                "Discord intake event received message=%s intake_channel=%s actual_channel=%s parent_channel=%s text_chars=%s attachments=%s snapshots=%s",
+                message.id,
+                intake_channel_id,
+                _value(message.channel, "id", ""),
+                _value(message.channel, "parent_id", ""),
+                len(collected["text"]),
+                len(collected["attachments"]),
+                len(_snapshot_list(message)),
+            )
+            if not collected["text"] and not collected["attachments"]:
+                logging.error(
+                    "Discord intake message has no visible text or attachments message=%s channel=%s; check the Message Content Intent and channel permissions",
+                    message.id, intake_channel_id,
+                )
+                try:
+                    await message.reply(
+                        "Бот увидел сообщение, но Discord не передал его текст или вложения. Проверьте для бота разрешение View Channel и включённый Message Content Intent в Discord Developer Portal.",
+                        mention_author=False,
+                    )
+                except Exception:
+                    logging.warning("Could not post empty-message diagnostic for message=%s", message.id)
                 return
             try:
                 payload = await build_intake_payload(message)
@@ -325,8 +366,16 @@ async def run_bot() -> None:
                         + ". Исходные файлы сохранены; распознавание будет доступно после обработки Gemini."
                     )
                 await message.reply(reply, mention_author=False)
-                logging.info("Discord intake accepted message=%s task=%s duplicate=%s", message.id, task_id, bool(result.get("duplicate")))
+                logging.info(
+                    "Discord intake accepted message=%s channel=%s type=%s wanted_case=%s task=%s duplicate=%s",
+                    message.id, intake_channel_id, payload.get("intakeType"),
+                    wanted_case.get("id", ""), task_id, bool(result.get("duplicate")),
+                )
             except ValueError as exc:
+                logging.warning(
+                    "Discord intake rejected message=%s channel=%s reason=%s",
+                    message.id, intake_channel_id, str(exc)[:240],
+                )
                 await message.reply("Не удалось принять заявление: " + str(exc)[:240], mention_author=False)
             except Exception as exc:
                 logging.exception("Discord intake failed for message=%s (%s)", message.id, type(exc).__name__)
