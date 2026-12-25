@@ -3005,6 +3005,7 @@
                   return [article.code, article.article ? "ст. " + article.article : "", article.part ? "ч. " + article.part : "", article.title]
                     .filter(Boolean).join(" ");
                 }).filter(Boolean).join("; ");
+                addField(fields, "Статик", person.staticId);
                 addField(fields, "Статьи", articleText);
                 addField(fields, "Запрошенное наказание", person.requestedPunishment);
                 addField(fields, "Назначенное наказание", person.imposedPunishment);
