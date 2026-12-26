@@ -2825,6 +2825,36 @@ class Tests(unittest.TestCase):
         repaired = service._merge_grounded_task_notice_recipients(cached, grounded)
         self.assertEqual([item["name"] for item in repaired], ["Nik Morn"])
 
+    def test_discord_explicit_addressee_field_maps_general_prosecutor_to_kez_orlov(self):
+        for message_text in (
+            "Задача 811-08. Кому направлено: Генеральному прокурору.",
+            "Задача 811-03. Уведы: Генеральному прокурору.",
+        ):
+            with self.subTest(message_text=message_text):
+                grounded = service._extract_grounded_task_notice_recipients([
+                    {
+                        "name": "Основное поручение сотруднику из Discord",
+                        "text": message_text,
+                    },
+                ])
+                recipient = next(
+                    item for item in grounded
+                    if item["name"] == "Kez Orlov"
+                )
+                self.assertEqual(recipient["role"], "discord_role_contact")
+                self.assertEqual(recipient["contactKey"], "general_prosecutor")
+                self.assertEqual(recipient["contactNumber"], "27913542")
+                self.assertIn("Генеральному прокурору", recipient["evidence"])
+
+        # A passing mention in ordinary prose is not an addressee field.
+        unrelated = service._extract_grounded_task_notice_recipients([
+            {
+                "name": "Основное поручение сотруднику из Discord",
+                "text": "В документе упоминается Генеральный прокурор.",
+            },
+        ])
+        self.assertNotIn("Kez Orlov", {item["name"] for item in unrelated})
+
     def test_sc811_03_discord_short_uwedy_includes_director_and_governor_names(self):
         discord_text = (
             "Исковое заявление в Верховный суд: №811 Itto Divine против (VS) "
@@ -2863,12 +2893,19 @@ class Tests(unittest.TestCase):
                 "Walis Makleon",
                 "Sergi Cardero",
                 "Nik Morn",
+                "Kez Orlov",
             },
         )
-        self.assertTrue(all(str(item.get("role") or "").startswith("discord_instruction") for item in by_name.values()))
+        self.assertTrue(all(
+            str(item.get("role") or "").startswith("discord_instruction")
+            or str(item.get("role") or "") == "discord_role_contact"
+            for item in by_name.values()
+        ))
+        self.assertEqual(by_name["Kez Orlov"]["contactKey"], "general_prosecutor")
         self.assertTrue(all(
             item["name"].casefold() in item["evidence"].casefold()
             for item in by_name.values()
+            if item["name"] != "Kez Orlov"
         ))
         self.assertNotIn("FIB Nik", by_name)
         self.assertNotIn("San-Andreas Sergi", by_name)
@@ -2936,6 +2973,7 @@ class Tests(unittest.TestCase):
                 "Walis Makleon",
                 "Sergi Cardero",
                 "Nik Morn",
+                "Kez Orlov",
             },
         )
         self.assertNotIn("Itso Divine", repaired_names)

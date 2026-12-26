@@ -3060,7 +3060,10 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
     }
     primary_role_names = {role: set() for role in primary_role_patterns}
     for item in raw_recipients:
-        if not str(item.get("role") or "").startswith("discord_instruction"):
+        if not (
+            str(item.get("role") or "").startswith("discord_instruction")
+            or str(item.get("role") or "") == "discord_role_contact"
+        ):
             continue
         evidence = str(item.get("evidence") or "")
         for role, pattern in primary_role_patterns.items():
@@ -3092,7 +3095,10 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
     primary_instruction_name_set = {
         _normalized_person_name_key(item.get("name"))
         for item in raw_recipients
-        if str(item.get("role") or "").startswith("discord_instruction")
+        if (
+            str(item.get("role") or "").startswith("discord_instruction")
+            or str(item.get("role") or "") == "discord_role_contact"
+        )
     }
     primary_named_documents = primary_instruction_indexes
     for document_index, document in enumerate(documents):
@@ -3162,7 +3168,10 @@ def _repair_task_instruction_analysis(analysis: dict, source_documents: list[dic
     existing_recipients = existing_recipients if isinstance(existing_recipients, list) else []
     discord_instruction_recipients = [
         item for item in grounded_recipients
-        if str(item.get("role") or "").startswith("discord_instruction")
+        if (
+            str(item.get("role") or "").startswith("discord_instruction")
+            or str(item.get("role") or "") == "discord_role_contact"
+        )
     ]
 
     if discord_instruction_recipients:
@@ -3205,6 +3214,7 @@ def _repair_task_instruction_analysis(analysis: dict, source_documents: list[dic
         grounded_recipients = [
             item for item in grounded_recipients
             if str(item.get("role") or "").startswith("discord_instruction")
+            or str(item.get("role") or "") == "discord_role_contact"
             or not conflicts_with_primary_instruction(item)
         ]
 
