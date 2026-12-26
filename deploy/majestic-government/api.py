@@ -2055,6 +2055,28 @@ def _normalized_task_source_text(value: str) -> str:
     return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", str(value or ""))).casefold().strip()
 
 
+
+
+def _is_verified_discord_role_contact(item: dict, source: str, name: str) -> bool:
+    """Resolve a role-only Discord addressee through the saved MAJESTIC contact directory."""
+    if not isinstance(item, dict) or str(item.get("role") or "") != "discord_role_contact":
+        return False
+    contact_key = str(item.get("contact_key") or "").strip()
+    contact = NOTIFICATION_CONTACTS.get(contact_key)
+    if not contact or _normalized_person_name_key(name) != _normalized_person_name_key(contact.get("name", "")):
+        return False
+    evidence = _normalized_task_source_text(item.get("evidence") or "")
+    normalized_source = _normalized_task_source_text(source)
+    if not evidence or evidence not in normalized_source:
+        return False
+    explicit_addressee_label = re.compile(
+        r"(?:кому\s+(?:направлено|направить|адресовано)|уведы|уведомления\s+кому|адресаты|получатели)\s*[:：—–-]?",
+        re.IGNORECASE,
+    )
+    if not explicit_addressee_label.search(evidence):
+        return False
+    return bool(re.search(str(contact.get("role_pattern") or r"(?!)"), evidence, re.IGNORECASE))
+
 def _extract_task_field_notice_recipients(description: str) -> list[dict]:
     """Treat full names explicitly listed in the task's dedicated name field as recipients."""
     name_pattern = r"[A-Z][A-Za-z'-]{2,}\s+[A-Z][A-Za-z'-]{2,}"
@@ -2225,7 +2247,11 @@ def _validate_task_instruction_analysis(raw: dict, source_text: str) -> dict | N
                 item.get("identity_evidence", item.get("identityEvidence")), 280
             )
             normalized_identity_evidence = _normalized_task_source_text(identity_evidence)
-            is_name_in_source = (
+            role_contact_is_grounded = (
+                kind == "person"
+                and _is_verified_discord_role_contact(item, source, name)
+            )
+            is_name_in_source = role_contact_is_grounded or (
                 _contains_person_name(source, name)
                 if kind == "person"
                 else normalized_name in source
@@ -2245,7 +2271,7 @@ def _validate_task_instruction_analysis(raw: dict, source_text: str) -> dict | N
                 "discord_instruction",
                 "discord_instruction_party",
                 "discord_instruction_name",
-            }
+            } or role_contact_is_grounded
             full_document_name = source_role == "document_full_text_name"
             if (not has_notice_verb and not primary_instruction_name and not full_document_name) or has_negated_notice:
                 continue
@@ -2253,7 +2279,7 @@ def _validate_task_instruction_analysis(raw: dict, source_text: str) -> dict | N
             # name. When OCR damaged a name in the operative paragraph, allow a
             # cross-page match only when a second exact quote contains that name
             # and both quotes carry the same explicit party/office role.
-            name_in_evidence = (
+            name_in_evidence = role_contact_is_grounded or (
                 _contains_person_name(normalized_evidence, name)
                 if kind == "person"
                 else normalized_name in normalized_evidence
@@ -2379,6 +2405,11 @@ def _validate_task_instruction_analysis(raw: dict, source_text: str) -> dict | N
             source_role = clean(item.get("role"), 40)
             if source_role:
                 recipient["role"] = source_role
+            if role_contact_is_grounded:
+                recipient["contactKey"] = clean(item.get("contact_key"), 60)
+                recipient["contactNumber"] = NOTIFICATION_CONTACTS[
+                    clean(item.get("contact_key"), 60)
+                ]["number"]
             if identity_evidence:
                 recipient["identityEvidence"] = identity_evidence
             recipients.append(recipient)
@@ -2956,6 +2987,60 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
                 len(evidence),
                 "discord_instruction_name",
             )
+
+    # A role-only addressee in the original Discord message resolves to the
+    # configured person for that role. The field itself is explicit recipient
+    # evidence even though the person's name is stored in the contact directory.
+    addressee_field_re = re.compile(
+        r"(?:кому\s+(?:направлено|направить|адресовано)|уведы|уведомления\s+кому|адресаты|получатели)\s*[:：—–-]?\s*",
+        re.IGNORECASE,
+    )
+    for primary_index in primary_instruction_indexes:
+        primary_text = documents[primary_index]
+        for contact_key, contact in NOTIFICATION_CONTACTS.items():
+            if contact_key != "general_prosecutor":
+                continue
+            role_re = re.compile(contact["role_pattern"], re.IGNORECASE)
+            for label_match in addressee_field_re.finditer(primary_text):
+                tail = primary_text[label_match.end():label_match.end() + 260]
+                lines = tail.splitlines()
+                candidate_text = lines[0] if lines else tail
+                role_match = role_re.search(candidate_text)
+                if not role_match and not candidate_text.strip() and len(lines) > 1:
+                    candidate_text = lines[1]
+                    role_match = role_re.search(candidate_text)
+                if not role_match:
+                    continue
+                preceding_role_text = candidate_text[max(0, role_match.start() - 24):role_match.start()]
+                if re.search(r"(?:\bне|\bкроме|за\s+исключением)\s*$", preceding_role_text, re.IGNORECASE):
+                    continue
+                evidence = primary_text[label_match.start():label_match.end()] + candidate_text[:role_match.end()]
+                normalized_contact_name = _normalized_person_name_key(contact["name"])
+                existing = next(
+                    (
+                        item for item in raw_recipients
+                        if _normalized_person_name_key(item.get("name")) == normalized_contact_name
+                    ),
+                    None,
+                )
+                mapped = {
+                    "name": contact["name"],
+                    "kind": "person",
+                    "explicit_notice": True,
+                    "reason": (
+                        "В исходном сообщении Discord в поле адресата указана должность "
+                        "Генерального прокурора; имя разрешено по справочнику контактов MAJESTIC."
+                    ),
+                    "evidence": evidence,
+                    "role": "discord_role_contact",
+                    "contact_key": contact_key,
+                }
+                if existing:
+                    existing.update(mapped)
+                else:
+                    raw_recipients.append(mapped)
+                    seen.add(normalized_contact_name)
+                break
 
     # General recipient rule: every distinct English first-name + surname
     # found anywhere in the attached judicial determination is included.
