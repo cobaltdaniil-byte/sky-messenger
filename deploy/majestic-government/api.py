@@ -2707,6 +2707,23 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
                             "direct_notice_list",
                         )
 
+                # Orders may put a short delivery phrase between the verb and
+                # the recipient, e.g. "направить его копию Itto Divine".
+                # Accept only a name governed by a concrete copy/document noun.
+                delivery_target = re.search(
+                    rf"(?:копи[юи]|экземпляр\w*|уведомлени\w*|определени\w*|"
+                    rf"настоящ(?:его|ей)\s+акт\w*)\s+(?P<name>{person_pattern})",
+                    notice_tail,
+                    re.IGNORECASE,
+                )
+                if delivery_target:
+                    add_person(
+                        delivery_target.group("name"),
+                        clause,
+                        min(len(clause), len(notification_match.group(0)) + delivery_target.end()),
+                        "direct_notice_list",
+                    )
+
             # Plaintiff: OCR may damage the name in the operative paragraph.
             plaintiff_role = re.search(
                 r"(?:ист(?:ец|ца|цу|це|цом|цы|цов|цам|цами)|plaintiff)\b",
