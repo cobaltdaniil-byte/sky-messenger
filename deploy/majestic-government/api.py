@@ -2917,77 +2917,11 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
                 "defendant", pair["evidence"]
             )
 
-    # The private Discord intake task itself is the named addressee roster:
-    # every English full name in its original instruction is to be notified.
-    # Preserve party-role evidence, deduplicate names, ignore judges and exclude
-    # numeric static IDs from names. This source is explicitly labelled as the
-    # primary assignment, so names here do not need to be repeated in OCR.
-    for primary_index in primary_instruction_indexes:
-        primary_text = documents[primary_index]
-        judge_names = {
-            " ".join(match.group("name").split()).casefold()
-            for match in re.finditer(
-                rf"(?:судья|judge)\s+(?P<name>{person_pattern})",
-                primary_text,
-                re.IGNORECASE,
-            )
-        }
-        party_role_re = re.compile(
-            rf"(?P<role>ист(?:ец|ца|цу|це|цом|цы|цов|цам|цами)|ответчик[а-яё]*|"
-            rf"plaintiff|defendant|губернатор[а-яё]*|директор[а-яё]*|прокурор[а-яё]*)"
-            rf"\s*(?:№\s*\d+\s*)?(?:штата\s+)?(?:san[-\s]?andreas\s+)?"
-            rf"(?:FIB\s+|FBI\s+)?(?:[:—-]\s*)?(?P<name>{person_pattern})",
-            re.IGNORECASE,
-        )
-        role_names = set()
-        for role_match in party_role_re.finditer(primary_text):
-            name = " ".join(role_match.group("name").split())
-            if name.casefold() in judge_names:
-                continue
-            preceding = primary_text[max(0, role_match.start() - 100):role_match.start()]
-            if re.search(
-                r"\bне\s+(?:(?:нужно|надо|требуется|следует|должен|должна|должно)\s+)?"
-                r"(?:увед\w*|извест\w*|извещ\w*|оповест\w*|оповещ\w*|информир\w*|предупрежд\w*|сообщ\w*)[\s\S]{0,80}$",
-                preceding,
-                re.IGNORECASE,
-            ):
-                continue
-            role_names.add(name.casefold())
-            evidence = role_match.group(0).strip()
-            add_person(
-                name,
-                evidence,
-                len(evidence),
-                "discord_instruction_party",
-            )
-
-        primary_person_re = re.compile(
-            rf"(?<![A-Za-z'-])(?!(?:San[-\s]?Andreas|FIB|FBI|USSS|LSPD|IB|Majestic|Government|Forum|RP)\b)"
-            rf"{person_pattern}\b"
-        )
-        for name_match in primary_person_re.finditer(primary_text):
-            name = " ".join(name_match.group(0).split())
-            if name.casefold() in judge_names or name.casefold() in role_names:
-                continue
-            preceding = primary_text[max(0, name_match.start() - 100):name_match.start()]
-            if re.search(
-                r"\bне\s+(?:(?:нужно|надо|требуется|следует|должен|должна|должно)\s+)?"
-                r"(?:увед\w*|извест\w*|извещ\w*|оповест\w*|оповещ\w*|информир\w*|предупрежд\w*|сообщ\w*)\s*$",
-                preceding,
-                re.IGNORECASE,
-            ):
-                continue
-            # Keep the citation focused on the exact English full name.
-            # Static IDs and adjacent party metadata are not part of the name
-            # or the recipient evidence shown in the staff notification card.
-            evidence = name
-            add_person(
-                name,
-                evidence,
-                len(evidence),
-                "discord_instruction_name",
-            )
-
+    # Do not turn arbitrary names mentioned in the Discord instruction into
+    # recipients. Direct notification clauses are handled above, while names
+    # in the dedicated recipient field are added separately by
+    # _extract_task_field_notice_recipients().
+    
     # A role-only addressee in the original Discord message resolves to the
     # configured person for that role. The field itself is explicit recipient
     # evidence even though the person's name is stored in the contact directory.
@@ -3042,108 +2976,10 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
                     seen.add(normalized_contact_name)
                 break
 
-    # General recipient rule: every distinct English first-name + surname
-    # found anywhere in the attached judicial determination is included.
-    # This intentionally does not depend on a nearby "notify" verb, role label,
-    # or the language model's shortened recipient list. Explicit judges remain
-    # excluded, and the dedicated Discord roster remains authoritative when an
-    # OCR spelling conflicts with the same named party/office role.
-    primary_role_patterns = {
-        "plaintiff": re.compile(
-            r"(?:ист(?:ец|ца|цу|це|цом|цы|цов|цам|цами)|plaintiff)\b",
-            re.IGNORECASE,
-        ),
-        "defendant": re.compile(r"(?:ответчик[а-яё]*|defendant)\b", re.IGNORECASE),
-        "governor": re.compile(r"(?:губернатор[а-яё]*|governor)\b", re.IGNORECASE),
-        "director": re.compile(r"(?:директор[а-яё]*|director)\b", re.IGNORECASE),
-        "prosecutor": re.compile(r"(?:прокурор[а-яё]*|prosecutor)\b", re.IGNORECASE),
-    }
-    primary_role_names = {role: set() for role in primary_role_patterns}
-    for item in raw_recipients:
-        if not (
-            str(item.get("role") or "").startswith("discord_instruction")
-            or str(item.get("role") or "") == "discord_role_contact"
-        ):
-            continue
-        evidence = str(item.get("evidence") or "")
-        for role, pattern in primary_role_patterns.items():
-            if pattern.search(evidence):
-                primary_role_names[role].add(str(item.get("name") or "").casefold())
-
-    # Rebuild the primary role roster directly from the Discord text as well.
-    # This preserves its spelling even if the earlier narrow role extractor
-    # found a person but did not retain the role marker in its evidence.
-    for primary_index in primary_instruction_indexes:
-        primary_text = documents[primary_index]
-        for role, pattern in primary_role_patterns.items():
-            role_matches = list(pattern.finditer(primary_text))
-            for role_index, role_match in enumerate(role_matches):
-                segment_end = min(len(primary_text), role_match.end() + 100)
-                if role_index + 1 < len(role_matches):
-                    segment_end = min(segment_end, role_matches[role_index + 1].start())
-                segment = primary_text[role_match.end():segment_end]
-                for candidate_match in full_name_candidate_re.finditer(segment):
-                    candidate = " ".join(candidate_match.group("name").split())
-                    if any(
-                        word.casefold() in person_name_stop_words
-                        for word in candidate.split()
-                    ):
-                        continue
-                    primary_role_names[role].add(_normalized_person_name_key(candidate))
-                    break
-
-    primary_instruction_name_set = {
-        _normalized_person_name_key(item.get("name"))
-        for item in raw_recipients
-        if (
-            str(item.get("role") or "").startswith("discord_instruction")
-            or str(item.get("role") or "") == "discord_role_contact"
-        )
-    }
-    primary_named_documents = primary_instruction_indexes
-    for document_index, document in enumerate(documents):
-        if document_index in primary_named_documents or document_index in metadata_document_indexes:
-            continue
-        # A look-ahead allows overlapping candidates. Thus "Governor Sergi
-        # Cardero" skips the label and still recognizes "Sergi Cardero".
-        last_accepted_name_end = -1
-        for name_match in full_name_candidate_re.finditer(document):
-            start = name_match.start("name")
-            end = name_match.end("name")
-            # In OCR text, two adjacent names may lose their comma. The
-            # overlapping pair "Fox Jared" between "Lin Fox" and "Jared Orlov"
-            # is not a third person; keep non-overlapping complete name pairs.
-            if start < last_accepted_name_end:
-                continue
-            name = " ".join(name_match.group("name").split())
-            words = [word.casefold() for word in name.split()]
-            if any(word in person_name_stop_words for word in words):
-                continue
-            if name.casefold() in judge_names_global or name.casefold() in primary_instruction_name_set:
-                continue
-            context = document[max(0, start - 95):min(len(document), end + 95)].strip()
-            if not context:
-                context = name
-
-            # If Discord explicitly provides the name for this role, retain
-            # that spelling and do not create an OCR spelling duplicate.
-            conflicts_with_primary_role = False
-            for role, pattern in primary_role_patterns.items():
-                if primary_role_names[role] and pattern.search(context):
-                    if _normalized_person_name_key(name) not in primary_role_names[role]:
-                        conflicts_with_primary_role = True
-                    break
-            if conflicts_with_primary_role:
-                continue
-
-            add_person(
-                name,
-                context,
-                len(context),
-                "document_full_text_name",
-                context,
-            )
-            last_accepted_name_end = end
+    # Names elsewhere in a judicial document (parties, witnesses, officials,
+    # judges, cited people) are not notification recipients by themselves.
+    # Only explicit notification clauses, generic instructions that name the
+    # applicant/opposing party, and dedicated Discord recipient fields qualify.
 
     if not raw_recipients:
         return []
