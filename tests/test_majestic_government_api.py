@@ -2742,14 +2742,15 @@ class Tests(unittest.TestCase):
         names = [item["name"] for item in personal]
         self.assertEqual(
             set(names),
-            {"Itto Divine", "Kez Orlov", "Valery Leontiev", "Walis Makleon"},
+            {"Itto Divine", "Valery Leontiev", "Walis Makleon"},
         )
         self.assertEqual(len(names), len(set(name.casefold() for name in names)))
+        self.assertNotIn("Kez Orlov", names, "A party named in the Discord case caption is not automatically a recipient")
         self.assertNotIn("Mark Stone", names)
         self.assertTrue(all(not any(ch.isdigit() for ch in name) for name in names))
         self.assertTrue(
             all(
-                str(item.get("role") or "").startswith("discord_instruction")
+                str(item.get("role") or "") == "direct_notice_list"
                 for item in personal
             )
         )
@@ -3135,6 +3136,22 @@ class Tests(unittest.TestCase):
         self.assertIn('toggle.setAttribute("aria-expanded", String(expanded));', page)
         self.assertIn('section.append(head, body);', page)
         self.assertIn('body.append(summaryHeading, summary);', page)
+
+    def test_primary_discord_mentions_are_not_recipients_without_a_notice_direction(self):
+        documents = [
+            {
+                "name": "Основное поручение сотруднику из Discord",
+                "text": (
+                    "Задание по делу №811/08. В переписке упоминается Jared Orlov, "
+                    "а также другие участники процесса. Нужно изучить документ и подготовить отчёт."
+                ),
+            },
+            {
+                "name": "SC-811-08.png",
+                "text": "SUPREME COURT. Судебное определение по делу №811/08.",
+            },
+        ]
+        self.assertEqual(service._extract_grounded_task_notice_recipients(documents), [])
 
     def test_explicit_names_in_task_field_are_recipients_without_document_notice_clause(self):
         employee, _ = self.seed_pending_user()
