@@ -3007,15 +3007,12 @@ class Tests(unittest.TestCase):
         self.assertEqual(repaired["actions"][0]["timing"], "")
         self.assertNotIn("Незамедлительно", repaired["actions"][0]["title"])
 
-        # A judicial document is also a complete name roster: every unique
-        # English full name is included even without a separate task-field entry.
+        # The same notification wording in an attachment does not become a
+        # staff assignment unless its context expressly assigns it to USSS.
         document_roster = service._extract_grounded_task_notice_recipients([
             {"name": "court-order.jpg", "text": message_text},
         ])
-        self.assertEqual(
-            [item["name"] for item in document_roster],
-            ["John Smith", "Michael Brown"],
-        )
+        self.assertEqual(document_roster, [])
 
         negative_instruction = service._extract_grounded_task_notice_recipients([
             {
@@ -3025,7 +3022,7 @@ class Tests(unittest.TestCase):
         ])
         self.assertEqual(negative_instruction, [])
 
-    def test_discord_instruction_roster_keeps_all_named_parties_with_static_ids(self):
+    def test_discord_case_caption_names_do_not_become_recipients_without_addressee_field(self):
         documents = [{
             "name": "Основное поручение сотруднику из Discord",
             "text": (
@@ -3039,11 +3036,7 @@ class Tests(unittest.TestCase):
             ),
         }]
         recipients = service._extract_grounded_task_notice_recipients(documents)
-        self.assertEqual(
-            {item["name"] for item in recipients},
-            {"Itto Divine", "Kez Orlov", "Valery Leontiev", "Walis Makleon"},
-        )
-        self.assertEqual(len(recipients), 4)
+        self.assertEqual(recipients, [])
 
     def test_discord_message_is_saved_as_the_primary_instruction_for_task_analysis(self):
         employee, _ = self.seed_pending_user()
