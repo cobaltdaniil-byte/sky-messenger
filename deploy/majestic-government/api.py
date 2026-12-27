@@ -2295,6 +2295,8 @@ def _task_instruction_recipient_has_confirmed_identity(item: dict) -> bool:
     name_is_grounded = _contains_person_name(evidence, name) or _contains_person_name(identity_evidence, name)
     if item.get("explicitTaskField") is True:
         return _contains_person_name(evidence, name)
+    if str(item.get("role") or "") == "discord_user_mention":
+        return _is_verified_discord_person_mention(item, evidence, name)
     if str(item.get("role") or "") == "discord_role_contact":
         contact_key = str(item.get("contact_key") or item.get("contactKey") or "").strip()
         contact = NOTIFICATION_CONTACTS.get(contact_key)
@@ -2441,7 +2443,11 @@ def _validate_task_instruction_analysis(raw: dict, source_text: str) -> dict | N
                 kind == "person"
                 and _is_verified_discord_role_contact(item, source, name)
             )
-            is_name_in_source = role_contact_is_grounded or (
+            discord_person_mention_is_grounded = (
+                kind == "person"
+                and _is_verified_discord_person_mention(item, source, name)
+            )
+            is_name_in_source = role_contact_is_grounded or discord_person_mention_is_grounded or (
                 _contains_person_name(source, name)
                 if kind == "person"
                 else normalized_name in source
@@ -2461,7 +2467,7 @@ def _validate_task_instruction_analysis(raw: dict, source_text: str) -> dict | N
                 "discord_instruction",
                 "discord_instruction_party",
                 "discord_instruction_name",
-            } or role_contact_is_grounded
+            } or role_contact_is_grounded or discord_person_mention_is_grounded
             full_document_name = source_role == "document_full_text_name"
             if (not has_notice_verb and not primary_instruction_name and not full_document_name) or has_negated_notice:
                 continue
@@ -2469,7 +2475,7 @@ def _validate_task_instruction_analysis(raw: dict, source_text: str) -> dict | N
             # name. When OCR damaged a name in the operative paragraph, allow a
             # cross-page match only when a second exact quote contains that name
             # and both quotes carry the same explicit party/office role.
-            name_in_evidence = role_contact_is_grounded or (
+            name_in_evidence = role_contact_is_grounded or discord_person_mention_is_grounded or (
                 _contains_person_name(normalized_evidence, name)
                 if kind == "person"
                 else normalized_name in normalized_evidence
@@ -2606,6 +2612,8 @@ def _validate_task_instruction_analysis(raw: dict, source_text: str) -> dict | N
                     continue
                 recipient["contactKey"] = contact_key
                 recipient["contactNumber"] = str(contact.get("number") or "")
+            if discord_person_mention_is_grounded:
+                recipient["discordUserId"] = clean(item.get("discordUserId") or item.get("discord_user_id"), 32)
             if identity_evidence:
                 recipient["identityEvidence"] = identity_evidence
             recipients.append(recipient)
@@ -3160,6 +3168,26 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
             else:
                 raw_recipients.append(mapped)
                 seen.add(normalized_contact_name)
+
+    for source_index in sorted(addressee_source_indexes):
+        source_text = documents[source_index]
+        for user_id in DISCORD_PERSON_MENTIONS:
+            mapped = _extract_explicit_discord_person_mention(source_text, user_id)
+            if not mapped:
+                continue
+            mapped_name = _normalized_person_name_key(mapped["name"])
+            existing = next(
+                (
+                    item for item in raw_recipients
+                    if _normalized_person_name_key(item.get("name")) == mapped_name
+                ),
+                None,
+            )
+            if existing:
+                existing.update(mapped)
+            else:
+                raw_recipients.append(mapped)
+                seen.add(mapped_name)
 
     # Names elsewhere in a judicial document (parties, witnesses, officials,
     # judges, cited people) are not notification recipients by themselves.
@@ -4412,6 +4440,13 @@ def interpret_situation_context(value: str) -> dict:
         "departments": rp_entities["departments"],
         "positions": rp_entities["positions"],
     }
+
+
+DISCORD_PERSON_MENTIONS = {
+    "1127294398816862318": {
+        "name": "Turik Cardero",
+    },
+}
 
 
 NOTIFICATION_CONTACTS = {
