@@ -796,6 +796,63 @@ def extract_wanted_source_static_ids(
     return extract_wanted_document_static_ids(combined_text)
 
 
+def extract_wanted_document_static_ids_for_person(
+    source_text: object, full_name: object
+) -> list[str]:
+    """Bind an ID-card/passport number to the named person in the same local sentence or adjacent label."""
+    text_value = unicodedata.normalize("NFKC", str(source_text or ""))
+    name, _ = normalize_wanted_person_identity(full_name, "")
+    if not name:
+        return []
+    name_pattern = re.compile(
+        r"(?<![A-Za-z0-9])" + re.escape(name) + r"(?![A-Za-z0-9])",
+        re.IGNORECASE,
+    )
+    lines = text_value.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    found = []
+    identity_label = re.compile(
+        r"(?:ID\s*[- ]?\s*карт|ID\s*[- ]?\s*card|паспорт|passport)",
+        re.IGNORECASE,
+    )
+    for index, line in enumerate(lines):
+        for match in name_pattern.finditer(line):
+            prefix = line[:match.start()]
+            suffix = line[match.end():]
+            prefix_scope = re.split(r"[.!?;\n]", prefix)[-1]
+            suffix_scope = re.split(r"[.!?;\n]", suffix, maxsplit=1)[0]
+            found.extend(extract_wanted_document_static_ids(prefix_scope))
+            found.extend(extract_wanted_document_static_ids(suffix_scope))
+            # Some source layouts put the ID-card/passport label on the very next line.
+            if index + 1 < len(lines) and identity_label.search(lines[index + 1]):
+                found.extend(extract_wanted_document_static_ids(lines[index + 1]))
+            # Also accept a label followed by its number on the next line, but only
+            # when the label itself is immediately adjacent to this person's name.
+            if index + 1 < len(lines) and identity_label.search(line[match.end():]):
+                found.extend(extract_wanted_document_static_ids(
+                    line[match.end():] + "\n" + lines[index + 1]
+                ))
+    return sorted(set(found))
+
+
+def extract_wanted_static_ids_for_person(
+    discord_source_text: object, document_source_text: object, full_name: object
+) -> list[str]:
+    """Prefer a person-specific Discord Static; otherwise use that person's ID-card/passport number."""
+    discord_static_ids = extract_wanted_message_static_ids_for_person(
+        discord_source_text, full_name
+    )
+    if discord_static_ids:
+        return discord_static_ids
+    identity_sources = (
+        discord_source_text,
+        document_source_text,
+    )
+    found = []
+    for source in identity_sources:
+        found.extend(extract_wanted_document_static_ids_for_person(source, full_name))
+    return sorted(set(found))
+
+
 def normalize_wanted_person_identity(full_name: object, static_id: object = "") -> tuple[str, str]:
     """Clean a name and a separately verified Static ID from an explicit source field."""
     name = unicodedata.normalize("NFKC", str(full_name or ""))
@@ -981,15 +1038,29 @@ def wanted_source_fallback_analysis(
         r"wanted(?:\s+person)?)\s*[:—-]\s*(.+?)\s*$",
         re.IGNORECASE,
     )
-    persons = []
-    seen_names = set()
+    person_entries = []
     for line in lines:
         match = person_pattern.match(line)
-        if not match:
-            continue
-        candidates = re.split(r"\s*;\s*|\s*\|\s*(?=[A-Z])|\s*,\s*(?=[A-Z])", match.group(1))
+        if match:
+            person_entries.append((match.group(1), line))
+    # Court/prosecutor notices often use prose instead of a dedicated "ФИО" line:
+    # "в отношении: Floyd Might — ID-карта №215267".
+    in_relation_pattern = re.compile(
+        r"\bв\s+отношении\s*[:—-]\s*"
+        r"((?:[A-Z][A-Za-z'.-]+)(?:\s+[A-Z][A-Za-z'.-]+){1,3})"
+        r"(?=\s*(?:[—–-]\s*(?:ID|паспорт)|[.,;:\n]|$))",
+        re.IGNORECASE,
+    )
+    for relation in in_relation_pattern.finditer(text_value):
+        evidence_line = text_value[relation.start():].split("\n", 1)[0]
+        person_entries.append((relation.group(1), evidence_line[:1200]))
+
+    persons = []
+    seen_names = set()
+    for raw_value, evidence_line in person_entries:
+        candidates = re.split(r"\s*;\s*|\s*\|\s*(?=[A-Z])|\s*,\s*(?=[A-Z])", raw_value)
         for raw_candidate in candidates:
-            candidate, static_id = normalize_wanted_person_identity(raw_candidate)
+            candidate, _ = normalize_wanted_person_identity(raw_candidate)
             # Case participants must be represented by their Latin-script names;
             # Discord mentions/account IDs and ambiguous text are never wanted persons.
             if not re.fullmatch(r"[A-Za-z][A-Za-z'.-]{1,}(?:\s+[A-Za-z][A-Za-z'.-]{1,}){1,3}", candidate):
@@ -1000,7 +1071,7 @@ def wanted_source_fallback_analysis(
             seen_names.add(key)
             persons.append({
                 "fullName": candidate,
-                "staticId": static_id,
+                "staticId": "",
                 "role": "",
                 "status": "Указан в исходном сообщении как лицо, объявляемое в розыск",
                 "articles": articles if len(persons) == 0 else [],
@@ -1011,7 +1082,7 @@ def wanted_source_fallback_analysis(
                 "reason": "",
                 "identifyingDetails": "",
                 "usssActions": "",
-                "evidenceQuotes": [line[:1200]],
+                "evidenceQuotes": [evidence_line[:1200]],
                 "reviewNote": "Показано по явно подписанной строке исходного сообщения Discord; требуется сверка с приложенным документом.",
             })
             if len(persons) >= 50:
@@ -1019,15 +1090,12 @@ def wanted_source_fallback_analysis(
         if len(persons) >= 50:
             break
 
-    source_static_ids = extract_wanted_source_static_ids(text_value)
-    if len(persons) == 1:
-        person_discord_static_ids = extract_wanted_message_static_ids_for_person(
-            text_value, persons[0]["fullName"]
+    for person in persons:
+        person_static_ids = extract_wanted_static_ids_for_person(
+            text_value, "", person["fullName"]
         )
-        if len(person_discord_static_ids) == 1:
-            persons[0]["staticId"] = person_discord_static_ids[0]
-        elif len(source_static_ids) == 1:
-            persons[0]["staticId"] = source_static_ids[0]
+        if len(person_static_ids) == 1:
+            person["staticId"] = person_static_ids[0]
 
     reason = labelled_value((
         r"^(?:основание\s+розыска|причина\s+розыска|основание|reason)\s*[:—-]?\s*(.+)$",
@@ -6749,9 +6817,6 @@ class Handler(BaseHTTPRequestHandler):
             for item in source_documents
             if isinstance(item, dict)
         )
-        verified_static_ids = extract_wanted_source_static_ids(
-            discord_source_text, document_source_text
-        )
         persons = []
         if isinstance(raw_persons, list):
             for raw_person in raw_persons[:100]:
@@ -6761,15 +6826,10 @@ class Handler(BaseHTTPRequestHandler):
                     clean_string(raw_person.get("fullName"), 180),
                     "",
                 )
-                person_discord_static_ids = extract_wanted_message_static_ids_for_person(
-                    discord_source_text, full_name
+                person_static_ids = extract_wanted_static_ids_for_person(
+                    discord_source_text, document_source_text, full_name
                 )
-                if len(person_discord_static_ids) == 1:
-                    static_id = person_discord_static_ids[0]
-                elif len(raw_persons) == 1 and len(verified_static_ids) == 1:
-                    static_id = verified_static_ids[0]
-                else:
-                    static_id = ""
+                static_id = person_static_ids[0] if len(person_static_ids) == 1 else ""
                 if not re.fullmatch(
                     r"[A-Za-z][A-Za-z'.-]{1,}(?:\s+[A-Za-z][A-Za-z'.-]{1,}){1,3}",
                     full_name,
@@ -6944,9 +7004,6 @@ class Handler(BaseHTTPRequestHandler):
                     [str(item.get("description") or ""), str(analysis.get("sourceMessageText") or "")]
                 )
                 document_identity_text = "\n".join(archived_texts)
-                verified_static_ids = extract_wanted_source_static_ids(
-                    discord_identity_text, document_identity_text
-                )
                 people = analysis.get("persons")
                 identity_changed = False
                 if isinstance(people, list) and people:
@@ -6957,16 +7014,10 @@ class Handler(BaseHTTPRequestHandler):
                         if person.get("fullName") != clean_name:
                             person["fullName"] = clean_name
                             identity_changed = True
-                        person_discord_static_ids = extract_wanted_message_static_ids_for_person(
-                            discord_identity_text, clean_name
+                        person_static_ids = extract_wanted_static_ids_for_person(
+                            discord_identity_text, document_identity_text, clean_name
                         )
-                        if len(person_discord_static_ids) == 1:
-                            clean_static = person_discord_static_ids[0]
-                        elif len(people) == 1 and len(verified_static_ids) == 1:
-                            # ID-card/passport fallback is safe only when a single person exists.
-                            clean_static = verified_static_ids[0]
-                        else:
-                            clean_static = ""
+                        clean_static = person_static_ids[0] if len(person_static_ids) == 1 else ""
                         if str(person.get("staticId") or "") != clean_static:
                             person["staticId"] = clean_static
                             identity_changed = True
