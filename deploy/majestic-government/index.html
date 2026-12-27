@@ -4230,7 +4230,12 @@
           /(?:кому(?:\s+(?:направлено|направить|адресовано))?|уведы|уведомления\s+кому|адресаты|получатели)\s*[:：—–-]?/iu.test(evidence) &&
           (/(?:генеральн\w*\s+прокурор\w*|генпрокурор\w*)/iu.test(evidence) ||
             /<@!?893205281050353704>/u.test(evidence));
-        const nameIsGrounded = roleContact ||
+        const discordUserMention = String(item.role || "") === "discord_user_mention" &&
+          String(item.discordUserId || "") === "1127294398816862318" &&
+          /<@!?1127294398816862318>/.test(evidence) &&
+          (/(?:кому(?:\s+(?:направлено|направить|адресовано))?|уведы|уведомления\s+кому|адресаты|получатели)\s*[:：—–-]?/iu.test(evidence) ||
+            /(?:увед|извест|извещ|оповест|информ|предупреж|направ|отправ|вруч|сообщ|переда)/iu.test(evidence));
+        const nameIsGrounded = roleContact || discordUserMention ||
           evidence.toLocaleLowerCase("en-US").includes(keyName) ||
           identityEvidence.toLocaleLowerCase("en-US").includes(keyName);
         const explicitTaskField = item.explicitTaskField === true &&
@@ -4238,7 +4243,7 @@
         const primaryDiscordInstruction = String(item.role || "") === "discord_instruction" &&
           evidence.toLocaleLowerCase("en-US").includes(keyName);
         return namePattern.test(name) && nameIsGrounded &&
-          (roleContact || explicitTaskField || primaryDiscordInstruction ||
+          (roleContact || discordUserMention || explicitTaskField || primaryDiscordInstruction ||
             /(?:уведом|извест|извещ|оповест|информ|предупреж|направ|отправ|вруч|сообщ|переда|довести\s+до\s+сведени)/iu.test(evidence));
       }
 
