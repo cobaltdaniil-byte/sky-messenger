@@ -4390,20 +4390,20 @@
             reason: "Имя подтверждено по точному Discord ID в поле адресатов."
           }
         ];
-        const fieldPattern = /(?<![\\w])(?:кому(?:\\s+(?:направлено|направить|адресовано))?|уведы|уведомления\\s+кому|адресаты|получатели)\\s*[:：=—–-]?\\s*/giu;
+        const fieldPattern = /(?<![\w])(?:кому(?:\s+(?:направлено|направить|адресовано))?|уведы|уведомления\s+кому|адресаты|получатели)\s*[:：=—–-]?\s*/giu;
         const recipients = [];
         for (const field of instruction.matchAll(fieldPattern)) {
           const fieldStart = field.index ?? 0;
           const valueStart = fieldStart + field[0].length;
           let tail = instruction.slice(valueStart, valueStart + 1000);
-          const nextSection = /\\n\\s*(?:обжалование|примечание|дополнительно)\\b/iu.exec(tail);
+          const nextSection = /\n\s*(?:обжалование|примечание|дополнительно)\b/iu.exec(tail);
           if (nextSection) tail = tail.slice(0, nextSection.index);
           for (const mapping of mappings) {
             const mentionPattern = new RegExp("<@!?" + mapping.id + ">");
             const mention = mentionPattern.exec(tail);
             if (!mention) continue;
-            const prefix = tail.slice(0, mention.index).replace(/[\\s>*•_~:：=—–-]+/g, " ").trim();
-            if (/(?:\\bне|\\bкроме|за\\s+исключением)\\s*$/iu.test(prefix)) continue;
+            const prefix = tail.slice(0, mention.index).replace(/[\s>*•_~:：=—–-]+/g, " ").trim();
+            if (/(?:\bне|\bкроме|за\s+исключением)\s*$/iu.test(prefix)) continue;
             const evidence = instruction.slice(fieldStart, valueStart + mention.index + mention[0].length).trim();
             if (!evidence || evidence.length > 500) continue;
             recipients.push({
