@@ -871,14 +871,18 @@ def extract_wanted_static_ids_for_person(
         global_discord_static_ids = extract_wanted_message_static_ids(discord_source_text)
         if len(global_discord_static_ids) == 1:
             return global_discord_static_ids
-    identity_sources = (
-        discord_source_text,
-        document_source_text,
+    # The original Discord message is the primary source for this person's identity.
+    # If it contains an ID-card/passport number beside this name, do not mix it with
+    # numbers from OCR attachments: those may contain other parties or OCR noise.
+    discord_identity_ids = extract_wanted_document_static_ids_for_person(
+        discord_source_text, full_name
     )
-    found = []
-    for source in identity_sources:
-        found.extend(extract_wanted_document_static_ids_for_person(source, full_name))
-    return sorted(set(found))
+    if discord_identity_ids:
+        return discord_identity_ids
+
+    # Attachments are a fallback only when the original Discord message has no
+    # person-scoped ID-card/passport number.
+    return extract_wanted_document_static_ids_for_person(document_source_text, full_name)
 
 
 def normalize_wanted_person_identity(full_name: object, static_id: object = "") -> tuple[str, str]:
