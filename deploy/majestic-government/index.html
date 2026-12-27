@@ -2026,6 +2026,86 @@
       .wanted-alert-order { font-size: 10px; }
     }
 
+
+    /* Compact wanted alert: reserve only the free left gutter and preserve every field. */
+    .wanted-alert-stack {
+      width: min(376px, calc(100vw - 24px));
+      gap: 8px;
+    }
+    .wanted-alert-card {
+      grid-template-columns: 44px minmax(0, 1fr);
+      gap: 9px;
+      min-height: 0;
+      padding: 11px 12px 10px 14px;
+      border-radius: 15px;
+    }
+    .wanted-alert-siren {
+      width: 44px;
+      height: 44px;
+      border-radius: 11px;
+    }
+    .wanted-alert-siren svg { width: 27px; height: 27px; }
+    .wanted-alert-main { gap: 8px; }
+    .wanted-alert-topline { gap: 6px 8px; }
+    .wanted-alert-flag { padding: 5px 8px; font-size: 9px; }
+    .wanted-alert-name { font-size: 16px; }
+    .wanted-alert-separator { font-size: 12px; }
+    .wanted-alert-static { font-size: 9px; }
+    .wanted-alert-pills { gap: 5px; }
+    .wanted-alert-pill {
+      min-height: 25px;
+      padding: 4px 7px;
+      font-size: 9px;
+      line-height: 1.2;
+    }
+    .wanted-alert-pill-label { margin-right: 3px; }
+    .wanted-alert-side {
+      grid-column: 2;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 6px;
+      align-self: auto;
+      padding: 7px 0 0;
+      border-left: 0;
+      border-top: 1px solid rgba(137, 161, 188, .23);
+    }
+    .wanted-alert-order {
+      justify-self: stretch;
+      padding: 5px 7px;
+      font-size: 9px;
+      text-align: left;
+    }
+    .wanted-alert-open-row {
+      width: auto;
+      margin: 0;
+      gap: 4px;
+    }
+    .wanted-alert-chevron { font-size: 13px; }
+    .wanted-alert-open-case {
+      min-height: 28px;
+      padding: 0 7px;
+      font-size: 8px;
+    }
+    .wanted-alert-date {
+      grid-column: 1 / -1;
+      margin: 0;
+      font-size: 9px;
+      text-align: left;
+    }
+    @media (max-width: 520px) {
+      .wanted-alert-stack {
+        top: 8px;
+        left: 8px;
+        width: calc(100vw - 16px);
+        max-height: min(55vh, calc(100vh - 16px));
+      }
+      .wanted-alert-card { grid-template-columns: 40px minmax(0, 1fr); }
+      .wanted-alert-siren { width: 40px; height: 40px; }
+      .wanted-alert-siren svg { width: 24px; height: 24px; }
+      .wanted-alert-side { grid-template-columns: minmax(0, 1fr) auto; }
+    }
+
   </style>
 </head>
 <body>
@@ -3391,26 +3471,35 @@
         ).trim();
       }
 
+      function wantedAlertDayWord(days) {
+        const lastTwo = days % 100;
+        const lastOne = days % 10;
+        if (lastTwo >= 11 && lastTwo <= 14) return "ДНЕЙ";
+        if (lastOne === 1) return "ДЕНЬ";
+        if (lastOne >= 2 && lastOne <= 4) return "ДНЯ";
+        return "ДНЕЙ";
+      }
+
       function wantedAlertActiveLabel(item, person) {
         const explicit = String(person?.status || "").trim();
         if (/(?:отозван|аннулирован|прекращ[её]н|ист[её]к|inactive|revoked|expired)/iu.test(explicit)) {
           return { text: "НЕАКТИВЕН", active: false };
         }
         const expiry = String(item?.expires_on || "").slice(0, 10);
-        if (/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(expiry)) {
-          const now = new Date();
-          const today = [
-            now.getFullYear(),
-            String(now.getMonth() + 1).padStart(2, "0"),
-            String(now.getDate()).padStart(2, "0")
-          ].join("-");
-          if (expiry >= today) return { text: "АКТИВЕН", active: true };
-          return { text: "НЕАКТИВЕН", active: false };
+        const match = expiry.match(/^([0-9]{4})-([0-9]{2})-([0-9]{2})$/);
+        if (match) {
+          const expiryDay = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+          expiryDay.setHours(0, 0, 0, 0);
+          const today = new Date();
+          today.setHours(0, 0, 0, 0);
+          const daysLeft = Math.round((expiryDay.getTime() - today.getTime()) / 86400000);
+          if (daysLeft > 0) {
+            return { text: "ОСТАЛОСЬ " + daysLeft + " " + wantedAlertDayWord(daysLeft), active: true, daysLeft };
+          }
+          if (daysLeft === 0) return { text: "ИСТЕКАЕТ СЕГОДНЯ", active: true, daysLeft: 0 };
+          return { text: "СРОК ИСТЁК", active: false, daysLeft };
         }
-        if (/(?:активен|действует|в розыске|wanted|active)/iu.test(explicit)) {
-          return { text: "АКТИВЕН", active: true };
-        }
-        return { text: "ТРЕБУЕТ ПРОВЕРКИ", active: false };
+        return { text: "СРОК НЕ УКАЗАН", active: false };
       }
 
       function wantedAlertModels(cases) {
