@@ -2365,10 +2365,9 @@ def _merge_grounded_task_notice_recipients(existing: list, grounded: list) -> li
         ), None)
         if match_index is None:
             merged.append(candidate)
-        elif str(candidate.get("role") or "") == "discord_role_contact":
-            # A directory-mapped role contact is more authoritative than a
-            # same-name model/Discord entry. Preserve contactKey/contactNumber
-            # so the staff UI can confirm and display the resolved addressee.
+        elif str(candidate.get("role") or "") in {"discord_role_contact", "discord_user_mention"}:
+            # Source-mapped Discord identities are more authoritative than a
+            # same-name model entry; preserve their verification metadata.
             merged[match_index] = candidate
         elif not _task_instruction_recipient_has_confirmed_identity(merged[match_index]):
             merged[match_index] = candidate
@@ -3219,7 +3218,7 @@ def _repair_task_instruction_analysis(analysis: dict, source_documents: list[dic
         item for item in grounded_recipients
         if (
             str(item.get("role") or "").startswith("discord_instruction")
-            or str(item.get("role") or "") == "discord_role_contact"
+            or str(item.get("role") or "") in {"discord_role_contact", "discord_user_mention"}
         )
     ]
 
@@ -3263,7 +3262,7 @@ def _repair_task_instruction_analysis(analysis: dict, source_documents: list[dic
         grounded_recipients = [
             item for item in grounded_recipients
             if str(item.get("role") or "").startswith("discord_instruction")
-            or str(item.get("role") or "") == "discord_role_contact"
+            or str(item.get("role") or "") in {"discord_role_contact", "discord_user_mention"}
             or not conflicts_with_primary_instruction(item)
         ]
 
