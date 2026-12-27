@@ -2127,17 +2127,50 @@
       .wanted-alert-side { grid-template-columns: minmax(0, 1fr); }
     }
 
-    /* Keep a 24px clear gap after the 260px wanted-alert rail while centering the portal. */
+    /* The main portal keeps its original full width. Only the alert cards use the free left gutter. */
     @media (min-width: 1280px) {
-      .wanted-alert-stack {
-        left: 16px;
-        width: min(260px, calc(100vw - 32px));
-      }
       body.has-session .shell {
-        width: min(1120px, calc(100vw - 600px));
+        width: min(1536px, calc(100% - 64px));
         margin-left: auto;
         margin-right: auto;
       }
+    }
+    @media (min-width: 1600px) {
+      .wanted-alert-stack {
+        left: 16px;
+        width: min(220px, max(0px, calc((100vw - 1536px) / 2 - 32px)));
+        gap: 7px;
+      }
+      .wanted-alert-card {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 4px;
+        padding: 7px 8px 7px 10px;
+      }
+      .wanted-alert-main { gap: 4px; }
+      .wanted-alert-topline { gap: 3px 4px; }
+      .wanted-alert-flag { padding: 3px 6px; font-size: 7px; }
+      .wanted-alert-name { font-size: clamp(7px, .65vw, 11px); }
+      .wanted-alert-static { font-size: clamp(6px, .48vw, 8px); }
+      .wanted-alert-pills { gap: 3px; }
+      .wanted-alert-pill { min-height: 0; padding: 3px 5px; font-size: clamp(6px, .48vw, 8px); }
+      .wanted-alert-side {
+        grid-column: 1;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 3px;
+        padding: 4px 0 0;
+      }
+      .wanted-alert-order { padding: 3px 5px; font-size: clamp(6px, .45vw, 8px); text-align: left; }
+      .wanted-alert-order svg { display: none; }
+      .wanted-alert-open-row { justify-content: flex-start; margin: 0; }
+      .wanted-alert-open-case { min-height: 23px; padding: 0 6px; font-size: 7px; }
+      .wanted-alert-date { margin: 0; font-size: clamp(6px, .45vw, 8px); text-align: left; }
+    }
+    @media (min-width: 1600px) and (max-width: 1700px) {
+      .wanted-alert-card { padding: 5px 6px 5px 8px; }
+      .wanted-alert-name { font-size: 7px; }
+      .wanted-alert-static, .wanted-alert-pill, .wanted-alert-order, .wanted-alert-date { font-size: 6px; }
+      .wanted-alert-open-case { min-height: 20px; font-size: 6px; }
     }
 
   </style>
