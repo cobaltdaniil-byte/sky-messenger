@@ -811,12 +811,13 @@ def extract_wanted_document_static_ids_for_person(
     )
     lines = text_value.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     found = []
-    identity_label = re.compile(
-        r"(?:ID\s*[- ]?\s*карт|ID\s*[- ]?\s*card|паспорт|passport)",
-        re.IGNORECASE,
-    )
     identity_label_at_start = re.compile(
         r"^\s*(?:(?:номер|number|no\.?)\s+)?(?:ID\s*[- ]?\s*карт|ID\s*[- ]?\s*card|паспорт|passport)",
+        re.IGNORECASE,
+    )
+    identity_label_without_number_at_end = re.compile(
+        r"(?:ID\s*[- ]?\s*карт|ID\s*[- ]?\s*card|паспорт|passport)"
+        r"\s*(?:(?:номер|number|no\.?)\s*)?[:#№-]?\s*$",
         re.IGNORECASE,
     )
     for index, line in enumerate(lines):
@@ -825,17 +826,32 @@ def extract_wanted_document_static_ids_for_person(
             suffix = line[match.end():]
             prefix_scope = re.split(r"[.!?;\n]", prefix)[-1]
             suffix_scope = re.split(r"[.!?;\n]", suffix, maxsplit=1)[0]
-            found.extend(extract_wanted_document_static_ids(prefix_scope))
-            found.extend(extract_wanted_document_static_ids(suffix_scope))
-            # Some source layouts put the ID-card/passport label on the very next line.
-            if index + 1 < len(lines) and identity_label_at_start.search(lines[index + 1]):
-                found.extend(extract_wanted_document_static_ids(lines[index + 1]))
-            # Also accept a label followed by its number on the next line, but only
-            # when the label itself is immediately adjacent to this person's name.
-            if index + 1 < len(lines) and identity_label.search(line[match.end():]):
-                found.extend(extract_wanted_document_static_ids(
-                    line[match.end():] + "\n" + lines[index + 1]
-                ))
+            # Keep each person's ID in the nearest sentence only. Never scan the rest
+            # of a one-line Discord paragraph: it may contain an author's own ID card.
+            local_ids = sorted(set(
+                extract_wanted_document_static_ids(prefix_scope)
+                + extract_wanted_document_static_ids(suffix_scope)
+            ))
+            found.extend(local_ids)
+
+            if local_ids or index + 1 >= len(lines):
+                continue
+
+            # Some source layouts put the whole ID-card/passport label on the next line.
+            next_line = lines[index + 1]
+            if identity_label_at_start.search(next_line):
+                found.extend(extract_wanted_document_static_ids(next_line))
+                continue
+
+            # Also accept a label adjacent to the person's name with the number on
+            # the next line. The label must be the final content of this local sentence.
+            if identity_label_without_number_at_end.search(suffix_scope):
+                next_number = re.match(
+                    r"\s*[*_\x60#№:=—–-]*\s*([0-9]{4,16})\b",
+                    next_line,
+                )
+                if next_number:
+                    found.append(next_number.group(1))
     return sorted(set(found))
 
 
@@ -7052,20 +7068,8 @@ class Handler(BaseHTTPRequestHandler):
                         if person.get("fullName") != clean_name:
                             person["fullName"] = clean_name
                             identity_changed = True
-                        person_evidence_quotes = person.get("evidenceQuotes")
-                        person_evidence_text = "\n".join(
-                            str(value)[:1200]
-                            for value in (person_evidence_quotes if isinstance(person_evidence_quotes, list) else [])
-                            if str(value or "").strip()
-                        )
-                        person_identity_details = str(person.get("identifyingDetails") or "")[:1200]
-                        person_scoped_document_text = "\n".join(
-                            value for value in (
-                                document_identity_text, person_evidence_text, person_identity_details
-                            ) if value
-                        )
                         person_static_ids = extract_wanted_static_ids_for_person(
-                            discord_identity_text, person_scoped_document_text, clean_name,
+                            discord_identity_text, document_identity_text, clean_name,
                             allow_single_global_static=(len(people) == 1),
                         )
                         clean_static = person_static_ids[0] if len(person_static_ids) == 1 else ""
