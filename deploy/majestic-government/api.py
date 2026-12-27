@@ -2105,7 +2105,7 @@ def _is_verified_discord_person_mention(item: dict, source: str, name: str) -> b
     )
     direct_notice_verb = re.compile(
         r"(?:увед\w*|извест\w*|извещ\w*|оповест\w*|информир\w*|"
-        r"предупрежд\w*|направ\w*|отправ\w*|вруч\w*|сообщ\w*|переда\w*)",
+        r"предупрежд\w*|направ\w*|отправ\w*|вруч\w*|сообщ(?:ить|ите|ать|ает|ают|ал[аи]?|или|у|им|ишь)\b|переда\w*)",
         re.IGNORECASE,
     )
     if not (explicit_addressee_label.search(evidence) or direct_notice_verb.search(evidence)):
@@ -2149,7 +2149,7 @@ def _extract_explicit_discord_person_mention(source_text: str, user_id: str) -> 
 
     notice_re = re.compile(
         r"(?:увед\w*|извест\w*|извещ\w*|оповест\w*|информир\w*|"
-        r"предупрежд\w*|направ\w*|отправ\w*|вруч\w*|сообщ\w*|переда\w*)",
+        r"предупрежд\w*|направ\w*|отправ\w*|вруч\w*|сообщ(?:ить|ите|ать|ает|ают|ал[аи]?|или|у|им|ишь)\b|переда\w*)",
         re.IGNORECASE,
     )
     for notice_match in notice_re.finditer(source_text):
@@ -2180,76 +2180,6 @@ def _extract_explicit_discord_person_mention(source_text: str, user_id: str) -> 
     return None
 
 
-def _is_verified_discord_role_mention(item: dict, source: str, name: str) -> bool:
-    """Verify a role-only Discord account from an explicit addressee field."""
-    if not isinstance(item, dict) or str(item.get("role") or "") != "discord_role_mention":
-        return False
-    user_id = str(item.get("discordUserId") or item.get("discord_user_id") or "").strip()
-    contact = DISCORD_ROLE_MENTIONS.get(user_id)
-    if not contact or _normalized_task_source_text(name) != _normalized_task_source_text(contact.get("name", "")):
-        return False
-    evidence = _normalized_task_source_text(item.get("evidence") or "")
-    normalized_source = _normalized_task_source_text(source)
-    if not evidence or evidence not in normalized_source:
-        return False
-    if not re.search(r"<@!?" + re.escape(user_id) + r">", evidence):
-        return False
-    explicit_addressee_label = re.compile(
-        r"(?:кому(?:\s+(?:направлено|направить|адресовано))?|уведы|"
-        r"уведомления\s+кому|адресаты|получатели)\s*[:：—–-]?",
-        re.IGNORECASE,
-    )
-    role_pattern = str(contact.get("role_pattern") or r"(?!)")
-    return bool(
-        explicit_addressee_label.search(evidence)
-        and re.search(role_pattern, evidence, re.IGNORECASE)
-        and not re.search(r"(?:\bне|\bкроме|за\s+исключением)\s*$", evidence, re.IGNORECASE)
-    )
-
-
-def _extract_explicit_discord_role_mention(source_text: str, user_id: str) -> dict | None:
-    """Resolve a configured USSS role account only inside an explicit addressee field."""
-    user_id = str(user_id or "").strip()
-    contact = DISCORD_ROLE_MENTIONS.get(user_id)
-    source_text = str(source_text or "")
-    if not contact or not source_text:
-        return None
-    mention_re = re.compile(r"<@!?" + re.escape(user_id) + r">")
-    field_re = re.compile(
-        r"(?<![\w])(?:кому(?:\s+(?:направлено|направить|адресовано))?|"
-        r"уведы|уведомления\s+кому|адресаты|получатели)\s*[:：=—–-]?\s*",
-        re.IGNORECASE,
-    )
-    role_re = re.compile(str(contact.get("role_pattern") or r"(?!)"), re.IGNORECASE)
-    for field_match in field_re.finditer(source_text):
-        tail = source_text[field_match.end():field_match.end() + 1400]
-        mention_match = mention_re.search(tail)
-        if not mention_match:
-            continue
-        role_matches = list(role_re.finditer(tail[:mention_match.start()]))
-        if not role_matches:
-            continue
-        role_match = role_matches[-1]
-        if len(tail[role_match.end():mention_match.start()]) > 220:
-            continue
-        prefix = tail[:role_match.start()]
-        if re.search(r"(?:\bне|\bкроме|за\s+исключением)\s*$", prefix, re.IGNORECASE):
-            continue
-        evidence = source_text[field_match.start():field_match.end() + mention_match.end()].strip()
-        if not evidence or len(evidence) > 700:
-            continue
-        return {
-            "name": contact["name"],
-            "kind": "group",
-            "explicit_notice": True,
-            "reason": "В поле адресатов прямо указана должность и закреплённый Discord-контакт USSS; личное ФИО в сообщении не указано.",
-            "evidence": evidence,
-            "role": "discord_role_mention",
-            "discordRoleKey": contact["role_key"],
-            "discordUserId": user_id,
-        }
-
-
 def _extract_explicit_discord_role_contact(source_text: str, contact_key: str) -> dict | None:
     """Map a role to its configured person only when it appears in an explicit addressee field."""
     contact = NOTIFICATION_CONTACTS.get(str(contact_key or "").strip())
@@ -2271,7 +2201,10 @@ def _extract_explicit_discord_role_contact(source_text: str, contact_key: str) -
         if discord_user_id else None
     )
     for field_match in field_re.finditer(str(source_text)):
-        tail = str(source_text)[field_match.end():field_match.end() + 240]
+        tail = str(source_text)[field_match.end():field_match.end() + 1000]
+        next_section = re.search(r"\n\s*(?:обжалование|примечание|дополнительно)\b", tail, re.IGNORECASE)
+        if next_section:
+            tail = tail[:next_section.start()]
         candidates = [match for match in (
             role_re.search(tail),
             mention_re.search(tail) if mention_re else None,
@@ -2282,7 +2215,7 @@ def _extract_explicit_discord_role_contact(source_text: str, contact_key: str) -
 
         prefix = tail[:role_match.start()]
         # A role must be the value of the field, not a later unrelated mention.
-        if len(prefix) > 140 or re.search(
+        if re.search(
             r"(?:^|[\n])\s*(?:кому|уведы|уведомления\s+кому|адресаты|получатели)\s*[:：=]",
             prefix,
             re.IGNORECASE,
@@ -2518,19 +2451,10 @@ def _validate_task_instruction_analysis(raw: dict, source_text: str) -> dict | N
                 kind == "person"
                 and _is_verified_discord_person_mention(item, source, name)
             )
-            discord_role_mention_is_grounded = (
-                kind in {"organization", "department", "group"}
-                and _is_verified_discord_role_mention(item, source, name)
-            )
-            is_name_in_source = (
-                role_contact_is_grounded
-                or discord_person_mention_is_grounded
-                or discord_role_mention_is_grounded
-                or (
-                    _contains_person_name(source, name)
-                    if kind == "person"
-                    else normalized_name in source
-                )
+            is_name_in_source = role_contact_is_grounded or discord_person_mention_is_grounded or (
+                _contains_person_name(source, name)
+                if kind == "person"
+                else normalized_name in source
             )
             if not is_name_in_source or not quote_is_grounded(evidence):
                 continue
@@ -2547,7 +2471,7 @@ def _validate_task_instruction_analysis(raw: dict, source_text: str) -> dict | N
                 "discord_instruction",
                 "discord_instruction_party",
                 "discord_instruction_name",
-            } or role_contact_is_grounded or discord_person_mention_is_grounded or discord_role_mention_is_grounded
+            } or role_contact_is_grounded or discord_person_mention_is_grounded
             full_document_name = source_role == "document_full_text_name"
             if (not has_notice_verb and not primary_instruction_name and not full_document_name) or has_negated_notice:
                 continue
@@ -2555,7 +2479,7 @@ def _validate_task_instruction_analysis(raw: dict, source_text: str) -> dict | N
             # name. When OCR damaged a name in the operative paragraph, allow a
             # cross-page match only when a second exact quote contains that name
             # and both quotes carry the same explicit party/office role.
-            name_in_evidence = role_contact_is_grounded or discord_person_mention_is_grounded or discord_role_mention_is_grounded or (
+            name_in_evidence = role_contact_is_grounded or discord_person_mention_is_grounded or (
                 _contains_person_name(normalized_evidence, name)
                 if kind == "person"
                 else normalized_name in normalized_evidence
@@ -2694,9 +2618,6 @@ def _validate_task_instruction_analysis(raw: dict, source_text: str) -> dict | N
                 recipient["contactNumber"] = str(contact.get("number") or "")
             if discord_person_mention_is_grounded:
                 recipient["discordUserId"] = clean(item.get("discordUserId") or item.get("discord_user_id"), 32)
-            if discord_role_mention_is_grounded:
-                recipient["discordUserId"] = clean(item.get("discordUserId") or item.get("discord_user_id"), 32)
-                recipient["discordRoleKey"] = clean(item.get("discordRoleKey") or item.get("discord_role_key"), 60)
             if identity_evidence:
                 recipient["identityEvidence"] = identity_evidence
             recipients.append(recipient)
@@ -3271,18 +3192,6 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
             else:
                 raw_recipients.append(mapped)
                 seen.add(mapped_name)
-
-    for source_index in sorted(addressee_source_indexes):
-        source_text = documents[source_index]
-        for user_id in DISCORD_ROLE_MENTIONS:
-            mapped = _extract_explicit_discord_role_mention(source_text, user_id)
-            if not mapped:
-                continue
-            mapped_key = _normalized_task_source_text(mapped.get("name"))
-            if not mapped_key or mapped_key in seen:
-                continue
-            raw_recipients.append(mapped)
-            seen.add(mapped_key)
 
     # Names elsewhere in a judicial document (parties, witnesses, officials,
     # judges, cited people) are not notification recipients by themselves.
@@ -4540,22 +4449,6 @@ def interpret_situation_context(value: str) -> dict:
 DISCORD_PERSON_MENTIONS = {
     "1127294398816862318": {
         "name": "Turik Cardero",
-    },
-}
-
-
-# These IDs are role accounts named by the explicit USSS leadership clause.
-# They are shown as roles, never converted into invented personal names.
-DISCORD_ROLE_MENTIONS = {
-    "1409192239611252859": {
-        "name": "Директор USSS",
-        "role_key": "usss_director",
-        "role_pattern": r"(?:директор[а-яё]*\s+USSS|USSS\s+директор[а-яё]*)",
-    },
-    "767052247837573161": {
-        "name": "Заместитель директора USSS",
-        "role_key": "usss_deputy_director",
-        "role_pattern": r"(?:заместител[а-яё]*|зам[.\s-]*директор[а-яё]*)",
     },
 }
 
