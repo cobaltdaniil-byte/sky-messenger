@@ -2074,7 +2074,7 @@ class Tests(unittest.TestCase):
         self.assertIn("Подтверждённых адресатов:", page)
         self.assertIn("Круг адресатов — нужно уточнить конкретных лиц", page)
         self.assertIn("Персональные карточки для этой группы не создаются", page)
-        self.assertIn("if (!instructionAnalysisReady)", page)
+        self.assertIn("if (!instructionAnalysisReady && !manualNoticeRecipients.length)", page)
         self.assertNotIn("result.recipients.forEach((name,index) =>", page)
         self.assertNotIn("void lookupPersonNumbers(result.recipients)", page)
 
@@ -4372,10 +4372,26 @@ class TestMajesticEagleWatermark(unittest.TestCase):
 
 
     def test_manual_task_notice_recipients_survive_source_rebuilds_and_exceed_ai_recipient_limit(self):
-        status, admin = self.bootstrap()
-        self.assertEqual(status, 201, admin)
-        user_id = int(admin["user"]["id"])
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        old_db_path = service.DB_PATH
+        old_documents_path = service.TASK_DOCUMENTS_PATH
+        self.addCleanup(setattr, service, "DB_PATH", old_db_path)
+        self.addCleanup(setattr, service, "TASK_DOCUMENTS_PATH", old_documents_path)
+        service.DB_PATH = pathlib.Path(temporary.name) / "manual-notices.sqlite3"
+        service.TASK_DOCUMENTS_PATH = pathlib.Path(temporary.name) / "documents"
+        service.init_db()
         now = int(service.time.time())
+        with service.connect_db() as db:
+            cursor = db.execute(
+                """INSERT INTO users
+                   (username, display_name, password_hash, created_at, first_name, last_name,
+                    rp_name, static_id, status, role, reviewed_at, reviewed_by)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'approved', 'admin', ?, NULL)""",
+                ("manual_notice_test", "Manual Notice Test", service.password_hash("ManualNotice-Test-Password"),
+                 now, "Manual", "Notice", "Manual Notice", "MANUAL-TEST", now),
+            )
+            user_id = int(cursor.lastrowid)
         storage_name = "manual-notice-" + uuid.uuid4().hex + ".txt"
         with service.connect_db() as db:
             cursor = db.execute(
@@ -4429,6 +4445,9 @@ class TestMajesticEagleWatermark(unittest.TestCase):
 
         loaded = handler.get_task_notice_analysis(task_id, user_id)
         self.assertEqual(loaded["analysis"]["manualNoticeRecipients"], manual_names)
+        with service.connect_db() as db:
+            summary = handler.task_notice_summaries(db, [task_id])[task_id]
+        self.assertEqual(summary["notice_count"], 106)
 
     def test_manual_task_notice_names_are_normalized_and_invalid_names_are_rejected(self):
         normalized = service.Handler.normalize_task_notice_analysis({
