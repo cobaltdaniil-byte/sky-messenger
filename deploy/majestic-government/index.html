@@ -4145,7 +4145,13 @@
 
         const recipients = Array.isArray(analysis.recipients) ? analysis.recipients : [];
         const namedRecipients = getConfirmedTaskNoticeRecipientRecords(result);
-        const unresolvedGroups = recipients.filter(recipient => String(recipient?.kind || "").toLowerCase() !== "person");
+        const discordRoleGroups = recipients.filter(recipient =>
+          String(recipient?.role || "") === "discord_role_mention"
+        );
+        const unresolvedGroups = recipients.filter(recipient =>
+          String(recipient?.kind || "").toLowerCase() !== "person" &&
+          String(recipient?.role || "") !== "discord_role_mention"
+        );
         const recipientHeading = document.createElement("div");
         recipientHeading.className = "task-instruction-subhead";
         recipientHeading.textContent = "Кому направить персональные уведомления";
@@ -4177,6 +4183,31 @@
           empty.className = "task-instruction-empty";
           empty.textContent = "В тексте нет подтверждённых ФИО конкретных адресатов. Упомянутые имена не включаются в персональные уведомления.";
           body.append(empty);
+        }
+        if (discordRoleGroups.length) {
+          const roleHeading = document.createElement("div");
+          roleHeading.className = "task-instruction-subhead";
+          roleHeading.textContent = "Должностные адресаты по Discord";
+          const roleList = document.createElement("div");
+          roleList.className = "task-instruction-list";
+          discordRoleGroups.forEach(group => {
+            const item = document.createElement("article");
+            item.className = "task-instruction-item";
+            const name = document.createElement("div");
+            name.className = "task-instruction-item-title";
+            name.textContent = group.name;
+            const reason = document.createElement("div");
+            reason.className = "task-instruction-item-detail";
+            reason.textContent = group.reason || "Должность и Discord-контакт указаны в исходном поле адресатов.";
+            const evidence = document.createElement("div");
+            evidence.className = "task-instruction-evidence";
+            const discordUserId = String(group.discordUserId || "").trim();
+            evidence.textContent = (discordUserId ? "Discord ID: <@" + discordUserId + ">. " : "") +
+              "Основание: «" + (group.evidence || "") + "»";
+            item.append(name, reason, evidence);
+            roleList.append(item);
+          });
+          body.append(roleHeading, roleList);
         }
         if (unresolvedGroups.length) {
           const groupHeading = document.createElement("div");
