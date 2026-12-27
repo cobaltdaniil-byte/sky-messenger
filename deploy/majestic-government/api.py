@@ -2075,7 +2075,13 @@ def _is_verified_discord_role_contact(item: dict, source: str, name: str) -> boo
     )
     if not explicit_addressee_label.search(evidence):
         return False
-    return bool(re.search(str(contact.get("role_pattern") or r"(?!)"), evidence, re.IGNORECASE))
+    role_match = bool(re.search(str(contact.get("role_pattern") or r"(?!)"), evidence, re.IGNORECASE))
+    discord_user_id = str(contact.get("discord_user_id") or "").strip()
+    mention_match = bool(
+        discord_user_id
+        and re.search(r"<@!?" + re.escape(discord_user_id) + r">", evidence)
+    )
+    return role_match or mention_match
 
 def _extract_explicit_discord_role_contact(source_text: str, contact_key: str) -> dict | None:
     """Map a role to its configured person only when it appears in an explicit addressee field."""
@@ -2092,11 +2098,20 @@ def _extract_explicit_discord_role_contact(source_text: str, contact_key: str) -
         re.IGNORECASE,
     )
     role_re = re.compile(str(contact.get("role_pattern") or r"(?!)"), re.IGNORECASE)
+    discord_user_id = str(contact.get("discord_user_id") or "").strip()
+    mention_re = (
+        re.compile(r"<@!?" + re.escape(discord_user_id) + r">")
+        if discord_user_id else None
+    )
     for field_match in field_re.finditer(str(source_text)):
         tail = str(source_text)[field_match.end():field_match.end() + 240]
-        role_match = role_re.search(tail)
-        if not role_match:
+        candidates = [match for match in (
+            role_re.search(tail),
+            mention_re.search(tail) if mention_re else None,
+        ) if match]
+        if not candidates:
             continue
+        role_match = min(candidates, key=lambda match: match.start())
 
         prefix = tail[:role_match.start()]
         # A role must be the value of the field, not a later unrelated mention.
@@ -2197,7 +2212,16 @@ def _task_instruction_recipient_has_confirmed_identity(item: dict) -> bool:
             contact
             and _normalized_person_name_key(name) == _normalized_person_name_key(contact.get("name", ""))
             and explicit_addressee_label.search(evidence)
-            and re.search(str(contact.get("role_pattern") or r"(?!)"), evidence, re.IGNORECASE)
+            and (
+                re.search(str(contact.get("role_pattern") or r"(?!)"), evidence, re.IGNORECASE)
+                or (
+                    bool(str(contact.get("discord_user_id") or "").strip())
+                    and re.search(
+                        r"<@!?" + re.escape(str(contact.get("discord_user_id") or "").strip()) + r">",
+                        evidence,
+                    )
+                )
+            )
             and not re.search(r"(?:\bне|\bкроме|за\s+исключением)\s*$", evidence, re.IGNORECASE)
         )
     has_notice_verb = bool(re.search(
@@ -4300,6 +4324,7 @@ NOTIFICATION_CONTACTS = {
         "role": "Генеральный прокурор",
         "name": "Kez Orlov",
         "number": "27913542",
+        "discord_user_id": "893205281050353704",
         "title": "Уведоми Генерального прокурора",
         "role_pattern": r"(?:генеральн\w*\s+прокурор\w*|генпрокурор\w*)",
     },
