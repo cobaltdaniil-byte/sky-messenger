@@ -2067,6 +2067,9 @@ class Tests(unittest.TestCase):
         self.assertIn('String(item.kind || "").toLowerCase() !== "person"', page)
         self.assertIn("const noticeRecipients = getConfirmedTaskNoticeRecipients(result);", page)
         self.assertIn("noticeRecipients.forEach((name,index) =>", page)
+        self.assertIn("function addManualTaskNoticeRecipient(panel, fallbackResult)", page)
+        self.assertIn('addRecipientButton.className = "task-notice-add";', page)
+        self.assertIn('manualNoticeRecipients: [...previousManual, name]', page)
         self.assertIn("void lookupPersonNumbers(noticeRecipients)", page)
         self.assertIn("Подтверждённых адресатов:", page)
         self.assertIn("Круг адресатов — нужно уточнить конкретных лиц", page)
@@ -4368,6 +4371,83 @@ class TestMajesticEagleWatermark(unittest.TestCase):
         self.assertIn("clearWantedAlerts();", page)
 
 
+    def test_manual_task_notice_recipients_survive_source_rebuilds_and_exceed_ai_recipient_limit(self):
+        status, admin = self.bootstrap()
+        self.assertEqual(status, 201, admin)
+        user_id = int(admin["user"]["id"])
+        now = int(service.time.time())
+        storage_name = "manual-notice-" + uuid.uuid4().hex + ".txt"
+        with service.connect_db() as db:
+            cursor = db.execute(
+                """INSERT INTO staff_tasks
+                   (title, description, document_name, document_storage_name,
+                    document_mime_type, document_size, created_by, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                ("Manual recipients test", "", "case.txt", storage_name,
+                 "text/plain", 0, user_id, now),
+            )
+            task_id = int(cursor.lastrowid)
+            db.execute(
+                """INSERT INTO staff_task_assignments (task_id, user_id, assigned_at)
+                   VALUES (?, ?, ?)""",
+                (task_id, user_id, now),
+            )
+
+        def alpha_suffix(value):
+            result = ""
+            value += 1
+            while value:
+                value, remainder = divmod(value - 1, 26)
+                result = chr(97 + remainder) + result
+            return result
+
+        manual_names = [
+            "Person" + alpha_suffix(index) + " Name" + alpha_suffix(index)
+            for index in range(105)
+        ]
+        analysis = {
+            "documentsRead": 1,
+            "documentsTotal": 1,
+            "parsed": {"caseNumber": "SC 811", "actNumber": "SC 811/08"},
+            "recipients": ["Itto Divine"],
+            "officeContacts": [],
+            "sourceDocuments": [{"name": "case.txt", "text": "Decision SC 811"}],
+            "parserVersion": service.TASK_NOTICE_PARSER_VERSION,
+        }
+        handler = service.Handler.__new__(service.Handler)
+        first = handler.save_task_notice_analysis(
+            task_id, user_id,
+            {**analysis, "manualNoticeRecipients": manual_names, "rebuildFromSources": True},
+        )
+        self.assertEqual(len(first["analysis"]["manualNoticeRecipients"]), 105)
+
+        rebuilt = handler.save_task_notice_analysis(
+            task_id, user_id,
+            {**analysis, "manualNoticeRecipients": [], "rebuildFromSources": True},
+        )
+        self.assertEqual(rebuilt["analysis"]["manualNoticeRecipients"], manual_names)
+
+        loaded = handler.get_task_notice_analysis(task_id, user_id)
+        self.assertEqual(loaded["analysis"]["manualNoticeRecipients"], manual_names)
+
+    def test_manual_task_notice_names_are_normalized_and_invalid_names_are_rejected(self):
+        normalized = service.Handler.normalize_task_notice_analysis({
+            "documentsRead": 1,
+            "documentsTotal": 1,
+            "parsed": {},
+            "recipients": [],
+            "manualNoticeRecipients": [
+                "  Daniil   Cobalt  ",
+                "Turik Cardero",
+                "single",
+                "Secret Service",
+                "Daniil Cobalt",
+            ],
+        })
+        self.assertEqual(
+            normalized["manualNoticeRecipients"],
+            ["Daniil Cobalt", "Turik Cardero"],
+        )
 
 if __name__ == "__main__":
     unittest.main()

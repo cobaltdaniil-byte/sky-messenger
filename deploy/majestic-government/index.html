@@ -406,6 +406,16 @@
     .task-notice-analysis-details{display:grid;gap:9px}
     .task-notice-generated-block{display:grid;gap:9px;padding:12px;border:1px solid #e4e8ef;border-radius:12px;background:#fff}
     .task-notice-generated-title{color:#344258;font-size:12px;font-weight:900}
+    .task-notice-generated-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+    .task-notice-add{display:inline-grid;width:36px;min-width:36px;min-height:36px;place-items:center;border:1px solid #d83278;border-radius:9px;background:#d82c73;color:#fff;font-size:24px;font-weight:700;line-height:1;box-shadow:0 6px 16px rgba(216,44,115,.22)}
+    .task-notice-add:hover{background:#e53d83;filter:brightness(1.04)}
+    .task-notice-add:disabled{opacity:.45;cursor:not-allowed}
+    .task-notice-manual-input{width:100%;min-height:40px;padding:0 10px;border:1px solid #414a60;border-radius:8px;background:#111622;color:#f0f3f9;font:inherit;font-size:12px}
+    .task-notice-manual-input::placeholder{color:#78849a}
+    .task-notice-manual-status{min-height:16px;color:#9ba4b6;font-size:10px;line-height:1.45}
+    .task-notice-manual-actions{display:flex;gap:7px;flex-wrap:wrap}
+    .task-notice-manual-save{border-color:#d83278!important;background:#d82c73!important;color:#fff!important}
+    .task-notice-manual-save:disabled{opacity:.55;cursor:wait}
     body.has-session .task-notice-generated-title{font-size:14px}
     .task-notice-summary{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;padding:13px;border:1px solid #eee8f0;border-radius:10px;background:#fff}
     .task-notice-field{min-width:0}
@@ -4994,7 +5004,19 @@
       }
 
       function getConfirmedTaskNoticeRecipients(result) {
-        return getConfirmedTaskNoticeRecipientRecords(result).map(item => item.name);
+        const generated = getConfirmedTaskNoticeRecipientRecords(result).map(item => item.name);
+        const manual = Array.isArray(result?.manualNoticeRecipients) ? result.manualNoticeRecipients : [];
+        const namePattern = /^[A-Za-z][A-Za-z'-]{2,}(?:\s+[A-Za-z][A-Za-z'-]{2,}){1,2}$/;
+        const recipients = [];
+        const seen = new Set();
+        for (const rawName of [...generated, ...manual]) {
+          const name = normalizePersonDisplayName(rawName);
+          const key = normalizePersonKey(name);
+          if (!name || !namePattern.test(name) || !key || seen.has(key)) continue;
+          seen.add(key);
+          recipients.push(name);
+        }
+        return recipients;
       }
 
       function getUnresolvedTaskNoticeGroups(result) {
@@ -5005,6 +5027,117 @@
           item && String(item.kind || "").toLowerCase() !== "person" &&
           String(item.name || "").trim()
         );
+      }
+
+      function addManualTaskNoticeRecipient(panel, fallbackResult) {
+        const recipientGrid = panel.querySelector(".task-notice-recipient-grid");
+        if (!recipientGrid) return;
+        const existingDraft = recipientGrid.querySelector(".task-notice-manual-draft");
+        if (existingDraft) {
+          existingDraft.querySelector(".task-notice-manual-input")?.focus();
+          return;
+        }
+
+        const draft = document.createElement("article");
+        draft.className = "task-notice-recipient task-notice-manual-draft";
+        const heading = document.createElement("div");
+        heading.className = "task-notice-recipient-name";
+        heading.textContent = "Новое уведомление";
+        const role = document.createElement("div");
+        role.className = "task-notice-recipient-role";
+        role.textContent = "Добавить адресата вручную";
+        const input = document.createElement("input");
+        input.type = "text";
+        input.className = "task-notice-manual-input";
+        input.placeholder = "Имя и фамилия на английском";
+        input.maxLength = 150;
+        input.autocomplete = "off";
+        input.setAttribute("aria-label", "Имя нового адресата");
+        const message = document.createElement("div");
+        message.className = "task-notice-manual-status";
+        message.setAttribute("role", "status");
+        message.textContent = "После сохранения появится готовый текст уведомления.";
+        const actions = document.createElement("div");
+        actions.className = "task-notice-manual-actions";
+        const save = document.createElement("button");
+        save.type = "button";
+        save.className = "task-notice-copy task-notice-manual-save";
+        save.textContent = "Сохранить";
+        const cancel = document.createElement("button");
+        cancel.type = "button";
+        cancel.className = "task-notice-copy";
+        cancel.textContent = "Отмена";
+        actions.append(save, cancel);
+        draft.append(heading, role, input, message, actions);
+        recipientGrid.append(draft);
+        input.focus();
+
+        cancel.addEventListener("click", () => draft.remove());
+        input.addEventListener("keydown", event => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            save.click();
+          } else if (event.key === "Escape") {
+            draft.remove();
+          }
+        });
+        save.addEventListener("click", async () => {
+          const current = taskAnalysisDataByPanel.get(panel) || fallbackResult || {};
+          if (!Number(current.documentsRead) || !Number(current.documentsTotal) || !current.parsed) {
+            message.textContent = "Сначала дождись завершения чтения документов задания.";
+            return;
+          }
+          const name = normalizePersonDisplayName(input.value);
+          const namePattern = /^[A-Za-z][A-Za-z'-]{2,}(?:\s+[A-Za-z][A-Za-z'-]{2,}){1,2}$/;
+          if (!namePattern.test(name)) {
+            message.textContent = "Укажи полное имя на английском: имя и фамилию.";
+            input.focus();
+            return;
+          }
+          const personKey = normalizePersonKey(name);
+          if (getConfirmedTaskNoticeRecipients(current).some(item => normalizePersonKey(item) === personKey)) {
+            message.textContent = "Такой адресат уже есть в этом задании.";
+            input.focus();
+            return;
+          }
+          const previousManual = Array.isArray(current.manualNoticeRecipients)
+            ? current.manualNoticeRecipients.slice()
+            : [];
+          save.disabled = true;
+          cancel.disabled = true;
+          input.disabled = true;
+          message.textContent = "Сохраняем адресата в базе задания…";
+          try {
+            const saved = await taskNoticeApi(panel.dataset.taskId, "POST", {
+              ...current,
+              manualNoticeRecipients: [...previousManual, name]
+            });
+            if (!saved || !saved.analysis) throw new Error("Сервер не вернул сохранённый список уведомлений.");
+            const updated = {
+              ...current,
+              ...saved.analysis,
+              instructionAnalysis: current.instructionAnalysis,
+              instructionAnalysisError: current.instructionAnalysisError,
+              persisted: true,
+              persistedAt: saved.created_at
+            };
+            taskAnalysisDataByPanel.set(panel, updated);
+            renderTaskNoticePanel(panel, updated);
+            const completionSummary = panel.closest(".task-card")?.querySelector(".task-completion-summary");
+            if (completionSummary) {
+              completionSummary.textContent = completionSummary.textContent.replace(
+                /(· Уведомлений:\\s*)[^·]+$/,
+                "$1" + getConfirmedTaskNoticeRecipients(updated).length
+              );
+            }
+          } catch (error) {
+            save.disabled = false;
+            cancel.disabled = false;
+            input.disabled = false;
+            message.textContent = error?.message || "Не удалось сохранить адресата. Попробуй ещё раз.";
+            input.focus();
+          }
+        });
       }
 
       function renderTaskNoticePanel(panel, result) {
@@ -5024,8 +5157,18 @@
         notificationsTitle.textContent = "Подготовленные уведомления";
         const notificationsHead = document.createElement("div");
         notificationsHead.className = "task-notice-generated-head";
-        notificationsHead.append(notificationsTitle);
-        notificationsBlock.append(notificationsHead);
+        const addRecipientButton = document.createElement("button");
+        addRecipientButton.type = "button";
+        addRecipientButton.className = "task-notice-add";
+        addRecipientButton.textContent = "+";
+        addRecipientButton.title = "Добавить уведомление вручную";
+        addRecipientButton.setAttribute("aria-label", "Добавить уведомление вручную");
+        addRecipientButton.disabled = !!result.error;
+        addRecipientButton.addEventListener("click", () => addManualTaskNoticeRecipient(panel, result));
+        notificationsHead.append(notificationsTitle, addRecipientButton);
+        const recipientGrid = document.createElement("div");
+        recipientGrid.className = "task-notice-recipient-grid";
+        notificationsBlock.append(notificationsHead, recipientGrid);
         content.append(notificationsBlock,analysisDetails);
         renderTaskInstructionSummary(panel, result, analysisDetails);
         if (result.error) {
@@ -5048,12 +5191,16 @@
         }
         const parsed = result.parsed || {};
         const instructionAnalysisReady = !!result.instructionAnalysis && !result.instructionAnalysisError;
+        const manualNoticeRecipients = Array.isArray(result.manualNoticeRecipients)
+          ? result.manualNoticeRecipients
+          : [];
         const noticeRecipients = getConfirmedTaskNoticeRecipients(result);
+        const manualNoticeKeys = new Set(manualNoticeRecipients.map(normalizePersonKey));
         const unresolvedNoticeGroups = getUnresolvedTaskNoticeGroups(result);
         status.textContent = (result.persisted ? "Сохранено в базе" : "Анализ готов") +
           " · Прочитано файлов: " + result.documentsRead + " из " + result.documentsTotal;
         status.title = "Подтверждённых адресатов: " +
-          (instructionAnalysisReady ? noticeRecipients.length : "анализ не готов") +
+          (instructionAnalysisReady ? noticeRecipients.length : (manualNoticeRecipients.length + " добавлено вручную")) +
           (result.saveError ? " · Не удалось сохранить анализ: " + result.saveError : "");
         status.setAttribute("aria-label", status.textContent + ". " + status.title);
         if (result.ocrWarnings?.length) {
@@ -5072,8 +5219,8 @@
         if (!parsed.caseNumber) missing.push("номер дела");
         if (!parsed.actNumber) missing.push("номер акта");
         if (!parsed.actDate) missing.push("дату публикации");
-        if (!instructionAnalysisReady) missing.push("проверенный ИИ-разбор адресатов");
-        else if (!noticeRecipients.length) missing.push("конкретные ФИО адресатов");
+        if (!instructionAnalysisReady && !manualNoticeRecipients.length) missing.push("проверенный ИИ-разбор адресатов");
+        else if (instructionAnalysisReady && !noticeRecipients.length) missing.push("конкретные ФИО адресатов");
         if (missing.length) {
           const warning = document.createElement("div");
           warning.className = "task-notice-warning";
@@ -5146,10 +5293,10 @@
           section.append(label,body);
           analysisDetails.append(section);
         });
-        if (!instructionAnalysisReady) {
+        if (!instructionAnalysisReady && !manualNoticeRecipients.length) {
           const empty = document.createElement("div");
           empty.className = "task-notice-warning";
-          empty.textContent = "Подтверждённый разбор описания и инструкции недоступен. Персональные уведомления не подготовлены; OCR-кандидаты не используются автоматически.";
+          empty.textContent = "Подтверждённый разбор описания и инструкции недоступен. Добавь адресата вручную кнопкой «+» или дождись проверки ИИ; OCR-кандидаты не используются автоматически.";
           notificationsBlock.append(empty);
           return;
         }
@@ -5167,8 +5314,6 @@
           notificationsBlock.append(groupWarning);
         }
         const allMessages = [];
-        const recipientGrid = document.createElement("div");
-        recipientGrid.className = "task-notice-recipient-grid";
         noticeRecipients.forEach((name,index) => {
           const personKey = normalizePersonKey(name);
           const contact = result.officeContacts?.find(item => normalizePersonKey(item.name) === personKey);
@@ -5186,7 +5331,9 @@
           personName.textContent = (index + 1) + ". " + name;
           const role = document.createElement("div");
           role.className = "task-notice-recipient-role";
-          role.textContent = contact?.role || "Участник судебного дела";
+          role.textContent = manualNoticeKeys.has(personKey)
+            ? "Добавлено вручную"
+            : (contact?.role || "Участник судебного дела");
           identity.append(personName,role);
 
           const phoneBox = document.createElement("div");
@@ -5219,7 +5366,6 @@
         copyAll.textContent = "Копировать все уведомления";
         copyAll.addEventListener("click", () => copyText(allMessages.join("\n\n——————————\n\n"),copyAll));
         notificationsHead.append(copyAll);
-        notificationsBlock.append(recipientGrid);
       }
 
       function refreshTaskNoticePanels() {

@@ -6270,11 +6270,25 @@ class Handler(BaseHTTPRequestHandler):
                 continue
             parsed = analysis.get("parsed") if isinstance(analysis, dict) else {}
             recipients = analysis.get("recipients") if isinstance(analysis, dict) else None
+            manual_recipients = analysis.get("manualNoticeRecipients") if isinstance(analysis, dict) else None
             if not isinstance(parsed, dict):
                 parsed = {}
+            recipient_names = []
+            if isinstance(recipients, list):
+                recipient_names.extend(recipients)
+            if isinstance(manual_recipients, list):
+                recipient_names.extend(manual_recipients)
+            notice_count = (
+                len({
+                    " ".join(str(name or "").split()).casefold()
+                    for name in recipient_names if str(name or "").strip()
+                })
+                if isinstance(recipients, list) or isinstance(manual_recipients, list)
+                else None
+            )
             summaries[int(row["task_id"])] = {
                 "notice_number": str(parsed.get("actNumber") or "").strip(),
-                "notice_count": len(recipients) if isinstance(recipients, list) else None,
+                "notice_count": notice_count,
             }
         return summaries
 
@@ -7587,6 +7601,17 @@ class Handler(BaseHTTPRequestHandler):
             if is_valid_english_person_name(name)
         ))
 
+        raw_manual_recipients = raw.get("manualNoticeRecipients", [])
+        if not isinstance(raw_manual_recipients, list):
+            raise ValueError("Список вручную добавленных адресатов некорректен.")
+        manual_notice_recipients = list(dict.fromkeys(
+            name for name in (
+                " ".join(clean_text(value, "вручную добавленный адресат", 150).split())
+                for value in raw_manual_recipients if str(value or "").strip()
+            )
+            if is_valid_english_person_name(name)
+        ))
+
         raw_contacts = raw.get("officeContacts", [])
         if not isinstance(raw_contacts, list) or len(raw_contacts) > 20:
             raise ValueError("Список ведомственных адресатов некорректен.")
@@ -7642,6 +7667,7 @@ class Handler(BaseHTTPRequestHandler):
             "parsed": parsed,
             "officeContacts": contacts,
             "recipients": recipients,
+            "manualNoticeRecipients": manual_notice_recipients,
             "sourceDocuments": source_documents,
             "ocrVersion": clean_text(raw.get("ocrVersion"), "версия распознавания", 80),
             "parserVersion": clean_text(raw.get("parserVersion"), "версия парсера", 80),
@@ -8184,12 +8210,24 @@ class Handler(BaseHTTPRequestHandler):
                         else analysis["sourceDocuments"]
                     )
                 )
+                previous_manual = previous_analysis.get("manualNoticeRecipients", [])
+                if not isinstance(previous_manual, list):
+                    previous_manual = []
+                combined_manual = []
+                seen_manual = set()
+                for candidate in [*previous_manual, *analysis.get("manualNoticeRecipients", [])]:
+                    name = " ".join(str(candidate or "").split())
+                    key = name.casefold()
+                    if key and key not in seen_manual:
+                        seen_manual.add(key)
+                        combined_manual.append(name)
                 if rebuild_from_sources:
                     # Reprocessing archived OCR is authoritative: replace stale
                     # parsed fields, OCR-derived recipients, and office contacts.
                     # Keep archive/count metadata when the older entry is fuller.
                     merged_analysis = self.normalize_task_notice_analysis({
                         **analysis,
+                        "manualNoticeRecipients": combined_manual,
                         "sourceDocuments": merged_sources,
                         "documentsRead": max(int(previous_analysis.get("documentsRead") or 0), analysis["documentsRead"]),
                         "documentsTotal": max(int(previous_analysis.get("documentsTotal") or 0), analysis["documentsTotal"]),
@@ -8218,6 +8256,7 @@ class Handler(BaseHTTPRequestHandler):
                         **analysis,
                         "parsed": merged_parsed,
                         "recipients": merged_recipients,
+                        "manualNoticeRecipients": combined_manual,
                         "officeContacts": merged_contacts,
                         "sourceDocuments": merged_sources,
                         "documentsRead": max(int(previous_analysis.get("documentsRead") or 0), analysis["documentsRead"]),
