@@ -1229,7 +1229,7 @@ class Tests(unittest.TestCase):
         self.assertIn('url("/login-background.webp")', page)
         self.assertNotIn("remembered-username", page)
         self.assertIn("MAJESTIC RP · USSS ROLEPLAY ENVIRONMENT ONLY", page)
-        self.assertIn("localStorage.setItem(rememberedUsernameKey, username)", page)
+        self.assertNotIn('rememberedUsernameKey', page)
         self.assertNotIn("remembered-password", page)
         self.assertIn("PUBLIC_SIGNUP_STATUS", installer)
         self.assertIn('test "$PUBLIC_SIGNUP_STATUS" = "404"', installer)
