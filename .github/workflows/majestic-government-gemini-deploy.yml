@@ -282,6 +282,72 @@ jobs:
                   print("MAJESTIC_TASK_INSTRUCTION_PROBE_ERROR=" + str(exc)[:180])
           PY
 
+      - name: Inspect real wanted-card Static values returned by VDS API
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e ssh -p "$VPS_SSH_PORT" -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" -o PreferredAuthentications=password -o PubkeyAuthentication=no -o ConnectTimeout=10 -o LogLevel=ERROR "root@$VPS_HOST" 'set -Eeuo pipefail; export PYTHONPATH=/opt/majestic-government; runuser -u majestic-government --preserve-environment -- /opt/majestic-government/venv/bin/python -' <<'PY'
+          import json
+          import api
+
+          handler = api.Handler.__new__(api.Handler)
+          response_cases = handler.wanted_case_rows()
+          print("MAJESTIC_WANTED_API_CARD_COUNT=" + str(len(response_cases)))
+          for card in response_cases[:25]:
+              case_id = int(card.get("id") or 0)
+              analysis = card.get("analysis") if isinstance(card.get("analysis"), dict) else {}
+              people = analysis.get("persons") if isinstance(analysis.get("persons"), list) else []
+              with api.connect_db() as db:
+                  event = db.execute(
+                      """SELECT instruction_text FROM discord_intake_events
+                         WHERE wanted_case_id = ? AND instruction_text <> ''
+                         ORDER BY created_at DESC, rowid DESC LIMIT 1""",
+                      (case_id,),
+                  ).fetchone()
+                  row = db.execute(
+                      "SELECT description, analysis_json FROM wanted_cases WHERE id = ?",
+                      (case_id,),
+                  ).fetchone()
+                  documents = db.execute(
+                      """SELECT d.document_name, d.document_storage_name
+                         FROM wanted_case_documents d WHERE d.wanted_case_id = ?""",
+                      (case_id,),
+                  ).fetchall()
+              discord_text = str(
+                  (event["instruction_text"] if event else "")
+                  or (row["description"] if row else "")
+                  or ""
+              )
+              doc_texts = []
+              for document in documents:
+                  filename = str(document["document_storage_name"] or "")
+                  if filename and api.Path(filename).name == filename:
+                      path = api.TASK_DOCUMENTS_PATH / filename
+                      if path.is_file() and path.suffix.lower() in {".txt", ".md"}:
+                          try:
+                              doc_texts.append(path.read_text(encoding="utf-8", errors="replace")[:200000])
+                          except OSError:
+                              pass
+              for person in people:
+                  if not isinstance(person, dict):
+                      continue
+                  name = str(person.get("fullName") or "").strip()
+                  extracted = api.extract_wanted_static_ids_for_person(
+                      discord_text, "\n".join(doc_texts), name,
+                      allow_single_global_static=(len(people) == 1),
+                  )
+                  print(
+                      "MAJESTIC_WANTED_STATIC_CARD="
+                      + str(case_id) + "|"
+                      + name[:90]
+                      + "|api=" + (str(person.get("staticId") or "") or "-")
+                      + "|source=" + (",".join(extracted) or "-")
+                      + "|event=" + str(bool(event)).lower()
+                      + "|source_chars=" + str(len(discord_text))
+                  )
+          PY
+
       - name: Verify public portal and protected routes
         shell: bash
         run: |
