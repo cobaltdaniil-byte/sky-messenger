@@ -6245,14 +6245,14 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             self.send_json(404, {"error": "Исходный документ розыска временно недоступен."})
             return
-        safe_name = str(row["document_name"]).replace("\\r", "").replace("\\n", "").replace('"', "'")
+        safe_name = str(row["document_name"]).replace("\r", "").replace("\n", "").replace('"', "'")
         encoded_name = urllib.parse.quote(safe_name, safe="")
         mime_type = str(row["document_mime_type"] or "application/octet-stream")
         disposition = "inline" if mime_type.startswith(("application/pdf", "image/", "text/plain")) else "attachment"
         self.send_response(200)
         self.send_header("Content-Type", mime_type)
         self.send_header("Content-Length", str(len(payload)))
-        self.send_header("Content-Disposition", disposition + "; filename=\\"document\\"; filename*=UTF-8''" + encoded_name)
+        self.send_header("Content-Disposition", disposition + '; filename="document"; filename*=UTF-8\'\'" + encoded_name)
         self.send_header("Cache-Control", "no-store, private")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "same-origin")
@@ -8804,7 +8804,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self.send_json(200, {"cases": self.wanted_case_rows()})
             return
-        admin_wanted_document_match = re.fullmatch(r"/api/admin/wanted/(\\d+)/documents/(\\d+)", path)
+        admin_wanted_document_match = re.fullmatch(r"/api/admin/wanted/(\d+)/documents/(\d+)", path)
         if admin_wanted_document_match:
             if not self.require_admin():
                 return
