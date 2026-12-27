@@ -2965,6 +2965,50 @@ class Tests(unittest.TestCase):
                 self.assertTrue(service._task_instruction_recipient_has_confirmed_identity(recipient))
 
 
+    def test_general_prosecutor_discord_user_mention_maps_to_kez_orlov(self):
+        mention = "<@893205281050353704>"
+        instruction = "Кому направлено: " + mention
+        grounded = service._extract_grounded_task_notice_recipients([
+            {
+                "name": "Основное поручение сотруднику из Discord",
+                "text": instruction,
+            },
+        ])
+        self.assertEqual(len(grounded), 1)
+        self.assertEqual(grounded[0]["name"], "Kez Orlov")
+        self.assertEqual(grounded[0]["role"], "discord_role_contact")
+        self.assertEqual(grounded[0]["contactKey"], "general_prosecutor")
+        self.assertEqual(grounded[0]["contactNumber"], "27913542")
+        self.assertIn(mention, grounded[0]["evidence"])
+        self.assertTrue(service._task_instruction_recipient_has_confirmed_identity(grounded[0]))
+
+        with (
+            mock.patch.object(service, "GEMINI_ENABLED", True),
+            mock.patch.object(service, "GEMINI_API_KEY", "test-gemini-key"),
+            mock.patch.object(service, "SAMBANOVA_API_KEY", ""),
+            mock.patch.object(service, "GROQ_API_KEY", "test-groq-key"),
+            mock.patch.object(service, "LOCAL_LLM_ENABLED", False),
+            mock.patch.object(
+                service,
+                "_open_provider_request",
+                side_effect=RuntimeError("provider unavailable"),
+            ) as provider_request,
+        ):
+            result = service._call_task_instruction_model(
+                "Тестовое поручение",
+                "",
+                [],
+                primary_instruction=instruction,
+            )
+
+        self.assertEqual(provider_request.call_count, 2)
+        self.assertEqual(result["provider"], "source-rule")
+        self.assertEqual([item["name"] for item in result["recipients"]], ["Kez Orlov"])
+        self.assertEqual(result["recipients"][0]["contactKey"], "general_prosecutor")
+        self.assertEqual(result["recipients"][0]["contactNumber"], "27913542")
+        self.assertIn(mention, result["recipients"][0]["evidence"])
+
+
     def test_instruction_source_rule_fallback_preserves_general_prosecutor_after_revalidation(self):
         instruction = "Кому направлено: Генеральному прокурору."
         with (
