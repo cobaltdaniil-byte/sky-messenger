@@ -2965,6 +2965,40 @@ class Tests(unittest.TestCase):
                 self.assertTrue(service._task_instruction_recipient_has_confirmed_identity(recipient))
 
 
+    def test_instruction_source_rule_fallback_preserves_general_prosecutor_after_revalidation(self):
+        instruction = "Кому направлено: Генеральному прокурору."
+        with (
+            mock.patch.object(service, "GEMINI_ENABLED", True),
+            mock.patch.object(service, "GEMINI_API_KEY", "test-gemini-key"),
+            mock.patch.object(service, "SAMBANOVA_API_KEY", ""),
+            mock.patch.object(service, "GROQ_API_KEY", "test-groq-key"),
+            mock.patch.object(service, "LOCAL_LLM_ENABLED", False),
+            mock.patch.object(
+                service,
+                "_open_provider_request",
+                side_effect=RuntimeError("provider unavailable"),
+            ) as provider_request,
+        ):
+            result = service._call_task_instruction_model(
+                "Тестовое поручение",
+                "",
+                [],
+                primary_instruction=instruction,
+            )
+
+        self.assertIsNotNone(result)
+        self.assertEqual(result["provider"], "source-rule")
+        self.assertEqual(provider_request.call_count, 2)
+        self.assertEqual(len(result["recipients"]), 1)
+        recipient = result["recipients"][0]
+        self.assertEqual(recipient["name"], "Kez Orlov")
+        self.assertEqual(recipient["role"], "discord_role_contact")
+        self.assertEqual(recipient["contactKey"], "general_prosecutor")
+        self.assertEqual(recipient["contactNumber"], "27913542")
+        self.assertIn("Кому направлено", recipient["evidence"])
+        self.assertTrue(service._task_instruction_recipient_has_confirmed_identity(recipient))
+
+
         # A same-name model/Discord recipient without directory metadata must
         # never suppress the authoritative mapped role contact.
         mapped = service._extract_grounded_task_notice_recipients([
