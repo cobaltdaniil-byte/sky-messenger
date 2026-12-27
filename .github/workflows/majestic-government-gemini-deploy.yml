@@ -196,7 +196,7 @@ jobs:
               print("MAJESTIC_AUTH_SMOKE_TEST_ACCOUNTS_CLEANED", flush=True)
           PY
 
-      - name: Probe cached Discord task instruction analysis on VDS
+      - name: Create and verify task instruction analysis on VDS
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -243,12 +243,6 @@ jobs:
               task_id, user_id, has_cache = selected
               print("MAJESTIC_TASK_INSTRUCTION_PROBE_TASK_ID=" + str(task_id))
               print("MAJESTIC_TASK_INSTRUCTION_PROBE_HAS_CACHE=" + str(has_cache).lower())
-              original_model = api._call_task_instruction_model
-              class ProbeBlocked(RuntimeError):
-                  pass
-              def block_model_call(*args, **kwargs):
-                  raise ProbeBlocked("production probe blocked a fresh AI call")
-              api._call_task_instruction_model = block_model_call
               try:
                   handler = api.Handler.__new__(api.Handler)
                   result = handler.get_or_create_task_instruction_analysis(task_id, user_id, force=False)
@@ -265,19 +259,18 @@ jobs:
                       has_role = any(
                           isinstance(item, dict)
                           and item.get("role") == "discord_role_contact"
-                          and item.get("contactKey") == "general_prosecutor"
-                          and str(item.get("contactNumber") or "") == "27913542"
+                          and (item.get("contactKey") or item.get("contact_key")) == "general_prosecutor"
+                          and str(item.get("contactNumber") or item.get("contact_number") or item.get("number") or "") == "27913542"
                           for item in recipients
                       )
-                      print("MAJESTIC_TASK_INSTRUCTION_PROBE_RESULT=" + ("cache_hit" if result.get("cached") else "fresh_analysis"))
+                      print("MAJESTIC_TASK_INSTRUCTION_PROBE_RESULT=" + ("cache_hit" if result.get("cached") else "analysis_created"))
+                      print("MAJESTIC_TASK_INSTRUCTION_PROBE_PROVIDER=" + str(analysis.get("provider") or "unknown"))
                       print("MAJESTIC_TASK_INSTRUCTION_PROBE_KEZ_ORLOV=" + str(has_name).lower())
                       print("MAJESTIC_TASK_INSTRUCTION_PROBE_GENERAL_PROSECUTOR_ROLE=" + str(has_role).lower())
               except Exception as exc:
                   print("MAJESTIC_TASK_INSTRUCTION_PROBE_RESULT=error")
                   print("MAJESTIC_TASK_INSTRUCTION_PROBE_ERROR_TYPE=" + type(exc).__name__)
                   print("MAJESTIC_TASK_INSTRUCTION_PROBE_ERROR=" + str(exc)[:180])
-              finally:
-                  api._call_task_instruction_model = original_model
           PY
 
       - name: Verify public portal and protected routes
