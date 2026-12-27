@@ -1231,6 +1231,7 @@ class Tests(unittest.TestCase):
         self.assertIn("MAJESTIC RP · USSS ROLEPLAY ENVIRONMENT ONLY", page)
         self.assertNotIn('rememberedUsernameKey', page)
         self.assertNotIn("remembered-password", page)
+        self.assertIn("obsolete remember-device control", installer)
         self.assertIn("PUBLIC_SIGNUP_STATUS", installer)
         self.assertIn('test "$PUBLIC_SIGNUP_STATUS" = "404"', installer)
         self.assertIn('id="registerForm"', installer)

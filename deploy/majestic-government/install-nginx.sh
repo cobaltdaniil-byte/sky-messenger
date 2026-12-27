@@ -1203,7 +1203,10 @@ if grep -Fq 'id="registerForm"' /tmp/majestic-gov-public-smoke.html; then
 fi
 grep -Fq 'Username or Badge ID' /tmp/majestic-gov-public-smoke.html
 grep -Fq 'Password' /tmp/majestic-gov-public-smoke.html
-grep -Fq 'id="rememberLogin"' /tmp/majestic-gov-public-smoke.html
+if grep -Fq 'id="rememberLogin"' /tmp/majestic-gov-public-smoke.html; then
+  echo "Deployment stopped: obsolete remember-device control is still present." >&2
+  exit 37
+fi
 grep -Fq 'MAJESTIC RP · USSS ROLEPLAY ENVIRONMENT ONLY' /tmp/majestic-gov-public-smoke.html
 grep -Fq 'url("/login-background.webp")' /tmp/majestic-gov-public-smoke.html
 curl --noproxy '*' -4 -fsS --max-time 20 --resolve "$GOV_DOMAIN:443:$GOV_IPV4" "https://$GOV_DOMAIN/login-background.webp" -o /tmp/majestic-gov-login-background.webp
