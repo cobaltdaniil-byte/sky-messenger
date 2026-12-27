@@ -4247,10 +4247,27 @@ class Tests(unittest.TestCase):
             ["215267"],
         )
 
-        status, result = self.call("/api/wanted")
+        extraction_calls = []
+        original_extractor = service.extract_wanted_static_ids_for_person
+
+        def capture_extraction(*args, **kwargs):
+            extracted = original_extractor(*args, **kwargs)
+            extraction_calls.append((args, kwargs, extracted))
+            return extracted
+
+        with mock.patch.object(
+            service, "extract_wanted_static_ids_for_person", side_effect=capture_extraction
+        ):
+            status, result = self.call("/api/wanted")
         self.assertEqual(status, 200, result)
         card = next(item for item in result["cases"] if int(item["id"]) == case_id)
         self.assertEqual(card["analysis"]["persons"][0]["fullName"], "Floyd Might")
+        matching_calls = [
+            entry for entry in extraction_calls
+            if len(entry[0]) >= 3 and entry[0][2] == "Floyd Might"
+        ]
+        self.assertTrue(matching_calls, extraction_calls)
+        self.assertEqual(matching_calls[-1][2], ["215267"], matching_calls[-1])
         self.assertEqual(card["analysis"]["persons"][0]["staticId"], "215267")
 
 
