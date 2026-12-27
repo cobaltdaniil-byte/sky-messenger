@@ -2070,7 +2070,7 @@ def _is_verified_discord_role_contact(item: dict, source: str, name: str) -> boo
     if not evidence or evidence not in normalized_source:
         return False
     explicit_addressee_label = re.compile(
-        r"(?:кому\s+(?:направлено|направить|адресовано)|уведы|уведомления\s+кому|адресаты|получатели)\s*[:：—–-]?",
+        r"(?:кому(?:\s+(?:направлено|направить|адресовано))?|уведы|уведомления\s+кому|адресаты|получатели)\s*[:：—–-]?",
         re.IGNORECASE,
     )
     if not explicit_addressee_label.search(evidence):
@@ -2134,6 +2134,21 @@ def _task_instruction_recipient_has_confirmed_identity(item: dict) -> bool:
     name_is_grounded = _contains_person_name(evidence, name) or _contains_person_name(identity_evidence, name)
     if item.get("explicitTaskField") is True:
         return _contains_person_name(evidence, name)
+    if str(item.get("role") or "") == "discord_role_contact":
+        contact_key = str(item.get("contact_key") or item.get("contactKey") or "").strip()
+        contact = NOTIFICATION_CONTACTS.get(contact_key)
+        explicit_addressee_label = re.compile(
+            r"(?:кому(?:\s+(?:направлено|направить|адресовано))?|уведы|"
+            r"уведомления\s+кому|адресаты|получатели)\s*[:：—–-]?",
+            re.IGNORECASE,
+        )
+        return bool(
+            contact
+            and _normalized_person_name_key(name) == _normalized_person_name_key(contact.get("name", ""))
+            and explicit_addressee_label.search(evidence)
+            and re.search(str(contact.get("role_pattern") or r"(?!)"), evidence, re.IGNORECASE)
+            and not re.search(r"(?:\bне|\bкроме|за\s+исключением)\s*$", evidence, re.IGNORECASE)
+        )
     has_notice_verb = bool(re.search(
         r"(?:увед|извест|извещ|оповест|информ|предупреж|направ|отправ|вруч|сообщ|переда|довести\s+до\s+сведени)", evidence, re.IGNORECASE
     ))
@@ -2943,7 +2958,7 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
     # configured person for that role. The field itself is explicit recipient
     # evidence even though the person's name is stored in the contact directory.
     addressee_field_re = re.compile(
-        r"(?:кому\s+(?:направлено|направить|адресовано)|уведы|уведомления\s+кому|адресаты|получатели)\s*[:：—–-]?\s*",
+        r"(?:кому(?:\s+(?:направлено|направить|адресовано))?|уведы|уведомления\s+кому|адресаты|получатели)\s*[:：—–-]?\s*",
         re.IGNORECASE,
     )
     for primary_index in primary_instruction_indexes:
