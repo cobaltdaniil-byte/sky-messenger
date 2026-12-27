@@ -202,7 +202,8 @@ jobs:
               raise SystemExit("Legal corpus is missing detention-related legal articles: " + repr(required_refs - refs))
           required_home = [
               'id="authScreen"', 'id="loginForm"',
-              'Введите логин и пароль, выданные администратором.',
+              'Username or Badge ID', 'Password', 'id="rememberLogin"',
+              'data:image/webp;base64,', 'USSS · GOVERNMENT GATEWAY',
               'data-view="constitution"', 'data-view="procedural"', 'data-view="ethics"',
               'data-view="usss"', 'data-view="criminal"',
               'data-view="administrative"', 'data-view="assistant"', 'id="assistantLegalValidation"', 'id="assistantLegalRelationships"',
