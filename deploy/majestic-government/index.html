@@ -2347,7 +2347,59 @@
       body:not(.has-session) .auth-crest { width: 54px; height: 54px; flex-basis: 54px; }
     }
 
-  </style>
+  
+/* Final reference-layout override: the photographic background is a separately served WebP asset. */
+body:not(.has-session){
+  min-height:100vh; color-scheme:dark; color:#eef3fa; background-color:#07111d;
+  background-image:
+    linear-gradient(90deg,rgba(4,9,16,.055) 0%,rgba(4,9,16,.12) 54%,rgba(4,9,16,.34) 100%),
+    linear-gradient(0deg,rgba(3,8,15,.16),rgba(3,8,15,.06)),
+    url("/login-background.webp");
+  background-repeat:no-repeat; background-size:cover; background-position:center center; background-attachment:fixed;
+}
+body:not(.has-session) .auth-screen{
+  position:relative; isolation:isolate; display:flex; align-items:center; justify-content:flex-end;
+  width:100%; min-height:100vh; min-height:100svh; margin:0;
+  padding:clamp(24px,5vh,46px) clamp(36px,7.3vw,108px);
+}
+body:not(.has-session) .auth-card{
+  display:flex; flex-direction:column; width:334px; min-height:422px; max-width:100%;
+  padding:27px 28px 20px; border:1px solid rgba(151,174,198,.38); border-radius:12px;
+  background:linear-gradient(145deg,rgba(16,25,38,.96),rgba(23,30,41,.94)); color:#edf3fa;
+  box-shadow:0 22px 64px rgba(0,0,0,.48),inset 0 1px 0 rgba(255,255,255,.07); backdrop-filter:blur(16px);
+}
+body:not(.has-session) .auth-brand{display:flex;align-items:center;gap:14px;margin:0 0 20px;padding:0 0 18px;border-bottom:1px solid rgba(154,174,197,.2)}
+body:not(.has-session) .auth-brand-name{color:#f5f7fb;font-size:17px;font-weight:850;line-height:1.17;letter-spacing:.01em}
+body:not(.has-session) .auth-brand-sub{margin-top:5px;color:#a7b3c2;font-size:9px;font-weight:550;letter-spacing:.075em}
+body:not(.has-session) .auth-form{display:grid;gap:12px}
+body:not(.has-session) .auth-form .field{display:grid;gap:6px;min-width:0}
+body:not(.has-session) .auth-form label{margin:0;color:#d3dce7;font-size:10px;font-weight:500;line-height:1.3}
+body:not(.has-session) .auth-form input:not([type="checkbox"]){
+  width:100%;min-height:39px;padding:0 11px;border:1px solid rgba(142,164,190,.34);border-radius:6px;
+  background:rgba(67,74,86,.62);color:#f3f6fb;font:inherit;font-size:12px;outline:none;
+  box-shadow:inset 0 1px 2px rgba(0,0,0,.16)
+}
+body:not(.has-session) .auth-form input:not([type="checkbox"]):focus{border-color:rgba(123,170,223,.92);background:rgba(57,72,91,.78);box-shadow:0 0 0 2px rgba(71,130,195,.23)}
+body:not(.has-session) .auth-form input::placeholder{color:#8190a3}
+body:not(.has-session) .auth-submit{
+  min-height:39px;margin-top:2px;padding:0 14px;border:1px solid rgba(110,160,207,.5);border-radius:6px;
+  color:#f4f7fb;background:linear-gradient(180deg,#24558a,#173f6e);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.13),0 4px 11px rgba(0,0,0,.16);
+  font-size:10px;font-weight:750;letter-spacing:.08em;text-transform:uppercase
+}
+body:not(.has-session) .auth-remember{display:flex;align-items:center;gap:8px;margin-top:0;color:#c1cad6;font-size:10px;line-height:1.4;cursor:pointer}
+body:not(.has-session) .auth-remember input{width:14px;height:14px;flex:0 0 14px;margin:0;accent-color:#4a78a8}
+body:not(.has-session) .auth-feedback{min-height:17px;margin:7px 0 0;color:#ff9eae;font-size:10px;line-height:1.45}
+body:not(.has-session) .auth-footnote{margin:auto 0 0;padding-top:15px;border-top:1px solid rgba(154,174,197,.19);color:#8997aa;font-size:8px;line-height:1.5;letter-spacing:.08em;text-align:center}
+@media(max-width:760px){
+  body:not(.has-session){background-position:34% center;background-attachment:scroll;background-image:linear-gradient(90deg,rgba(4,9,16,.25),rgba(4,9,16,.50)),linear-gradient(0deg,rgba(3,8,15,.22),rgba(3,8,15,.12)),url("/login-background.webp")}
+  body:not(.has-session) .auth-screen{justify-content:center;padding:24px 18px}
+  body:not(.has-session) .auth-card{width:min(390px,100%)}
+}
+@media(max-width:420px){body:not(.has-session) .auth-card{padding:23px 21px 19px}body:not(.has-session) .auth-crest{width:56px;height:56px;flex-basis:56px}body:not(.has-session) .auth-brand-name{font-size:14px}}
+@media(max-height:620px) and (min-width:761px){body:not(.has-session) .auth-screen{padding-top:18px;padding-bottom:18px}body:not(.has-session) .auth-card{min-height:390px;padding-top:20px;padding-bottom:17px}}
+
+</style>
 </head>
 <body>
     <section class="auth-screen" id="authScreen" aria-label="MAJESTIC GOVERNMENT USSS roleplay sign in">

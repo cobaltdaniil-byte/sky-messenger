@@ -74,6 +74,17 @@ jobs:
           ship "$RUNNER_TEMP/provider.env" /tmp/majestic-groq.env
           ship "$RUNNER_TEMP/discord-bot.env" /tmp/majestic-discord-bot.env
           ship deploy/majestic-government/discord_intake.py /tmp/majestic-government-discord-intake.py
+          cat deploy/majestic-government/login-background.part01.b64 deploy/majestic-government/login-background.part02.b64 deploy/majestic-government/login-background.part03.b64 deploy/majestic-government/login-background.part04.b64 deploy/majestic-government/login-background.part05.b64 deploy/majestic-government/login-background.part06.b64 deploy/majestic-government/login-background.part07.b64 deploy/majestic-government/login-background.part08.b64 deploy/majestic-government/login-background.part09.b64 deploy/majestic-government/login-background.part10.b64 deploy/majestic-government/login-background.part11.b64 deploy/majestic-government/login-background.part12.b64 deploy/majestic-government/login-background.part13.b64 > "$RUNNER_TEMP/majestic-government-login-background.b64"
+          base64 --decode "$RUNNER_TEMP/majestic-government-login-background.b64" > "$RUNNER_TEMP/majestic-government-login-background.webp"
+          python3 - "$RUNNER_TEMP/majestic-government-login-background.webp" <<'PY'
+          from pathlib import Path
+          import sys
+          image = Path(sys.argv[1]).read_bytes()
+          if len(image) < 8000 or image[:4] != b"RIFF" or image[8:12] != b"WEBP":
+              raise SystemExit("Login background is not a complete WebP image.")
+          print("MAJESTIC_LOGIN_BACKGROUND_BYTES=" + str(len(image)))
+          PY
+          ship "$RUNNER_TEMP/majestic-government-login-background.webp" /tmp/majestic-government-login-background.webp
           ship deploy/majestic-government/index.html /tmp/majestic-government-index.html
           ship deploy/majestic-government/admin.html /tmp/majestic-government-admin.html
           ship deploy/majestic-government/majestic-ai.js /tmp/majestic-government-ai.js

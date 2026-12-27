@@ -1225,7 +1225,7 @@ class Tests(unittest.TestCase):
         self.assertIn('label for="loginPassword">Password', page)
         self.assertIn('id="rememberLogin"', page)
         self.assertIn("body:not(.has-session) .auth-screen", page)
-        self.assertIn("data:image/webp;base64,", page)
+        self.assertIn('url("/login-background.webp")', page)
         self.assertIn("MAJESTIC RP · USSS ROLEPLAY ENVIRONMENT ONLY", page)
         self.assertIn("localStorage.setItem(rememberedUsernameKey, username)", page)
         self.assertNotIn("remembered-password", page)
