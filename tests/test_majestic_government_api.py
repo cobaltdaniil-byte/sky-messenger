@@ -2098,6 +2098,10 @@ class Tests(unittest.TestCase):
         self.assertIn('name: "Turik Cardero"', page)
         self.assertIn("...getExplicitDiscordNoticeRecipientCandidates(result)", page)
         self.assertIn("обжалование|примечание|дополнительно", page)
+        self.assertIn(r'(?<![\w])', page)
+        self.assertIn(r'\s*[:：=—–-]?\s*', page)
+        self.assertIn(r'\n\s*(?:обжалование|примечание|дополнительно)\b', page)
+        self.assertNotIn(r'(?<![\\w])', page)
 
     def test_task_notice_cards_reject_unqualified_names_from_discord_and_documents(self):
         page = (pathlib.Path(__file__).resolve().parents[1]
