@@ -2631,6 +2631,129 @@ class Tests(unittest.TestCase):
         self.assertIn("ответчика", michael["evidence"].lower())
         self.assertIn("defendant", michael["identityEvidence"].lower())
 
+    def test_instruction_analysis_migrates_legacy_cache_when_discord_messages_are_aggregated(self):
+        employee, _ = self.seed_pending_user()
+        bootstrap_status, _ = self.bootstrap()
+        self.assertEqual(bootstrap_status, 201)
+        user_id = self.approve_registered_user(employee)
+        description = "Ознакомьтесь с приложенным судебным документом."
+        status, created = self.call("/api/admin/tasks", {
+            "title": "SC 811/08",
+            "description": description,
+            "files": [{
+                "documentName": "SC-811-08.txt",
+                "fileBase64": base64.b64encode(b"SC 811/08").decode("ascii"),
+            }],
+            "assignToAll": False,
+            "userIds": [user_id],
+        })
+        self.assertEqual(status, 201, created)
+        task_id = created["task"]["id"]
+
+        self.cookies = {}
+        login_status, login = self.call("/api/auth/login", {
+            "username": employee["username"], "password": employee["password"]
+        })
+        self.assertEqual(login_status, 200, login)
+
+        source_documents = [{
+            "name": "SC-811-08.png",
+            "text": (
+                "SUPREME COURT. SC/811/08. Определение Верховного суда "
+                "от 23.12.2026. Дело SC 811/08."
+            ),
+        }]
+        save_status, saved = self.call(f"/api/tasks/{task_id}/analysis", {
+            "analysis": {
+                "documentsRead": 1,
+                "documentsTotal": 1,
+                "parsed": {"caseNumber": "SC 811/08", "actNumber": "SC-811-08"},
+                "recipients": [],
+                "officeContacts": [],
+                "sourceDocuments": source_documents,
+                "ocrVersion": "integration-test",
+            }
+        })
+        self.assertEqual(save_status, 200, saved)
+
+        earlier_instruction = "Кому направлено: Генеральному прокурору."
+        latest_instruction = "Дополнение к тому же заданию: судебный документ приложен."
+        with service.connect_db() as db:
+            db.execute(
+                """INSERT INTO discord_intake_events
+                   (channel_id, message_id, task_id, wanted_case_id, instruction_text,
+                    status, error_message, created_at, updated_at)
+                   VALUES (?, ?, ?, NULL, ?, 'completed', '', ?, ?)""",
+                ("1585660264290717726", "700000000000001", task_id,
+                 earlier_instruction, 100, 100),
+            )
+            db.execute(
+                """INSERT INTO discord_intake_events
+                   (channel_id, message_id, task_id, wanted_case_id, instruction_text,
+                    status, error_message, created_at, updated_at)
+                   VALUES (?, ?, ?, NULL, ?, 'completed', '', ?, ?)""",
+                ("1585660264290717726", "700000000000002", task_id,
+                 latest_instruction, 200, 200),
+            )
+            task_row = db.execute(
+                "SELECT title, description FROM staff_tasks WHERE id = ?", (task_id,)
+            ).fetchone()
+            ocr_row = db.execute(
+                "SELECT analysis_json FROM staff_task_notice_analyses WHERE task_id = ?",
+                (task_id,),
+            ).fetchone()
+            archived_sources = json.loads(ocr_row["analysis_json"])["sourceDocuments"]
+            # This is the exact hash contract used by the old single-message code.
+            legacy_identity = {
+                "title": str(task_row["title"] or ""),
+                "description": str(task_row["description"] or ""),
+                "sourceDocuments": archived_sources,
+                "discordInstruction": latest_instruction,
+            }
+            legacy_hash = hashlib.sha256(
+                json.dumps(legacy_identity, ensure_ascii=False, sort_keys=True).encode("utf-8")
+            ).hexdigest()
+            old_analysis = {
+                "summary": "Проверенный ранее разбор поручения USSS.",
+                "actions": [],
+                "recipients": [],
+                "uncertainties": [],
+            }
+            db.execute(
+                """INSERT INTO staff_task_instruction_analyses
+                   (task_id, source_hash, analysis_json, created_at, created_by)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (task_id, legacy_hash,
+                 json.dumps(old_analysis, ensure_ascii=False, separators=(",", ":")),
+                 1234567890, user_id),
+            )
+
+        # A legacy cache must be repaired and migrated deterministically even
+        # when every live model provider is unavailable/rate-limited.
+        with mock.patch.object(
+            service, "_call_task_instruction_model",
+            side_effect=AssertionError("The compatible legacy cache should be reused."),
+        ):
+            result_status, result = self.call(
+                f"/api/tasks/{task_id}/instruction-analysis", {"refresh": False}
+            )
+        self.assertEqual(result_status, 200, result)
+        self.assertTrue(result.get("cached"))
+        kez = next(
+            item for item in result["analysis"]["recipients"]
+            if item["name"] == "Kez Orlov"
+        )
+        self.assertEqual(kez["role"], "discord_role_contact")
+        self.assertEqual(kez["contactKey"], "general_prosecutor")
+        self.assertEqual(kez["contactNumber"], "27913542")
+
+        with service.connect_db() as db:
+            migrated = db.execute(
+                "SELECT source_hash FROM staff_task_instruction_analyses WHERE task_id = ?",
+                (task_id,),
+            ).fetchone()
+        self.assertNotEqual(migrated["source_hash"], legacy_hash)
+
     def test_dc828_04_does_not_notify_a_prosecutor_merely_mentioned_in_the_order(self):
         source_text = (
             "ОПРЕДЕЛЕНИЕ № DC-828-04. Дело № DC-828. "
