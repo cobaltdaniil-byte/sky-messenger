@@ -201,7 +201,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           export SSHPASS="$VPS_ROOT_PASSWORD"
-          sshpass -e ssh -p "$VPS_SSH_PORT" -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" -o PreferredAuthentications=password -o PubkeyAuthentication=no -o ConnectTimeout=10 -o LogLevel=ERROR "root@$VPS_HOST" 'set -Eeuo pipefail; runuser -u majestic-government -- env PYTHONPATH=/opt/majestic-government /opt/majestic-government/venv/bin/python -' <<'PY'
+          sshpass -e ssh -p "$VPS_SSH_PORT" -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" -o PreferredAuthentications=password -o PubkeyAuthentication=no -o ConnectTimeout=10 -o LogLevel=ERROR "root@$VPS_HOST" 'set -Eeuo pipefail; set -a; . /etc/majestic-government/groq.env; set +a; export PYTHONPATH=/opt/majestic-government; runuser -u majestic-government --preserve-environment -- /opt/majestic-government/venv/bin/python -' <<'PY'
           import json
           import api
 
