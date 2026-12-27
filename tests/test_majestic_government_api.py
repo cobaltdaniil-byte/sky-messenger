@@ -2083,7 +2083,9 @@ class Tests(unittest.TestCase):
         self.assertIn('String(item.contactKey || "") === "general_prosecutor"', page)
         self.assertIn('String(item.contactNumber || "") === "27913542"', page)
         self.assertIn('<@!?893205281050353704>', page)
-        self.assertIn('roleContact || explicitTaskField || primaryDiscordInstruction', page)
+        self.assertIn('String(item.role || "") === "discord_user_mention"', page)
+        self.assertIn('String(item.discordUserId || "") === "1127294398816862318"', page)
+        self.assertIn('roleContact || discordUserMention || explicitTaskField || primaryDiscordInstruction', page)
 
     def test_task_notice_cards_reject_unqualified_names_from_discord_and_documents(self):
         page = (pathlib.Path(__file__).resolve().parents[1]
@@ -3112,6 +3114,45 @@ class Tests(unittest.TestCase):
             },
         ])
         self.assertNotIn("Kez Orlov", {item["name"] for item in excluded})
+
+    def test_discord_user_mention_maps_turik_cardero_only_for_explicit_notice(self):
+        user_id = "1127294398816862318"
+        field_result = service._extract_grounded_task_notice_recipients([
+            {
+                "name": "Основное поручение сотруднику из Discord",
+                "text": "Кому направлено: <@" + user_id + ">",
+            },
+        ])
+        turik = next(item for item in field_result if item["name"] == "Turik Cardero")
+        self.assertEqual(turik["role"], "discord_user_mention")
+        self.assertEqual(turik["discordUserId"], user_id)
+        self.assertIn("<@" + user_id + ">", turik["evidence"])
+        self.assertTrue(service._task_instruction_recipient_has_confirmed_identity(turik))
+
+        direct_notice = service._extract_grounded_task_notice_recipients([
+            {
+                "name": "Основное поручение сотруднику из Discord",
+                "text": "Оповестить <@" + user_id + "> о результате рассмотрения.",
+            },
+        ])
+        self.assertIn("Turik Cardero", {item["name"] for item in direct_notice})
+
+        unrelated_mention = service._extract_grounded_task_notice_recipients([
+            {
+                "name": "Основное поручение сотруднику из Discord",
+                "text": "В исходном сообщении упоминается <@" + user_id + ">.",
+            },
+        ])
+        self.assertNotIn("Turik Cardero", {item["name"] for item in unrelated_mention})
+
+        excluded_mention = service._extract_grounded_task_notice_recipients([
+            {
+                "name": "Основное поручение сотруднику из Discord",
+                "text": "Кому: кроме <@" + user_id + ">.",
+            },
+        ])
+        self.assertNotIn("Turik Cardero", {item["name"] for item in excluded_mention})
+
 
     def test_sc811_03_discord_short_uwedy_includes_director_and_governor_names(self):
         discord_text = (
