@@ -4228,7 +4228,8 @@
           String(item.contactKey || "") === "general_prosecutor" &&
           String(item.contactNumber || "") === "27913542" &&
           /(?:кому(?:\s+(?:направлено|направить|адресовано))?|уведы|уведомления\s+кому|адресаты|получатели)\s*[:：—–-]?/iu.test(evidence) &&
-          /(?:генеральн\w*\s+прокурор\w*|генпрокурор\w*)/iu.test(evidence);
+          (/(?:генеральн\w*\s+прокурор\w*|генпрокурор\w*)/iu.test(evidence) ||
+            /<@!?893205281050353704>/u.test(evidence));
         const nameIsGrounded = roleContact ||
           evidence.toLocaleLowerCase("en-US").includes(keyName) ||
           identityEvidence.toLocaleLowerCase("en-US").includes(keyName);
