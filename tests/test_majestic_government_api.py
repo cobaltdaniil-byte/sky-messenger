@@ -2085,6 +2085,9 @@ class Tests(unittest.TestCase):
         self.assertIn('<@!?893205281050353704>', page)
         self.assertIn('String(item.role || "") === "discord_user_mention"', page)
         self.assertIn('String(item.discordUserId || "") === "1127294398816862318"', page)
+        self.assertIn('String(item.role || "") === "discord_role_mention"', page)
+        self.assertIn('const discordRoleGroups = recipients.filter(recipient =>', page)
+        self.assertIn('Должностные адресаты по Discord', page)
         self.assertIn('roleContact || discordUserMention || explicitTaskField || primaryDiscordInstruction', page)
 
     def test_task_notice_cards_reject_unqualified_names_from_discord_and_documents(self):
@@ -3184,6 +3187,55 @@ class Tests(unittest.TestCase):
         self.assertEqual(recipient["discordUserId"], user_id)
         self.assertTrue(service._task_instruction_recipient_has_confirmed_identity(recipient))
 
+
+
+    def test_sc811_08_full_addressee_field_keeps_kez_turik_and_usss_role_accounts(self):
+        discord_text = (
+            "Верховный суд уведомляет участников дела о вынесении итогового решения "
+            "по делу №811.\\n"
+            "Кому направлено\\n"
+            "Истцу Itto Divine -соо\\n"
+            "Ответчикам Walis Makleon и Ismail Immortal "
+            "<@368770151736279041> <@727666041504923738>\\n"
+            "Генеральному прокурору (Офису Генерального прокурора) "
+            "<@893205281050353704>\\n"
+            "Губернатору Sergi Cardero <@437892739007381504> "
+            "<@1127294398816862318>\\n"
+            "Директору FIB Nik Morn -соо\\n"
+            "Руководству Секретной службы США "
+            "(Директору USSS и его заместителям) "
+            "<@1409192239611252859> <@767052247837573161>\\n"
+            "Обжалование: решение может быть обжаловано."
+        )
+        recipients = service._extract_grounded_task_notice_recipients([{
+            "name": "Основное поручение сотруднику из Discord",
+            "text": discord_text,
+        }])
+        people = {item["name"]: item for item in recipients if item["kind"] == "person"}
+        groups = {item["name"]: item for item in recipients if item["kind"] == "group"}
+        self.assertIn("Kez Orlov", people)
+        self.assertIn("Turik Cardero", people)
+        self.assertEqual(people["Kez Orlov"]["contactKey"], "general_prosecutor")
+        self.assertEqual(people["Turik Cardero"]["discordUserId"], "1127294398816862318")
+        self.assertEqual(
+            set(groups),
+            {"Директор USSS", "Заместитель директора USSS"},
+        )
+        self.assertEqual(groups["Директор USSS"]["discordUserId"], "1409192239611252859")
+        self.assertEqual(groups["Заместитель директора USSS"]["discordUserId"], "767052247837573161")
+        self.assertTrue(all(
+            service._validate_task_instruction_analysis(
+                {"summary": "Проверка", "actions": [], "recipients": [item]},
+                discord_text,
+            )["recipients"]
+            for item in groups.values()
+        ))
+
+        unrelated = service._extract_grounded_task_notice_recipients([{
+            "name": "Основное поручение сотруднику из Discord",
+            "text": "В тексте упоминаются <@1409192239611252859> и <@767052247837573161>.",
+        }])
+        self.assertEqual(unrelated, [])
 
     def test_sc811_03_discord_short_uwedy_includes_director_and_governor_names(self):
         discord_text = (
