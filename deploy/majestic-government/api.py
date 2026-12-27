@@ -7403,6 +7403,14 @@ class Handler(BaseHTTPRequestHandler):
                    ORDER BY created_at DESC, rowid DESC""",
                 (task_id,),
             ).fetchall()
+            # Preserve the exact one-message lookup used by earlier releases so
+            # their saved analysis hashes can be migrated without rerunning AI.
+            discord_legacy_row = db.execute(
+                """SELECT instruction_text FROM discord_intake_events
+                   WHERE task_id = ? AND instruction_text <> ''
+                   ORDER BY created_at DESC LIMIT 1""",
+                (task_id,),
+            ).fetchone()
             cached = db.execute(
                 "SELECT source_hash, analysis_json, created_at FROM staff_task_instruction_analyses WHERE task_id = ?",
                 (task_id,),
@@ -7416,6 +7424,10 @@ class Handler(BaseHTTPRequestHandler):
             if str(row["instruction_text"] or "").strip()
         ))
         discord_instruction = "\n\n".join(discord_instruction_parts)[:10000]
+        legacy_discord_instruction = (
+            str(discord_legacy_row["instruction_text"] or "").strip()
+            if discord_legacy_row else ""
+        )
         source_documents = []
         if source_row:
             try:
@@ -7438,7 +7450,25 @@ class Handler(BaseHTTPRequestHandler):
         source_hash = hashlib.sha256(
             json.dumps(source_identity, ensure_ascii=False, sort_keys=True).encode("utf-8")
         ).hexdigest()
-        if cached and cached["source_hash"] == source_hash and not force:
+        # The previous release hashed only the latest Discord message. When
+        # several messages are now aggregated, the new hash differs even though
+        # the task, OCR and previously analysed latest message are unchanged.
+        # Recognize that legacy hash and migrate the cache after deterministic
+        # recipient repair, instead of requiring a fresh (possibly rate-limited) AI call.
+        legacy_source_identity = {
+            "title": str(task["title"] or ""),
+            "description": str(task["description"] or ""),
+            "sourceDocuments": source_documents,
+        }
+        if legacy_discord_instruction:
+            legacy_source_identity["discordInstruction"] = legacy_discord_instruction
+        legacy_source_hash = hashlib.sha256(
+            json.dumps(legacy_source_identity, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        ).hexdigest()
+        cached_hash_matches = bool(
+            cached and cached["source_hash"] in {source_hash, legacy_source_hash}
+        )
+        if cached_hash_matches and not force:
             try:
                 analysis = json.loads(cached["analysis_json"])
                 if isinstance(analysis, dict):
@@ -7479,8 +7509,9 @@ class Handler(BaseHTTPRequestHandler):
                     if analysis != original_cached_analysis and len(encoded.encode("utf-8")) <= 48_000:
                         with connect_db() as db:
                             db.execute(
-                                "UPDATE staff_task_instruction_analyses SET analysis_json = ? WHERE task_id = ?",
-                                (encoded, task_id),
+                                """UPDATE staff_task_instruction_analyses
+                                   SET source_hash = ?, analysis_json = ? WHERE task_id = ?""",
+                                (source_hash, encoded, task_id),
                             )
                     return {
                         "analysis": analysis,
