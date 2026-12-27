@@ -6618,6 +6618,19 @@ class Handler(BaseHTTPRequestHandler):
                    FROM wanted_case_documents WHERE wanted_case_id = ? ORDER BY id""",
                 (case_id,),
             ).fetchall()
+            discord_event = db.execute(
+                """SELECT instruction_text FROM discord_intake_events
+                   WHERE wanted_case_id = ? AND instruction_text <> ''
+                   ORDER BY created_at DESC, rowid DESC LIMIT 1""",
+                (case_id,),
+            ).fetchone()
+        # The dedicated intake-event row preserves the exact Discord source independently
+        # of the card title/metadata and is authoritative for person identity numbers.
+        discord_source_text = str(
+            (discord_event["instruction_text"] if discord_event else "")
+            or (case["description"] if case else "")
+            or ""
+        )
         if not case:
             raise ValueError("Запись розыска не найдена.")
         if not rows:
@@ -6702,7 +6715,7 @@ class Handler(BaseHTTPRequestHandler):
             "Для каждого исходного файла верни точное имя и полный распознанный текст в исходном порядке страниц. "
             "Не используй Markdown. Верни только JSON по предоставленной схеме. "
             "Служебное сообщение переславшего (если есть):\n"
-            + strip_wanted_routing_mentions(case["description"])[:10000]
+            + strip_wanted_routing_mentions(discord_source_text)[:10000]
         )
         parts = [{"text": prompt}]
         for path, name, mime_type in prepared:
@@ -6826,7 +6839,6 @@ class Handler(BaseHTTPRequestHandler):
         def clean_string(value, limit=2000):
             return str(value or "").strip()[:limit]
         raw_persons = model_result.get("persons")
-        discord_source_text = str(case["description"] or "")
         document_source_text = "\n".join(
             str(item.get("text") or "")
             for item in source_documents
@@ -6841,24 +6853,8 @@ class Handler(BaseHTTPRequestHandler):
                     clean_string(raw_person.get("fullName"), 180),
                     "",
                 )
-                raw_evidence_quotes = [
-                    clean_string(value, 1200)
-                    for value in (raw_person.get("evidenceQuotes") or [])[:12]
-                    if clean_string(value, 1200)
-                ]
-                person_identity_evidence = "\n".join(
-                    value for value in (
-                        *raw_evidence_quotes,
-                        clean_string(raw_person.get("identifyingDetails"), 1200),
-                    ) if value
-                )
-                # Use the model's source quotes only as extra per-person context.
-                # Explicit Static in the original Discord message remains authoritative;
-                # the quote can only help bind an ID-card/passport number to this named person.
                 person_static_ids = extract_wanted_static_ids_for_person(
-                    discord_source_text,
-                    "\n".join(value for value in (document_source_text, person_identity_evidence) if value),
-                    full_name,
+                    discord_source_text, document_source_text, full_name,
                     allow_single_global_static=(len(raw_persons) == 1),
                 )
                 static_id = person_static_ids[0] if len(person_static_ids) == 1 else ""
@@ -6891,7 +6887,11 @@ class Handler(BaseHTTPRequestHandler):
                     "reason": clean_string(raw_person.get("reason"), 2000),
                     "identifyingDetails": clean_string(raw_person.get("identifyingDetails"), 1200),
                     "usssActions": clean_string(raw_person.get("usssActions"), 2000),
-                    "evidenceQuotes": raw_evidence_quotes,
+                    "evidenceQuotes": [
+                        clean_string(value, 1200)
+                        for value in (raw_person.get("evidenceQuotes") or [])[:12]
+                        if clean_string(value, 1200)
+                    ],
                     "reviewNote": clean_string(raw_person.get("reviewNote"), 1200),
                 })
         raw_document_date = clean_string(raw_case.get("documentDate"), 80)
@@ -6920,7 +6920,7 @@ class Handler(BaseHTTPRequestHandler):
             "sourceProvider": "gemini",
             "sourceModel": used_model,
             "sourceFilesHash": source_hash,
-            "analysisVersion": "20261227-wanted-person-scoped-idcard-static-v2",
+            "analysisVersion": "20261227-original-discord-text-static-v3",
         }
         encoded = json.dumps(analysis, ensure_ascii=False, separators=(",", ":"))
         if len(encoded.encode("utf-8")) > MAX_TASK_ANALYSIS_BYTES:
@@ -7028,8 +7028,18 @@ class Handler(BaseHTTPRequestHandler):
                     for source in archived_sources
                     if isinstance(source, dict)
                 ] if isinstance(archived_sources, list) else []
+                discord_event = db.execute(
+                    """SELECT instruction_text FROM discord_intake_events
+                       WHERE wanted_case_id = ? AND instruction_text <> ''
+                       ORDER BY created_at DESC, rowid DESC LIMIT 1""",
+                    (int(row["id"]),),
+                ).fetchone()
                 discord_identity_text = "\n".join(
-                    [str(item.get("description") or ""), str(analysis.get("sourceMessageText") or "")]
+                    value for value in (
+                        str(discord_event["instruction_text"] if discord_event else ""),
+                        str(item.get("description") or ""),
+                        str(analysis.get("sourceMessageText") or ""),
+                    ) if value
                 )
                 document_identity_text = "\n".join(archived_texts)
                 people = analysis.get("persons")
