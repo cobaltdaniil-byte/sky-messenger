@@ -4193,7 +4193,7 @@ class TestMajesticEagleWatermark(unittest.TestCase):
         self.assertIn('"Ордер № "', page)
         self.assertIn('"СТАТЬИ:"', page)
         self.assertIn('"СРОК:"', page)
-        self.assertIn('"АКТИВЕН"', page)
+        self.assertIn('"ОСТАЛОСЬ "', page)
         self.assertIn('openButton.textContent = "▣  ОТКРЫТЬ ДЕЛО";', page)
         self.assertIn("function wantedAlertModels(cases)", page)
         self.assertIn("persons.forEach((person, personIndex)", page)
