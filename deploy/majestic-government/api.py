@@ -649,6 +649,7 @@ def extract_wanted_document_static_ids(source_text: object) -> list[str]:
     """Extract Static ID only from an explicitly labelled identity-card or passport number."""
     text_value = unicodedata.normalize("NFKC", str(source_text or ""))
     label = (
+        r"(?:(?:номер|number|no\.?)\s+)?"
         r"(?:"
         r"\bID\s*[- ]?\s*карт(?:а|ы|у|е|ой)?\b"
         r"|\bID\s*[- ]?card(?:\s*(?:number|no\.?))?\b"
@@ -815,7 +816,7 @@ def extract_wanted_document_static_ids_for_person(
         re.IGNORECASE,
     )
     identity_label_at_start = re.compile(
-        r"^\s*(?:ID\s*[- ]?\s*карт|ID\s*[- ]?\s*card|паспорт|passport)",
+        r"^\s*(?:(?:номер|number|no\.?)\s+)?(?:ID\s*[- ]?\s*карт|ID\s*[- ]?\s*card|паспорт|passport)",
         re.IGNORECASE,
     )
     for index, line in enumerate(lines):
@@ -839,14 +840,21 @@ def extract_wanted_document_static_ids_for_person(
 
 
 def extract_wanted_static_ids_for_person(
-    discord_source_text: object, document_source_text: object, full_name: object
+    discord_source_text: object,
+    document_source_text: object,
+    full_name: object,
+    allow_single_global_static: bool = False,
 ) -> list[str]:
-    """Prefer a person-specific Discord Static; otherwise use that person's ID-card/passport number."""
+    """Prefer an explicit Discord Static; otherwise use this person's ID-card/passport number."""
     discord_static_ids = extract_wanted_message_static_ids_for_person(
         discord_source_text, full_name
     )
     if discord_static_ids:
         return discord_static_ids
+    if allow_single_global_static:
+        global_discord_static_ids = extract_wanted_message_static_ids(discord_source_text)
+        if len(global_discord_static_ids) == 1:
+            return global_discord_static_ids
     identity_sources = (
         discord_source_text,
         document_source_text,
@@ -1096,7 +1104,7 @@ def wanted_source_fallback_analysis(
 
     for person in persons:
         person_static_ids = extract_wanted_static_ids_for_person(
-            text_value, "", person["fullName"]
+            text_value, "", person["fullName"], allow_single_global_static=(len(persons) == 1)
         )
         if len(person_static_ids) == 1:
             person["staticId"] = person_static_ids[0]
@@ -6834,7 +6842,8 @@ class Handler(BaseHTTPRequestHandler):
                     "",
                 )
                 person_static_ids = extract_wanted_static_ids_for_person(
-                    discord_source_text, document_source_text, full_name
+                    discord_source_text, document_source_text, full_name,
+                    allow_single_global_static=(len(raw_persons) == 1),
                 )
                 static_id = person_static_ids[0] if len(person_static_ids) == 1 else ""
                 if not re.fullmatch(
@@ -7022,7 +7031,8 @@ class Handler(BaseHTTPRequestHandler):
                             person["fullName"] = clean_name
                             identity_changed = True
                         person_static_ids = extract_wanted_static_ids_for_person(
-                            discord_identity_text, document_identity_text, clean_name
+                            discord_identity_text, document_identity_text, clean_name,
+                            allow_single_global_static=(len(people) == 1),
                         )
                         clean_static = person_static_ids[0] if len(person_static_ids) == 1 else ""
                         if str(person.get("staticId") or "") != clean_static:
