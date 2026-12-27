@@ -3154,6 +3154,37 @@ class Tests(unittest.TestCase):
         self.assertNotIn("Turik Cardero", {item["name"] for item in excluded_mention})
 
 
+    def test_instruction_source_rule_fallback_preserves_turik_discord_mention(self):
+        user_id = "1127294398816862318"
+        with (
+            mock.patch.object(service, "GEMINI_ENABLED", True),
+            mock.patch.object(service, "GEMINI_API_KEY", "test-gemini-key"),
+            mock.patch.object(service, "SAMBANOVA_API_KEY", ""),
+            mock.patch.object(service, "GROQ_API_KEY", "test-groq-key"),
+            mock.patch.object(service, "LOCAL_LLM_ENABLED", False),
+            mock.patch.object(
+                service,
+                "_open_provider_request",
+                side_effect=RuntimeError("provider unavailable"),
+            ) as provider_request,
+        ):
+            result = service._call_task_instruction_model(
+                "Тестовое поручение",
+                "",
+                [],
+                primary_instruction="Кому направлено: <@" + user_id + ">",
+            )
+
+        self.assertIsNotNone(result)
+        self.assertEqual(result["provider"], "source-rule")
+        self.assertEqual(provider_request.call_count, 2)
+        self.assertEqual([item["name"] for item in result["recipients"]], ["Turik Cardero"])
+        recipient = result["recipients"][0]
+        self.assertEqual(recipient["role"], "discord_user_mention")
+        self.assertEqual(recipient["discordUserId"], user_id)
+        self.assertTrue(service._task_instruction_recipient_has_confirmed_identity(recipient))
+
+
     def test_sc811_03_discord_short_uwedy_includes_director_and_governor_names(self):
         discord_text = (
             "Исковое заявление в Верховный суд: №811 Itto Divine против (VS) "
