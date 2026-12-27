@@ -6056,8 +6056,8 @@ def save_login_background(image_bytes: bytes, original_name: str) -> dict:
     image_format, content_type = validate_login_background(image_bytes)
     LOGIN_BACKGROUND_DIR.mkdir(parents=True, exist_ok=True, mode=0o750)
     image_path, metadata_path = login_background_paths()
-    safe_name = str(original_name or "").replace("\\\\", "/").rsplit("/", 1)[-1]
-    safe_name = re.sub(r"[\\x00-\\x1f\\x7f]", "", safe_name).strip()[:120]
+    safe_name = str(original_name or "").replace(chr(92), "/").rsplit("/", 1)[-1]
+    safe_name = re.sub(r"[\x00-\x1f\x7f]", "", safe_name).strip()[:120]
     if not safe_name:
         safe_name = "login-background." + image_format.lower()
     version = str(time.time_ns())
@@ -8930,8 +8930,8 @@ class Handler(BaseHTTPRequestHandler):
                 except UnicodeEncodeError as exc:
                     raise ValueError("Некорректный формат загрузки.") from exc
                 message = BytesParser(policy=EMAIL_POLICY).parsebytes(
-                    b"MIME-Version: 1.0\\r\\nContent-Type: "
-                    + content_type_header + b"\\r\\n\\r\\n" + body
+                    b"MIME-Version: 1.0\r\nContent-Type: "
+                    + content_type_header + b"\r\n\r\n" + body
                 )
                 if not message.is_multipart():
                     raise ValueError("Не удалось прочитать загруженный файл.")
