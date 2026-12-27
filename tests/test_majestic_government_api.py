@@ -1308,6 +1308,14 @@ class Tests(unittest.TestCase):
                 ),
             )
             case_id = int(cursor.lastrowid)
+            db.execute(
+                """INSERT INTO discord_intake_events
+                   (channel_id, message_id, task_id, wanted_case_id, instruction_text,
+                    status, error_message, created_at, updated_at)
+                   VALUES (?, ?, NULL, ?, ?, ?, '', ?, ?)""",
+                ("channel-1", "message-901", case_id, "Static: 712345",
+                 "wanted_case_ready", created_at, created_at),
+            )
             document_bytes = b"%PDF-1.4\\nadmin-only-wanted-test"
             filename = "wanted-admin-test.pdf"
             storage_name = "wanted-admin-test-" + uuid.uuid4().hex + ".pdf"
