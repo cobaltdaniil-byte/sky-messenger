@@ -4369,6 +4369,7 @@ class TestMajesticEagleWatermark(unittest.TestCase):
         self.assertIn('card.dataset.wantedCaseId = String(item.id || "");', page)
         self.assertIn("width: min(260px, calc(100vw - 24px));", page)
         self.assertIn("grid-template-columns: minmax(0, 1fr);", page)
+        self.assertIn("width: min(1120px, calc(100vw - 600px));", page)
         self.assertIn("margin-left: auto;", page)
         self.assertIn("margin-right: auto;", page)
         self.assertIn('function wantedAlertDayWord(days)', page)

@@ -2127,14 +2127,14 @@
       .wanted-alert-side { grid-template-columns: minmax(0, 1fr); }
     }
 
-    /* Desktop portal width is centered; wanted alerts do not reserve or steal layout space. */
+    /* Keep a 24px clear gap after the 260px wanted-alert rail while centering the portal. */
     @media (min-width: 1280px) {
       .wanted-alert-stack {
         left: 16px;
         width: min(260px, calc(100vw - 32px));
       }
       body.has-session .shell {
-        width: min(1420px, calc(100% - 64px));
+        width: min(1120px, calc(100vw - 600px));
         margin-left: auto;
         margin-right: auto;
       }
