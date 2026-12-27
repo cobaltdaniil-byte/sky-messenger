@@ -4176,6 +4176,71 @@ class Tests(unittest.TestCase):
         self.assertNotIn("sourceDocuments", result["cases"][0]["analysis"])
 
 
+
+    def test_wanted_cards_recover_id_card_static_from_original_discord_intake_text(self):
+        staff, _ = self.seed_pending_user()
+        admin_status, admin = self.bootstrap()
+        self.assertEqual(admin_status, 201, admin)
+        self.approve_registered_user(staff)
+        self.cookies = {}
+        login_status, logged = self.call("/api/auth/login", {
+            "username": staff["username"], "password": staff["password"]
+        })
+        self.assertEqual(login_status, 200, logged)
+
+        now = int(service.time.time())
+        today = service.date.today()
+        expires = (today + service.timedelta(days=15)).isoformat()
+        source_text = (
+            "УВЕДОМЛЕНИЕ УПОЛНОМОЧЕННЫМ СОТРУДНИКАМ FIB, LSPD, LSCSD И USSS. "
+            "По материалам дела DJA-WM-47831-025 издан ордер DJA-AS-WM-10 "
+            "от 24.12.2026 в отношении: Floyd Might — ID-карта №215267. "
+            "Ордер предусматривает задержание. "
+            "Заместитель Генерального прокурора Walis Makleon — ID-карта №47831."
+        )
+        analysis = {
+            "case": {"documentDate": today.isoformat(), "documentNumber": "DJA-AS-WM-10"},
+            "persons": [{
+                "fullName": "Floyd Might",
+                "staticId": "",
+                "status": "объявлен в розыск",
+                "articles": [],
+            }],
+            "reviewNotes": [],
+            "sourceDocuments": [],
+        }
+        with service.connect_db() as db:
+            cursor = db.execute(
+                """INSERT INTO wanted_cases
+                   (title, description, source_channel_id, source_message_id,
+                    source_timestamp, document_date, expires_on, status,
+                    source_files_hash, analysis_json, created_at, analyzed_at)
+                   VALUES (?, ?, ?, ?, '', ?, ?, 'ready', '', ?, ?, ?)""",
+                (
+                    "Floyd Might", "Источник: Discord; исходный текст хранится в событии приёма.",
+                    "1585955545276485633", str(now) + "101",
+                    today.isoformat(), expires,
+                    json.dumps(analysis, ensure_ascii=False), now, now,
+                ),
+            )
+            case_id = int(cursor.lastrowid)
+            db.execute(
+                """INSERT INTO discord_intake_events
+                   (channel_id, message_id, task_id, wanted_case_id, instruction_text,
+                    status, error_message, created_at, updated_at)
+                   VALUES (?, ?, NULL, ?, ?, 'completed', '', ?, ?)""",
+                (
+                    "1585955545276485633", str(now) + "101", case_id, source_text, now, now
+                ),
+            )
+
+        status, result = self.call("/api/wanted")
+        self.assertEqual(status, 200, result)
+        card = next(item for item in result["cases"] if int(item["id"]) == case_id)
+        self.assertEqual(card["analysis"]["persons"][0]["fullName"], "Floyd Might")
+        self.assertEqual(card["analysis"]["persons"][0]["staticId"], "215267")
+
+
 class TestMajesticEagleWatermark(unittest.TestCase):
     def test_task_header_uses_supplied_eagle_emblem_as_transparent_visual_watermark(self):
         page = (pathlib.Path(__file__).resolve().parents[1]
