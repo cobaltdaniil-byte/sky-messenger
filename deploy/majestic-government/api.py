@@ -2477,10 +2477,16 @@ def _validate_task_instruction_analysis(raw: dict, source_text: str) -> dict | N
             if source_role:
                 recipient["role"] = source_role
             if role_contact_is_grounded:
-                recipient["contactKey"] = clean(item.get("contact_key"), 60)
-                recipient["contactNumber"] = NOTIFICATION_CONTACTS[
-                    clean(item.get("contact_key"), 60)
-                ]["number"]
+                # The grounded-recipient extractor returns the validated public
+                # shape (contactKey), while raw Discord candidates use
+                # contact_key. Accept both when the same recipient is validated
+                # a second time for the source-rule/model fallback.
+                contact_key = clean(item.get("contact_key") or item.get("contactKey"), 60)
+                contact = NOTIFICATION_CONTACTS.get(contact_key)
+                if not contact:
+                    continue
+                recipient["contactKey"] = contact_key
+                recipient["contactNumber"] = str(contact.get("number") or "")
             if identity_evidence:
                 recipient["identityEvidence"] = identity_evidence
             recipients.append(recipient)
