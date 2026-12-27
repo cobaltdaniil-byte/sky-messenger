@@ -2219,7 +2219,7 @@ class Tests(unittest.TestCase):
         one_id = self.approve_registered_user(employee_one)
         self.approve_registered_user(employee_two)
 
-        source = b"%PDF-1.4\\n% Shared task completion test\\n%%EOF"
+        source = b"%PDF-1.4\n% Shared task completion test\n%%EOF"
         status, created = self.call("/api/admin/tasks", {
             "title": "Общее поручение для двух сотрудников",
             "description": "Достаточно одного выполнения.",
@@ -3192,19 +3192,19 @@ class Tests(unittest.TestCase):
     def test_sc811_08_full_addressee_field_keeps_kez_turik_and_usss_role_accounts(self):
         discord_text = (
             "Верховный суд уведомляет участников дела о вынесении итогового решения "
-            "по делу №811.\\n"
-            "Кому направлено\\n"
-            "Истцу Itto Divine -соо\\n"
+            "по делу №811.\n"
+            "Кому направлено\n"
+            "Истцу Itto Divine -соо\n"
             "Ответчикам Walis Makleon и Ismail Immortal "
-            "<@368770151736279041> <@727666041504923738>\\n"
+            "<@368770151736279041> <@727666041504923738>\n"
             "Генеральному прокурору (Офису Генерального прокурора) "
-            "<@893205281050353704>\\n"
+            "<@893205281050353704>\n"
             "Губернатору Sergi Cardero <@437892739007381504> "
-            "<@1127294398816862318>\\n"
-            "Директору FIB Nik Morn -соо\\n"
+            "<@1127294398816862318>\n"
+            "Директору FIB Nik Morn -соо\n"
             "Руководству Секретной службы США "
             "(Директору USSS и его заместителям) "
-            "<@1409192239611252859> <@767052247837573161>\\n"
+            "<@1409192239611252859> <@767052247837573161>\n"
             "Обжалование: решение может быть обжаловано."
         )
         recipients = service._extract_grounded_task_notice_recipients([{
@@ -3424,12 +3424,12 @@ class Tests(unittest.TestCase):
         documents = [{
             "name": "Основное поручение сотруднику из Discord",
             "text": (
-                "1. Исковое заявление в Окружной суд №829 Itto Divine (206724) против (VS) Прокуратура\\n"
-                "2. https://forum.example/case/829\\n"
-                "<@&1334978630291292200> <@&1334976245984657509> <@&1334976328927154238>\\n"
-                "Истец Itto Divine 206724\\n"
-                "Ответчик Kez Orlov 181441\\n"
-                "Ответчик Valery Leontiev 213395\\n"
+                "1. Исковое заявление в Окружной суд №829 Itto Divine (206724) против (VS) Прокуратура\n"
+                "2. https://forum.example/case/829\n"
+                "<@&1334978630291292200> <@&1334976245984657509> <@&1334976328927154238>\n"
+                "Истец Itto Divine 206724\n"
+                "Ответчик Kez Orlov 181441\n"
+                "Ответчик Valery Leontiev 213395\n"
                 "Ответчик Walis Makleon 47831"
             ),
         }]
