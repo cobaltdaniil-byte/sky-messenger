@@ -6222,6 +6222,43 @@ class Handler(BaseHTTPRequestHandler):
 
 
 
+    def send_wanted_case_file(self, case_id: int, document_id: int):
+        with connect_db() as db:
+            row = db.execute(
+                """SELECT document_name, document_storage_name, document_mime_type
+                   FROM wanted_case_documents
+                   WHERE wanted_case_id = ? AND id = ?""",
+                (case_id, document_id),
+            ).fetchone()
+        if not row:
+            self.send_json(404, {"error": "Документ записи розыска не найден."})
+            return
+        storage_name = str(row["document_storage_name"] or "")
+        if not storage_name or Path(storage_name).name != storage_name:
+            self.send_json(404, {"error": "Путь к документу записи розыска некорректен."})
+            return
+        stored_path = TASK_DOCUMENTS_PATH / storage_name
+        try:
+            if not stored_path.is_file():
+                raise OSError("missing")
+            payload = stored_path.read_bytes()
+        except OSError:
+            self.send_json(404, {"error": "Исходный документ розыска временно недоступен."})
+            return
+        safe_name = str(row["document_name"]).replace("\\r", "").replace("\\n", "").replace('"', "'")
+        encoded_name = urllib.parse.quote(safe_name, safe="")
+        mime_type = str(row["document_mime_type"] or "application/octet-stream")
+        disposition = "inline" if mime_type.startswith(("application/pdf", "image/", "text/plain")) else "attachment"
+        self.send_response(200)
+        self.send_header("Content-Type", mime_type)
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Content-Disposition", disposition + "; filename=\\"document\\"; filename*=UTF-8''" + encoded_name)
+        self.send_header("Cache-Control", "no-store, private")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "same-origin")
+        self.end_headers()
+        self.wfile.write(payload)
+
     def send_task_file(
         self, task_id: int, user_id: int | None = None, document_id: int | None = None
     ):
@@ -8761,6 +8798,20 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(404, {"error": "Задание не найдено или не назначено вам."})
                 return
             self.send_json(200, result)
+            return
+        if path == "/api/admin/wanted":
+            if not self.require_admin():
+                return
+            self.send_json(200, {"cases": self.wanted_case_rows()})
+            return
+        admin_wanted_document_match = re.fullmatch(r"/api/admin/wanted/(\\d+)/documents/(\\d+)", path)
+        if admin_wanted_document_match:
+            if not self.require_admin():
+                return
+            self.send_wanted_case_file(
+                int(admin_wanted_document_match.group(1)),
+                int(admin_wanted_document_match.group(2)),
+            )
             return
         if path == "/api/wanted":
             user = self.require_user()

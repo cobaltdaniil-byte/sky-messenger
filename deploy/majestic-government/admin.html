@@ -155,6 +155,103 @@
       .shell { width: calc(100% - 22px); padding-top: 20px; }
     }
 
+
+    /* Premium MAJESTIC admin control center */
+    :root{--admin-ink:#172337;--admin-muted:#68778d;--admin-line:#e4e9f0;--admin-navy:#111d30;--admin-navy-soft:#1a2a42;--admin-accent:#d91e58}
+    body{background:radial-gradient(900px 440px at 90% -10%,rgba(217,30,88,.10),transparent 64%),linear-gradient(180deg,#f3f5f8 0%,#e9edf3 100%);color:var(--admin-ink)}
+    .shell{width:min(1480px,calc(100% - 48px));padding-top:27px}
+    .topbar{margin-bottom:28px;padding-bottom:18px;border-bottom:1px solid rgba(151,164,183,.22)}
+    .mark{border-radius:14px;background:linear-gradient(145deg,#ed4779,#b90e47);box-shadow:0 10px 24px rgba(185,14,71,.24)}
+    .brand-name{color:#172337;letter-spacing:.11em}
+    .brand-sub{color:#8290a4}
+    .top-link{border-color:#dbe1ea;background:rgba(255,255,255,.82);color:#44536a}
+    .dashboard-head{align-items:center;margin-bottom:20px}
+    .dashboard-head .kicker{color:#be174d;font-size:10px;letter-spacing:.18em}
+    .dashboard-head h1{margin-top:7px;font-size:clamp(28px,3vw,37px);letter-spacing:-.045em;color:#142238}
+    .dashboard-head .lead{max-width:760px;color:#718096}
+    .dashboard-actions{gap:9px}
+    .dashboard-actions button{min-width:98px}
+    .admin-workspace{display:grid;grid-template-columns:228px minmax(0,1fr);gap:19px;align-items:start}
+    .admin-sidebar{position:sticky;top:18px;overflow:hidden;padding:15px 12px 12px;border:1px solid rgba(255,255,255,.07);border-radius:19px;background:linear-gradient(165deg,#17263b 0%,#101b2d 100%);color:#eaf0f8;box-shadow:0 17px 38px rgba(20,33,52,.16)}
+    .admin-sidebar-label{padding:9px 11px 12px;color:#7f91aa;font-size:9px;font-weight:900;letter-spacing:.18em}
+    .admin-nav{display:grid;gap:6px}
+    .admin-nav-item{width:100%;min-height:57px;display:flex;align-items:center;gap:11px;padding:8px 10px;border:1px solid transparent;border-radius:12px;background:transparent;color:#aebbd0;text-align:left;transition:background .16s ease,border-color .16s ease,color .16s ease}
+    .admin-nav-item:hover{background:rgba(255,255,255,.06);color:#fff}
+    .admin-nav-item.active{border-color:rgba(255,255,255,.09);background:linear-gradient(110deg,rgba(217,30,88,.28),rgba(217,30,88,.12));color:#fff;box-shadow:inset 3px 0 #f04479}
+    .admin-nav-icon{width:33px;height:33px;flex:0 0 33px;display:grid;place-items:center;border:1px solid rgba(255,255,255,.08);border-radius:10px;background:rgba(255,255,255,.055);font-size:18px;color:#e8c1d0}
+    .admin-nav-item.active .admin-nav-icon{border-color:rgba(255,255,255,.10);background:rgba(239,58,112,.18);color:#fff}
+    .admin-nav-copy{display:grid;gap:3px;min-width:0;flex:1}
+    .admin-nav-copy strong{font-size:12px;font-weight:850;letter-spacing:0}
+    .admin-nav-copy small{color:#8393aa;font-size:9px;font-weight:550;white-space:nowrap}
+    .admin-nav-item.active .admin-nav-copy small{color:#c1cada}
+    .admin-nav-badge{min-width:21px;height:21px;display:grid;place-items:center;padding:0 6px;border-radius:999px;background:rgba(255,255,255,.09);color:#dbe5f1;font-size:9px;font-weight:900}
+    .admin-sidebar-foot{display:flex;align-items:center;gap:9px;margin:17px 3px 0;padding:13px 9px 3px;border-top:1px solid rgba(255,255,255,.08)}
+    .admin-sidebar-foot>span:last-child{display:grid;gap:3px}
+    .admin-sidebar-foot strong{color:#e2eaf5;font-size:9px}
+    .admin-sidebar-foot small{color:#8393aa;font-size:8px}
+    .admin-online-dot{width:8px;height:8px;display:inline-block;flex:0 0 8px;border-radius:50%;background:#34c68b;box-shadow:0 0 0 4px rgba(52,198,139,.11)}
+    .admin-content{min-width:0}
+    .admin-tab-panel{display:grid;gap:15px;min-width:0}
+    .admin-tab-panel[hidden]{display:none!important}
+    .admin-content .stats{gap:12px;margin:0 0 1px}
+    .admin-content .stat{min-height:100px;padding:18px 19px;border:1px solid #fff;border-radius:15px;background:linear-gradient(150deg,#fff,#fbfcfe);box-shadow:0 8px 24px rgba(27,42,64,.045)}
+    .admin-content .stat-label{color:#79879a;font-size:10px;font-weight:800;letter-spacing:.025em}
+    .admin-content .stat-value{margin-top:9px;color:#1c2a40;font-size:30px}
+    .overview-grid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(230px,.75fr);gap:14px}
+    .overview-card{min-width:0;padding:22px;border:1px solid #fff;border-radius:17px;background:#fff;box-shadow:0 10px 28px rgba(27,42,64,.05)}
+    .overview-card-primary{background:linear-gradient(140deg,#17263c,#223751);border-color:#263e5a;color:#fff;box-shadow:0 17px 34px rgba(21,39,62,.13)}
+    .overview-card-kicker,.section-kicker{color:#c5275b;font-size:9px;font-weight:900;letter-spacing:.17em}
+    .overview-card-primary .overview-card-kicker{color:#f18aab}
+    .overview-card h2{margin:8px 0 8px;font-size:20px;letter-spacing:-.035em;color:#fff}
+    .overview-card p{max-width:650px;margin:0;color:#bdc9d8;font-size:11px;line-height:1.75}
+    .overview-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:20px}
+    .overview-action{min-height:36px;padding:0 11px;border:1px solid rgba(255,255,255,.14);border-radius:9px;background:rgba(255,255,255,.08);color:#f7f9fc;font-size:10px;font-weight:800}
+    .overview-action span{padding-left:9px;color:#f28eae}
+    .overview-metric{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:14px 0;border-bottom:1px solid #edf0f4}
+    .overview-metric strong{color:#1a2940;font-size:27px;letter-spacing:-.04em}
+    .overview-metric span{color:#77859a;font-size:10px;text-align:right}
+    .overview-divider{height:5px}
+    .overview-status{display:flex;align-items:center;gap:9px;padding-top:13px;color:#61718a;font-size:9px;line-height:1.5}
+    .admin-section-heading{display:flex;align-items:flex-end;justify-content:space-between;gap:15px;margin-bottom:1px}
+    .admin-section-heading h2{margin:7px 0 6px;color:#17263d;font-size:23px;letter-spacing:-.04em}
+    .admin-section-heading .lead{max-width:740px}
+    .admin-section-heading .secondary{flex:0 0 auto}
+    .admin-content .panel{margin:0!important;padding:19px;border:1px solid #fff;border-radius:16px;background:#fff;box-shadow:0 9px 27px rgba(27,42,64,.045)}
+    .admin-content .panel h2{color:#1b2a40;font-size:15px}
+    .admin-content .lead{color:#728198}
+    .admin-content label{color:#485872}
+    .admin-content input:not([type="checkbox"]):not([type="file"]),.admin-content textarea,.admin-content select{border-color:#dfe5ed;background:#fbfcfe;color:#1c2b41}
+    .admin-content input:focus,.admin-content textarea:focus,.admin-content select:focus{border-color:#d53a6a;box-shadow:0 0 0 3px rgba(213,58,106,.11)}
+    .admin-content .primary{background:linear-gradient(110deg,#e34375,#bd154d);box-shadow:0 7px 17px rgba(189,21,77,.15)}
+    .admin-content .secondary{border:1px solid #e1e6ee;background:#f6f8fb;color:#43536a}
+    .admin-content .person,.admin-content .task-history-card{border-color:#e8edf3;box-shadow:0 4px 13px rgba(27,42,64,.035)}
+    .admin-content .section-note{color:#8190a4}
+    .wanted-toolbar{display:grid;grid-template-columns:180px minmax(220px,1fr);align-items:end;gap:12px;padding:13px;border:1px solid #fff;border-radius:15px;background:#fff;box-shadow:0 7px 20px rgba(27,42,64,.035)}
+    .wanted-count-card{display:flex;align-items:baseline;gap:8px;padding:9px 10px}
+    .wanted-count-card strong{color:#1a2940;font-size:27px;letter-spacing:-.04em}
+    .wanted-count-card span{color:#7b899d;font-size:10px}
+    .wanted-search{gap:6px}
+    .wanted-search input{height:40px!important;min-height:40px!important}
+    .wanted-list{display:grid;gap:11px}
+    .wanted-case{padding:16px;border:1px solid #fff;border-radius:15px;background:#fff;box-shadow:0 8px 23px rgba(27,42,64,.045)}
+    .wanted-case-head{display:flex;justify-content:space-between;align-items:flex-start;gap:14px}
+    .wanted-case-title{color:#1c2b41;font-size:14px;font-weight:900}
+    .wanted-case-subtitle{margin-top:5px;color:#7b899c;font-size:10px;line-height:1.6}
+    .wanted-case-status{flex:0 0 auto;padding:6px 9px;border-radius:999px;background:#f3f5f8;color:#57677d;font-size:8px;font-weight:900;letter-spacing:.06em;text-transform:uppercase}
+    .wanted-case-status.ready{background:#e8f7ef;color:#18734d}
+    .wanted-case-status.needs_review,.wanted-case-status.pending_analysis,.wanted-case-status.source_fallback{background:#fff4df;color:#986212}
+    .wanted-case-status.gemini_failed{background:#fff0f2;color:#b7214f}
+    .wanted-case-people{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px;margin-top:13px}
+    .wanted-case-person{padding:10px 11px;border:1px solid #e9edf3;border-radius:10px;background:#fafbfd}
+    .wanted-case-person strong{display:block;color:#22334b;font-size:11px}
+    .wanted-case-person span{display:block;margin-top:4px;color:#667790;font-size:9px}
+    .wanted-case-files{display:flex;gap:8px;flex-wrap:wrap;margin-top:13px;padding-top:11px;border-top:1px solid #edf0f4}
+    .wanted-case-files a{display:inline-flex;align-items:center;min-height:31px;padding:0 10px;border:1px solid #e3e8ef;border-radius:8px;background:#f7f9fb;color:#43536a;font-size:9px;font-weight:750}
+    .wanted-case-files a:hover{border-color:#d99bad;background:#fff7fa;color:#a91d4a}
+    .wanted-case-review{margin-top:10px;padding:10px 11px;border-radius:9px;background:#fff8e9;color:#85601e;font-size:9px;line-height:1.65}
+    @media(max-width:980px){.admin-workspace{grid-template-columns:1fr}.admin-sidebar{position:static}.admin-nav{grid-template-columns:repeat(5,minmax(0,1fr))}.admin-nav-item{justify-content:center;flex-direction:column;gap:6px;min-height:75px;padding:8px 5px;text-align:center}.admin-nav-copy small{display:none}.admin-nav-icon{width:29px;height:29px;flex-basis:29px}.admin-nav-badge{position:absolute;margin-left:68px;margin-top:-47px}.admin-sidebar-foot{display:none}}
+    @media(max-width:640px){.shell{width:calc(100% - 22px);padding-top:18px}.topbar{margin-bottom:19px}.admin-nav{grid-template-columns:repeat(5,minmax(74px,1fr));overflow-x:auto;padding-bottom:4px}.admin-nav-item{min-height:68px}.admin-nav-copy strong{font-size:9px}.admin-nav-icon{width:27px;height:27px;font-size:16px}.admin-nav-badge{margin-left:48px;margin-top:-44px}.dashboard-head{align-items:flex-start;flex-direction:column}.dashboard-actions{width:100%}.dashboard-actions button{flex:1}.admin-content .stats{grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}.admin-content .stat{min-height:82px;padding:12px 10px}.admin-content .stat-label{font-size:8px}.admin-content .stat-value{font-size:23px}.overview-grid{grid-template-columns:1fr}.overview-card{padding:17px}.overview-card h2{font-size:18px}.admin-section-heading{align-items:flex-start;flex-direction:column}.wanted-toolbar{grid-template-columns:1fr}.wanted-count-card{padding:3px 2px}.wanted-case-head{flex-direction:column}.wanted-case-status{align-self:flex-start}.two,.proxy-grid{grid-template-columns:1fr}}
+
   </style>
 </head>
 <body>
@@ -197,15 +294,74 @@
 
     <section id="dashboard" hidden>
       <div class="dashboard-head">
-        <div><div class="kicker">STAFF ACCESS CONTROL</div><h1>Панель администратора</h1><p class="lead" id="welcomeText">Управление заявками и доступом сотрудников.</p></div>
-        <div class="dashboard-actions"><button class="secondary" type="button" id="refreshButton">Обновить</button><button class="secondary" type="button" id="logoutButton">Выйти</button></div>
+        <div>
+          <div class="kicker">MAJESTIC GOVERNMENT · CONTROL CENTER</div>
+          <h1 id="dashboardPageTitle">Обзор системы</h1>
+          <p class="lead" id="dashboardPageDescription">Состояние портала, сотрудники, задания и оперативные записи в одном месте.</p>
+        </div>
+        <div class="dashboard-actions">
+          <button class="secondary" type="button" id="refreshButton">Обновить</button>
+          <button class="secondary" type="button" id="logoutButton">Выйти</button>
+        </div>
       </div>
-      <div class="stats">
+
+      <div class="admin-workspace">
+        <aside class="admin-sidebar">
+          <div class="admin-sidebar-label">УПРАВЛЕНИЕ</div>
+          <nav class="admin-nav" aria-label="Разделы администрирования" role="tablist">
+            <button type="button" class="admin-nav-item active" role="tab" aria-selected="true" aria-controls="adminOverview" data-admin-tab="overview" id="adminOverviewTab">
+              <span class="admin-nav-icon">⌂</span><span class="admin-nav-copy"><strong>Обзор</strong><small>Состояние системы</small></span>
+            </button>
+            <button type="button" class="admin-nav-item" role="tab" aria-selected="false" aria-controls="adminStaff" data-admin-tab="staff" id="adminStaffTab">
+              <span class="admin-nav-icon">♙</span><span class="admin-nav-copy"><strong>Сотрудники</strong><small>Доступ и аккаунты</small></span><span class="admin-nav-badge" id="staffNavBadge">—</span>
+            </button>
+            <button type="button" class="admin-nav-item" role="tab" aria-selected="false" aria-controls="adminTasks" data-admin-tab="tasks" id="adminTasksTab">
+              <span class="admin-nav-icon">▤</span><span class="admin-nav-copy"><strong>Задания</strong><small>Поручения и история</small><span class="admin-nav-badge" id="taskNavBadge">—</span>
+            </button>
+            <button type="button" class="admin-nav-item" role="tab" aria-selected="false" aria-controls="adminWanted" data-admin-tab="wanted" id="adminWantedTab">
+              <span class="admin-nav-icon">◎</span><span class="admin-nav-copy"><strong>Розыск</strong><small>Активные записи</small></span><span class="admin-nav-badge" id="wantedNavBadge">—</span>
+            </button>
+            <button type="button" class="admin-nav-item" role="tab" aria-selected="false" aria-controls="adminSettings" data-admin-tab="settings" id="adminSettingsTab">
+              <span class="admin-nav-icon">⚙</span><span class="admin-nav-copy"><strong>Настройки сайта</strong><small>Внешний вид и сервисы</small></span>
+            </button>
+          </nav>
+          <div class="admin-sidebar-foot">
+            <span class="admin-online-dot"></span>
+            <span><strong>Защищённая сессия</strong><small>Доступ администратора</small></span>
+          </div>
+        </aside>
+
+        <div class="admin-content">
+          <section class="admin-tab-panel active" id="adminOverview" role="tabpanel" aria-labelledby="adminOverviewTab" data-admin-panel="overview">
+                  <div class="stats">
         <div class="stat"><div class="stat-label">Ожидают подтверждения</div><div class="stat-value" id="pendingCount">—</div></div>
         <div class="stat"><div class="stat-label">Всего сотрудников</div><div class="stat-value" id="totalCount">—</div></div>
         <div class="stat"><div class="stat-label">Активные сотрудники</div><div class="stat-value" id="approvedCount">—</div></div>
       </div>
-      <section class="panel" style="margin-bottom:15px">
+
+            <div class="overview-grid">
+              <article class="overview-card overview-card-primary">
+                <div class="overview-card-kicker">ПАНЕЛЬ УПРАВЛЕНИЯ</div>
+                <h2>Рабочее пространство MAJESTIC</h2>
+                <p>Управляйте персоналом, назначайте задания, контролируйте активные записи розыска и меняйте параметры портала.</p>
+                <div class="overview-actions">
+                  <button type="button" class="overview-action" data-open-admin-tab="staff">Сотрудники <span>→</span></button>
+                  <button type="button" class="overview-action" data-open-admin-tab="tasks">Задания <span>→</span></button>
+                  <button type="button" class="overview-action" data-open-admin-tab="wanted">Розыск <span>→</span></button>
+                </div>
+              </article>
+              <article class="overview-card">
+                <div class="overview-card-kicker">АКТИВНОСТЬ СИСТЕМЫ</div>
+                <div class="overview-metric"><strong id="overviewTaskCount">—</strong><span>Заданий в системе</span></div>
+                <div class="overview-metric"><strong id="overviewWantedCount">—</strong><span>Активных записей розыска</span></div>
+                <div class="overview-divider"></div>
+                <div class="overview-status"><span class="admin-online-dot"></span><span id="overviewStatus">Сервис доступен · административная сессия активна</span></div>
+              </article>
+            </div>
+          </section>
+
+          <section class="admin-tab-panel" id="adminStaff" role="tabpanel" aria-labelledby="adminStaffTab" data-admin-panel="staff" hidden>
+                  <section class="panel" style="margin-bottom:15px">
         <h2>Создать сотрудника</h2>
         <p class="lead" style="margin-bottom:14px">Создайте учётную запись вручную. Сотрудник сразу получит доступ к рабочему кабинету; данные для входа передайте ему отдельно.</p>
         <form class="form" id="createStaffForm">
@@ -222,7 +378,17 @@
         </form>
         <p class="feedback" id="createStaffFeedback" role="status" aria-live="polite"></p>
       </section>
-      <section class="panel" style="margin-bottom:15px">
+
+                  <div class="grid">
+        <section class="panel"><h2>Новые заявки</h2><div class="list" id="pendingList"><div class="empty">Загрузка…</div></div></section>
+        <section class="panel"><h2>Все сотрудники</h2><div class="list" id="usersList"><div class="empty">Загрузка…</div></div></section>
+      </div>
+      <p class="section-note">Одобрение открывает сотруднику доступ к главной странице, законодательной базе и ИИ-помощнику. Отклонённые заявки не получают доступ. Все проверки роли выполняются сервером.</p
+            <p class="section-note">Одобрение открывает сотруднику доступ к главной странице, законодательной базе и ИИ-помощнику. Отклонённые заявки не получают доступ. Все проверки роли выполняются сервером.</p>
+          </section>
+
+          <section class="admin-tab-panel" id="adminTasks" role="tabpanel" aria-labelledby="adminTasksTab" data-admin-panel="tasks" hidden>
+                  <section class="panel" style="margin-bottom:15px">
         <h2>Опубликовать задание сотрудникам</h2>
         <p class="lead" style="margin-bottom:14px">Загрузите судебный документ или служебный файл, напишите, что требуется выполнить, и назначьте задание всем активным сотрудникам либо выбранным людям. У каждого сотрудника появится отдельное уведомление с документом.</p>
         <form class="form" id="taskForm">
@@ -235,12 +401,33 @@
         </form>
         <p class="feedback" id="taskFeedback" role="status" aria-live="polite"></p>
       </section>
-      <section class="panel" style="margin-bottom:15px">
+
+                  <section class="panel" style="margin-bottom:15px">
         <h2>История заданий</h2>
         <p class="lead" style="margin-bottom:14px">Задание считается общим: если один назначенный сотрудник отметит его выполненным, оно закроется для всех. В истории сохраняются все назначения и отметки.</p>
         <div class="task-history-list" id="taskHistoryList"><div class="empty">Загрузка истории…</div></div>
       </section>
-      <section class="panel" style="margin-bottom:15px">
+
+          </section>
+
+          <section class="admin-tab-panel" id="adminWanted" role="tabpanel" aria-labelledby="adminWantedTab" data-admin-panel="wanted" hidden>
+            <div class="admin-section-heading">
+              <div><div class="section-kicker">OPERATIONS · WANTED</div><h2>Активные записи розыска</h2><p class="lead">Карточки поступают из подключённого Discord-канала. Здесь можно сверить распознанные ФИО, Static, сроки и исходные документы.</p></div>
+              <button type="button" class="secondary" id="wantedRefreshButton">Обновить список</button>
+            </div>
+            <div class="wanted-toolbar">
+              <div class="wanted-count-card"><strong id="wantedCountValue">—</strong><span>активных записей</span></div>
+              <div class="field wanted-search"><label for="wantedSearch">Поиск по ФИО, Static или номеру дела</label><input id="wantedSearch" type="search" placeholder="Начните вводить для поиска…"></div>
+            </div>
+            <div class="wanted-list" id="wantedList" aria-live="polite"><div class="empty">Загрузка записей розыска…</div></div>
+            <p class="section-note">В этом разделе отображаются активные записи. Срок действия рассчитывается по дате документа; записи без распознанной даты остаются видимыми для ручной проверки.</p>
+          </section>
+
+          <section class="admin-tab-panel" id="adminSettings" role="tabpanel" aria-labelledby="adminSettingsTab" data-admin-panel="settings" hidden>
+            <div class="admin-section-heading">
+              <div><div class="section-kicker">PORTAL CONFIGURATION</div><h2>Настройки сайта</h2><p class="lead">Визуальная часть портала и параметры подключённых сервисов.</p></div>
+            </div>
+                  <section class="panel" style="margin-bottom:15px">
         <h2>Фон формы входа</h2>
         <p class="lead" style="margin-bottom:14px">Загрузите изображение, которое будет показываться на странице входа сотрудников. Поддерживаются PNG, JPG, WEBP, GIF и BMP размером до 12 МБ.</p>
         <div class="login-background-preview" id="loginBackgroundPreview">
@@ -262,7 +449,8 @@
         <p class="feedback" id="loginBackgroundFeedback" role="status" aria-live="polite"></p>
         <p class="section-note">Новое изображение появится на экране входа после обновления страницы. На открытые сеансы сотрудников эта настройка не влияет.</p>
       </section>
-      <section class="panel" style="margin-bottom:15px">
+
+                  <section class="panel" style="margin-bottom:15px">
         <h2>Настройки SOCKS5-прокси для ИИ</h2>
         <p class="lead" style="margin-bottom:14px">Протокол: SOCKS5. Gemini и Groq подключаются через указанный прокси. Пароль хранится зашифрованным на сервере и после сохранения скрывается.</p>
         <form class="form" id="proxySettingsForm">
@@ -286,11 +474,10 @@
         <p class="feedback" id="proxyFeedback" role="status" aria-live="polite"></p>
         <p class="section-note">SOCKS5 используется только для запросов к Gemini и Groq. Сайт, база данных, распознавание речи, SambaNova и остальные соединения VDS работают напрямую.</p>
       </section>
-      <div class="grid">
-        <section class="panel"><h2>Новые заявки</h2><div class="list" id="pendingList"><div class="empty">Загрузка…</div></div></section>
-        <section class="panel"><h2>Все сотрудники</h2><div class="list" id="usersList"><div class="empty">Загрузка…</div></div></section>
+
+          </section>
+        </div>
       </div>
-      <p class="section-note">Одобрение открывает сотруднику доступ к главной странице, законодательной базе и ИИ-помощнику. Отклонённые заявки не получают доступ. Все проверки роли выполняются сервером.</p>
     </section>
   </main>
   <script>
@@ -344,9 +531,9 @@
         $("authView").hidden = true;
         $("dashboard").hidden = false;
         $("welcomeText").textContent = "Вы вошли как " + (user.displayName || user.username) + ".";
-        loadAdmin();
-        loadProxySettings();
-        loadLoginBackgroundSettings();
+        setAdminTab("overview");
+        void loadAdmin();
+        void loadWanted();
       }
       function makePerson(user, pending) {
         const card = document.createElement("article");
@@ -630,6 +817,188 @@
         });
       }
 
+      const adminTabMeta = {
+        overview: { title: "Обзор системы", description: "Состояние портала, сотрудники, задания и оперативные записи в одном месте." },
+        staff: { title: "Сотрудники", description: "Создание аккаунтов, подтверждение заявок и управление доступом." },
+        tasks: { title: "Задания", description: "Публикация поручений, выбор получателей и история выполнения." },
+        wanted: { title: "Розыск", description: "Активные записи, сведения о лицах и исходные документы." },
+        settings: { title: "Настройки сайта", description: "Фон страницы входа и параметры подключённых сервисов." }
+      };
+      let activeAdminTab = "overview";
+      let wantedCasesCache = [];
+
+      function setAdminTab(tab) {
+        if (!Object.prototype.hasOwnProperty.call(adminTabMeta, tab)) return;
+        activeAdminTab = tab;
+        document.querySelectorAll("[data-admin-tab]").forEach(button => {
+          const selected = button.dataset.adminTab === tab;
+          button.classList.toggle("active", selected);
+          button.setAttribute("aria-selected", selected ? "true" : "false");
+          button.tabIndex = selected ? 0 : -1;
+        });
+        document.querySelectorAll("[data-admin-panel]").forEach(panel => {
+          const selected = panel.dataset.adminPanel === tab;
+          panel.hidden = !selected;
+          panel.classList.toggle("active", selected);
+        });
+        $("dashboardPageTitle").textContent = adminTabMeta[tab].title;
+        $("dashboardPageDescription").textContent = adminTabMeta[tab].description;
+        if (tab === "staff" || tab === "tasks") void loadAdmin();
+        if (tab === "wanted") void loadWanted();
+        if (tab === "settings") {
+          void loadLoginBackgroundSettings();
+          void loadProxySettings();
+        }
+      }
+
+      document.querySelectorAll("[data-admin-tab]").forEach(button => {
+        button.addEventListener("click", () => setAdminTab(button.dataset.adminTab));
+      });
+      document.querySelectorAll("[data-open-admin-tab]").forEach(button => {
+        button.addEventListener("click", () => setAdminTab(button.dataset.openAdminTab));
+      });
+
+      function renderWantedCases(cases) {
+        wantedCasesCache = Array.isArray(cases) ? cases : [];
+        const list = $("wantedList");
+        list.replaceChildren();
+        const query = String($("wantedSearch").value || "").trim().toLocaleLowerCase("ru");
+        const visible = wantedCasesCache.filter(item => {
+          const analysis = item.analysis && typeof item.analysis === "object" ? item.analysis : {};
+          const people = Array.isArray(analysis.persons) ? analysis.persons : [];
+          const searchText = [
+            item.title, item.description, item.document_date, item.expires_on,
+            ...people.flatMap(person => [person.fullName, person.staticId])
+          ].join(" ").toLocaleLowerCase("ru");
+          return !query || searchText.includes(query);
+        });
+        $("wantedCountValue").textContent = String(wantedCasesCache.length);
+        $("wantedNavBadge").textContent = String(wantedCasesCache.length);
+        $("overviewWantedCount").textContent = String(wantedCasesCache.length);
+        if (!visible.length) {
+          const empty = document.createElement("div");
+          empty.className = "empty";
+          empty.textContent = wantedCasesCache.length
+            ? "По этому запросу ничего не найдено."
+            : "Активных записей розыска пока нет.";
+          list.append(empty);
+          return;
+        }
+        const statusLabels = {
+          ready: "Готово",
+          needs_review: "Требует проверки",
+          source_fallback: "Данные из Discord",
+          gemini_failed: "Ошибка анализа",
+          pending_analysis: "Ожидает анализа",
+          gemini_running: "Анализируется"
+        };
+        visible.forEach(item => {
+          const analysis = item.analysis && typeof item.analysis === "object" ? item.analysis : {};
+          const caseInfo = analysis.case && typeof analysis.case === "object" ? analysis.case : {};
+          const people = Array.isArray(analysis.persons) ? analysis.persons : [];
+          const documents = Array.isArray(item.documents) ? item.documents : [];
+          const card = document.createElement("article");
+          card.className = "wanted-case";
+          const head = document.createElement("div");
+          head.className = "wanted-case-head";
+          const titleWrap = document.createElement("div");
+          const title = document.createElement("div");
+          title.className = "wanted-case-title";
+          title.textContent = item.title || ("Запись розыска №" + item.id);
+          const subtitle = document.createElement("div");
+          subtitle.className = "wanted-case-subtitle";
+          const meta = [
+            item.document_date ? "Дата документа: " + item.document_date : "Дата документа не распознана",
+            item.expires_on ? "Действует до: " + item.expires_on : "Срок требует проверки",
+            item.forwarded_by ? "Источник: " + item.forwarded_by : ""
+          ].filter(Boolean);
+          subtitle.textContent = meta.join(" · ");
+          titleWrap.append(title,subtitle);
+          const status = document.createElement("span");
+          const statusKey = String(item.status || "pending_analysis");
+          status.className = "wanted-case-status " + statusKey;
+          status.textContent = statusLabels[statusKey] || statusKey.replaceAll("_"," ");
+          head.append(titleWrap,status);
+          card.append(head);
+          if (people.length) {
+            const peopleGrid = document.createElement("div");
+            peopleGrid.className = "wanted-case-people";
+            people.forEach(person => {
+              const personCard = document.createElement("div");
+              personCard.className = "wanted-case-person";
+              const name = document.createElement("strong");
+              name.textContent = person.fullName || "Имя не распознано";
+              const staticId = document.createElement("span");
+              staticId.textContent = person.staticId ? "Static: " + person.staticId : "Static: не распознан";
+              personCard.append(name,staticId);
+              peopleGrid.append(personCard);
+            });
+            card.append(peopleGrid);
+          } else {
+            const noPeople = document.createElement("div");
+            noPeople.className = "wanted-case-review";
+            noPeople.textContent = "Имена лиц ещё не выделены. Проверьте исходные материалы.";
+            card.append(noPeople);
+          }
+          if (Array.isArray(analysis.reviewNotes) && analysis.reviewNotes.length) {
+            const note = document.createElement("div");
+            note.className = "wanted-case-review";
+            note.textContent = analysis.reviewNotes.slice(0,3).join(" ");
+            card.append(note);
+          }
+          if (documents.length || item.source_url) {
+            const files = document.createElement("div");
+            files.className = "wanted-case-files";
+            documents.forEach(documentInfo => {
+              const link = document.createElement("a");
+              link.href = "/api/admin/wanted/" + encodeURIComponent(item.id) +
+                "/documents/" + encodeURIComponent(documentInfo.id);
+              link.target = "_blank";
+              link.rel = "noopener";
+              link.textContent = "Открыть: " + (documentInfo.document_name || "документ");
+              files.append(link);
+            });
+            if (item.source_url) {
+              try {
+                const source = new URL(item.source_url);
+                if (source.protocol === "https:") {
+                  const link = document.createElement("a");
+                  link.href = source.href;
+                  link.target = "_blank";
+                  link.rel = "noopener noreferrer";
+                  link.textContent = "Исходное сообщение Discord";
+                  files.append(link);
+                }
+              } catch (error) {}
+            }
+            card.append(files);
+          }
+          list.append(card);
+        });
+      }
+
+      async function loadWanted() {
+        const list = $("wantedList");
+        list.replaceChildren();
+        const loading = document.createElement("div");
+        loading.className = "empty";
+        loading.textContent = "Загружаем активные записи…";
+        list.append(loading);
+        try {
+          const data = await api("/api/admin/wanted");
+          renderWantedCases(data.cases || []);
+        } catch (error) {
+          list.replaceChildren();
+          const failure = document.createElement("div");
+          failure.className = "empty";
+          failure.textContent = error.message || "Не удалось загрузить список розыска.";
+          list.append(failure);
+        }
+      }
+
+      $("wantedRefreshButton").addEventListener("click", loadWanted);
+      $("wantedSearch").addEventListener("input", () => renderWantedCases(wantedCasesCache));
+
       async function loadAdmin() {
         for (const id of ["pendingList","usersList"]) {
           $(id).replaceChildren();
@@ -645,6 +1014,10 @@
           $("pendingCount").textContent = pending.users.length;
           $("totalCount").textContent = all.users.length;
           $("approvedCount").textContent = all.users.filter(user => user.status === "approved").length;
+          $("staffNavBadge").textContent = String(all.users.length);
+          const taskRows = tasks.tasks || [];
+          $("taskNavBadge").textContent = String(taskRows.filter(task => !task.is_closed).length);
+          $("overviewTaskCount").textContent = String(taskRows.length);
           renderTaskRecipients(all.users);
           renderAdminTasks(tasks.tasks || []);
           $("pendingList").replaceChildren();
@@ -989,7 +1362,13 @@
       });
       $("setupLink").addEventListener("click",showBootstrap);
       $("backToLogin").addEventListener("click",()=>{showLogin();message("");});
-      $("refreshButton").addEventListener("click",loadAdmin);
+      $("refreshButton").addEventListener("click",() => {
+        if (activeAdminTab === "wanted") void loadWanted();
+        else if (activeAdminTab === "settings") {
+          void loadLoginBackgroundSettings();
+          void loadProxySettings();
+        } else void loadAdmin();
+      });
       $("logoutButton").addEventListener("click",async()=>{
         try{await api("/api/admin/auth/logout",{method:"POST",body:"{}"});}catch(e){}
         showLogin();$("loginPassword").value="";updateBootstrapLink();

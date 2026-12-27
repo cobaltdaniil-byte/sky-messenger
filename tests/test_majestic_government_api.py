@@ -1286,6 +1286,66 @@ class Tests(unittest.TestCase):
         self.assertIn("ПРОВЕРЬ НА МЕСТЕ", answer["answer"])
         self.assertNotIn("РЕЖИМ РАБОТЫ", answer["answer"])
 
+    def test_admin_wanted_registry_requires_admin_and_returns_active_cases(self):
+        self.assertEqual(self.call("/api/admin/wanted")[0], 401)
+        bootstrap_status, bootstrap_result = self.bootstrap()
+        self.assertEqual(bootstrap_status, 201, bootstrap_result)
+        created_at = int(service.time.time())
+        with service.connect_db() as db:
+            cursor = db.execute(
+                """INSERT INTO wanted_cases
+                   (title, description, source_channel_id, source_message_id, source_url,
+                    forwarded_by, source_timestamp, document_date, expires_on, status,
+                    source_files_hash, analysis_json, error_message, created_at, analyzed_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    "WANTED #TEST-901", "Source instructions", "channel-1", "message-901",
+                    "https://discord.com/channels/1/2/3", "USSS Intake", "2026-12-27T12:00:00Z",
+                    "2026-12-27", "2099-01-11", "ready", "", json.dumps({
+                        "case": {"documentDate": "2026-12-27"},
+                        "persons": [{"fullName": "John Smith", "staticId": "712345"}],
+                    }), "", created_at, created_at,
+                ),
+            )
+            case_id = int(cursor.lastrowid)
+            document_bytes = b"%PDF-1.4\\nadmin-only-wanted-test"
+            filename = "wanted-admin-test.pdf"
+            storage_name = "wanted-admin-test-" + uuid.uuid4().hex + ".pdf"
+            service.TASK_DOCUMENTS_PATH.mkdir(parents=True, exist_ok=True)
+            (service.TASK_DOCUMENTS_PATH / storage_name).write_bytes(document_bytes)
+            cursor = db.execute(
+                """INSERT INTO wanted_case_documents
+                   (wanted_case_id, document_name, document_storage_name, document_mime_type, document_size, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (case_id, filename, storage_name, "application/pdf", len(document_bytes), created_at),
+            )
+            document_id = int(cursor.lastrowid)
+
+        status, result = self.call("/api/admin/wanted")
+        self.assertEqual(status, 200, result)
+        self.assertEqual(len(result["cases"]), 1)
+        self.assertEqual(result["cases"][0]["id"], case_id)
+        self.assertEqual(result["cases"][0]["analysis"]["persons"][0]["staticId"], "712345")
+        self.assertEqual(result["cases"][0]["documents"][0]["document_name"], filename)
+
+        document_status, headers, payload = self.call_binary(
+            f"/api/admin/wanted/{case_id}/documents/{document_id}"
+        )
+        self.assertEqual(document_status, 200)
+        self.assertEqual(headers.get_content_type(), "application/pdf")
+        self.assertEqual(payload, document_bytes)
+
+    def test_admin_page_uses_separate_management_tabs(self):
+        page = (pathlib.Path(__file__).resolve().parents[1]
+                / "deploy" / "majestic-government" / "admin.html").read_text(encoding="utf-8")
+        for tab in ("overview", "staff", "tasks", "wanted", "settings"):
+            self.assertIn(f'data-admin-tab="{tab}"', page)
+            self.assertIn(f'data-admin-panel="{tab}"', page)
+        self.assertIn('id="wantedList"', page)
+        self.assertIn('id="wantedRefreshButton"', page)
+        self.assertIn("/api/admin/wanted", page)
+        self.assertIn("/api/admin/wanted/", page)
+
     def test_admin_can_upload_and_clear_login_background(self):
         self.assertEqual(self.call("/api/admin/login-background")[0], 401)
         bootstrap_status, bootstrap_result = self.bootstrap()

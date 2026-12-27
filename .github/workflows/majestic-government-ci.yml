@@ -234,6 +234,9 @@ jobs:
               '/api/admin/auth/logout', '/api/admin/requests', '/api/admin/users',
               '/api/admin/users/create', 'id="createStaffForm"',
               'Создать сотрудника', '/api/admin/review', '/api/admin/bootstrap',
+              'data-admin-tab="overview"', 'data-admin-tab="staff"', 'data-admin-tab="tasks"',
+              'data-admin-tab="wanted"', 'data-admin-tab="settings"', 'id="wantedList"',
+              '/api/admin/wanted', 'renderWantedCases', 'setAdminTab("overview")',
               'id="loginBackgroundForm"', 'id="loginBackgroundFile"',
               'id="clearLoginBackgroundButton"', '/api/admin/login-background',
           ]
@@ -248,6 +251,7 @@ jobs:
               "def recognize_rp_entities", "def _call_local_language_model", "def _validate_local_model_result", "def _model_grounded_answer", "engine = str(model_result.get(",
               "MAJESTIC_LLM_ENABLED", "LOCAL_LLM_URL", "def _local_model_ready",
               "def validate_login_background", "def save_login_background",
+              "def send_wanted_case_file", 'path == "/api/admin/wanted"',
               "MAX_LOGIN_BACKGROUND_BYTES = 12 * 1024 * 1024",
               "def _load_recognition_lexicon", "def _lexicon_contains", "def is_usss_lobby_refusal_case", "def local_usss_lobby_refusal_analysis",
               "def _has_positive_action", "def _semantic_retrieval_scores", "def _article_candidate_is_applicable", "LEGAL_RELATIONSHIP_GROUPS", "def _article_specific_review", "def build_legal_relationship_groups",
