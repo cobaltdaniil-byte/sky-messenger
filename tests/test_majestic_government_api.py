@@ -4234,6 +4234,19 @@ class Tests(unittest.TestCase):
                 ),
             )
 
+        with service.connect_db() as db:
+            saved_event = db.execute(
+                """SELECT instruction_text FROM discord_intake_events
+                   WHERE wanted_case_id = ? AND instruction_text <> ''""",
+                (case_id,),
+            ).fetchone()
+        self.assertIsNotNone(saved_event)
+        self.assertEqual(saved_event["instruction_text"], source_text)
+        self.assertEqual(
+            service.extract_wanted_static_ids_for_person(source_text, "", "Floyd Might"),
+            ["215267"],
+        )
+
         status, result = self.call("/api/wanted")
         self.assertEqual(status, 200, result)
         card = next(item for item in result["cases"] if int(item["id"]) == case_id)
