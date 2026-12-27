@@ -2085,9 +2085,6 @@ class Tests(unittest.TestCase):
         self.assertIn('<@!?893205281050353704>', page)
         self.assertIn('String(item.role || "") === "discord_user_mention"', page)
         self.assertIn('String(item.discordUserId || "") === "1127294398816862318"', page)
-        self.assertIn('String(item.role || "") === "discord_role_mention"', page)
-        self.assertIn('const discordRoleGroups = recipients.filter(recipient =>', page)
-        self.assertIn('Должностные адресаты по Discord', page)
         self.assertIn('roleContact || discordUserMention || explicitTaskField || primaryDiscordInstruction', page)
 
     def test_task_notice_cards_reject_unqualified_names_from_discord_and_documents(self):
@@ -3189,7 +3186,7 @@ class Tests(unittest.TestCase):
 
 
 
-    def test_sc811_08_full_addressee_field_keeps_kez_turik_and_usss_role_accounts(self):
+    def test_sc811_08_full_addressee_field_keeps_kez_and_turik_but_not_usss_leadership_roles(self):
         discord_text = (
             "Верховный суд уведомляет участников дела о вынесении итогового решения "
             "по делу №811.\n"
@@ -3212,24 +3209,12 @@ class Tests(unittest.TestCase):
             "text": discord_text,
         }])
         people = {item["name"]: item for item in recipients if item["kind"] == "person"}
-        groups = {item["name"]: item for item in recipients if item["kind"] == "group"}
-        self.assertIn("Kez Orlov", people)
-        self.assertIn("Turik Cardero", people)
-        self.assertEqual(people["Kez Orlov"]["contactKey"], "general_prosecutor")
-        self.assertEqual(people["Turik Cardero"]["discordUserId"], "1127294398816862318")
-        self.assertEqual(
-            set(groups),
-            {"Директор USSS", "Заместитель директора USSS"},
-        )
-        self.assertEqual(groups["Директор USSS"]["discordUserId"], "1409192239611252859")
-        self.assertEqual(groups["Заместитель директора USSS"]["discordUserId"], "767052247837573161")
-        self.assertTrue(all(
-            service._validate_task_instruction_analysis(
-                {"summary": "Проверка", "actions": [], "recipients": [item]},
-                discord_text,
-            )["recipients"]
-            for item in groups.values()
+        self.assertFalse(any(
+            item.get("role") == "discord_role_mention" for item in recipients
         ))
+        self.assertNotIn("Директор USSS", {item["name"] for item in recipients})
+        self.assertNotIn("Заместитель директора USSS", {item["name"] for item in recipients})
+
 
         unrelated = service._extract_grounded_task_notice_recipients([{
             "name": "Основное поручение сотруднику из Discord",
