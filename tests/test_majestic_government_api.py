@@ -2070,7 +2070,7 @@ class Tests(unittest.TestCase):
         self.assertIn("function addManualTaskNoticeRecipient(panel, fallbackResult)", page)
         self.assertIn('button.className = "task-notice-add";', page)
         self.assertIn('recipientGrid.append(createAddRecipientButton());', page)
-        self.assertIn('recipientGrid.append(createAddRecipientButton());\\n          return;', page)
+        self.assertIn("recipientGrid.append(createAddRecipientButton());\n          return;", page)
         self.assertIn('const addButton = recipientGrid.querySelector(".task-notice-add");', page)
         self.assertIn('if (addButton) addButton.hidden = false;', page)
         self.assertIn('notificationsHead.append(notificationsTitle);', page)
