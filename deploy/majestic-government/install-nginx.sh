@@ -1181,7 +1181,10 @@ if grep -Fq 'id="registerForm"' /tmp/majestic-gov-public-smoke.html; then
   echo "Deployment stopped: public staff self-registration is still present." >&2
   exit 35
 fi
-grep -Fq 'Введите логин и пароль, выданные администратором.' /tmp/majestic-gov-public-smoke.html
+grep -Fq 'Username or Badge ID' /tmp/majestic-gov-public-smoke.html
+grep -Fq 'Password' /tmp/majestic-gov-public-smoke.html
+grep -Fq 'id="rememberLogin"' /tmp/majestic-gov-public-smoke.html
+grep -Fq 'MAJESTIC RP · USSS ROLEPLAY ENVIRONMENT ONLY' /tmp/majestic-gov-public-smoke.html
 PUBLIC_SIGNUP_STATUS="$(curl --noproxy '*' -4 -sS --max-time 10 -X POST -H 'Content-Type: application/json' --data '{}' --resolve "$GOV_DOMAIN:443:$GOV_IPV4" -o /tmp/majestic-public-signup.json -w "%{http_code}" "https://$GOV_DOMAIN/api/auth/register")"
 test "$PUBLIC_SIGNUP_STATUS" = "404" || {
   echo "Deployment stopped: public account creation endpoint is still accessible; HTTP=$PUBLIC_SIGNUP_STATUS." >&2
