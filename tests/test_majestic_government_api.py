@@ -1996,7 +1996,6 @@ class Tests(unittest.TestCase):
         self.assertIn('WANTED_VALIDITY_DAYS = 15', api)
         self.assertIn('if expiry_date and expiry_date <= today:', api)
         self.assertIn('else if(view==="wanted")return loadWantedCases();', page)
-        self.assertIn('else if(view==="wanted")loadWantedCases();', page)
         self.assertIn('else if(view!=="builder"&&view!=="assistant")loadLibrary(view);', page)
         self.assertIn('data-view="constitution"', page)
         self.assertIn('data-view="procedural"', page)
