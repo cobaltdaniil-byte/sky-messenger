@@ -5172,6 +5172,17 @@
         notificationsHead.append(notificationsTitle);
         const recipientGrid = document.createElement("div");
         recipientGrid.className = "task-notice-recipient-grid";
+        const createAddRecipientButton = () => {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = "task-notice-add";
+          button.textContent = "+";
+          button.title = "Добавить уведомление вручную";
+          button.setAttribute("aria-label", "Добавить уведомление вручную");
+          button.disabled = !!result.error;
+          button.addEventListener("click", () => addManualTaskNoticeRecipient(panel, result));
+          return button;
+        };
         notificationsBlock.append(notificationsHead, recipientGrid);
         content.append(notificationsBlock,analysisDetails);
         renderTaskInstructionSummary(panel, result, analysisDetails);
@@ -5302,6 +5313,7 @@
           empty.className = "task-notice-warning";
           empty.textContent = "Подтверждённый разбор описания и инструкции недоступен. Добавь адресата вручную кнопкой «+» или дождись проверки ИИ; OCR-кандидаты не используются автоматически.";
           notificationsBlock.append(empty);
+          recipientGrid.append(createAddRecipientButton());
           return;
         }
         if (!noticeRecipients.length) {
@@ -5309,6 +5321,7 @@
           empty.className = "task-notice-warning";
           empty.textContent = "Не найдено конкретных ФИО, которым можно подготовить персональные уведомления. Проверьте указанные группы адресатов вручную.";
           notificationsBlock.append(empty);
+          recipientGrid.append(createAddRecipientButton());
           return;
         }
         if (unresolvedNoticeGroups.length) {
@@ -5363,15 +5376,7 @@
           recipient.append(recipientHead,body,actions);
           recipientGrid.append(recipient);
         });
-        const addRecipientButton = document.createElement("button");
-        addRecipientButton.type = "button";
-        addRecipientButton.className = "task-notice-add";
-        addRecipientButton.textContent = "+";
-        addRecipientButton.title = "Добавить уведомление вручную";
-        addRecipientButton.setAttribute("aria-label", "Добавить уведомление вручную");
-        addRecipientButton.disabled = !!result.error;
-        addRecipientButton.addEventListener("click", () => addManualTaskNoticeRecipient(panel, result));
-        recipientGrid.append(addRecipientButton);
+        recipientGrid.append(createAddRecipientButton());
         void lookupPersonNumbers(noticeRecipients);
         const copyAll = document.createElement("button");
         copyAll.type = "button";
