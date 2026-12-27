@@ -6841,8 +6841,24 @@ class Handler(BaseHTTPRequestHandler):
                     clean_string(raw_person.get("fullName"), 180),
                     "",
                 )
+                raw_evidence_quotes = [
+                    clean_string(value, 1200)
+                    for value in (raw_person.get("evidenceQuotes") or [])[:12]
+                    if clean_string(value, 1200)
+                ]
+                person_identity_evidence = "\n".join(
+                    value for value in (
+                        *raw_evidence_quotes,
+                        clean_string(raw_person.get("identifyingDetails"), 1200),
+                    ) if value
+                )
+                # Use the model's source quotes only as extra per-person context.
+                # Explicit Static in the original Discord message remains authoritative;
+                # the quote can only help bind an ID-card/passport number to this named person.
                 person_static_ids = extract_wanted_static_ids_for_person(
-                    discord_source_text, document_source_text, full_name,
+                    discord_source_text,
+                    "\n".join(value for value in (document_source_text, person_identity_evidence) if value),
+                    full_name,
                     allow_single_global_static=(len(raw_persons) == 1),
                 )
                 static_id = person_static_ids[0] if len(person_static_ids) == 1 else ""
@@ -6875,11 +6891,7 @@ class Handler(BaseHTTPRequestHandler):
                     "reason": clean_string(raw_person.get("reason"), 2000),
                     "identifyingDetails": clean_string(raw_person.get("identifyingDetails"), 1200),
                     "usssActions": clean_string(raw_person.get("usssActions"), 2000),
-                    "evidenceQuotes": [
-                        clean_string(value, 1200)
-                        for value in (raw_person.get("evidenceQuotes") or [])[:12]
-                        if clean_string(value, 1200)
-                    ],
+                    "evidenceQuotes": raw_evidence_quotes,
                     "reviewNote": clean_string(raw_person.get("reviewNote"), 1200),
                 })
         raw_document_date = clean_string(raw_case.get("documentDate"), 80)
@@ -6908,7 +6920,7 @@ class Handler(BaseHTTPRequestHandler):
             "sourceProvider": "gemini",
             "sourceModel": used_model,
             "sourceFilesHash": source_hash,
-            "analysisVersion": "20261225-wanted-gemini-v1",
+            "analysisVersion": "20261227-wanted-person-scoped-idcard-static-v2",
         }
         encoded = json.dumps(analysis, ensure_ascii=False, separators=(",", ":"))
         if len(encoded.encode("utf-8")) > MAX_TASK_ANALYSIS_BYTES:
@@ -7030,8 +7042,20 @@ class Handler(BaseHTTPRequestHandler):
                         if person.get("fullName") != clean_name:
                             person["fullName"] = clean_name
                             identity_changed = True
+                        person_evidence_quotes = person.get("evidenceQuotes")
+                        person_evidence_text = "\n".join(
+                            str(value)[:1200]
+                            for value in (person_evidence_quotes if isinstance(person_evidence_quotes, list) else [])
+                            if str(value or "").strip()
+                        )
+                        person_identity_details = str(person.get("identifyingDetails") or "")[:1200]
+                        person_scoped_document_text = "\n".join(
+                            value for value in (
+                                document_identity_text, person_evidence_text, person_identity_details
+                            ) if value
+                        )
                         person_static_ids = extract_wanted_static_ids_for_person(
-                            discord_identity_text, document_identity_text, clean_name,
+                            discord_identity_text, person_scoped_document_text, clean_name,
                             allow_single_global_static=(len(people) == 1),
                         )
                         clean_static = person_static_ids[0] if len(person_static_ids) == 1 else ""
