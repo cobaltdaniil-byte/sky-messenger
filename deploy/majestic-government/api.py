@@ -6,6 +6,8 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
+from email.parser import BytesParser
+from email.policy import default as EMAIL_POLICY
 import ipaddress
 import stat
 from contextlib import contextmanager
@@ -87,6 +89,8 @@ DISCORD_INTAKE_CHANNEL_ID = os.environ.get("MAJESTIC_DISCORD_CHANNEL_ID", "").st
 DISCORD_WANTED_CHANNEL_ID = os.environ.get("MAJESTIC_DISCORD_WANTED_CHANNEL_ID", "").strip()
 DISCORD_INTAKE_TOKEN = os.environ.get("MAJESTIC_DISCORD_INTAKE_TOKEN", "").strip()
 TASK_DOCUMENTS_PATH = Path(os.environ.get("MAJESTIC_TASK_DOCUMENTS_PATH", "/var/lib/majestic-government/task-documents"))
+LOGIN_BACKGROUND_DIR = Path(os.environ.get("MAJESTIC_LOGIN_BACKGROUND_DIR", str(DB_PATH.parent / "login-background")))
+MAX_LOGIN_BACKGROUND_BYTES = 12 * 1024 * 1024
 TASK_FILE_TYPES = {
     ".pdf": ("application/pdf", True),
     ".png": ("image/png", True),
@@ -5989,6 +5993,114 @@ def _gemini_document_parts(path: Path, file_name: str, mime_type: str) -> list[d
     }]
 
 
+def login_background_paths() -> tuple[Path, Path]:
+    return LOGIN_BACKGROUND_DIR / "background", LOGIN_BACKGROUND_DIR / "metadata.json"
+
+
+def login_background_info() -> dict:
+    image_path, metadata_path = login_background_paths()
+    if not image_path.is_file() or not metadata_path.is_file():
+        return {
+            "available": False, "version": "", "contentType": "",
+            "fileName": "", "sizeBytes": 0, "updatedAt": None,
+        }
+    try:
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        stat_result = image_path.stat()
+        content_type = str(metadata.get("content_type") or "")
+        if content_type not in {"image/png", "image/jpeg", "image/webp", "image/gif", "image/bmp"}:
+            raise ValueError("Invalid image content type.")
+        return {
+            "available": True,
+            "version": str(metadata.get("version") or stat_result.st_mtime_ns),
+            "contentType": content_type,
+            "fileName": str(metadata.get("file_name") or "login-background"),
+            "sizeBytes": int(stat_result.st_size),
+            "updatedAt": int(metadata.get("updated_at") or stat_result.st_mtime),
+        }
+    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+        return {
+            "available": False, "version": "", "contentType": "",
+            "fileName": "", "sizeBytes": 0, "updatedAt": None,
+        }
+
+
+def validate_login_background(image_bytes: bytes) -> tuple[str, str]:
+    if not image_bytes or len(image_bytes) > MAX_LOGIN_BACKGROUND_BYTES:
+        raise ValueError("Изображение пустое или превышает 12 МБ.")
+    try:
+        from PIL import Image
+        with Image.open(io.BytesIO(image_bytes)) as image:
+            image_format = str(image.format or "").upper()
+            width, height = image.size
+            if image_format not in {"PNG", "JPEG", "WEBP", "GIF", "BMP"}:
+                raise ValueError("Поддерживаются только PNG, JPG, WEBP, GIF и BMP.")
+            if width < 1 or height < 1 or width > 20000 or height > 20000 or width * height > 40000000:
+                raise ValueError("Слишком большое разрешение изображения. Максимум — 40 мегапикселей.")
+            image.verify()
+    except ValueError:
+        raise
+    except Exception as exc:
+        raise ValueError("Файл повреждён или не является поддерживаемым изображением.") from exc
+    mime_types = {
+        "PNG": "image/png",
+        "JPEG": "image/jpeg",
+        "WEBP": "image/webp",
+        "GIF": "image/gif",
+        "BMP": "image/bmp",
+    }
+    return image_format, mime_types[image_format]
+
+
+def save_login_background(image_bytes: bytes, original_name: str) -> dict:
+    image_format, content_type = validate_login_background(image_bytes)
+    LOGIN_BACKGROUND_DIR.mkdir(parents=True, exist_ok=True, mode=0o750)
+    image_path, metadata_path = login_background_paths()
+    safe_name = str(original_name or "").replace("\\\\", "/").rsplit("/", 1)[-1]
+    safe_name = re.sub(r"[\\x00-\\x1f\\x7f]", "", safe_name).strip()[:120]
+    if not safe_name:
+        safe_name = "login-background." + image_format.lower()
+    version = str(time.time_ns())
+    metadata = {
+        "content_type": content_type,
+        "file_name": safe_name,
+        "updated_at": int(time.time()),
+        "version": version,
+    }
+    image_fd, image_temp = tempfile.mkstemp(prefix=".login-background-", dir=str(LOGIN_BACKGROUND_DIR))
+    metadata_fd, metadata_temp = tempfile.mkstemp(prefix=".login-background-meta-", dir=str(LOGIN_BACKGROUND_DIR))
+    try:
+        with os.fdopen(image_fd, "wb") as target:
+            target.write(image_bytes)
+            target.flush()
+            os.fsync(target.fileno())
+        os.chmod(image_temp, 0o640)
+        with os.fdopen(metadata_fd, "w", encoding="utf-8") as target:
+            json.dump(metadata, target, ensure_ascii=False, separators=(",", ":"))
+            target.flush()
+            os.fsync(target.fileno())
+        os.chmod(metadata_temp, 0o640)
+        os.replace(image_temp, image_path)
+        os.replace(metadata_temp, metadata_path)
+    finally:
+        for temporary_path in (image_temp, metadata_temp):
+            try:
+                os.remove(temporary_path)
+            except FileNotFoundError:
+                pass
+    return login_background_info()
+
+
+def clear_login_background() -> None:
+    image_path, metadata_path = login_background_paths()
+    for path in (image_path, metadata_path):
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
+
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "MajesticGovernmentAPI/1.0"
     protocol_version = "HTTP/1.1"
@@ -8606,6 +8718,39 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = urllib.parse.urlparse(self.path).path
+        if path == "/api/public/login-background":
+            info = login_background_info()
+            if not info["available"]:
+                self.send_json(404, {"error": "Фон страницы входа не установлен."})
+                return
+            image_path, _ = login_background_paths()
+            try:
+                image_bytes = image_path.read_bytes()
+            except OSError:
+                self.send_json(404, {"error": "Фон страницы входа не найден."})
+                return
+            etag = '"' + info["version"] + '"'
+            if self.headers.get("If-None-Match") == etag:
+                self.send_response(304)
+                self.send_header("ETag", etag)
+                self.send_header("Cache-Control", "public, max-age=60, must-revalidate")
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", info["contentType"])
+            self.send_header("Content-Length", str(len(image_bytes)))
+            self.send_header("Cache-Control", "public, max-age=60, must-revalidate")
+            self.send_header("ETag", etag)
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Disposition", "inline")
+            self.end_headers()
+            self.wfile.write(image_bytes)
+            return
+        if path == "/api/admin/login-background":
+            if not self.require_admin():
+                return
+            self.send_json(200, {"settings": login_background_info()})
+            return
         task_analysis_match = re.fullmatch(r"/api/tasks/(\d+)/analysis", path)
         if task_analysis_match:
             user = self.require_user()
@@ -8759,6 +8904,61 @@ class Handler(BaseHTTPRequestHandler):
         path = urllib.parse.urlparse(self.path).path
         if not self.request_origin_valid():
             self.send_json(403, {"error": "Запрос отклонён проверкой источника."})
+            return
+        if path == "/api/admin/login-background":
+            admin = self.require_admin()
+            if not admin:
+                return
+            if not limited("admin-login-background:" + str(admin["id"]), 8, 60):
+                self.send_json(429, {"error": "Слишком много изменений фона. Повторите позже."})
+                return
+            try:
+                raw_length = self.headers.get("Content-Length")
+                if raw_length is None:
+                    raise ValueError("Пустой запрос.")
+                length = int(raw_length)
+                if length < 1 or length > MAX_LOGIN_BACKGROUND_BYTES + 256 * 1024:
+                    raise ValueError("Размер загрузки превышает 12 МБ.")
+                content_type = self.headers.get("Content-Type", "")
+                if not content_type.lower().startswith("multipart/form-data;"):
+                    raise ValueError("Загрузите изображение через форму выбора файла.")
+                body = self.rfile.read(length)
+                if len(body) != length:
+                    raise ValueError("Загрузка файла завершилась не полностью.")
+                try:
+                    content_type_header = content_type.encode("ascii")
+                except UnicodeEncodeError as exc:
+                    raise ValueError("Некорректный формат загрузки.") from exc
+                message = BytesParser(policy=EMAIL_POLICY).parsebytes(
+                    b"MIME-Version: 1.0\\r\\nContent-Type: "
+                    + content_type_header + b"\\r\\n\\r\\n" + body
+                )
+                if not message.is_multipart():
+                    raise ValueError("Не удалось прочитать загруженный файл.")
+                uploads = [
+                    part for part in message.iter_parts()
+                    if part.get_content_disposition() == "form-data"
+                    and part.get_param("name", header="content-disposition") == "background"
+                ]
+                if len(uploads) != 1 or not uploads[0].get_filename():
+                    raise ValueError("Выберите одно изображение.")
+                image_bytes = uploads[0].get_payload(decode=True) or b""
+                settings = save_login_background(image_bytes, uploads[0].get_filename())
+            except ValueError as exc:
+                self.send_json(400, {"error": str(exc)})
+                return
+            except Exception:
+                print("MAJESTIC_LOGIN_BACKGROUND_UPLOAD_ERROR", flush=True)
+                self.send_json(500, {"error": "Не удалось сохранить фон страницы входа."})
+                return
+            self.send_json(200, {"ok": True, "message": "Фон страницы входа сохранён.", "settings": settings})
+            return
+        if path == "/api/admin/login-background/clear":
+            admin = self.require_admin()
+            if not admin:
+                return
+            clear_login_background()
+            self.send_json(200, {"ok": True, "message": "Фон страницы входа удалён."})
             return
         if path == "/api/internal/discord/intake":
             self.handle_discord_intake()

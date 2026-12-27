@@ -75,6 +75,10 @@
     .proxy-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
     .proxy-status{margin:12px 0;padding:10px 12px;border-radius:10px;background:#f2f3f6;color:#656a74;font-size:10px;line-height:1.5}
     .proxy-status.active{background:#e8f5ed;color:#267348}
+    .login-background-preview{display:grid;place-items:center;min-height:120px;margin-bottom:13px;overflow:hidden;border:1px solid var(--line);border-radius:13px;background:linear-gradient(145deg,#101d2d,#07111d);color:#c7d2e0}
+    .login-background-preview img{display:block;width:100%;max-height:260px;object-fit:cover}
+    .login-background-empty{padding:24px;text-align:center;font-size:12px;line-height:1.6}
+    .login-background-status{margin:12px 0;padding:10px 12px;border-radius:10px;background:#f2f3f6;color:#536074;font-size:12px;line-height:1.5}
     @media(max-width:720px){.grid{grid-template-columns:1fr}.dashboard-head{align-items:flex-start;flex-direction:column}.stats{gap:8px}.stat{padding:13px}.stat-value{font-size:24px}}
     @media(max-width:520px){.shell{width:calc(100% - 22px);padding-top:19px}.topbar{align-items:flex-start}.top-link{font-size:9px;padding:8px 9px}.card{padding:19px}.two,.proxy-grid{grid-template-columns:1fr}.stats{grid-template-columns:1fr 1fr}.stat:last-child{grid-column:1/-1}}
     .task-recipient-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px;margin-top:8px;padding:12px;border:1px solid var(--line);border-radius:13px;background:#fbfafc;max-height:230px;overflow:auto}
@@ -237,6 +241,28 @@
         <div class="task-history-list" id="taskHistoryList"><div class="empty">Загрузка истории…</div></div>
       </section>
       <section class="panel" style="margin-bottom:15px">
+        <h2>Фон формы входа</h2>
+        <p class="lead" style="margin-bottom:14px">Загрузите изображение, которое будет показываться на странице входа сотрудников. Поддерживаются PNG, JPG, WEBP, GIF и BMP размером до 12 МБ.</p>
+        <div class="login-background-preview" id="loginBackgroundPreview">
+          <div class="login-background-empty" id="loginBackgroundEmpty">Фоновое изображение пока не установлено. Используется чистый тёмный фон.</div>
+          <img id="loginBackgroundImage" alt="Текущий фон формы входа" hidden>
+        </div>
+        <form class="form" id="loginBackgroundForm">
+          <div class="field">
+            <label for="loginBackgroundFile">Выберите картинку</label>
+            <input id="loginBackgroundFile" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" required>
+            <div class="section-note">Изображение сохраняется на сервере и остаётся после обновлений сайта. Лучше всего подойдут широкие изображения 16:9.</div>
+          </div>
+          <div class="proxy-actions">
+            <button class="primary" type="submit">Загрузить и применить</button>
+            <button class="secondary" type="button" id="clearLoginBackgroundButton">Убрать изображение</button>
+          </div>
+        </form>
+        <div class="login-background-status" id="loginBackgroundStatus" role="status" aria-live="polite">Загрузка настроек…</div>
+        <p class="feedback" id="loginBackgroundFeedback" role="status" aria-live="polite"></p>
+        <p class="section-note">Новое изображение появится на экране входа после обновления страницы. На открытые сеансы сотрудников эта настройка не влияет.</p>
+      </section>
+      <section class="panel" style="margin-bottom:15px">
         <h2>Настройки SOCKS5-прокси для ИИ</h2>
         <p class="lead" style="margin-bottom:14px">Протокол: SOCKS5. Gemini и Groq подключаются через указанный прокси. Пароль хранится зашифрованным на сервере и после сохранения скрывается.</p>
         <form class="form" id="proxySettingsForm">
@@ -320,6 +346,7 @@
         $("welcomeText").textContent = "Вы вошли как " + (user.displayName || user.username) + ".";
         loadAdmin();
         loadProxySettings();
+        loadLoginBackgroundSettings();
       }
       function makePerson(user, pending) {
         const card = document.createElement("article");
@@ -657,6 +684,87 @@
           $("proxyStatus").textContent = error.message;
         }
       }
+
+      async function loadLoginBackgroundSettings() {
+        try {
+          const data = await api("/api/admin/login-background");
+          const settings = data.settings || {};
+          const image = $("loginBackgroundImage");
+          const empty = $("loginBackgroundEmpty");
+          if (settings.available) {
+            image.src = "/api/public/login-background?v=" + encodeURIComponent(settings.version || Date.now());
+            image.hidden = false;
+            empty.hidden = true;
+            $("loginBackgroundStatus").textContent =
+              "Сейчас используется: " + (settings.fileName || "загруженное изображение") +
+              " · " + formatTaskFileSize(Number(settings.sizeBytes || 0));
+          } else {
+            image.removeAttribute("src");
+            image.hidden = true;
+            empty.hidden = false;
+            $("loginBackgroundStatus").textContent = "Собственный фон не установлен. Используется чистый тёмный фон.";
+          }
+        } catch (error) {
+          $("loginBackgroundStatus").textContent = error.message || "Не удалось загрузить настройки фона.";
+        }
+      }
+
+      $("loginBackgroundForm").addEventListener("submit", async event => {
+        event.preventDefault();
+        const file = $("loginBackgroundFile").files && $("loginBackgroundFile").files[0];
+        const feedback = $("loginBackgroundFeedback");
+        const button = $("loginBackgroundForm").querySelector('button[type="submit"]');
+        if (!file) { feedback.textContent = "Сначала выберите изображение."; return; }
+        if (file.size < 1 || file.size > 12 * 1024 * 1024) {
+          feedback.textContent = "Изображение пустое или превышает 12 МБ.";
+          return;
+        }
+        const allowed = new Set(["image/png","image/jpeg","image/webp","image/gif","image/bmp"]);
+        if (file.type && !allowed.has(file.type.toLowerCase())) {
+          feedback.textContent = "Выберите PNG, JPG, WEBP, GIF или BMP.";
+          return;
+        }
+        const payload = new FormData();
+        payload.append("background", file, file.name);
+        button.disabled = true;
+        feedback.textContent = "Загружаем изображение на сервер…";
+        try {
+          const response = await fetch("/api/admin/login-background", {
+            method: "POST",
+            credentials: "same-origin",
+            cache: "no-store",
+            body: payload
+          });
+          const result = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error(result.error || "Не удалось сохранить фон.");
+          $("loginBackgroundForm").reset();
+          await loadLoginBackgroundSettings();
+          feedback.textContent = result.message || "Фон формы входа сохранён.";
+        } catch (error) {
+          feedback.textContent = error.message || "Не удалось загрузить изображение.";
+        } finally {
+          button.disabled = false;
+        }
+      });
+
+      $("clearLoginBackgroundButton").addEventListener("click", async () => {
+        if (!window.confirm("Убрать установленную картинку с формы входа?")) return;
+        const button = $("clearLoginBackgroundButton");
+        button.disabled = true;
+        $("loginBackgroundFeedback").textContent = "Удаляем изображение…";
+        try {
+          const result = await api("/api/admin/login-background/clear", {
+            method: "POST",
+            body: "{}"
+          });
+          await loadLoginBackgroundSettings();
+          $("loginBackgroundFeedback").textContent = result.message || "Изображение удалено.";
+        } catch (error) {
+          $("loginBackgroundFeedback").textContent = error.message || "Не удалось удалить изображение.";
+        } finally {
+          button.disabled = false;
+        }
+      });
 
       $("proxySettingsForm").addEventListener("submit", async event => {
         event.preventDefault();

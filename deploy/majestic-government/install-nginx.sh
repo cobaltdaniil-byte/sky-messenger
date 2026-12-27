@@ -5,7 +5,6 @@ DOMAIN="avito.cobaltinc.ru"
 PAGE_SOURCE="/tmp/majestic-government-index.html"
 ADMIN_SOURCE="/tmp/majestic-government-admin.html"
 AI_SOURCE="/tmp/majestic-government-ai.js"
-LOGIN_BG_SOURCE="/tmp/majestic-government-login-background.webp"
 API_SOURCE="/tmp/majestic-government-api.py"
 DISCORD_SOURCE="/tmp/majestic-government-discord-intake.py"
 DISCORD_BOT_ENV_SOURCE="/tmp/majestic-discord-bot.env"
@@ -14,7 +13,7 @@ LEXICON_SOURCE="/tmp/majestic-government-recognition-lexicon.json"
 PAGE_DIR="/var/www/majestic-government"
 SNIPPET="/etc/nginx/snippets/majestic-government-cobaltinc.conf"
 
-if [[ ! -s "$PAGE_SOURCE" || ! -s "$ADMIN_SOURCE" || ! -s "$AI_SOURCE" || ! -s "$LOGIN_BG_SOURCE" || ! -s "$API_SOURCE" || ! -s "$DISCORD_SOURCE" || ! -s "$DISCORD_BOT_ENV_SOURCE" || ! -s "$LEGAL_CORPUS_SOURCE" || ! -s "$LEXICON_SOURCE" ]]; then
+if [[ ! -s "$PAGE_SOURCE" || ! -s "$ADMIN_SOURCE" || ! -s "$AI_SOURCE" || ! -s "$API_SOURCE" || ! -s "$DISCORD_SOURCE" || ! -s "$DISCORD_BOT_ENV_SOURCE" || ! -s "$LEGAL_CORPUS_SOURCE" || ! -s "$LEXICON_SOURCE" ]]; then
   echo "Deployment stopped: staff/admin HTML, parser, private API, Discord intake worker/config, legal corpus, or recognition lexicon is missing." >&2
   exit 2
 fi
@@ -64,7 +63,7 @@ echo "MAJESTIC_PERSISTENT_SWAP=2G"
 free -m | awk '/^Mem:/ {print "MAJESTIC_RAM_AVAILABLE_MIB=" $7} /^Swap:/ {print "MAJESTIC_SWAP_TOTAL_MIB=" $2; print "MAJESTIC_SWAP_FREE_MIB=" $4}'
 
 # The private server OCR engine runs locally; models are downloaded into the private data directory.
-python3 - "$DOMAIN" "$PAGE_SOURCE" "$ADMIN_SOURCE" "$AI_SOURCE" "$LOGIN_BG_SOURCE" "$PAGE_DIR" "$SNIPPET" <<'PY'
+python3 - "$DOMAIN" "$PAGE_SOURCE" "$ADMIN_SOURCE" "$AI_SOURCE" "$PAGE_DIR" "$SNIPPET" <<'PY'
 import os
 import re
 import shutil
@@ -74,7 +73,7 @@ import sys
 import tempfile
 import time
 
-domain, page_source, admin_source, ai_source, login_bg_source, page_dir, snippet_path = sys.argv[1:]
+domain, page_source, admin_source, ai_source, page_dir, snippet_path = sys.argv[1:]
 marker = "# Managed by the Majestic Government VDS deployment."
 include_line = f"include {snippet_path};"
 snippet = f"""{marker}
@@ -232,8 +231,8 @@ page_path = os.path.join(page_dir, "index.html")
 admin_path = os.path.join(page_dir, "admin.html")
 ai_path = os.path.join(page_dir, "majestic-ai.js")
 browser_ai_path = os.path.join(page_dir, "majestic-ai.browser.js")
-login_bg_path = os.path.join(page_dir, "login-background.webp")
-for target, label in ((page_path, "index.html"), (admin_path, "admin.html"), (ai_path, "majestic-ai.js"), (browser_ai_path, "majestic-ai.browser.js"), (login_bg_path, "login-background.webp")):
+legacy_login_bg_path = os.path.join(page_dir, "login-background.webp")
+for target, label in ((page_path, "index.html"), (admin_path, "admin.html"), (ai_path, "majestic-ai.js"), (browser_ai_path, "majestic-ai.browser.js"), (legacy_login_bg_path, "legacy login background")):
     if os.path.lexists(target) and (os.path.islink(target) or not os.path.isfile(target)):
         raise SystemExit("Deployment stopped safely: the target " + label + " is not a regular file.")
 
@@ -256,10 +255,10 @@ ai_backup = None
 if os.path.exists(ai_path):
     ai_backup = ai_path + ".bak.majestic-" + stamp
     shutil.copy2(ai_path, ai_backup)
-login_bg_backup = None
-if os.path.exists(login_bg_path):
-    login_bg_backup = login_bg_path + ".bak.majestic-" + stamp
-    shutil.copy2(login_bg_path, login_bg_backup)
+legacy_login_bg_backup = None
+if os.path.exists(legacy_login_bg_path):
+    legacy_login_bg_backup = legacy_login_bg_path + ".bak.majestic-" + stamp
+    shutil.copy2(legacy_login_bg_path, legacy_login_bg_backup)
 browser_ai_backup = None
 if os.path.exists(browser_ai_path):
     browser_ai_backup = browser_ai_path + ".bak.majestic-" + stamp
@@ -312,11 +311,11 @@ def rollback():
             os.remove(ai_path)
         except FileNotFoundError:
             pass
-    if login_bg_backup:
-        shutil.copy2(login_bg_backup, login_bg_path)
+    if legacy_login_bg_backup:
+        shutil.copy2(legacy_login_bg_backup, legacy_login_bg_path)
     else:
         try:
-            os.remove(login_bg_path)
+            os.remove(legacy_login_bg_path)
         except FileNotFoundError:
             pass
     if browser_ai_backup:
@@ -336,15 +335,9 @@ try:
         admin_html = f.read()
     with open(ai_source, "rb") as f:
         ai_module = f.read()
-    with open(login_bg_source, "rb") as f:
-        login_background = f.read()
     browser_ai_source = re.sub(r"\bexport\s+(?=(?:const|function)\b)", "", ai_module.decode("utf-8"))
     browser_ai_source += "\n;window.MajesticAI = Object.freeze({ splitRecipientInput, deduplicateRecipients, extractNamedRecipients, parseCourtDocuments });\n"
     browser_ai = browser_ai_source.encode("utf-8")
-    if len(login_background) < 8000 or login_background[:4] != b"RIFF" or login_background[8:12] != b"WEBP":
-        raise RuntimeError("The uploaded login background is not a valid WebP image.")
-    if b'url("/login-background.webp")' not in html:
-        raise RuntimeError("The staff sign-in page does not reference its external login background image.")
     if b"MAJESTIC GOVERNMENT" not in html or b"majestic-ai.browser.js" not in html:
         raise RuntimeError("The uploaded staff HTML does not contain the expected title or classic browser parser reference.")
     if "Панель администратора" not in admin_html.decode("utf-8") or b"/api/admin/requests" not in admin_html:
@@ -355,7 +348,10 @@ try:
     atomic_write(admin_path, admin_html)
     atomic_write(ai_path, ai_module)
     atomic_write(browser_ai_path, browser_ai)
-    atomic_write(login_bg_path, login_background)
+    try:
+        os.remove(legacy_login_bg_path)
+    except FileNotFoundError:
+        pass
 
     os.makedirs(os.path.dirname(snippet_path), mode=0o755, exist_ok=True)
     atomic_write(snippet_path, snippet.encode("utf-8"))
@@ -487,6 +483,7 @@ fi
 # The service account needs group traversal of the deployment directory.
 chown root:majestic-government "$API_DIR"
 chmod 0750 "$API_DIR"
+install -d -o majestic-government -g majestic-government -m 0750 "$API_DATA/login-background"
 # The API process must traverse this directory to read the root-managed Fernet key,
 # but cannot modify the key or other root-owned environment files.
 chown root:majestic-government "$API_ENV_DIR"
@@ -1208,14 +1205,22 @@ if grep -Fq 'id="rememberLogin"' /tmp/majestic-gov-public-smoke.html; then
   exit 37
 fi
 grep -Fq 'MAJESTIC RP · USSS ROLEPLAY ENVIRONMENT ONLY' /tmp/majestic-gov-public-smoke.html
-grep -Fq 'url("/login-background.webp")' /tmp/majestic-gov-public-smoke.html
-curl --noproxy '*' -4 -fsS --max-time 20 --resolve "$GOV_DOMAIN:443:$GOV_IPV4" "https://$GOV_DOMAIN/login-background.webp" -o /tmp/majestic-gov-login-background.webp
-python3 - <<'PY'
-from pathlib import Path
-image = Path("/tmp/majestic-gov-login-background.webp").read_bytes()
-assert len(image) >= 8000 and image[:4] == b"RIFF" and image[8:12] == b"WEBP"
-print("MAJESTIC_LOGIN_BACKGROUND=served_webp")
-PY
+grep -Fq '/api/public/login-background?v=' /tmp/majestic-gov-public-smoke.html
+if grep -Fq 'login-background.webp' /tmp/majestic-gov-public-smoke.html; then
+  echo "Deployment stopped: the obsolete static login background is still referenced." >&2
+  exit 40
+fi
+LEGACY_BACKGROUND_STATUS="$(curl --noproxy '*' -4 -sS --max-time 10 --resolve "$GOV_DOMAIN:443:$GOV_IPV4" -o /dev/null -w "%{http_code}" "https://$GOV_DOMAIN/login-background.webp")"
+test "$LEGACY_BACKGROUND_STATUS" = "404" || {
+  echo "Deployment stopped: the obsolete static login background is still publicly served." >&2
+  exit 41
+}
+CUSTOM_BACKGROUND_STATUS="$(curl --noproxy '*' -4 -sS --max-time 10 --resolve "$GOV_DOMAIN:443:$GOV_IPV4" -o /dev/null -w "%{http_code}" "https://$GOV_DOMAIN/api/public/login-background")"
+case "$CUSTOM_BACKGROUND_STATUS" in
+  200) echo "MAJESTIC_LOGIN_BACKGROUND=custom_image_available" ;;
+  404) echo "MAJESTIC_LOGIN_BACKGROUND=empty_clean_background" ;;
+  *) echo "Unexpected custom background endpoint status: $CUSTOM_BACKGROUND_STATUS" >&2; exit 42 ;;
+esac
 PUBLIC_SIGNUP_STATUS="$(curl --noproxy '*' -4 -sS --max-time 10 -X POST -H 'Content-Type: application/json' --data '{}' --resolve "$GOV_DOMAIN:443:$GOV_IPV4" -o /tmp/majestic-public-signup.json -w "%{http_code}" "https://$GOV_DOMAIN/api/auth/register")"
 test "$PUBLIC_SIGNUP_STATUS" = "404" || {
   echo "Deployment stopped: public account creation endpoint is still accessible; HTTP=$PUBLIC_SIGNUP_STATUS." >&2

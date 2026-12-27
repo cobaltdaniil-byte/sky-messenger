@@ -31,6 +31,7 @@ class Tests(unittest.TestCase):
     def setUp(self):
         service.DB_PATH = self.root / (uuid.uuid4().hex + ".sqlite3")
         service.TASK_DOCUMENTS_PATH = self.root / ("task-documents-" + uuid.uuid4().hex)
+        service.LOGIN_BACKGROUND_DIR = self.root / ("login-background-" + uuid.uuid4().hex)
         service.ADMIN_BOOTSTRAP_TOKEN_SHA256 = hashlib.sha256(TEST_CODE.encode()).hexdigest()
         service.RATE_LIMITS.clear()
         service.init_db()
@@ -1226,7 +1227,10 @@ class Tests(unittest.TestCase):
         self.assertNotIn('id="rememberLogin"', page)
         self.assertNotIn("Remember on this secure device", page)
         self.assertIn("justify-content:flex-end", page)
-        self.assertIn('url("/login-background.webp")', page)
+        self.assertIn('"/api/public/login-background?v="', page)
+        self.assertNotIn("login-background.webp", page)
+        self.assertNotIn("UklGRnLAAABXRUJQVlA4IGbAAABwOwOd", page)
+        self.assertNotIn("background-size: 64px 64px;", page)
         self.assertNotIn("remembered-username", page)
         self.assertIn("MAJESTIC RP · USSS ROLEPLAY ENVIRONMENT ONLY", page)
         self.assertNotIn('rememberedUsernameKey', page)
@@ -1281,6 +1285,63 @@ class Tests(unittest.TestCase):
         self.assertIn("локальный правовой модуль не нашёл достаточно точного совпадения", answer["answer"].lower())
         self.assertIn("ПРОВЕРЬ НА МЕСТЕ", answer["answer"])
         self.assertNotIn("РЕЖИМ РАБОТЫ", answer["answer"])
+
+    def test_admin_can_upload_and_clear_login_background(self):
+        self.assertEqual(self.call("/api/admin/login-background")[0], 401)
+        bootstrap_status, bootstrap_result = self.bootstrap()
+        self.assertEqual(bootstrap_status, 201, bootstrap_result)
+
+        from PIL import Image
+        image_buffer = io.BytesIO()
+        Image.new("RGB", (48, 27), (24, 48, 72)).save(image_buffer, format="PNG")
+        image_bytes = image_buffer.getvalue()
+        boundary = "----MajesticLoginBackgroundBoundary"
+        body = (
+            b"--" + boundary.encode() + b"\r\n"
+            b'Content-Disposition: form-data; name="background"; filename="custom-login.png"\r\n'
+            b"Content-Type: image/png\r\n\r\n"
+            + image_bytes
+            + b"\r\n--" + boundary.encode() + b"--\r\n"
+        )
+        status, result = self.call_raw(
+            "/api/admin/login-background", body, "multipart/form-data; boundary=" + boundary
+        )
+        self.assertEqual(status, 200, result)
+        self.assertTrue(result["settings"]["available"])
+        self.assertEqual(result["settings"]["contentType"], "image/png")
+        self.assertEqual(result["settings"]["fileName"], "custom-login.png")
+
+        public_status, headers, public_image = self.call_binary("/api/public/login-background")
+        self.assertEqual(public_status, 200)
+        self.assertEqual(headers.get_content_type(), "image/png")
+        self.assertEqual(public_image, image_bytes)
+
+        clear_status, clear_result = self.call("/api/admin/login-background/clear", {})
+        self.assertEqual(clear_status, 200, clear_result)
+        settings_status, settings_result = self.call("/api/admin/login-background")
+        self.assertEqual(settings_status, 200)
+        self.assertFalse(settings_result["settings"]["available"])
+        missing_status, _, _ = self.call_binary("/api/public/login-background")
+        self.assertEqual(missing_status, 404)
+
+    def test_login_background_upload_rejects_non_image_payloads(self):
+        bootstrap_status, bootstrap_result = self.bootstrap()
+        self.assertEqual(bootstrap_status, 201, bootstrap_result)
+        boundary = "----MajesticInvalidLoginBackgroundBoundary"
+        body = (
+            b"--" + boundary.encode() + b"\r\n"
+            b'Content-Disposition: form-data; name="background"; filename="not-an-image.png"\r\n'
+            b"Content-Type: image/png\r\n\r\n"
+            b"not a real image"
+            b"\r\n--" + boundary.encode() + b"--\r\n"
+        )
+        status, result = self.call_raw(
+            "/api/admin/login-background", body, "multipart/form-data; boundary=" + boundary
+        )
+        self.assertEqual(status, 400, result)
+        settings_status, settings_result = self.call("/api/admin/login-background")
+        self.assertEqual(settings_status, 200)
+        self.assertFalse(settings_result["settings"]["available"])
 
     def test_admin_and_staff_sessions_are_independent_across_tabs(self):
         staff, registration = self.seed_pending_user()
@@ -1813,6 +1874,15 @@ class Tests(unittest.TestCase):
         self.assertNotIn("gemini-test-key", serialized)
         self.assertNotIn("gsk-test-only-not-a-real-key", serialized)
 
+    def test_admin_page_contains_login_background_upload_controls(self):
+        page = (pathlib.Path(__file__).resolve().parents[1]
+                / "deploy" / "majestic-government" / "admin.html").read_text(encoding="utf-8")
+        self.assertIn('id="loginBackgroundForm"', page)
+        self.assertIn('id="loginBackgroundFile"', page)
+        self.assertIn('id="clearLoginBackgroundButton"', page)
+        self.assertIn('/api/admin/login-background', page)
+        self.assertIn('new FormData()', page)
+
     def test_admin_page_contains_private_socks5_settings_controls(self):
         page = (pathlib.Path(__file__).resolve().parents[1] / "deploy" / "majestic-government" / "admin.html").read_text(encoding="utf-8")
         self.assertIn('id="proxyHost"', page)
@@ -2172,7 +2242,8 @@ class Tests(unittest.TestCase):
                 / "deploy" / "majestic-government" / "index.html").read_text(encoding="utf-8")
         self.assertIn("--bg: #0b1421;", page)
         self.assertIn("--page-ink: #edf3fa;", page)
-        self.assertIn("background-size: 64px 64px;", page)
+        self.assertNotIn("body::before", page)
+        self.assertNotIn("background-size: 64px 64px;", page)
         self.assertIn(".member-nav button .nav-icon", page)
         self.assertIn("background: #1b2030;", page)
         self.assertIn("data-view=\"tasks\"", page)
