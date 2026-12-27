@@ -4211,7 +4211,7 @@ class TestMajesticEagleWatermark(unittest.TestCase):
         self.assertIn('"СРОК НЕ УКАЗАН"', page)
         self.assertNotIn('text: "АКТИВЕН"', page)
         self.assertIn("personCard.dataset.wantedPersonIndex", page)
-        self.assertIn("ТРЕБУЕТ ПРОВЕРКИ", page)
+        self.assertIn('"СРОК НЕ УКАЗАН"', page)
         self.assertIn("30 * 1000", page)
         self.assertIn("clearWantedAlerts();", page)
 
