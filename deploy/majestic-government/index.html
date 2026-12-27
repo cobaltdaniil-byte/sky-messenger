@@ -2348,57 +2348,154 @@
     }
 
   
-/* Final reference-layout override: the photographic background is a separately served WebP asset. */
-body:not(.has-session){
-  min-height:100vh; color-scheme:dark; color:#eef3fa; background-color:#07111d;
+/* Sign-in page: full-screen background with a refined panel on the RIGHT. */
+body:not(.has-session) {
+  min-height:100vh;
+  color-scheme:dark;
+  color:#eef3fa;
+  background-color:#07111d;
   background-image:
-    linear-gradient(90deg,rgba(4,9,16,.055) 0%,rgba(4,9,16,.12) 54%,rgba(4,9,16,.34) 100%),
-    linear-gradient(0deg,rgba(3,8,15,.16),rgba(3,8,15,.06)),
+    linear-gradient(90deg,rgba(3,8,15,.08) 0%,rgba(3,8,15,.10) 48%,rgba(3,8,15,.38) 100%),
+    linear-gradient(0deg,rgba(3,8,15,.18),rgba(3,8,15,.06)),
     url("/login-background.webp");
-  background-repeat:no-repeat; background-size:cover; background-position:center center; background-attachment:fixed;
+  background-repeat:no-repeat;
+  background-size:cover;
+  background-position:center center;
+  background-attachment:fixed;
 }
-body:not(.has-session) .auth-screen{
-  position:relative; isolation:isolate; display:flex; align-items:center; justify-content:flex-end;
-  width:100%; min-height:100vh; min-height:100svh; margin:0;
-  padding:clamp(24px,5vh,46px) clamp(36px,7.3vw,108px);
+body:not(.has-session) .auth-screen {
+  position:relative;
+  isolation:isolate;
+  display:flex;
+  align-items:center;
+  justify-content:flex-end;
+  width:100%;
+  min-height:100vh;
+  min-height:100svh;
+  margin:0;
+  padding:clamp(28px,5vh,52px) clamp(36px,7.5vw,120px) clamp(28px,5vh,52px) clamp(24px,5vw,72px);
 }
-body:not(.has-session) .auth-card{
-  display:flex; flex-direction:column; width:334px; min-height:422px; max-width:100%;
-  padding:27px 28px 20px; border:1px solid rgba(151,174,198,.38); border-radius:12px;
-  background:linear-gradient(145deg,rgba(16,25,38,.96),rgba(23,30,41,.94)); color:#edf3fa;
-  box-shadow:0 22px 64px rgba(0,0,0,.48),inset 0 1px 0 rgba(255,255,255,.07); backdrop-filter:blur(16px);
+body:not(.has-session) .auth-card {
+  display:flex;
+  flex-direction:column;
+  width:min(390px,calc(100vw - 48px));
+  min-height:0;
+  margin-left:auto;
+  padding:34px 32px 28px;
+  border:1px solid rgba(187,207,230,.30);
+  border-radius:18px;
+  background:linear-gradient(145deg,rgba(10,19,32,.90),rgba(13,23,38,.86));
+  color:#f3f6fb;
+  box-shadow:0 28px 80px rgba(0,0,0,.50),inset 0 1px 0 rgba(255,255,255,.09);
+  backdrop-filter:blur(20px) saturate(125%);
 }
-body:not(.has-session) .auth-brand{display:flex;align-items:center;gap:14px;margin:0 0 20px;padding:0 0 18px;border-bottom:1px solid rgba(154,174,197,.2)}
-body:not(.has-session) .auth-brand-name{color:#f5f7fb;font-size:17px;font-weight:850;line-height:1.17;letter-spacing:.01em}
-body:not(.has-session) .auth-brand-sub{margin-top:5px;color:#a7b3c2;font-size:9px;font-weight:550;letter-spacing:.075em}
-body:not(.has-session) .auth-form{display:grid;gap:12px}
-body:not(.has-session) .auth-form .field{display:grid;gap:6px;min-width:0}
-body:not(.has-session) .auth-form label{margin:0;color:#d3dce7;font-size:10px;font-weight:500;line-height:1.3}
-body:not(.has-session) .auth-form input:not([type="checkbox"]){
-  width:100%;min-height:39px;padding:0 11px;border:1px solid rgba(142,164,190,.34);border-radius:6px;
-  background:rgba(67,74,86,.62);color:#f3f6fb;font:inherit;font-size:12px;outline:none;
-  box-shadow:inset 0 1px 2px rgba(0,0,0,.16)
+body:not(.has-session) .auth-brand {
+  display:flex;
+  align-items:center;
+  gap:15px;
+  margin:0 0 26px;
+  padding:0 0 21px;
+  border-bottom:1px solid rgba(187,207,230,.18);
 }
-body:not(.has-session) .auth-form input:not([type="checkbox"]):focus{border-color:rgba(123,170,223,.92);background:rgba(57,72,91,.78);box-shadow:0 0 0 2px rgba(71,130,195,.23)}
-body:not(.has-session) .auth-form input::placeholder{color:#8190a3}
-body:not(.has-session) .auth-submit{
-  min-height:39px;margin-top:2px;padding:0 14px;border:1px solid rgba(110,160,207,.5);border-radius:6px;
-  color:#f4f7fb;background:linear-gradient(180deg,#24558a,#173f6e);
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.13),0 4px 11px rgba(0,0,0,.16);
-  font-size:10px;font-weight:750;letter-spacing:.08em;text-transform:uppercase
+body:not(.has-session) .auth-crest { width:62px;height:62px;flex:0 0 62px; }
+body:not(.has-session) .auth-brand-name {
+  color:#f7f8fb;
+  font-size:17px;
+  font-weight:850;
+  line-height:1.2;
+  letter-spacing:.015em;
 }
-body:not(.has-session) .auth-remember{display:flex;align-items:center;gap:8px;margin-top:0;color:#c1cad6;font-size:10px;line-height:1.4;cursor:pointer}
-body:not(.has-session) .auth-remember input{width:14px;height:14px;flex:0 0 14px;margin:0;accent-color:#4a78a8}
-body:not(.has-session) .auth-feedback{min-height:17px;margin:7px 0 0;color:#ff9eae;font-size:10px;line-height:1.45}
-body:not(.has-session) .auth-footnote{margin:auto 0 0;padding-top:15px;border-top:1px solid rgba(154,174,197,.19);color:#8997aa;font-size:8px;line-height:1.5;letter-spacing:.08em;text-align:center}
-@media(max-width:760px){
-  body:not(.has-session){background-position:34% center;background-attachment:scroll;background-image:linear-gradient(90deg,rgba(4,9,16,.25),rgba(4,9,16,.50)),linear-gradient(0deg,rgba(3,8,15,.22),rgba(3,8,15,.12)),url("/login-background.webp")}
-  body:not(.has-session) .auth-screen{justify-content:center;padding:24px 18px}
-  body:not(.has-session) .auth-card{width:min(390px,100%)}
+body:not(.has-session) .auth-brand-sub {
+  margin-top:6px;
+  color:#aab8ca;
+  font-size:9px;
+  font-weight:650;
+  letter-spacing:.12em;
 }
-@media(max-width:420px){body:not(.has-session) .auth-card{padding:23px 21px 19px}body:not(.has-session) .auth-crest{width:56px;height:56px;flex-basis:56px}body:not(.has-session) .auth-brand-name{font-size:14px}}
-@media(max-height:620px) and (min-width:761px){body:not(.has-session) .auth-screen{padding-top:18px;padding-bottom:18px}body:not(.has-session) .auth-card{min-height:390px;padding-top:20px;padding-bottom:17px}}
-
+body:not(.has-session) .auth-form { display:grid;gap:17px; }
+body:not(.has-session) .auth-form .field { display:grid;gap:8px;min-width:0; }
+body:not(.has-session) .auth-form label {
+  margin:0;
+  color:#dce5f0;
+  font-size:11px;
+  font-weight:650;
+  letter-spacing:.025em;
+}
+body:not(.has-session) .auth-form input:not([type="checkbox"]) {
+  width:100%;
+  min-height:49px;
+  padding:0 14px;
+  border:1px solid rgba(158,181,209,.30);
+  border-radius:10px;
+  background:rgba(235,243,252,.075);
+  color:#f6f8fc;
+  font:500 14px Inter,"Segoe UI",Arial,sans-serif;
+  outline:none;
+  transition:border-color .18s ease,background .18s ease,box-shadow .18s ease;
+}
+body:not(.has-session) .auth-form input:not([type="checkbox"]):focus {
+  border-color:rgba(133,183,237,.85);
+  background:rgba(235,243,252,.11);
+  box-shadow:0 0 0 3px rgba(76,139,207,.20);
+}
+body:not(.has-session) .auth-form input::placeholder { color:#8d9db1; }
+body:not(.has-session) .auth-submit {
+  min-height:50px;
+  margin-top:4px;
+  padding:0 18px;
+  border:1px solid rgba(139,190,244,.36);
+  border-radius:10px;
+  color:#fff;
+  background:linear-gradient(135deg,#3679bd,#24598f 65%,#1d4a7b);
+  box-shadow:0 10px 24px rgba(21,73,125,.32),inset 0 1px 0 rgba(255,255,255,.18);
+  font-size:11px;
+  font-weight:850;
+  letter-spacing:.13em;
+}
+body:not(.has-session) .auth-submit:hover { filter:brightness(1.09);transform:translateY(-1px); }
+body:not(.has-session) .auth-submit:active { transform:translateY(0); }
+body:not(.has-session) .auth-submit:disabled { opacity:.62;cursor:wait; }
+body:not(.has-session) .auth-feedback {
+  min-height:18px;
+  margin:12px 0 0;
+  color:#ffb0bd;
+  font-size:11px;
+  line-height:1.5;
+}
+body:not(.has-session) .auth-footnote {
+  margin:22px 0 0;
+  padding-top:16px;
+  border-top:1px solid rgba(187,207,230,.16);
+  color:#8e9db0;
+  font-size:9px;
+  line-height:1.55;
+  letter-spacing:.10em;
+  text-align:center;
+}
+@media(max-width:760px) {
+  body:not(.has-session) {
+    background-position:35% center;
+    background-attachment:scroll;
+  }
+  body:not(.has-session) .auth-screen {
+    justify-content:center;
+    padding:24px 18px;
+  }
+  body:not(.has-session) .auth-card {
+    width:min(390px,100%);
+    margin:0 auto;
+    padding:29px 25px 24px;
+  }
+}
+@media(max-width:420px) {
+  body:not(.has-session) .auth-card { padding:25px 21px 22px; }
+  body:not(.has-session) .auth-crest { width:56px;height:56px;flex-basis:56px; }
+  body:not(.has-session) .auth-brand-name { font-size:15px; }
+}
+@media(max-height:620px) and (min-width:761px) {
+  body:not(.has-session) .auth-screen { padding-top:18px;padding-bottom:18px; }
+  body:not(.has-session) .auth-card { padding-top:24px;padding-bottom:22px; }
+}
 </style>
 </head>
 <body>
@@ -2428,10 +2525,6 @@ body:not(.has-session) .auth-footnote{margin:auto 0 0;padding-top:15px;border-to
           <input id="loginPassword" type="password" autocomplete="current-password" required maxlength="128" placeholder="">
         </div>
         <button class="auth-submit" type="submit">LOG IN</button>
-        <label class="auth-remember" for="rememberLogin">
-          <input id="rememberLogin" type="checkbox">
-          <span>Remember on this secure device</span>
-        </label>
       </form>
       <p class="auth-feedback" id="authFeedback" role="status" aria-live="polite"></p>
       <p class="auth-footnote">MAJESTIC RP · USSS ROLEPLAY ENVIRONMENT ONLY</p>
@@ -3960,30 +4053,9 @@ body:not(.has-session) .auth-footnote{margin:auto 0 0;padding-top:15px;border-to
           loadWantedCases();
         }
       }, 60 * 1000);
-      const rememberedUsernameKey = "majestic-government:remembered-username";
-      function syncRememberedUsername() {
-        try {
-          if ($("rememberLogin").checked) {
-            const username = $("loginUsername").value.trim();
-            if (username) localStorage.setItem(rememberedUsernameKey, username);
-            else localStorage.removeItem(rememberedUsernameKey);
-          } else {
-            localStorage.removeItem(rememberedUsernameKey);
-          }
-        } catch (_) {}
-      }
-      try {
-        const rememberedUsername = localStorage.getItem(rememberedUsernameKey);
-        if (rememberedUsername) {
-          $("loginUsername").value = rememberedUsername;
-          $("rememberLogin").checked = true;
-        }
-        $("rememberLogin").addEventListener("change", syncRememberedUsername);
-        $("loginUsername").addEventListener("input", syncRememberedUsername);
-      } catch (_) {}
       $("loginForm").addEventListener("submit",async e=>{
         e.preventDefault();const b=$("loginForm").querySelector("button[type=submit]");b.disabled=true;message("Проверяем данные…");
-        try{const data=await api("/api/auth/login",{method:"POST",body:JSON.stringify({username:$("loginUsername").value.trim(),password:$("loginPassword").value})});syncRememberedUsername();$("loginPassword").value="";show(data.user);}
+        try{const data=await api("/api/auth/login",{method:"POST",body:JSON.stringify({username:$("loginUsername").value.trim(),password:$("loginPassword").value})});$("loginPassword").value="";show(data.user);}
         catch(err){message(err.message);}finally{b.disabled=false;}
       });
       $("logoutButton").addEventListener("click",async()=>{try{await api("/api/auth/logout",{method:"POST",body:"{}"});}catch(e){}loaded.clear();$("loginPassword").value="";loginView();});
