@@ -2083,6 +2083,101 @@ def _is_verified_discord_role_contact(item: dict, source: str, name: str) -> boo
     )
     return role_match or mention_match
 
+def _is_verified_discord_person_mention(item: dict, source: str, name: str) -> bool:
+    """Resolve a known Discord user mention only when it is a directly grounded addressee."""
+    if not isinstance(item, dict) or str(item.get("role") or "") != "discord_user_mention":
+        return False
+    user_id = str(item.get("discordUserId") or item.get("discord_user_id") or "").strip()
+    contact = DISCORD_PERSON_MENTIONS.get(user_id)
+    if not contact or _normalized_person_name_key(name) != _normalized_person_name_key(contact.get("name", "")):
+        return False
+    evidence = _normalized_task_source_text(item.get("evidence") or "")
+    normalized_source = _normalized_task_source_text(source)
+    if not evidence or evidence not in normalized_source:
+        return False
+    mention = re.compile(r"<@!?" + re.escape(user_id) + r">")
+    if not mention.search(evidence):
+        return False
+    explicit_addressee_label = re.compile(
+        r"(?:кому(?:\\s+(?:направлено|направить|адресовано))?|уведы|"
+        r"уведомления\\s+кому|адресаты|получатели)\\s*[:：—–-]?",
+        re.IGNORECASE,
+    )
+    direct_notice_verb = re.compile(
+        r"(?:увед\\w*|извест\\w*|извещ\\w*|оповест\\w*|информир\\w*|"
+        r"предупрежд\\w*|направ\\w*|отправ\\w*|вруч\\w*|сообщ\\w*|переда\\w*)",
+        re.IGNORECASE,
+    )
+    if not (explicit_addressee_label.search(evidence) or direct_notice_verb.search(evidence)):
+        return False
+    return not bool(re.search(r"(?:\\bне|\\bкроме|за\\s+исключением)\\s*$", evidence, re.IGNORECASE))
+
+
+def _extract_explicit_discord_person_mention(source_text: str, user_id: str) -> dict | None:
+    """Map a known Discord mention only in an explicit addressee/notification clause."""
+    contact = DISCORD_PERSON_MENTIONS.get(str(user_id or "").strip())
+    source_text = str(source_text or "")
+    if not contact or not source_text:
+        return None
+    mention_re = re.compile(r"<@!?" + re.escape(str(user_id).strip()) + r">")
+    field_re = re.compile(
+        r"(?<![\\w])(?:кому(?:\\s+(?:направлено|направить|адресовано))?|"
+        r"уведы|уведомления\\s+кому|адресаты|получатели)\\s*[:：=—–-]?\\s*",
+        re.IGNORECASE,
+    )
+    for field_match in field_re.finditer(source_text):
+        tail = source_text[field_match.end():field_match.end() + 180]
+        mention_match = mention_re.search(tail)
+        if not mention_match:
+            continue
+        prefix = tail[:mention_match.start()]
+        if re.search(r"(?:\\bне|\\bкроме|за\\s+исключением)\\s*$", prefix, re.IGNORECASE):
+            continue
+        evidence = source_text[field_match.start():field_match.end() + mention_match.end()].strip()
+        if evidence and len(evidence) <= 320:
+            return {
+                "name": contact["name"],
+                "kind": "person",
+                "explicit_notice": True,
+                "reason": "Discord ID адресата разрешён в закреплённое английское ФИО; исходное упоминание находится в явном поле адресата.",
+                "evidence": evidence,
+                "role": "discord_user_mention",
+                "discordUserId": str(user_id),
+            }
+
+    notice_re = re.compile(
+        r"(?:увед\\w*|извест\\w*|извещ\\w*|оповест\\w*|информир\\w*|"
+        r"предупрежд\\w*|направ\\w*|отправ\\w*|вруч\\w*|сообщ\\w*|переда\\w*)",
+        re.IGNORECASE,
+    )
+    for notice_match in notice_re.finditer(source_text):
+        prefix = source_text[max(0, notice_match.start() - 100):notice_match.start()]
+        if re.search(
+            r"\\bне\\s+(?:(?:нужно|надо|требуется|следует|должен|должна|должно)\\s+)?$",
+            prefix,
+            re.IGNORECASE,
+        ):
+            continue
+        tail = source_text[notice_match.end():notice_match.end() + 180]
+        boundary = re.search(r"[.!?;\\n]", tail)
+        clause_tail = tail[:boundary.start()] if boundary else tail
+        mention_match = mention_re.search(clause_tail)
+        if not mention_match:
+            continue
+        evidence = source_text[notice_match.start():notice_match.end() + mention_match.end()].strip()
+        if evidence and len(evidence) <= 320:
+            return {
+                "name": contact["name"],
+                "kind": "person",
+                "explicit_notice": True,
+                "reason": "Discord ID адресата разрешён в закреплённое английское ФИО; исходное упоминание находится в прямом поручении уведомить.",
+                "evidence": evidence,
+                "role": "discord_user_mention",
+                "discordUserId": str(user_id),
+            }
+    return None
+
+
 def _extract_explicit_discord_role_contact(source_text: str, contact_key: str) -> dict | None:
     """Map a role to its configured person only when it appears in an explicit addressee field."""
     contact = NOTIFICATION_CONTACTS.get(str(contact_key or "").strip())
