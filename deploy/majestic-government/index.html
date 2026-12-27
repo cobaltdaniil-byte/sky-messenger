@@ -2106,6 +2106,20 @@
       .wanted-alert-side { grid-template-columns: minmax(0, 1fr) auto; }
     }
 
+
+    /* Dedicated desktop rail for wanted alerts: keep cards outside the workspace. */
+    @media (min-width: 1280px) {
+      .wanted-alert-stack {
+        left: 16px;
+        width: min(360px, calc(100vw - 32px));
+      }
+      body.has-session .shell {
+        width: min(1536px, calc(100vw - 420px));
+        margin-left: 396px;
+        margin-right: 24px;
+      }
+    }
+
   </style>
 </head>
 <body>
