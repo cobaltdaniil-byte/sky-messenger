@@ -2099,18 +2099,18 @@ def _is_verified_discord_person_mention(item: dict, source: str, name: str) -> b
     if not mention.search(evidence):
         return False
     explicit_addressee_label = re.compile(
-        r"(?:кому(?:\\s+(?:направлено|направить|адресовано))?|уведы|"
-        r"уведомления\\s+кому|адресаты|получатели)\\s*[:：—–-]?",
+        r"(?:кому(?:\s+(?:направлено|направить|адресовано))?|уведы|"
+        r"уведомления\s+кому|адресаты|получатели)\s*[:：—–-]?",
         re.IGNORECASE,
     )
     direct_notice_verb = re.compile(
-        r"(?:увед\\w*|извест\\w*|извещ\\w*|оповест\\w*|информир\\w*|"
-        r"предупрежд\\w*|направ\\w*|отправ\\w*|вруч\\w*|сообщ\\w*|переда\\w*)",
+        r"(?:увед\w*|извест\w*|извещ\w*|оповест\w*|информир\w*|"
+        r"предупрежд\w*|направ\w*|отправ\w*|вруч\w*|сообщ\w*|переда\w*)",
         re.IGNORECASE,
     )
     if not (explicit_addressee_label.search(evidence) or direct_notice_verb.search(evidence)):
         return False
-    return not bool(re.search(r"(?:\\bне|\\bкроме|за\\s+исключением)\\s*$", evidence, re.IGNORECASE))
+    return not bool(re.search(r"(?:\bне|\bкроме|за\s+исключением)\s*$", evidence, re.IGNORECASE))
 
 
 def _extract_explicit_discord_person_mention(source_text: str, user_id: str) -> dict | None:
@@ -2121,8 +2121,8 @@ def _extract_explicit_discord_person_mention(source_text: str, user_id: str) -> 
         return None
     mention_re = re.compile(r"<@!?" + re.escape(str(user_id).strip()) + r">")
     field_re = re.compile(
-        r"(?<![\\w])(?:кому(?:\\s+(?:направлено|направить|адресовано))?|"
-        r"уведы|уведомления\\s+кому|адресаты|получатели)\\s*[:：=—–-]?\\s*",
+        r"(?<![\w])(?:кому(?:\s+(?:направлено|направить|адресовано))?|"
+        r"уведы|уведомления\s+кому|адресаты|получатели)\s*[:：=—–-]?\s*",
         re.IGNORECASE,
     )
     for field_match in field_re.finditer(source_text):
@@ -2131,7 +2131,7 @@ def _extract_explicit_discord_person_mention(source_text: str, user_id: str) -> 
         if not mention_match:
             continue
         prefix = tail[:mention_match.start()]
-        if re.search(r"(?:\\bне|\\bкроме|за\\s+исключением)\\s*$", prefix, re.IGNORECASE):
+        if re.search(r"(?:\bне|\bкроме|за\s+исключением)\s*$", prefix, re.IGNORECASE):
             continue
         evidence = source_text[field_match.start():field_match.end() + mention_match.end()].strip()
         if evidence and len(evidence) <= 320:
@@ -2146,20 +2146,20 @@ def _extract_explicit_discord_person_mention(source_text: str, user_id: str) -> 
             }
 
     notice_re = re.compile(
-        r"(?:увед\\w*|извест\\w*|извещ\\w*|оповест\\w*|информир\\w*|"
-        r"предупрежд\\w*|направ\\w*|отправ\\w*|вруч\\w*|сообщ\\w*|переда\\w*)",
+        r"(?:увед\w*|извест\w*|извещ\w*|оповест\w*|информир\w*|"
+        r"предупрежд\w*|направ\w*|отправ\w*|вруч\w*|сообщ\w*|переда\w*)",
         re.IGNORECASE,
     )
     for notice_match in notice_re.finditer(source_text):
         prefix = source_text[max(0, notice_match.start() - 100):notice_match.start()]
         if re.search(
-            r"\\bне\\s+(?:(?:нужно|надо|требуется|следует|должен|должна|должно)\\s+)?$",
+            r"\bне\s+(?:(?:нужно|надо|требуется|следует|должен|должна|должно)\s+)?$",
             prefix,
             re.IGNORECASE,
         ):
             continue
         tail = source_text[notice_match.end():notice_match.end() + 180]
-        boundary = re.search(r"[.!?;\\n]", tail)
+        boundary = re.search(r"[.!?;\n]", tail)
         clause_tail = tail[:boundary.start()] if boundary else tail
         mention_match = mention_re.search(clause_tail)
         if not mention_match:
