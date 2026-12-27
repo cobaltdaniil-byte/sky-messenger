@@ -2068,7 +2068,7 @@ class Tests(unittest.TestCase):
         self.assertIn("const noticeRecipients = getConfirmedTaskNoticeRecipients(result);", page)
         self.assertIn("noticeRecipients.forEach((name,index) =>", page)
         self.assertIn("function addManualTaskNoticeRecipient(panel, fallbackResult)", page)
-        self.assertIn('addRecipientButton.className = "task-notice-add";', page)
+        self.assertIn('button.className = "task-notice-add";', page)
         self.assertIn('recipientGrid.append(createAddRecipientButton());', page)
         self.assertIn('recipientGrid.append(createAddRecipientButton());\\n          return;', page)
         self.assertIn('const addButton = recipientGrid.querySelector(".task-notice-add");', page)
