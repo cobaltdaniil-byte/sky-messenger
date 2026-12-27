@@ -1825,7 +1825,208 @@
       .stats-task-number { grid-column:1/-1; }
       .stats-task-date { white-space:normal; text-align:right; }
     }
-</style>
+
+    /* Global wanted alerts: pinned left on every staff-portal view, one card per person. */
+    .wanted-alert-stack {
+      position: fixed;
+      z-index: 1450;
+      top: clamp(12px, 1.4vw, 22px);
+      left: clamp(12px, 1.4vw, 22px);
+      display: grid;
+      gap: 12px;
+      width: min(1068px, calc(100vw - 24px));
+      max-height: calc(100vh - 24px);
+      overflow: auto;
+      padding: 2px;
+      pointer-events: none;
+      overscroll-behavior: contain;
+      scrollbar-width: thin;
+    }
+    .wanted-alert-card {
+      position: relative;
+      isolation: isolate;
+      display: grid;
+      grid-template-columns: 76px minmax(0, 1fr) 252px;
+      align-items: center;
+      gap: 18px;
+      min-height: 176px;
+      padding: 18px 22px 18px 20px;
+      overflow: hidden;
+      border: 1px solid rgba(255, 88, 98, .48);
+      border-radius: 18px;
+      background: linear-gradient(112deg, rgba(17, 29, 44, .99), rgba(27, 42, 58, .98) 54%, rgba(16, 28, 43, .99));
+      color: #f3f5fa;
+      box-shadow: 0 15px 34px rgba(0, 0, 0, .34), 0 0 0 4px rgba(255, 66, 79, .075), inset 0 1px 0 rgba(255, 255, 255, .075);
+      pointer-events: auto;
+      backdrop-filter: blur(16px);
+    }
+    .wanted-alert-card::before {
+      content: "";
+      position: absolute;
+      z-index: -1;
+      inset: 5px;
+      border: 1px solid rgba(129, 158, 187, .26);
+      border-radius: 13px;
+      pointer-events: none;
+    }
+    .wanted-alert-card::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 6px;
+      bottom: 6px;
+      width: 7px;
+      border-radius: 0 7px 7px 0;
+      background: linear-gradient(180deg, #ff6370, #e7334b);
+      box-shadow: 0 0 16px rgba(255, 55, 74, .55);
+      pointer-events: none;
+    }
+    .wanted-alert-siren {
+      display: grid;
+      place-items: center;
+      width: 76px;
+      height: 76px;
+      border: 2px solid rgba(255, 83, 94, .88);
+      border-radius: 17px;
+      background: linear-gradient(145deg, rgba(132, 32, 49, .72), rgba(56, 32, 47, .8));
+      color: #ff626c;
+      box-shadow: 0 0 0 4px rgba(255, 70, 80, .08), inset 0 0 22px rgba(255, 67, 83, .12), 0 0 20px rgba(255, 62, 79, .14);
+    }
+    .wanted-alert-siren svg { width: 43px; height: 43px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
+    .wanted-alert-main { display: grid; min-width: 0; gap: 13px; }
+    .wanted-alert-topline { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 12px; min-width: 0; }
+    .wanted-alert-flag {
+      flex: 0 0 auto;
+      padding: 7px 13px;
+      border-radius: 999px;
+      background: linear-gradient(100deg, #ff5966, #df304b);
+      color: #fff;
+      font-size: 13px;
+      line-height: 1;
+      font-weight: 900;
+      letter-spacing: .035em;
+      box-shadow: 0 4px 12px rgba(236, 56, 75, .24);
+      white-space: nowrap;
+    }
+    .wanted-alert-name-line { display: flex; align-items: baseline; flex-wrap: wrap; gap: 9px; min-width: 0; }
+    .wanted-alert-name { margin: 0; color: #f5f7fb; font-size: clamp(19px, 2.1vw, 28px); line-height: 1.12; font-weight: 850; letter-spacing: -.035em; overflow-wrap: anywhere; }
+    .wanted-alert-separator { color: #8290a1; font-size: 16px; }
+    .wanted-alert-static { color: #9eacbd; font-size: 13px; line-height: 1.35; letter-spacing: .025em; white-space: nowrap; }
+    .wanted-alert-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+    .wanted-alert-pill {
+      display: inline-flex;
+      align-items: center;
+      max-width: 100%;
+      min-height: 33px;
+      padding: 6px 12px;
+      border: 1px solid rgba(151, 174, 197, .28);
+      border-radius: 999px;
+      background: rgba(31, 48, 66, .84);
+      color: #dce4ef;
+      font-size: 12px;
+      line-height: 1.25;
+      overflow-wrap: anywhere;
+    }
+    .wanted-alert-pill-label { margin-right: 4px; color: #aab8ca; font-weight: 850; white-space: nowrap; }
+    .wanted-alert-pill--articles {
+      border-color: rgba(255, 101, 116, .42);
+      background: linear-gradient(100deg, rgba(115, 40, 57, .76), rgba(68, 34, 49, .82));
+      color: #ffd3d7;
+    }
+    .wanted-alert-pill--articles .wanted-alert-pill-label { color: #ff9aa4; }
+    .wanted-alert-pill--term {
+      border-color: rgba(161, 181, 202, .28);
+      background: rgba(37, 53, 70, .8);
+      color: #f0d7a3;
+    }
+    .wanted-alert-pill--term .wanted-alert-pill-label { color: #aab8ca; }
+    .wanted-alert-pill--active {
+      border-color: rgba(255, 103, 116, .45);
+      background: linear-gradient(100deg, rgba(112, 38, 53, .88), rgba(75, 35, 48, .9));
+      color: #ff9ca5;
+      font-weight: 900;
+      white-space: nowrap;
+      box-shadow: 0 0 13px rgba(248, 67, 84, .09);
+    }
+    .wanted-alert-pill--review {
+      border-color: rgba(235, 190, 110, .45);
+      background: rgba(88, 67, 39, .58);
+      color: #f1d29a;
+      font-weight: 900;
+      white-space: nowrap;
+    }
+    .wanted-alert-side {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      justify-content: space-between;
+      align-self: stretch;
+      min-width: 0;
+      padding-left: 16px;
+      border-left: 1px solid rgba(137, 161, 188, .23);
+    }
+    .wanted-alert-order {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      max-width: 100%;
+      padding: 7px 10px;
+      border: 1px solid rgba(255, 100, 114, .31);
+      border-radius: 9px;
+      background: rgba(106, 42, 57, .36);
+      color: #e8a1a8;
+      font-size: 12px;
+      line-height: 1.2;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      text-align: right;
+    }
+    .wanted-alert-order svg { flex: 0 0 auto; width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+    .wanted-alert-open-row { display: flex; align-items: center; justify-content: flex-end; gap: 9px; width: 100%; margin-top: 12px; }
+    .wanted-alert-chevron { color: #9baabc; font-size: 17px; line-height: 1; }
+    .wanted-alert-open-case {
+      min-height: 35px;
+      padding: 0 11px;
+      border: 1px solid rgba(149, 169, 192, .32);
+      border-radius: 8px;
+      background: linear-gradient(180deg, rgba(66, 83, 102, .75), rgba(42, 58, 76, .9));
+      color: #cbd5e1;
+      font-size: 10px;
+      font-weight: 850;
+      letter-spacing: .025em;
+      white-space: nowrap;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,.07), 0 3px 8px rgba(0,0,0,.14);
+    }
+    .wanted-alert-open-case:hover { border-color: rgba(191, 208, 228, .55); background: linear-gradient(180deg, rgba(82, 101, 122, .86), rgba(49, 68, 88, .96)); }
+    .wanted-alert-date { margin-top: 6px; color: #9caabd; font-size: 11px; line-height: 1.25; text-align: right; white-space: nowrap; }
+    .wanted-alert-card-target { outline: 2px solid rgba(255, 80, 95, .88); outline-offset: 4px; box-shadow: 0 0 0 6px rgba(255, 75, 90, .12); }
+    @media (max-width: 820px) {
+      .wanted-alert-card { grid-template-columns: 60px minmax(0, 1fr); gap: 12px; min-height: 0; padding: 15px 15px 15px 16px; }
+      .wanted-alert-siren { width: 60px; height: 60px; border-radius: 14px; }
+      .wanted-alert-siren svg { width: 35px; height: 35px; }
+      .wanted-alert-side { grid-column: 2; display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 8px; padding: 10px 0 0; border-left: 0; border-top: 1px solid rgba(137, 161, 188, .23); }
+      .wanted-alert-order { justify-self: start; text-align: left; }
+      .wanted-alert-open-row { width: auto; margin: 0; }
+      .wanted-alert-date { grid-column: 2; margin-top: -3px; }
+    }
+    @media (max-width: 520px) {
+      .wanted-alert-stack { top: 8px; left: 8px; width: calc(100vw - 16px); max-height: calc(100vh - 16px); }
+      .wanted-alert-card { grid-template-columns: 48px minmax(0, 1fr); gap: 9px; padding: 13px 12px 13px 14px; border-radius: 14px; }
+      .wanted-alert-siren { width: 48px; height: 48px; border-radius: 12px; }
+      .wanted-alert-siren svg { width: 29px; height: 29px; }
+      .wanted-alert-main { gap: 10px; }
+      .wanted-alert-flag { padding: 6px 9px; font-size: 10px; }
+      .wanted-alert-name { font-size: 18px; }
+      .wanted-alert-static { font-size: 10px; }
+      .wanted-alert-pills { gap: 6px; }
+      .wanted-alert-pill { min-height: 28px; padding: 5px 8px; font-size: 10px; }
+      .wanted-alert-side { grid-template-columns: 1fr; }
+      .wanted-alert-open-row { justify-content: flex-start; }
+      .wanted-alert-date { grid-column: 1; text-align: left; }
+      .wanted-alert-order { font-size: 10px; }
+    }
+
+  </style>
 </head>
 <body>
   <section class="auth-screen" id="authScreen" aria-label="Вход в MAJESTIC GOVERNMENT">
@@ -2139,6 +2340,8 @@
     <footer class="footer"><b>MAJESTIC GOVERNMENT</b> · Инструмент для внутриигрового отыгрыша.<br />Не связан с реальной Секретной службой США, судами или государственными порталами.</footer>
   </main>
 
+  <div id="wantedAlertStack" class="wanted-alert-stack" aria-label="Активные уведомления о розыске" aria-live="polite" hidden></div>
+
   <script>
     (() => {
       const $ = id => document.getElementById(id);
@@ -2165,6 +2368,7 @@
         // Keep the separately loaded notice builder synchronized with the active staff account.
         window.__majesticCurrentStaffProfile = user || {};
         window.dispatchEvent(new CustomEvent("majestic:staff-session-ready", { detail: window.__majesticCurrentStaffProfile }));
+        void refreshWantedAlerts();
       }
       function loginView() {
         document.body.classList.remove("has-session");
@@ -2173,6 +2377,7 @@
         $("taskBellBadge").textContent="0";
         window.__majesticCurrentStaffProfile = null;
         window.dispatchEvent(new CustomEvent("majestic:staff-session-cleared"));
+        clearWantedAlerts();
       }
       function setView(view, restoring = false) {
         if (!restoring && location.hash !== "#" + encodeURIComponent(view)) {
@@ -2185,7 +2390,7 @@
         if (lawsDropdown) lawsDropdown.classList.toggle("active", legalViews.includes(view));
         if(view==="tasks")loadTaskCenter();
         else if(view==="statistics")loadStaffStatistics();
-        else if(view==="wanted")loadWantedCases();
+        else if(view==="wanted")return loadWantedCases();
         else if(view!=="builder"&&view!=="assistant")loadLibrary(view);
       }
       window.__majesticModuleInitStage = "Ожидаем загрузки классического парсера документов";
@@ -2907,6 +3112,7 @@
             const caseInfo = analysis.case && typeof analysis.case === "object" ? analysis.case : {};
             const card = document.createElement("article");
             card.className = "wanted-case-card";
+            card.dataset.wantedCaseId = String(item.id || "");
             const top = document.createElement("div");
             top.className = "wanted-case-top";
             const title = document.createElement("h2");
@@ -2997,6 +3203,7 @@
               persons.forEach(person => {
                 const personCard = document.createElement("section");
                 personCard.className = "wanted-person-card";
+                personCard.dataset.wantedPersonIndex = String(persons.indexOf(person));
                 const name = document.createElement("h3");
                 name.className = "wanted-person-name";
                 name.textContent = person.fullName || "Лицо не установлено";
@@ -3117,6 +3324,252 @@
         }
       }
 
+
+      let wantedAlertsLoadPromise = null;
+
+      function clearWantedAlerts() {
+        const stack = $("wantedAlertStack");
+        if (!stack) return;
+        stack.replaceChildren();
+        stack.dataset.signature = "";
+        stack.hidden = true;
+      }
+
+      function wantedAlertTimestamp(item) {
+        const raw = String(item?.source_timestamp || "").trim();
+        let value = null;
+        if (/^[0-9]{10,13}$/.test(raw)) {
+          const numeric = Number(raw);
+          value = new Date(raw.length <= 10 ? numeric * 1000 : numeric);
+        } else if (raw) {
+          const parsed = new Date(raw);
+          if (!Number.isNaN(parsed.getTime())) value = parsed;
+        }
+        if (!value || Number.isNaN(value.getTime())) {
+          const created = Number(item?.created_at || 0);
+          value = created > 0 ? new Date(created * 1000) : null;
+        }
+        if (!value || Number.isNaN(value.getTime())) return "Дата не указана";
+        return value.toLocaleString("ru-RU", {
+          day: "2-digit", month: "2-digit", year: "numeric",
+          hour: "2-digit", minute: "2-digit"
+        });
+      }
+
+      function wantedAlertArticleText(person, sourceFacts, personCount) {
+        let articles = Array.isArray(person?.articles) ? person.articles : [];
+        if (!articles.length && personCount === 1 && Array.isArray(sourceFacts?.articles)) {
+          articles = sourceFacts.articles;
+        }
+        return articles.map(article => {
+          if (!article || typeof article !== "object") return String(article || "").trim();
+          return [
+            article.code,
+            article.article ? "ст. " + article.article : "",
+            article.part ? "ч. " + article.part : "",
+            article.title
+          ].filter(Boolean).join(" ");
+        }).filter(Boolean).join("; ");
+      }
+
+      function wantedAlertSentence(person, sourceFacts, personCount) {
+        const ownValue = String(
+          person?.imposedPunishment ||
+          person?.requestedPunishment ||
+          person?.maximumPenalty ||
+          person?.wantedTerm ||
+          ""
+        ).trim();
+        if (ownValue) return ownValue;
+        if (personCount !== 1) return "";
+        return String(
+          sourceFacts?.imposedPunishment ||
+          sourceFacts?.requestedPunishment ||
+          sourceFacts?.maximumPenalty ||
+          sourceFacts?.wantedTerm ||
+          ""
+        ).trim();
+      }
+
+      function wantedAlertActiveLabel(item, person) {
+        const explicit = String(person?.status || "").trim();
+        if (/(?:отозван|аннулирован|прекращ[её]н|ист[её]к|inactive|revoked|expired)/iu.test(explicit)) {
+          return { text: "НЕАКТИВЕН", active: false };
+        }
+        const expiry = String(item?.expires_on || "").slice(0, 10);
+        if (/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(expiry)) {
+          const now = new Date();
+          const today = [
+            now.getFullYear(),
+            String(now.getMonth() + 1).padStart(2, "0"),
+            String(now.getDate()).padStart(2, "0")
+          ].join("-");
+          if (expiry >= today) return { text: "АКТИВЕН", active: true };
+          return { text: "НЕАКТИВЕН", active: false };
+        }
+        if (/(?:активен|действует|в розыске|wanted|active)/iu.test(explicit)) {
+          return { text: "АКТИВЕН", active: true };
+        }
+        return { text: "ТРЕБУЕТ ПРОВЕРКИ", active: false };
+      }
+
+      function wantedAlertModels(cases) {
+        const alerts = [];
+        for (const item of Array.isArray(cases) ? cases : []) {
+          const analysis = item?.analysis && typeof item.analysis === "object" ? item.analysis : {};
+          const caseInfo = analysis.case && typeof analysis.case === "object" ? analysis.case : {};
+          const sourceFacts = analysis.sourceFacts && typeof analysis.sourceFacts === "object" ? analysis.sourceFacts : {};
+          const persons = Array.isArray(analysis.persons) ? analysis.persons : [];
+          persons.forEach((person, personIndex) => {
+            const fullName = String(person?.fullName || "").trim();
+            if (!fullName) return;
+            alerts.push({
+              caseId: String(item.id || ""),
+              personIndex,
+              fullName,
+              staticId: String(person.staticId || "").trim(),
+              orderNumber: String(caseInfo.documentNumber || "").trim(),
+              articles: wantedAlertArticleText(person, sourceFacts, persons.length),
+              sentence: wantedAlertSentence(person, sourceFacts, persons.length),
+              active: wantedAlertActiveLabel(item, person),
+              date: wantedAlertTimestamp(item)
+            });
+          });
+        }
+        return alerts;
+      }
+
+      function renderWantedAlerts(cases) {
+        const stack = $("wantedAlertStack");
+        if (!stack) return;
+        const alerts = wantedAlertModels(cases);
+        const signature = JSON.stringify(alerts);
+        if (stack.dataset.signature === signature) return;
+        stack.dataset.signature = signature;
+        stack.replaceChildren();
+        for (const alert of alerts) {
+          const card = document.createElement("article");
+          card.className = "wanted-alert-card";
+          card.dataset.caseId = alert.caseId;
+          card.dataset.personIndex = String(alert.personIndex);
+
+          const siren = document.createElement("div");
+          siren.className = "wanted-alert-siren";
+          siren.setAttribute("aria-hidden", "true");
+          siren.innerHTML = '<svg viewBox="0 0 48 48"><path d="M12 32h24l-2.8-4.3V20a9.2 9.2 0 0 0-18.4 0v7.7L12 32Z"/><path d="M19 36h10M24 7V3M10 13l-3-3M38 13l3-3M5 22H2M46 22h-3"/><path d="M24 15.5v7"/></svg>';
+
+          const main = document.createElement("div");
+          main.className = "wanted-alert-main";
+          const topline = document.createElement("div");
+          topline.className = "wanted-alert-topline";
+          const flag = document.createElement("span");
+          flag.className = "wanted-alert-flag";
+          flag.textContent = "В РОЗЫСКЕ";
+          const nameLine = document.createElement("div");
+          nameLine.className = "wanted-alert-name-line";
+          const name = document.createElement("h2");
+          name.className = "wanted-alert-name";
+          name.textContent = alert.fullName;
+          const separator = document.createElement("span");
+          separator.className = "wanted-alert-separator";
+          separator.textContent = "•";
+          const staticText = document.createElement("span");
+          staticText.className = "wanted-alert-static";
+          staticText.textContent = "СТАТИК: " + (alert.staticId ? "#" + alert.staticId : "—");
+          nameLine.append(name, separator, staticText);
+          topline.append(flag, nameLine);
+
+          const pills = document.createElement("div");
+          pills.className = "wanted-alert-pills";
+          const articles = document.createElement("span");
+          articles.className = "wanted-alert-pill wanted-alert-pill--articles";
+          const articlesLabel = document.createElement("strong");
+          articlesLabel.className = "wanted-alert-pill-label";
+          articlesLabel.textContent = "СТАТЬИ:";
+          const articlesValue = document.createElement("span");
+          articlesValue.textContent = alert.articles || "не указаны";
+          articles.append(articlesLabel, articlesValue);
+
+          const term = document.createElement("span");
+          term.className = "wanted-alert-pill wanted-alert-pill--term";
+          const termLabel = document.createElement("strong");
+          termLabel.className = "wanted-alert-pill-label";
+          termLabel.textContent = "СРОК:";
+          const termValue = document.createElement("span");
+          termValue.textContent = alert.sentence || "не указан";
+          term.append(termLabel, termValue);
+
+          const active = document.createElement("span");
+          active.className = "wanted-alert-pill " + (alert.active.active ? "wanted-alert-pill--active" : "wanted-alert-pill--review");
+          active.textContent = alert.active.text;
+          pills.append(articles, term, active);
+          main.append(topline, pills);
+
+          const side = document.createElement("div");
+          side.className = "wanted-alert-side";
+          const order = document.createElement("div");
+          order.className = "wanted-alert-order";
+          order.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/><path d="M14 3v6h6M9 13h7M9 16h7"/></svg>';
+          order.append(document.createTextNode("Ордер № " + (alert.orderNumber || "не указан")));
+          const openRow = document.createElement("div");
+          openRow.className = "wanted-alert-open-row";
+          const chevron = document.createElement("span");
+          chevron.className = "wanted-alert-chevron";
+          chevron.textContent = "▾";
+          const openButton = document.createElement("button");
+          openButton.type = "button";
+          openButton.className = "wanted-alert-open-case";
+          openButton.textContent = "▣  ОТКРЫТЬ ДЕЛО";
+          openButton.addEventListener("click", () => {
+            void openWantedAlertCase(alert.caseId, alert.personIndex);
+          });
+          openRow.append(chevron, openButton);
+          const date = document.createElement("time");
+          date.className = "wanted-alert-date";
+          date.textContent = alert.date;
+          side.append(order, openRow, date);
+
+          card.append(siren, main, side);
+          stack.append(card);
+        }
+        stack.hidden = alerts.length === 0;
+      }
+
+      async function refreshWantedAlerts() {
+        if (!document.body.classList.contains("has-session")) {
+          clearWantedAlerts();
+          return;
+        }
+        if (wantedAlertsLoadPromise) return wantedAlertsLoadPromise;
+        wantedAlertsLoadPromise = (async () => {
+          try {
+            const result = await api("/api/wanted");
+            renderWantedAlerts(result.cases);
+          } catch (error) {
+            if (!document.body.classList.contains("has-session")) clearWantedAlerts();
+          }
+        })();
+        try {
+          await wantedAlertsLoadPromise;
+        } finally {
+          wantedAlertsLoadPromise = null;
+        }
+      }
+
+      async function openWantedAlertCase(caseId, personIndex) {
+        await setView("wanted");
+        const list = $("wantedCaseList");
+        if (!list) return;
+        const caseCard = Array.from(list.querySelectorAll(".wanted-case-card"))
+          .find(card => card.dataset.wantedCaseId === String(caseId));
+        if (!caseCard) return;
+        const target = Array.from(caseCard.querySelectorAll("[data-wanted-person-index]"))
+          .find(card => card.dataset.wantedPersonIndex === String(personIndex)) || caseCard;
+        target.scrollIntoView({ behavior: "smooth", block: "center" });
+        target.classList.add("wanted-alert-card-target");
+        window.setTimeout(() => target.classList.remove("wanted-alert-card-target"), 2400);
+      }
+
       async function loadLibrary(category) {
         if(loaded.has(category))return;
         const list=$("library-"+category);if(!list)return;
@@ -3129,6 +3582,9 @@
         }catch(e){list.replaceChildren();const fail=document.createElement("div");fail.className="library-empty";fail.textContent=e.message;list.append(fail);}
       }
       $("wantedRefreshButton")?.addEventListener("click", () => loadWantedCases());
+      window.setInterval(() => {
+        if (document.body.classList.contains("has-session")) void refreshWantedAlerts();
+      }, 30 * 1000);
       window.setInterval(() => {
         const wantedPanel = $("view-wanted");
         if (wantedPanel && !wantedPanel.hidden && document.body.classList.contains("has-session")) {
@@ -3385,6 +3841,9 @@
         }
       });
       setInterval(refreshTaskBadge, 5000);
+      setInterval(() => {
+        if (document.body.classList.contains("has-session")) void refreshWantedAlerts();
+      }, 30 * 1000);
       (async()=>{try{const data=await api("/api/auth/me");if(data.user.status!=="approved")throw new Error("Аккаунт ещё ожидает подтверждения администратора.");show(data.user);}
       catch(e){loginView();const errorMessage=String(e.message);if(errorMessage.includes("страницу /admin"))message(errorMessage);else if(!errorMessage.includes("войти в аккаунт")&&!errorMessage.includes("подтверждён"))message("Сервис авторизации пока недоступен. Обновите страницу позднее.");}})();
     })();

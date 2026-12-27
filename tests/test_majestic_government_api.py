@@ -4182,6 +4182,34 @@ class TestMajesticEagleWatermark(unittest.TestCase):
             ["73519"],
         )
 
+    def test_global_wanted_alerts_match_reference_and_render_one_card_per_person_on_all_staff_views(self):
+        page = (pathlib.Path(__file__).resolve().parents[1]
+                / "deploy" / "majestic-government" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('id="wantedAlertStack"', page)
+        self.assertIn("position: fixed;", page)
+        self.assertIn("left: clamp(12px, 1.4vw, 22px);", page)
+        self.assertIn("grid-template-columns: 76px minmax(0, 1fr) 252px;", page)
+        self.assertIn('"В РОЗЫСКЕ"', page)
+        self.assertIn('"СТАТИК: "', page)
+        self.assertIn('"Ордер № "', page)
+        self.assertIn('"СТАТЬИ:"', page)
+        self.assertIn('"СРОК:"', page)
+        self.assertIn('"АКТИВЕН"', page)
+        self.assertIn('"ОТКРЫТЬ ДЕЛО"', page)
+        self.assertIn("function wantedAlertModels(cases)", page)
+        self.assertIn("persons.forEach((person, personIndex)", page)
+        self.assertIn("function renderWantedAlerts(cases)", page)
+        self.assertIn('await api("/api/wanted")', page)
+        self.assertIn("void refreshWantedAlerts();", page)
+        self.assertIn("async function openWantedAlertCase(caseId, personIndex)", page)
+        self.assertIn("return loadWantedCases();", page)
+        self.assertIn('card.dataset.wantedCaseId = String(item.id || "");', page)
+        self.assertIn("personCard.dataset.wantedPersonIndex", page)
+        self.assertIn("ТРЕБУЕТ ПРОВЕРКИ", page)
+        self.assertIn("30 * 1000", page)
+        self.assertIn("clearWantedAlerts();", page)
+
+
 
 if __name__ == "__main__":
     unittest.main()
