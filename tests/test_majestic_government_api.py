@@ -2841,6 +2841,29 @@ class Tests(unittest.TestCase):
                 self.assertIn("Генеральному прокурору", recipient["evidence"])
                 self.assertTrue(service._task_instruction_recipient_has_confirmed_identity(recipient))
 
+
+        # A same-name model/Discord recipient without directory metadata must
+        # never suppress the authoritative mapped role contact.
+        mapped = service._extract_grounded_task_notice_recipients([
+            {
+                "name": "Основное поручение сотруднику из Discord",
+                "text": "Кому направлено: Генеральному прокурору.",
+            },
+        ])
+        model_recipient = {
+            "name": "Kez Orlov",
+            "kind": "person",
+            "explicit_notice": True,
+            "evidence": "Уведомить Kez Orlov.",
+            "role": "discord_instruction",
+        }
+        merged = service._merge_grounded_task_notice_recipients(model_recipient and [model_recipient], mapped)
+        kez = next(item for item in merged if item["name"] == "Kez Orlov")
+        self.assertEqual(kez["role"], "discord_role_contact")
+        self.assertEqual(kez["contactKey"], "general_prosecutor")
+        self.assertEqual(kez["contactNumber"], "27913542")
+        self.assertTrue(service._task_instruction_recipient_has_confirmed_identity(kez))
+
         # A passing mention in ordinary prose is not an addressee field.
         unrelated = service._extract_grounded_task_notice_recipients([
             {
