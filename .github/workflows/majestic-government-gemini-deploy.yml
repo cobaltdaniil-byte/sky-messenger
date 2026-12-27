@@ -217,7 +217,12 @@ jobs:
           seen = set()
           for row in rows:
               instruction = str(row["instruction_text"] or "")
-              if "генеральному прокурору" not in instruction.casefold() and "генпрокурору" not in instruction.casefold():
+              if (
+                  "генеральному прокурору" not in instruction.casefold()
+                  and "генпрокурору" not in instruction.casefold()
+                  and "<@893205281050353704>" not in instruction
+                  and "<@!893205281050353704>" not in instruction
+              ):
                   continue
               task_id = int(row["task_id"])
               if task_id in seen:
@@ -233,14 +238,18 @@ jobs:
                       "SELECT source_hash, analysis_json FROM staff_task_instruction_analyses WHERE task_id = ?",
                       (task_id,),
                   ).fetchone()
-              matches.append((task_id, int(assigned["user_id"]) if assigned else None, bool(cached)))
+              matches.append((task_id, int(assigned["user_id"]) if assigned else None, bool(cached), instruction))
 
           print("MAJESTIC_TASK_INSTRUCTION_PROBE_MATCHES=" + str(len(matches)))
-          selected = next((item for item in matches if item[1] is not None), None)
+          selected = (
+              next((item for item in matches if item[1] is not None and ("<@893205281050353704>" in item[3] or "<@!893205281050353704>" in item[3])), None)
+              or next((item for item in matches if item[1] is not None), None)
+          )
           if selected is None:
               print("MAJESTIC_TASK_INSTRUCTION_PROBE_RESULT=no_assigned_matching_task")
           else:
-              task_id, user_id, has_cache = selected
+              task_id, user_id, has_cache, matched_instruction = selected
+              print("MAJESTIC_TASK_INSTRUCTION_PROBE_SOURCE_HAS_KEZ_MENTION=" + str("<@893205281050353704>" in matched_instruction or "<@!893205281050353704>" in matched_instruction).lower())
               print("MAJESTIC_TASK_INSTRUCTION_PROBE_TASK_ID=" + str(task_id))
               print("MAJESTIC_TASK_INSTRUCTION_PROBE_HAS_CACHE=" + str(has_cache).lower())
               try:
