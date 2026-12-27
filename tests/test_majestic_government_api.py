@@ -2850,6 +2850,44 @@ class Tests(unittest.TestCase):
         ])
         self.assertNotIn("Kez Orlov", {item["name"] for item in unrelated})
 
+        # Real Discord embed fields are flattened as "field name: value".
+        # Multi-line and markdown-quoted values must resolve identically.
+        formatted = service._extract_grounded_task_notice_recipients([
+            {
+                "name": "Основное поручение сотруднику из Discord",
+                "text": (
+                    "Судебное поручение\n\n"
+                    "**Кому направлено**\n"
+                    "> Генеральному прокурору штата"
+                ),
+            },
+        ])
+        formatted_contact = next(item for item in formatted if item["name"] == "Kez Orlov")
+        self.assertEqual(formatted_contact["role"], "discord_role_contact")
+        self.assertTrue(service._task_instruction_recipient_has_confirmed_identity(formatted_contact))
+
+        # A later Discord message must not erase the explicit addressee in an
+        # earlier message for the same task.
+        combined = (
+            "Основное сообщение: Кому направлено: Генеральному прокурору.\n\n"
+            "Дополнение к тому же заданию: Документ приложен повторно."
+        )
+        combined_result = service._extract_grounded_task_notice_recipients([
+            {
+                "name": "Основное поручение сотруднику из Discord",
+                "text": combined,
+            },
+        ])
+        self.assertIn("Kez Orlov", {item["name"] for item in combined_result})
+
+        excluded = service._extract_grounded_task_notice_recipients([
+            {
+                "name": "Основное поручение сотруднику из Discord",
+                "text": "Кому: кроме Генерального прокурора.",
+            },
+        ])
+        self.assertNotIn("Kez Orlov", {item["name"] for item in excluded})
+
     def test_sc811_03_discord_short_uwedy_includes_director_and_governor_names(self):
         discord_text = (
             "Исковое заявление в Верховный суд: №811 Itto Divine против (VS) "
