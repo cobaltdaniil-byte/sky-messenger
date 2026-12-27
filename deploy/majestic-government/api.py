@@ -2195,15 +2195,15 @@ def _is_verified_discord_role_mention(item: dict, source: str, name: str) -> boo
     if not re.search(r"<@!?" + re.escape(user_id) + r">", evidence):
         return False
     explicit_addressee_label = re.compile(
-        r"(?:кому(?:\\s+(?:направлено|направить|адресовано))?|уведы|"
-        r"уведомления\\s+кому|адресаты|получатели)\\s*[:：—–-]?",
+        r"(?:кому(?:\s+(?:направлено|направить|адресовано))?|уведы|"
+        r"уведомления\s+кому|адресаты|получатели)\s*[:：—–-]?",
         re.IGNORECASE,
     )
     role_pattern = str(contact.get("role_pattern") or r"(?!)")
     return bool(
         explicit_addressee_label.search(evidence)
         and re.search(role_pattern, evidence, re.IGNORECASE)
-        and not re.search(r"(?:\\bне|\\bкроме|за\\s+исключением)\\s*$", evidence, re.IGNORECASE)
+        and not re.search(r"(?:\bне|\bкроме|за\s+исключением)\s*$", evidence, re.IGNORECASE)
     )
 
 
@@ -2216,8 +2216,8 @@ def _extract_explicit_discord_role_mention(source_text: str, user_id: str) -> di
         return None
     mention_re = re.compile(r"<@!?" + re.escape(user_id) + r">")
     field_re = re.compile(
-        r"(?<![\\w])(?:кому(?:\\s+(?:направлено|направить|адресовано))?|"
-        r"уведы|уведомления\\s+кому|адресаты|получатели)\\s*[:：=—–-]?\\s*",
+        r"(?<![\w])(?:кому(?:\s+(?:направлено|направить|адресовано))?|"
+        r"уведы|уведомления\s+кому|адресаты|получатели)\s*[:：=—–-]?\s*",
         re.IGNORECASE,
     )
     role_re = re.compile(str(contact.get("role_pattern") or r"(?!)"), re.IGNORECASE)
@@ -2233,7 +2233,7 @@ def _extract_explicit_discord_role_mention(source_text: str, user_id: str) -> di
         if len(tail[role_match.end():mention_match.start()]) > 220:
             continue
         prefix = tail[:role_match.start()]
-        if re.search(r"(?:\\bне|\\bкроме|за\\s+исключением)\\s*$", prefix, re.IGNORECASE):
+        if re.search(r"(?:\bне|\bкроме|за\s+исключением)\s*$", prefix, re.IGNORECASE):
             continue
         evidence = source_text[field_match.start():field_match.end() + mention_match.end()].strip()
         if not evidence or len(evidence) > 700:
@@ -2248,7 +2248,6 @@ def _extract_explicit_discord_role_mention(source_text: str, user_id: str) -> di
             "discordRoleKey": contact["role_key"],
             "discordUserId": user_id,
         }
-    return None
 
 
 def _extract_explicit_discord_role_contact(source_text: str, contact_key: str) -> dict | None:
@@ -4556,7 +4555,7 @@ DISCORD_ROLE_MENTIONS = {
     "767052247837573161": {
         "name": "Заместитель директора USSS",
         "role_key": "usss_deputy_director",
-        "role_pattern": r"(?:заместител[а-яё]*|зам[.\\s-]*директор[а-яё]*)",
+        "role_pattern": r"(?:заместител[а-яё]*|зам[.\s-]*директор[а-яё]*)",
     },
 }
 
