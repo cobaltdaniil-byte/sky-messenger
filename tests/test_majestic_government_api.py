@@ -2087,6 +2087,18 @@ class Tests(unittest.TestCase):
         self.assertIn('String(item.discordUserId || "") === "1127294398816862318"', page)
         self.assertIn('roleContact || discordUserMention || explicitTaskField || primaryDiscordInstruction', page)
 
+    def test_task_notice_cards_restore_known_discord_addressees_from_original_instruction(self):
+        page = (pathlib.Path(__file__).resolve().parents[1]
+                / "deploy" / "majestic-government" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("function getExplicitDiscordNoticeRecipientCandidates(result)", page)
+        self.assertIn("result?.instructionAnalysis?.originalInstruction", page)
+        self.assertIn('id: "893205281050353704"', page)
+        self.assertIn('name: "Kez Orlov"', page)
+        self.assertIn('id: "1127294398816862318"', page)
+        self.assertIn('name: "Turik Cardero"', page)
+        self.assertIn("...getExplicitDiscordNoticeRecipientCandidates(result)", page)
+        self.assertIn("обжалование|примечание|дополнительно", page)
+
     def test_task_notice_cards_reject_unqualified_names_from_discord_and_documents(self):
         page = (pathlib.Path(__file__).resolve().parents[1]
                 / "deploy" / "majestic-government" / "index.html").read_text(encoding="utf-8")
