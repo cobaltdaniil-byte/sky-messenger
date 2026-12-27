@@ -3863,6 +3863,40 @@ class Tests(unittest.TestCase):
         self.assertEqual(service.extract_wanted_document_static_ids("ID карта № 215267"), ["215267"])
         self.assertEqual(service.extract_wanted_document_static_ids("Passport No. 215267"), ["215267"])
 
+    def test_wanted_id_card_number_is_static_for_the_named_person_not_the_order_author(self):
+        source_text = (
+            "УВЕДОМЛЕНИЕ УПОЛНОМОЧЕННЫМ СОТРУДНИКАМ FIB, LSPD, LSCSD И USSS. "
+            "Довожу до Вашего сведения, что по материалам уголовного дела DJA-WM-47831-025 "
+            "издан ордер DJA-AS-WM-10 от 24.12.2026 в отношении: Floyd Might — ID-карта №215267. "
+            "Ордер предусматривает задержание указанного лица с последующим арестом сроком на пять лет, "
+            "с записью о судимости, по статьям 15.1, 15.7 и 17.3 УК, со сложением приоритетов до V. "
+            "Заместитель Генерального прокурора штата San-Andreas Walis Makleon — ID-карта №47831"
+        )
+        self.assertEqual(
+            service.extract_wanted_document_static_ids_for_person(source_text, "Floyd Might"),
+            ["215267"],
+        )
+        self.assertEqual(
+            service.extract_wanted_document_static_ids_for_person(source_text, "Walis Makleon"),
+            ["47831"],
+        )
+        self.assertEqual(
+            service.extract_wanted_static_ids_for_person(source_text, "", "Floyd Might"),
+            ["215267"],
+        )
+        self.assertEqual(
+            service.extract_wanted_static_ids_for_person(source_text, "", "Walis Makleon"),
+            ["47831"],
+        )
+
+        fallback = service.wanted_source_fallback_analysis(source_text, "Gemini HTTP 503")
+        self.assertIsNotNone(fallback)
+        analysis, _, _ = fallback
+        self.assertEqual(
+            [(person["fullName"], person["staticId"]) for person in analysis["persons"]],
+            [("Floyd Might", "215267")],
+        )
+
     def test_wanted_reanalysis_shows_discord_source_when_gemini_returns_503(self):
         staff, _ = self.seed_pending_user()
         admin_status, admin = self.bootstrap()
