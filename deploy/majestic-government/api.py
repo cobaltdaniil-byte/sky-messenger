@@ -814,6 +814,10 @@ def extract_wanted_document_static_ids_for_person(
         r"(?:ID\s*[- ]?\s*карт|ID\s*[- ]?\s*card|паспорт|passport)",
         re.IGNORECASE,
     )
+    identity_label_at_start = re.compile(
+        r"^\s*(?:ID\s*[- ]?\s*карт|ID\s*[- ]?\s*card|паспорт|passport)",
+        re.IGNORECASE,
+    )
     for index, line in enumerate(lines):
         for match in name_pattern.finditer(line):
             prefix = line[:match.start()]
@@ -823,7 +827,7 @@ def extract_wanted_document_static_ids_for_person(
             found.extend(extract_wanted_document_static_ids(prefix_scope))
             found.extend(extract_wanted_document_static_ids(suffix_scope))
             # Some source layouts put the ID-card/passport label on the very next line.
-            if index + 1 < len(lines) and identity_label.search(lines[index + 1]):
+            if index + 1 < len(lines) and identity_label_at_start.search(lines[index + 1]):
                 found.extend(extract_wanted_document_static_ids(lines[index + 1]))
             # Also accept a label followed by its number on the next line, but only
             # when the label itself is immediately adjacent to this person's name.
