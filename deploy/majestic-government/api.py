@@ -2061,7 +2061,7 @@ def _is_verified_discord_role_contact(item: dict, source: str, name: str) -> boo
     """Resolve a role-only Discord addressee through the saved MAJESTIC contact directory."""
     if not isinstance(item, dict) or str(item.get("role") or "") != "discord_role_contact":
         return False
-    contact_key = str(item.get("contact_key") or "").strip()
+    contact_key = str(item.get("contact_key") or item.get("contactKey") or "").strip()
     contact = NOTIFICATION_CONTACTS.get(contact_key)
     if not contact or _normalized_person_name_key(name) != _normalized_person_name_key(contact.get("name", "")):
         return False
@@ -2076,6 +2076,57 @@ def _is_verified_discord_role_contact(item: dict, source: str, name: str) -> boo
     if not explicit_addressee_label.search(evidence):
         return False
     return bool(re.search(str(contact.get("role_pattern") or r"(?!)"), evidence, re.IGNORECASE))
+
+def _extract_explicit_discord_role_contact(source_text: str, contact_key: str) -> dict | None:
+    """Map a role to its configured person only when it appears in an explicit addressee field."""
+    contact = NOTIFICATION_CONTACTS.get(str(contact_key or "").strip())
+    if not contact or not str(source_text or "").strip():
+        return None
+
+    # Discord messages arrive as flattened content and embed fields. Support
+    # both inline fields and values on the next line, including markdown quoting.
+    field_re = re.compile(
+        r"(?<![\w])(?:кому(?:\s+(?:направлено|направить|адресовано))?|"
+        r"уведы|уведомления\s+кому|адресаты|получатели)"
+        r"\s*[:：=—–-]?\s*",
+        re.IGNORECASE,
+    )
+    role_re = re.compile(str(contact.get("role_pattern") or r"(?!)"), re.IGNORECASE)
+    for field_match in field_re.finditer(str(source_text)):
+        tail = str(source_text)[field_match.end():field_match.end() + 240]
+        role_match = role_re.search(tail)
+        if not role_match:
+            continue
+
+        prefix = tail[:role_match.start()]
+        # A role must be the value of the field, not a later unrelated mention.
+        if len(prefix) > 140 or re.search(
+            r"(?:^|[\n])\s*(?:кому|уведы|уведомления\s+кому|адресаты|получатели)\s*[:：=]",
+            prefix,
+            re.IGNORECASE,
+        ):
+            continue
+        cleaned_prefix = re.sub(r"[\s>*•_~:：=—–-]+", " ", prefix).strip()
+        if re.search(r"(?:\bне|\bкроме|за\s+исключением)\s*$", cleaned_prefix, re.IGNORECASE):
+            continue
+
+        evidence = str(source_text)[field_match.start():field_match.end() + role_match.end()].strip()
+        if not evidence or len(evidence) > 320:
+            continue
+        return {
+            "name": contact["name"],
+            "kind": "person",
+            "explicit_notice": True,
+            "reason": (
+                "В исходном сообщении Discord в явном поле адресата указана должность "
+                "Генерального прокурора; имя разрешено по справочнику контактов MAJESTIC."
+            ),
+            "evidence": evidence,
+            "role": "discord_role_contact",
+            "contact_key": contact_key,
+        }
+    return None
+
 
 def _extract_task_field_notice_recipients(description: str) -> list[dict]:
     """Treat full names explicitly listed in the task's dedicated name field as recipients."""
@@ -2954,59 +3005,31 @@ def _extract_grounded_task_notice_recipients(source_documents: list[dict]) -> li
     # in the dedicated recipient field are added separately by
     # _extract_task_field_notice_recipients().
     
-    # A role-only addressee in the original Discord message resolves to the
-    # configured person for that role. The field itself is explicit recipient
-    # evidence even though the person's name is stored in the contact directory.
-    addressee_field_re = re.compile(
-        r"(?:кому(?:\s+(?:направлено|направить|адресовано))?|уведы|уведомления\s+кому|адресаты|получатели)\s*[:：—–-]?\s*",
-        re.IGNORECASE,
-    )
-    for primary_index in primary_instruction_indexes:
-        primary_text = documents[primary_index]
+    # Only explicitly labelled task/Discord addressee fields can resolve a role-only
+    # contact. Search every Discord instruction retained for this task, not just
+    # whichever message happened to be the latest one.
+    addressee_source_indexes = primary_instruction_indexes | metadata_document_indexes
+    for source_index in sorted(addressee_source_indexes):
+        source_text = documents[source_index]
         for contact_key, contact in NOTIFICATION_CONTACTS.items():
             if contact_key != "general_prosecutor":
                 continue
-            role_re = re.compile(contact["role_pattern"], re.IGNORECASE)
-            for label_match in addressee_field_re.finditer(primary_text):
-                tail = primary_text[label_match.end():label_match.end() + 260]
-                lines = tail.splitlines()
-                candidate_text = lines[0] if lines else tail
-                role_match = role_re.search(candidate_text)
-                if not role_match and not candidate_text.strip() and len(lines) > 1:
-                    candidate_text = lines[1]
-                    role_match = role_re.search(candidate_text)
-                if not role_match:
-                    continue
-                preceding_role_text = candidate_text[max(0, role_match.start() - 24):role_match.start()]
-                if re.search(r"(?:\bне|\bкроме|за\s+исключением)\s*$", preceding_role_text, re.IGNORECASE):
-                    continue
-                evidence = primary_text[label_match.start():label_match.end()] + candidate_text[:role_match.end()]
-                normalized_contact_name = _normalized_person_name_key(contact["name"])
-                existing = next(
-                    (
-                        item for item in raw_recipients
-                        if _normalized_person_name_key(item.get("name")) == normalized_contact_name
-                    ),
-                    None,
-                )
-                mapped = {
-                    "name": contact["name"],
-                    "kind": "person",
-                    "explicit_notice": True,
-                    "reason": (
-                        "В исходном сообщении Discord в поле адресата указана должность "
-                        "Генерального прокурора; имя разрешено по справочнику контактов MAJESTIC."
-                    ),
-                    "evidence": evidence,
-                    "role": "discord_role_contact",
-                    "contact_key": contact_key,
-                }
-                if existing:
-                    existing.update(mapped)
-                else:
-                    raw_recipients.append(mapped)
-                    seen.add(normalized_contact_name)
-                break
+            mapped = _extract_explicit_discord_role_contact(source_text, contact_key)
+            if not mapped:
+                continue
+            normalized_contact_name = _normalized_person_name_key(contact["name"])
+            existing = next(
+                (
+                    item for item in raw_recipients
+                    if _normalized_person_name_key(item.get("name")) == normalized_contact_name
+                ),
+                None,
+            )
+            if existing:
+                existing.update(mapped)
+            else:
+                raw_recipients.append(mapped)
+                seen.add(normalized_contact_name)
 
     # Names elsewhere in a judicial document (parties, witnesses, officials,
     # judges, cited people) are not notification recipients by themselves.
@@ -7369,17 +7392,25 @@ class Handler(BaseHTTPRequestHandler):
                 "SELECT analysis_json FROM staff_task_notice_analyses WHERE task_id = ?",
                 (task_id,),
             ).fetchone()
-            discord_row = db.execute(
+            discord_rows = db.execute(
                 """SELECT instruction_text FROM discord_intake_events
                    WHERE task_id = ? AND instruction_text <> ''
-                   ORDER BY created_at DESC LIMIT 1""",
+                   ORDER BY created_at DESC, rowid DESC""",
                 (task_id,),
-            ).fetchone()
+            ).fetchall()
             cached = db.execute(
                 "SELECT source_hash, analysis_json, created_at FROM staff_task_instruction_analyses WHERE task_id = ?",
                 (task_id,),
             ).fetchone()
-        discord_instruction = str(discord_row["instruction_text"] or "").strip() if discord_row else ""
+        # A task may have more than one Discord intake message. Never discard an
+        # explicit addressee from an earlier message just because a later message
+        # (for example, a second forwarded court page) was attached to the same task.
+        discord_instruction_parts = list(dict.fromkeys(
+            str(row["instruction_text"] or "").strip()
+            for row in discord_rows
+            if str(row["instruction_text"] or "").strip()
+        ))
+        discord_instruction = "\n\n".join(discord_instruction_parts)[:10000]
         source_documents = []
         if source_row:
             try:
