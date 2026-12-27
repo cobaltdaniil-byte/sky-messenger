@@ -4368,13 +4368,61 @@
         return [...unique.values()];
       }
 
+      function getExplicitDiscordNoticeRecipientCandidates(result) {
+        const instruction = String(result?.instructionAnalysis?.originalInstruction || "");
+        if (!instruction.trim()) return [];
+        const mappings = [
+          {
+            id: "893205281050353704",
+            name: "Kez Orlov",
+            kind: "person",
+            role: "discord_role_contact",
+            contactKey: "general_prosecutor",
+            contactNumber: "27913542",
+            reason: "Discord ID генерального прокурора подтверждён справочником контактов."
+          },
+          {
+            id: "1127294398816862318",
+            name: "Turik Cardero",
+            kind: "person",
+            role: "discord_user_mention",
+            discordUserId: "1127294398816862318",
+            reason: "Имя подтверждено по точному Discord ID в поле адресатов."
+          }
+        ];
+        const fieldPattern = /(?<![\\w])(?:кому(?:\\s+(?:направлено|направить|адресовано))?|уведы|уведомления\\s+кому|адресаты|получатели)\\s*[:：=—–-]?\\s*/giu;
+        const recipients = [];
+        for (const field of instruction.matchAll(fieldPattern)) {
+          const fieldStart = field.index ?? 0;
+          const valueStart = fieldStart + field[0].length;
+          let tail = instruction.slice(valueStart, valueStart + 1000);
+          const nextSection = /\\n\\s*(?:обжалование|примечание|дополнительно)\\b/iu.exec(tail);
+          if (nextSection) tail = tail.slice(0, nextSection.index);
+          for (const mapping of mappings) {
+            const mentionPattern = new RegExp("<@!?" + mapping.id + ">");
+            const mention = mentionPattern.exec(tail);
+            if (!mention) continue;
+            const prefix = tail.slice(0, mention.index).replace(/[\\s>*•_~:：=—–-]+/g, " ").trim();
+            if (/(?:\\bне|\\bкроме|за\\s+исключением)\\s*$/iu.test(prefix)) continue;
+            const evidence = instruction.slice(fieldStart, valueStart + mention.index + mention[0].length).trim();
+            if (!evidence || evidence.length > 500) continue;
+            recipients.push({
+              ...mapping,
+              explicit_notice: true,
+              evidence
+            });
+          }
+        }
+        return recipients;
+      }
+
       function getConfirmedTaskNoticeRecipientRecords(result) {
         const analysis = result?.instructionAnalysis;
         if (!analysis || result?.instructionAnalysisError) return [];
         const raw = Array.isArray(analysis.recipients) ? analysis.recipients : [];
         const merged = [];
         const seen = new Set();
-        for (const item of [...raw, ...getOcrGroundedTaskNoticeRecipients(result)]) {
+        for (const item of [...raw, ...getOcrGroundedTaskNoticeRecipients(result), ...getExplicitDiscordNoticeRecipientCandidates(result)]) {
           const name = normalizePersonDisplayName(item?.name);
           const normalizedItem = item && typeof item === "object" ? { ...item, name } : item;
           if (!name || !isConfirmedTaskNoticeRecipient(normalizedItem)) continue;
