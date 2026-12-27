@@ -3897,6 +3897,29 @@ class Tests(unittest.TestCase):
             [("Floyd Might", "215267")],
         )
 
+
+    def test_wanted_discord_id_card_static_takes_priority_over_conflicting_ocr_id(self):
+        discord_text = (
+            "По материалам дела выдан ордер в отношении: Floyd Might — ID-карта №215267. "
+            "Заместитель Генерального прокурора Walis Makleon — ID-карта №47831."
+        )
+        ocr_text = (
+            "Копия паспорта Floyd Might. Номер паспорта 999999. "
+            "В другом поле документа указан дополнительный номер."
+        )
+        self.assertEqual(
+            service.extract_wanted_static_ids_for_person(
+                discord_text, ocr_text, "Floyd Might"
+            ),
+            ["215267"],
+        )
+        self.assertEqual(
+            service.extract_wanted_static_ids_for_person(
+                discord_text, ocr_text, "Walis Makleon"
+            ),
+            ["47831"],
+        )
+
     def test_wanted_reanalysis_shows_discord_source_when_gemini_returns_503(self):
         staff, _ = self.seed_pending_user()
         admin_status, admin = self.bootstrap()
