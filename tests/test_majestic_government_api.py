@@ -2076,6 +2076,14 @@ class Tests(unittest.TestCase):
         self.assertNotIn("result.recipients.forEach((name,index) =>", page)
         self.assertNotIn("void lookupPersonNumbers(result.recipients)", page)
 
+    def test_task_notice_cards_accept_verified_general_prosecutor_discord_role_contact(self):
+        page = (pathlib.Path(__file__).resolve().parents[1]
+                / "deploy" / "majestic-government" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('String(item.role || "") === "discord_role_contact"', page)
+        self.assertIn('String(item.contactKey || "") === "general_prosecutor"', page)
+        self.assertIn('String(item.contactNumber || "") === "27913542"', page)
+        self.assertIn('roleContact || explicitTaskField || primaryDiscordInstruction', page)
+
     def test_task_notice_cards_reject_unqualified_names_from_discord_and_documents(self):
         page = (pathlib.Path(__file__).resolve().parents[1]
                 / "deploy" / "majestic-government" / "index.html").read_text(encoding="utf-8")
@@ -2812,7 +2820,9 @@ class Tests(unittest.TestCase):
     def test_discord_explicit_addressee_field_maps_general_prosecutor_to_kez_orlov(self):
         for message_text in (
             "Задача 811-08. Кому направлено: Генеральному прокурору.",
+            "Задача 811-08. Кому: Генеральному прокурору.",
             "Задача 811-03. Уведы: Генеральному прокурору.",
+            "Задача 811-03. Уведы:\nГенеральному прокурору.",
         ):
             with self.subTest(message_text=message_text):
                 grounded = service._extract_grounded_task_notice_recipients([
@@ -2829,6 +2839,7 @@ class Tests(unittest.TestCase):
                 self.assertEqual(recipient["contactKey"], "general_prosecutor")
                 self.assertEqual(recipient["contactNumber"], "27913542")
                 self.assertIn("Генеральному прокурору", recipient["evidence"])
+                self.assertTrue(service._task_instruction_recipient_has_confirmed_identity(recipient))
 
         # A passing mention in ordinary prose is not an addressee field.
         unrelated = service._extract_grounded_task_notice_recipients([
