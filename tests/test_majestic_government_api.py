@@ -2082,6 +2082,7 @@ class Tests(unittest.TestCase):
         self.assertIn('String(item.role || "") === "discord_role_contact"', page)
         self.assertIn('String(item.contactKey || "") === "general_prosecutor"', page)
         self.assertIn('String(item.contactNumber || "") === "27913542"', page)
+        self.assertIn('<@!?893205281050353704>', page)
         self.assertIn('roleContact || explicitTaskField || primaryDiscordInstruction', page)
 
     def test_task_notice_cards_reject_unqualified_names_from_discord_and_documents(self):
