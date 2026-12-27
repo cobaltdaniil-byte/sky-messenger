@@ -196,6 +196,90 @@ jobs:
               print("MAJESTIC_AUTH_SMOKE_TEST_ACCOUNTS_CLEANED", flush=True)
           PY
 
+      - name: Probe cached Discord task instruction analysis on VDS
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e ssh -p "$VPS_SSH_PORT" -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" -o PreferredAuthentications=password -o PubkeyAuthentication=no -o ConnectTimeout=10 -o LogLevel=ERROR "root@$VPS_HOST" 'set -Eeuo pipefail; runuser -u majestic-government -- env PYTHONPATH=/opt/majestic-government /opt/majestic-government/venv/bin/python -' <<'PY'
+          import json
+          import api
+
+          with api.connect_db() as db:
+              rows = db.execute(
+                  """SELECT task_id, created_at, instruction_text
+                     FROM discord_intake_events
+                     WHERE task_id IS NOT NULL AND instruction_text <> ''
+                     ORDER BY created_at DESC, rowid DESC LIMIT 500"""
+              ).fetchall()
+
+          matches = []
+          seen = set()
+          for row in rows:
+              instruction = str(row["instruction_text"] or "")
+              if "генеральному прокурору" not in instruction.casefold() and "генпрокурору" not in instruction.casefold():
+                  continue
+              task_id = int(row["task_id"])
+              if task_id in seen:
+                  continue
+              seen.add(task_id)
+              with api.connect_db() as db:
+                  assigned = db.execute(
+                      """SELECT user_id FROM staff_task_assignments
+                         WHERE task_id = ? ORDER BY rowid DESC LIMIT 1""",
+                      (task_id,),
+                  ).fetchone()
+                  cached = db.execute(
+                      "SELECT source_hash, analysis_json FROM staff_task_instruction_analyses WHERE task_id = ?",
+                      (task_id,),
+                  ).fetchone()
+              matches.append((task_id, int(assigned["user_id"]) if assigned else None, bool(cached)))
+
+          print("MAJESTIC_TASK_INSTRUCTION_PROBE_MATCHES=" + str(len(matches)))
+          selected = next((item for item in matches if item[1] is not None), None)
+          if selected is None:
+              print("MAJESTIC_TASK_INSTRUCTION_PROBE_RESULT=no_assigned_matching_task")
+          else:
+              task_id, user_id, has_cache = selected
+              print("MAJESTIC_TASK_INSTRUCTION_PROBE_TASK_ID=" + str(task_id))
+              print("MAJESTIC_TASK_INSTRUCTION_PROBE_HAS_CACHE=" + str(has_cache).lower())
+              original_model = api._call_task_instruction_model
+              class ProbeBlocked(RuntimeError):
+                  pass
+              def block_model_call(*args, **kwargs):
+                  raise ProbeBlocked("production probe blocked a fresh AI call")
+              api._call_task_instruction_model = block_model_call
+              try:
+                  handler = api.Handler.__new__(api.Handler)
+                  result = handler.get_or_create_task_instruction_analysis(task_id, user_id, force=False)
+                  if result is None:
+                      print("MAJESTIC_TASK_INSTRUCTION_PROBE_RESULT=not_assigned")
+                  else:
+                      analysis = result.get("analysis") if isinstance(result, dict) else {}
+                      recipients = analysis.get("recipients", []) if isinstance(analysis, dict) else []
+                      recipients = recipients if isinstance(recipients, list) else []
+                      has_name = any(
+                          isinstance(item, dict) and str(item.get("name") or "").strip().casefold() == "kez orlov"
+                          for item in recipients
+                      )
+                      has_role = any(
+                          isinstance(item, dict)
+                          and item.get("role") == "discord_role_contact"
+                          and item.get("contactKey") == "general_prosecutor"
+                          and str(item.get("contactNumber") or "") == "27913542"
+                          for item in recipients
+                      )
+                      print("MAJESTIC_TASK_INSTRUCTION_PROBE_RESULT=" + ("cache_hit" if result.get("cached") else "fresh_analysis"))
+                      print("MAJESTIC_TASK_INSTRUCTION_PROBE_KEZ_ORLOV=" + str(has_name).lower())
+                      print("MAJESTIC_TASK_INSTRUCTION_PROBE_GENERAL_PROSECUTOR_ROLE=" + str(has_role).lower())
+              except Exception as exc:
+                  print("MAJESTIC_TASK_INSTRUCTION_PROBE_RESULT=error")
+                  print("MAJESTIC_TASK_INSTRUCTION_PROBE_ERROR_TYPE=" + type(exc).__name__)
+                  print("MAJESTIC_TASK_INSTRUCTION_PROBE_ERROR=" + str(exc)[:180])
+              finally:
+                  api._call_task_instruction_model = original_model
+          PY
+
       - name: Verify public portal and protected routes
         shell: bash
         run: |
