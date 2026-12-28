@@ -1344,6 +1344,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(payload, document_bytes)
 
     def test_admin_dashboard_restores_session_without_missing_dom_targets(self):
+        import re
         page = (pathlib.Path(__file__).resolve().parents[1]
                 / "deploy" / "majestic-government" / "admin.html").read_text(encoding="utf-8")
         self.assertIn('id="welcomeText"', page)
