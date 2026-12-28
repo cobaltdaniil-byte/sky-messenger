@@ -497,6 +497,26 @@
     .task-preview iframe{display:block;width:100%;height:min(68vh,620px);border:0;border-radius:8px;background:#fff}
     .task-preview img{display:block;max-width:100%;max-height:620px;margin:auto;border-radius:8px}
     .task-download-link{display:inline-flex;margin-top:9px;color:#c90048;font-size:10px;font-weight:800;text-decoration:none}
+    .task-documents-picker{position:relative;z-index:1;display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0;padding:9px 11px;border:1px solid #ebe7eb;border-radius:11px;background:#fbfafc}
+    .task-documents-picker.is-open{z-index:80}
+    .task-documents-count{min-width:0;color:#4d4650;font-size:11px;font-weight:850}
+    .task-documents-toggle{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;min-height:34px;padding:0 11px;border:1px solid #f1c0cf;border-radius:9px;background:#fff5f8;color:#c90048;font-size:10px;font-weight:850;cursor:pointer}
+    .task-documents-toggle::after{content:"▾";margin-left:8px;font-size:12px;transition:transform .16s ease}
+    .task-documents-picker.is-open .task-documents-toggle::after{transform:rotate(180deg)}
+    .task-documents-menu{position:absolute;z-index:100;top:calc(100% + 6px);right:0;display:grid;gap:3px;width:min(380px,calc(100vw - 46px));max-height:300px;overflow:auto;padding:6px;border:1px solid #e5dce3;border-radius:11px;background:#fff;box-shadow:0 14px 36px rgba(20,18,30,.19)}
+    .task-documents-menu[hidden]{display:none!important}
+    .task-documents-menu-item{display:flex;align-items:center;gap:12px;width:100%;min-width:0;min-height:38px;padding:8px 10px;border:0;border-radius:7px;background:transparent;color:#403844;font:inherit;font-size:11px;text-align:left;text-decoration:none;cursor:pointer}
+    .task-documents-menu-item:hover,.task-documents-menu-item:focus-visible{outline:none;background:#fff0f5;color:#a50e49}
+    .task-documents-menu-item-name{flex:1;min-width:0;overflow-wrap:anywhere}
+    .task-documents-menu-item-icon{flex:0 0 auto;color:#c90048;font-size:15px;font-weight:900}
+    body.has-session #view-tasks .task-documents-picker{border-color:#41495d;background:#202637}
+    body.has-session #view-tasks .task-documents-count{color:#eef1f7}
+    body.has-session #view-tasks .task-documents-toggle{border-color:#684256;background:#382538;color:#ffd2e2}
+    body.has-session #view-tasks .task-documents-menu{border-color:#41495d;background:#202637;box-shadow:0 16px 38px rgba(0,0,0,.4)}
+    body.has-session #view-tasks .task-documents-menu-item{color:#eef1f7}
+    body.has-session #view-tasks .task-documents-menu-item:hover,
+    body.has-session #view-tasks .task-documents-menu-item:focus-visible{background:#382538;color:#ffd2e2}
+    body.has-session #view-tasks .task-documents-menu-item-icon{color:#ff9dbf}
     .task-empty{padding:22px 14px;border:1px dashed #e2dce2;border-radius:12px;color:#9296a0;text-align:center;font-size:11px;line-height:1.6}
     @media(max-width:600px){.task-page-head{align-items:flex-start;flex-direction:column;padding:18px}.task-refresh{width:100%}.task-group{padding:13px}.task-card-head{flex-direction:column}.task-status{align-self:flex-start}}
   
@@ -3101,6 +3121,25 @@ body:not(.has-session) .auth-footnote {
         badge.textContent = amount > 99 ? "99+" : String(amount);
         badge.hidden = amount === 0;
       }
+      function taskDocumentRoute(task, documentInfo) {
+        return documentInfo.id
+          ? "/api/tasks/" + encodeURIComponent(task.id) + "/documents/" + encodeURIComponent(documentInfo.id)
+          : "/api/tasks/" + encodeURIComponent(task.id) + "/document";
+      }
+      function taskDocumentCountWord(amount) {
+        const lastTwo = amount % 100;
+        const lastOne = amount % 10;
+        if (lastOne === 1 && lastTwo !== 11) return "файл";
+        if (lastOne >= 2 && lastOne <= 4 && (lastTwo < 12 || lastTwo > 14)) return "файла";
+        return "файлов";
+      }
+      function setTaskDocumentMenuOpen(picker, open) {
+        const menu = picker.querySelector(".task-documents-menu");
+        const toggle = picker.querySelector(".task-documents-toggle");
+        picker.classList.toggle("is-open", open);
+        menu.hidden = !open;
+        toggle.setAttribute("aria-expanded", String(open));
+      }
       function revokeTaskDocumentUrls() {
         for (const url of taskDocumentUrls.values()) URL.revokeObjectURL(url);
         taskDocumentUrls.clear();
@@ -3176,7 +3215,10 @@ body:not(.has-session) .auth-footnote {
             }];
         const meta = document.createElement("div");
         meta.className = "task-card-meta";
-        meta.textContent = "Файлов: " + documents.length + " · Получено: " + taskDate(task.assigned_at) +
+        const metaFileCount = !completed && documents.length > 1
+          ? ""
+          : "Файлов: " + documents.length + " · ";
+        meta.textContent = metaFileCount + "Получено: " + taskDate(task.assigned_at) +
           " · От: Директор USSS";
         if (completed) {
           const completionSummary = document.createElement("div");
@@ -3197,7 +3239,56 @@ body:not(.has-session) .auth-footnote {
         documentsColumn.className = "task-card-documents";
         const attachmentList = document.createElement("div");
         attachmentList.className = "task-attachment-list";
-        documents.forEach((documentInfo,index) => {
+        const compactMultiFilePicker = !completed && documents.length > 1;
+        if (compactMultiFilePicker) {
+          const picker = document.createElement("div");
+          picker.className = "task-documents-picker";
+          const fileCount = document.createElement("span");
+          fileCount.className = "task-documents-count";
+          fileCount.textContent = documents.length + " " + taskDocumentCountWord(documents.length);
+          const toggle = document.createElement("button");
+          toggle.type = "button";
+          toggle.className = "task-documents-toggle";
+          toggle.textContent = "Скачать файл";
+          toggle.setAttribute("aria-haspopup", "menu");
+          toggle.setAttribute("aria-expanded", "false");
+          const menu = document.createElement("div");
+          menu.className = "task-documents-menu";
+          menu.hidden = true;
+          menu.setAttribute("role", "menu");
+          documents.forEach((documentInfo,index) => {
+            const fileName = String(documentInfo.document_name || ("Документ " + (index + 1)));
+            const fileLink = document.createElement("a");
+            fileLink.className = "task-documents-menu-item";
+            fileLink.href = taskDocumentRoute(task, documentInfo);
+            fileLink.download = fileName;
+            fileLink.setAttribute("role", "menuitem");
+            fileLink.setAttribute("aria-label", "Скачать файл " + fileName);
+            fileLink.title = fileName;
+            const name = document.createElement("span");
+            name.className = "task-documents-menu-item-name";
+            name.textContent = (index + 1) + ". " + fileName;
+            const icon = document.createElement("span");
+            icon.className = "task-documents-menu-item-icon";
+            icon.textContent = "↓";
+            icon.setAttribute("aria-hidden", "true");
+            fileLink.append(name, icon);
+            fileLink.addEventListener("click", () => {
+              window.setTimeout(() => setTaskDocumentMenuOpen(picker, false), 250);
+            });
+            menu.append(fileLink);
+          });
+          toggle.addEventListener("mouseenter", () => setTaskDocumentMenuOpen(picker, true));
+          toggle.addEventListener("focus", () => setTaskDocumentMenuOpen(picker, true));
+          toggle.addEventListener("click", () => setTaskDocumentMenuOpen(picker, true));
+          picker.addEventListener("mouseleave", () => setTaskDocumentMenuOpen(picker, false));
+          picker.addEventListener("focusout", event => {
+            if (!picker.contains(event.relatedTarget)) setTaskDocumentMenuOpen(picker, false);
+          });
+          picker.append(fileCount, toggle, menu);
+          attachmentList.append(picker);
+        } else {
+          documents.forEach((documentInfo,index) => {
           const item = document.createElement("div");
           item.className = "task-attachment-item";
           const attachmentHead = document.createElement("div");
@@ -3235,10 +3326,7 @@ body:not(.has-session) .auth-footnote {
               const cacheKey = String(task.id) + ":" + String(documentInfo.id ?? "legacy");
               let objectUrl = taskDocumentUrls.get(cacheKey);
               if (!objectUrl) {
-                const route = documentInfo.id
-                  ? "/api/tasks/" + encodeURIComponent(task.id) + "/documents/" + encodeURIComponent(documentInfo.id)
-                  : "/api/tasks/" + encodeURIComponent(task.id) + "/document";
-                const response = await fetch(route, {credentials:"same-origin",cache:"no-store"});
+                const response = await fetch(taskDocumentRoute(task, documentInfo), {credentials:"same-origin",cache:"no-store"});
                 if (!response.ok) {
                   const error = await response.json().catch(() => ({}));
                   throw new Error(error.error || "Не удалось открыть документ.");
@@ -3278,7 +3366,8 @@ body:not(.has-session) .auth-footnote {
           attachmentHead.append(attachmentInfo,actions);
           item.append(attachmentHead,preview);
           attachmentList.append(item);
-        });
+          });
+        }
 
         const cardActions = document.createElement("div");
         cardActions.className = "task-card-actions";
