@@ -949,6 +949,34 @@
       white-space: nowrap;
     }
     body.has-session #view-tasks .task-open-document:hover { background: #ee3c86; }
+    body.has-session #view-tasks .task-completed-details[hidden] { display: none !important; }
+    body.has-session #view-tasks .task-completed-details-toggle {
+      display: block;
+      width: 100%;
+      min-width: 0;
+      min-height: 34px;
+      padding: 8px 20px;
+      overflow: hidden;
+      border: 0;
+      border-top: 1px solid rgba(139,164,190,.12);
+      background: transparent;
+      color: #a9c5f7;
+      font-size: 11px;
+      font-weight: 650;
+      line-height: 1.45;
+      text-align: left;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    body.has-session #view-tasks .task-completed-details-toggle:hover {
+      color: #d2e1ff;
+      text-decoration: underline;
+    }
+    body.has-session #view-tasks .task-completed-details-toggle:focus-visible {
+      outline: 2px solid #8eafe8;
+      outline-offset: -3px;
+    }
     body.has-session #view-tasks .task-card-description {
       margin: 0;
       padding: 14px 20px 0;
@@ -1210,6 +1238,7 @@
       body.has-session #view-tasks .task-notice-recipient-grid { grid-template-columns: 1fr; }
       body.has-session #view-tasks .task-notice-panel { padding: 14px; }
       body.has-session #view-tasks .task-card-overview { padding: 14px; }
+      body.has-session #view-tasks .task-completed-details-toggle { padding-right: 14px; padding-left: 14px; }
       body.has-session #view-tasks .task-card-actions { padding: 0 14px 14px; flex-direction: column; }
       body.has-session #view-tasks .task-card-actions button { width: 100%; }
       body.has-session #view-tasks .task-notice-generated-head { align-items: flex-start; }
@@ -3147,6 +3176,9 @@ body:not(.has-session) .auth-footnote {
       function makeTaskCard(task, completed) {
         const card = document.createElement("article");
         card.className = "task-card" + (completed ? " completed" : " pending");
+        const completedDetails = completed ? document.createElement("div") : null;
+        let completedDetailsToggle = null;
+        let discordInstructionToggle = null;
         const head = document.createElement("div");
         head.className = "task-card-head";
         const title = document.createElement("div");
@@ -3452,19 +3484,24 @@ body:not(.has-session) .auth-footnote {
         discordInstructionPanel.append(discordInstructionHeading,discordInstructionText);
         if (discordInstruction) {
           const instructionField = addSourceField("Текст сообщения", "Показать всё", "task-source-instruction");
-          const instructionToggle = document.createElement("button");
-          instructionToggle.type = "button";
-          instructionToggle.className = "task-discord-instruction-toggle";
-          instructionToggle.textContent = "Показать всё";
-          instructionToggle.setAttribute("aria-expanded", "false");
-          instructionToggle.setAttribute("aria-controls", discordInstructionPanel.id);
-          instructionToggle.addEventListener("click", () => {
+          discordInstructionToggle = document.createElement("button");
+          discordInstructionToggle.type = "button";
+          discordInstructionToggle.className = "task-discord-instruction-toggle";
+          discordInstructionToggle.textContent = "Показать всё";
+          discordInstructionToggle.setAttribute("aria-expanded", "false");
+          discordInstructionToggle.setAttribute("aria-controls", discordInstructionPanel.id);
+          discordInstructionToggle.addEventListener("click", () => {
+            if (completed && completedDetails.hidden) {
+              completedDetails.hidden = false;
+              completedDetailsToggle.textContent = "Свернуть задание";
+              completedDetailsToggle.setAttribute("aria-expanded", "true");
+            }
             const expanded = discordInstructionPanel.hidden;
             discordInstructionPanel.hidden = !expanded;
-            instructionToggle.textContent = expanded ? "Свернуть" : "Показать всё";
-            instructionToggle.setAttribute("aria-expanded", String(expanded));
+            discordInstructionToggle.textContent = expanded ? "Свернуть" : "Показать всё";
+            discordInstructionToggle.setAttribute("aria-expanded", String(expanded));
           });
-          instructionField.value.replaceWith(instructionToggle);
+          instructionField.value.replaceWith(discordInstructionToggle);
         }
         sourceStrip.append(documentsColumn);
         const cardOverview = document.createElement("div");
@@ -3533,7 +3570,45 @@ body:not(.has-session) .auth-footnote {
         });
         cardActions.prepend(refreshRecognitionButton);
 
-        card.append(cardOverview,discordInstructionPanel,description,descriptionToggle,meta,taskMain,cardActions);
+        if (completed) {
+          completedDetails.className = "task-completed-details";
+          completedDetails.id = "task-completed-details-" + String(task.id);
+          completedDetails.hidden = true;
+          completedDetailsToggle = document.createElement("button");
+          completedDetailsToggle.type = "button";
+          completedDetailsToggle.className = "task-completed-details-toggle";
+          const previewSource = String(task.discord_instruction || task.description || "")
+            .split(/\r?\n/)
+            .map(line => line.trim())
+            .find(line => line && !/^(?:Источник|Дата исходного сообщения|Переслал|Ссылка на сообщение приёма):/iu.test(line)) || "";
+          const preview = previewSource.replace(/\s+/gu, " ").trim();
+          const clippedPreview = preview.length > 145 ? preview.slice(0, 145).trimEnd() + "…" : preview;
+          completedDetailsToggle.textContent = clippedPreview
+            ? clippedPreview + " — развернуть"
+            : "Показать полное задание";
+          completedDetailsToggle.title = "Нажмите, чтобы развернуть полное задание";
+          completedDetailsToggle.setAttribute("aria-expanded", "false");
+          completedDetailsToggle.setAttribute("aria-controls", completedDetails.id);
+          completedDetailsToggle.addEventListener("click", () => {
+            const expanded = completedDetails.hidden;
+            completedDetails.hidden = !expanded;
+            completedDetailsToggle.textContent = expanded
+              ? "Свернуть задание"
+              : (clippedPreview ? clippedPreview + " — развернуть" : "Показать полное задание");
+            completedDetailsToggle.setAttribute("aria-expanded", String(expanded));
+            if (discordInstruction) {
+              discordInstructionPanel.hidden = !expanded;
+              if (discordInstructionToggle) {
+                discordInstructionToggle.textContent = expanded ? "Свернуть" : "Показать всё";
+                discordInstructionToggle.setAttribute("aria-expanded", String(expanded));
+              }
+            }
+          });
+          completedDetails.append(discordInstructionPanel,description,descriptionToggle,meta,taskMain,cardActions);
+          card.append(cardOverview,completedDetailsToggle,completedDetails);
+        } else {
+          card.append(cardOverview,discordInstructionPanel,description,descriptionToggle,meta,taskMain,cardActions);
+        }
         let analysisBootstrapTimer = 0;
         const startTaskAnalysis = () => {
           if (typeof window.__majesticAnalyzeTaskCard === "function") {
