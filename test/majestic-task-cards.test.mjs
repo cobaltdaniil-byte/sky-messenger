@@ -33,7 +33,7 @@ test("completed disclosure synchronizes accessible state and the Discord text to
 });
 
 const menuOpenStart = html.indexOf("      function setTaskDocumentMenuOpen");
-const menuOpenEnd = html.indexOf("\\n      function revokeTaskDocumentUrls", menuOpenStart);
+const menuOpenEnd = html.indexOf("\n      function revokeTaskDocumentUrls", menuOpenStart);
 assert.ok(menuOpenStart >= 0 && menuOpenEnd > menuOpenStart, "document menu handler must be present");
 const menuOpenHandler = html.slice(menuOpenStart, menuOpenEnd);
 
@@ -71,6 +71,6 @@ test("document dropdown elevates its card and releases clipping while open", () 
   assert.equal(toggle.attributes["aria-expanded"], "false");
   assert.ok(!pickerClasses.has("is-open"));
   assert.ok(!cardClasses.has("is-documents-menu-open"));
-  assert.match(html, /task-card\\.is-documents-menu-open[\\s\\S]*?overflow:\\s*visible;/);
-  assert.match(html, /task-card\\.is-documents-menu-open[\\s\\S]*?z-index:\\s*140;/);
+  assert.match(html, /task-card\.is-documents-menu-open[\s\S]*?overflow:\s*visible;/);
+  assert.match(html, /task-card\.is-documents-menu-open[\s\S]*?z-index:\s*140;/);
 });
