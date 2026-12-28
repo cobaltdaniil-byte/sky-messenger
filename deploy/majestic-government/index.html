@@ -3215,7 +3215,7 @@ body:not(.has-session) .auth-footnote {
             }];
         const meta = document.createElement("div");
         meta.className = "task-card-meta";
-        const metaFileCount = !completed && documents.length > 1
+        const metaFileCount = documents.length > 1
           ? ""
           : "Файлов: " + documents.length + " · ";
         meta.textContent = metaFileCount + "Получено: " + taskDate(task.assigned_at) +
@@ -3239,7 +3239,7 @@ body:not(.has-session) .auth-footnote {
         documentsColumn.className = "task-card-documents";
         const attachmentList = document.createElement("div");
         attachmentList.className = "task-attachment-list";
-        const compactMultiFilePicker = !completed && documents.length > 1;
+        const compactMultiFilePicker = documents.length > 1;
         if (compactMultiFilePicker) {
           const picker = document.createElement("div");
           picker.className = "task-documents-picker";

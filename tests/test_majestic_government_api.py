@@ -1343,10 +1343,10 @@ class Tests(unittest.TestCase):
         self.assertEqual(headers.get_content_type(), "application/pdf")
         self.assertEqual(payload, document_bytes)
 
-    def test_pending_multi_file_tasks_use_compact_hover_download_menu(self):
+    def test_multi_file_tasks_use_compact_hover_download_menu_in_pending_and_completed(self):
         page = (pathlib.Path(__file__).resolve().parents[1]
                 / "deploy" / "majestic-government" / "index.html").read_text(encoding="utf-8")
-        self.assertIn("const compactMultiFilePicker = !completed && documents.length > 1;", page)
+        self.assertIn("const compactMultiFilePicker = documents.length > 1;", page)
         self.assertIn('fileCount.textContent = documents.length + " " + taskDocumentCountWord(documents.length);', page)
         self.assertIn('toggle.addEventListener("mouseenter", () => setTaskDocumentMenuOpen(picker, true));', page)
         self.assertIn('menu.className = "task-documents-menu";', page)
@@ -1356,7 +1356,7 @@ class Tests(unittest.TestCase):
         self.assertIn("fileLink.download = fileName;", page)
         self.assertIn('function taskDocumentRoute(task, documentInfo)', page)
         self.assertIn('function taskDocumentCountWord(amount)', page)
-        self.assertIn('const metaFileCount = !completed && documents.length > 1', page)
+        self.assertIn('const metaFileCount = documents.length > 1', page)
         self.assertIn('menu.hidden = !open;', page)
         self.assertIn('open.textContent = "Открыть файл";', page)
 
