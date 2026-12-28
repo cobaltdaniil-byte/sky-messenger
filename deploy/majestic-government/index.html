@@ -3178,7 +3178,7 @@ body:not(.has-session) .auth-footnote {
         card.className = "task-card" + (completed ? " completed" : " pending");
         const completedDetails = completed ? document.createElement("div") : null;
         let completedDetailsToggle = null;
-        let discordInstructionToggle = null;
+        let instructionToggle = null;
         const head = document.createElement("div");
         head.className = "task-card-head";
         const title = document.createElement("div");
@@ -3484,13 +3484,13 @@ body:not(.has-session) .auth-footnote {
         discordInstructionPanel.append(discordInstructionHeading,discordInstructionText);
         if (discordInstruction) {
           const instructionField = addSourceField("Текст сообщения", "Показать всё", "task-source-instruction");
-          discordInstructionToggle = document.createElement("button");
-          discordInstructionToggle.type = "button";
-          discordInstructionToggle.className = "task-discord-instruction-toggle";
-          discordInstructionToggle.textContent = "Показать всё";
-          discordInstructionToggle.setAttribute("aria-expanded", "false");
-          discordInstructionToggle.setAttribute("aria-controls", discordInstructionPanel.id);
-          discordInstructionToggle.addEventListener("click", () => {
+          instructionToggle = document.createElement("button");
+          instructionToggle.type = "button";
+          instructionToggle.className = "task-discord-instruction-toggle";
+          instructionToggle.textContent = "Показать всё";
+          instructionToggle.setAttribute("aria-expanded", "false");
+          instructionToggle.setAttribute("aria-controls", discordInstructionPanel.id);
+          instructionToggle.addEventListener("click", () => {
             if (completed && completedDetails.hidden) {
               completedDetails.hidden = false;
               completedDetailsToggle.textContent = "Свернуть задание";
@@ -3498,10 +3498,10 @@ body:not(.has-session) .auth-footnote {
             }
             const expanded = discordInstructionPanel.hidden;
             discordInstructionPanel.hidden = !expanded;
-            discordInstructionToggle.textContent = expanded ? "Свернуть" : "Показать всё";
-            discordInstructionToggle.setAttribute("aria-expanded", String(expanded));
+            instructionToggle.textContent = expanded ? "Свернуть" : "Показать всё";
+            instructionToggle.setAttribute("aria-expanded", String(expanded));
           });
-          instructionField.value.replaceWith(discordInstructionToggle);
+          instructionField.value.replaceWith(instructionToggle);
         }
         sourceStrip.append(documentsColumn);
         const cardOverview = document.createElement("div");
@@ -3598,9 +3598,9 @@ body:not(.has-session) .auth-footnote {
             completedDetailsToggle.setAttribute("aria-expanded", String(expanded));
             if (discordInstruction) {
               discordInstructionPanel.hidden = !expanded;
-              if (discordInstructionToggle) {
-                discordInstructionToggle.textContent = expanded ? "Свернуть" : "Показать всё";
-                discordInstructionToggle.setAttribute("aria-expanded", String(expanded));
+              if (instructionToggle) {
+                instructionToggle.textContent = expanded ? "Свернуть" : "Показать всё";
+                instructionToggle.setAttribute("aria-expanded", String(expanded));
               }
             }
           });
