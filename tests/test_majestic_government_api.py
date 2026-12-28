@@ -1350,6 +1350,8 @@ class Tests(unittest.TestCase):
         self.assertIn('fileCount.textContent = documents.length + " " + taskDocumentCountWord(documents.length);', page)
         self.assertIn('toggle.addEventListener("mouseenter", () => setTaskDocumentMenuOpen(picker, true));', page)
         self.assertIn('menu.className = "task-documents-menu";', page)
+        self.assertIn('width:100%;min-width:0;flex:1 1 100%;', page)
+        self.assertIn('top:100%;right:0;', page)
         self.assertIn('fileLink.href = taskDocumentRoute(task, documentInfo);', page)
         self.assertIn("fileLink.download = fileName;", page)
         self.assertIn('function taskDocumentRoute(task, documentInfo)', page)

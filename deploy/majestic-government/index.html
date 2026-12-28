@@ -497,13 +497,13 @@
     .task-preview iframe{display:block;width:100%;height:min(68vh,620px);border:0;border-radius:8px;background:#fff}
     .task-preview img{display:block;max-width:100%;max-height:620px;margin:auto;border-radius:8px}
     .task-download-link{display:inline-flex;margin-top:9px;color:#c90048;font-size:10px;font-weight:800;text-decoration:none}
-    .task-documents-picker{position:relative;z-index:1;display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0;padding:9px 11px;border:1px solid #ebe7eb;border-radius:11px;background:#fbfafc}
+    .task-documents-picker{position:relative;z-index:1;display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-width:0;flex:1 1 100%;padding:9px 11px;border:1px solid #ebe7eb;border-radius:11px;background:#fbfafc}
     .task-documents-picker.is-open{z-index:80}
     .task-documents-count{min-width:0;color:#4d4650;font-size:11px;font-weight:850}
     .task-documents-toggle{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;min-height:34px;padding:0 11px;border:1px solid #f1c0cf;border-radius:9px;background:#fff5f8;color:#c90048;font-size:10px;font-weight:850;cursor:pointer}
     .task-documents-toggle::after{content:"▾";margin-left:8px;font-size:12px;transition:transform .16s ease}
     .task-documents-picker.is-open .task-documents-toggle::after{transform:rotate(180deg)}
-    .task-documents-menu{position:absolute;z-index:100;top:calc(100% + 6px);right:0;display:grid;gap:3px;width:min(380px,calc(100vw - 46px));max-height:300px;overflow:auto;padding:6px;border:1px solid #e5dce3;border-radius:11px;background:#fff;box-shadow:0 14px 36px rgba(20,18,30,.19)}
+    .task-documents-menu{position:absolute;z-index:100;top:100%;right:0;display:grid;gap:3px;width:min(380px,calc(100vw - 46px));max-height:300px;overflow:auto;padding:8px 6px 6px;border:1px solid #e5dce3;border-radius:11px;background:#fff;box-shadow:0 14px 36px rgba(20,18,30,.19)}
     .task-documents-menu[hidden]{display:none!important}
     .task-documents-menu-item{display:flex;align-items:center;gap:12px;width:100%;min-width:0;min-height:38px;padding:8px 10px;border:0;border-radius:7px;background:transparent;color:#403844;font:inherit;font-size:11px;text-align:left;text-decoration:none;cursor:pointer}
     .task-documents-menu-item:hover,.task-documents-menu-item:focus-visible{outline:none;background:#fff0f5;color:#a50e49}
