@@ -31,3 +31,46 @@ test("completed disclosure synchronizes accessible state and the Discord text to
   assert.match(makeTaskCard, /discordInstructionPanel\.hidden = !expanded;/);
   assert.match(html, /\.task-completed-details\[hidden\]\s*\{\s*display:\s*none\s*!important;/);
 });
+
+const menuOpenStart = html.indexOf("      function setTaskDocumentMenuOpen");
+const menuOpenEnd = html.indexOf("\\n      function revokeTaskDocumentUrls", menuOpenStart);
+assert.ok(menuOpenStart >= 0 && menuOpenEnd > menuOpenStart, "document menu handler must be present");
+const menuOpenHandler = html.slice(menuOpenStart, menuOpenEnd);
+
+test("document dropdown elevates its card and releases clipping while open", () => {
+  const handler = new Script("(" + menuOpenHandler + ")").runInNewContext();
+  const pickerClasses = new Set();
+  const cardClasses = new Set();
+  const menu = { hidden: true };
+  const toggle = { attributes: {}, setAttribute(name, value) { this.attributes[name] = value; } };
+  const makeClassList = set => ({
+    toggle(name, active) {
+      if (active) set.add(name);
+      else set.delete(name);
+    }
+  });
+  const card = { classList: makeClassList(cardClasses) };
+  const picker = {
+    classList: makeClassList(pickerClasses),
+    querySelector(selector) {
+      return selector === ".task-documents-menu" ? menu : toggle;
+    },
+    closest(selector) {
+      return selector === ".task-card" ? card : null;
+    }
+  };
+
+  handler(picker, true);
+  assert.equal(menu.hidden, false);
+  assert.equal(toggle.attributes["aria-expanded"], "true");
+  assert.ok(pickerClasses.has("is-open"));
+  assert.ok(cardClasses.has("is-documents-menu-open"));
+
+  handler(picker, false);
+  assert.equal(menu.hidden, true);
+  assert.equal(toggle.attributes["aria-expanded"], "false");
+  assert.ok(!pickerClasses.has("is-open"));
+  assert.ok(!cardClasses.has("is-documents-menu-open"));
+  assert.match(html, /task-card\\.is-documents-menu-open[\\s\\S]*?overflow:\\s*visible;/);
+  assert.match(html, /task-card\\.is-documents-menu-open[\\s\\S]*?z-index:\\s*140;/);
+});

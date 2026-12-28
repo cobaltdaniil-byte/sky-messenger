@@ -813,6 +813,15 @@
       border-color: #343a4b;
       background: #171b27;
     }
+    body.has-session #view-tasks .task-card.is-documents-menu-open {
+      position: relative;
+      z-index: 140;
+      overflow: visible;
+    }
+    body.has-session #view-tasks .task-card.is-documents-menu-open .task-card-overview {
+      border-top-left-radius: 13px;
+      border-top-right-radius: 13px;
+    }
     body.has-session #view-tasks .task-card-overview {
       display: grid;
       grid-template-columns: 150px minmax(0,1fr);
@@ -3165,7 +3174,9 @@ body:not(.has-session) .auth-footnote {
       function setTaskDocumentMenuOpen(picker, open) {
         const menu = picker.querySelector(".task-documents-menu");
         const toggle = picker.querySelector(".task-documents-toggle");
+        const card = picker.closest(".task-card");
         picker.classList.toggle("is-open", open);
+        card?.classList.toggle("is-documents-menu-open", open);
         menu.hidden = !open;
         toggle.setAttribute("aria-expanded", String(open));
       }
