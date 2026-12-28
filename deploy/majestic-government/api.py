@@ -1340,6 +1340,12 @@ def init_db() -> None:
                 created_at INTEGER NOT NULL,
                 created_by INTEGER NOT NULL REFERENCES users(id)
             );
+            CREATE TABLE IF NOT EXISTS staff_task_notice_extra_lines (
+                task_id INTEGER PRIMARY KEY REFERENCES staff_tasks(id) ON DELETE CASCADE,
+                line TEXT NOT NULL,
+                updated_at INTEGER NOT NULL,
+                updated_by INTEGER NOT NULL REFERENCES users(id)
+            );
             CREATE TABLE IF NOT EXISTS staff_task_instruction_analyses (
                 task_id INTEGER PRIMARY KEY REFERENCES staff_tasks(id) ON DELETE CASCADE,
                 source_hash TEXT NOT NULL,
@@ -8262,6 +8268,94 @@ class Handler(BaseHTTPRequestHandler):
             "message": "Все вложения отправлены одним запросом в Gemini; один ответ сохранён в базе заданий.",
         }
 
+    def get_task_notice_extra_line(self, task_id: int, user_id: int):
+        with connect_db() as db:
+            assigned = db.execute(
+                """SELECT 1
+                   FROM staff_task_assignments a
+                   JOIN staff_tasks t ON t.id = a.task_id
+                   WHERE a.task_id = ? AND a.user_id = ?
+                     AND (
+                         (t.completed_by IS NULL AND NOT EXISTS (
+                             SELECT 1 FROM staff_task_assignments AS done
+                             WHERE done.task_id = t.id AND done.completed_at IS NOT NULL
+                         ))
+                         OR t.completed_by = a.user_id
+                     )""",
+                (task_id, user_id),
+            ).fetchone()
+            if not assigned:
+                return None
+            row = db.execute(
+                """SELECT extra.line, extra.updated_at, users.display_name AS updated_by
+                   FROM staff_task_notice_extra_lines AS extra
+                   JOIN users ON users.id = extra.updated_by
+                   WHERE extra.task_id = ?""",
+                (task_id,),
+            ).fetchone()
+        if not row:
+            return {"line": "", "updated_at": None, "updated_by": ""}
+        return {
+            "line": str(row["line"] or ""),
+            "updated_at": int(row["updated_at"]),
+            "updated_by": str(row["updated_by"] or ""),
+        }
+
+    def save_task_notice_extra_line(self, task_id: int, user_id: int, raw_line):
+        if not isinstance(raw_line, str):
+            raise ValueError("Введите текст одной общей строки уведомления.")
+        line = " ".join(unicodedata.normalize("NFKC", raw_line).split())
+        if len(line) > 500:
+            raise ValueError("Общая строка уведомления не должна превышать 500 символов.")
+        now = int(time.time())
+        with connect_db() as db:
+            assigned = db.execute(
+                """SELECT 1
+                   FROM staff_task_assignments a
+                   JOIN staff_tasks t ON t.id = a.task_id
+                   WHERE a.task_id = ? AND a.user_id = ?
+                     AND (
+                         (t.completed_by IS NULL AND NOT EXISTS (
+                             SELECT 1 FROM staff_task_assignments AS done
+                             WHERE done.task_id = t.id AND done.completed_at IS NOT NULL
+                         ))
+                         OR t.completed_by = a.user_id
+                     )""",
+                (task_id, user_id),
+            ).fetchone()
+            if not assigned:
+                return None
+            if line:
+                db.execute(
+                    """INSERT INTO staff_task_notice_extra_lines
+                       (task_id, line, updated_at, updated_by)
+                       VALUES (?, ?, ?, ?)
+                       ON CONFLICT(task_id) DO UPDATE SET
+                         line = excluded.line,
+                         updated_at = excluded.updated_at,
+                         updated_by = excluded.updated_by""",
+                    (task_id, line, now, user_id),
+                )
+            else:
+                db.execute(
+                    "DELETE FROM staff_task_notice_extra_lines WHERE task_id = ?",
+                    (task_id,),
+                )
+            row = db.execute(
+                """SELECT extra.line, extra.updated_at, users.display_name AS updated_by
+                   FROM staff_task_notice_extra_lines AS extra
+                   JOIN users ON users.id = extra.updated_by
+                   WHERE extra.task_id = ?""",
+                (task_id,),
+            ).fetchone()
+        if not row:
+            return {"line": "", "updated_at": None, "updated_by": ""}
+        return {
+            "line": str(row["line"] or ""),
+            "updated_at": int(row["updated_at"]),
+            "updated_by": str(row["updated_by"] or ""),
+        }
+
     def get_task_notice_analysis(self, task_id: int, user_id: int):
         with connect_db() as db:
             assigned = db.execute(
@@ -8788,6 +8882,19 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self.send_json(200, {"settings": login_background_info()})
             return
+        task_notice_extra_line_match = re.fullmatch(r"/api/tasks/(\d+)/notice-extra-line", path)
+        if task_notice_extra_line_match:
+            user = self.require_user()
+            if not user:
+                return
+            result = self.get_task_notice_extra_line(
+                int(task_notice_extra_line_match.group(1)), int(user["id"])
+            )
+            if result is None:
+                self.send_json(404, {"error": "Задание не найдено или не назначено вам."})
+                return
+            self.send_json(200, result)
+            return
         task_analysis_match = re.fullmatch(r"/api/tasks/(\d+)/analysis", path)
         if task_analysis_match:
             user = self.require_user()
@@ -9217,6 +9324,37 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(200, {
                 **result,
                 "message": "Суть задания, действия и адресаты уведомлений проверены по исходному тексту.",
+            })
+            return
+        task_notice_extra_line_match = re.fullmatch(r"/api/tasks/(\d+)/notice-extra-line", path)
+        if task_notice_extra_line_match:
+            user = self.require_user()
+            if not user:
+                return
+            if not limited("task-notice-extra-line:" + str(user["id"]), 20):
+                self.send_json(429, {"error": "Слишком много изменений общей строки. Повторите позже."})
+                return
+            try:
+                data = self.read_json(8192)
+                if not isinstance(data, dict):
+                    raise ValueError("Некорректный запрос общей строки уведомления.")
+                result = self.save_task_notice_extra_line(
+                    int(task_notice_extra_line_match.group(1)),
+                    int(user["id"]),
+                    data.get("line", ""),
+                )
+            except ValueError as exc:
+                self.send_json(400, {"error": str(exc)})
+                return
+            except sqlite3.Error:
+                self.send_json(503, {"error": "Не удалось сохранить общую строку в базе заданий. Повторите позже."})
+                return
+            if result is None:
+                self.send_json(404, {"error": "Задание не найдено или не назначено вам."})
+                return
+            self.send_json(200, {
+                **result,
+                "message": "Общая строка сохранена для всех сотрудников, которым назначено это задание.",
             })
             return
         task_analysis_match = re.fullmatch(r"/api/tasks/(\d+)/analysis", path)

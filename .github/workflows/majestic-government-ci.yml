@@ -251,6 +251,8 @@ jobs:
               "def recognize_rp_entities", "def _call_local_language_model", "def _validate_local_model_result", "def _model_grounded_answer", "engine = str(model_result.get(",
               "MAJESTIC_LLM_ENABLED", "LOCAL_LLM_URL", "def _local_model_ready",
               "def validate_login_background", "def save_login_background",
+              "staff_task_notice_extra_lines", "def get_task_notice_extra_line",
+              "def save_task_notice_extra_line", "/notice-extra-line",
               "def send_wanted_case_file", 'path == "/api/admin/wanted"',
               "MAX_LOGIN_BACKGROUND_BYTES = 12 * 1024 * 1024",
               "def _load_recognition_lexicon", "def _lexicon_contains", "def is_usss_lobby_refusal_case", "def local_usss_lobby_refusal_analysis",

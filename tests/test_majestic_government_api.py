@@ -1343,6 +1343,95 @@ class Tests(unittest.TestCase):
         self.assertEqual(headers.get_content_type(), "application/pdf")
         self.assertEqual(payload, document_bytes)
 
+    def test_task_notice_extra_line_is_shared_between_all_assignees(self):
+        now = int(service.time.time())
+        with service.connect_db() as db:
+            user_ids = []
+            for suffix in ("one", "two", "outsider"):
+                cursor = db.execute(
+                    """INSERT INTO users
+                       (username, display_name, password_hash, created_at, first_name, last_name,
+                        rp_name, static_id, status, role, reviewed_at, reviewed_by)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'approved', 'user', ?, NULL)""",
+                    (
+                        "shared_line_" + suffix,
+                        "Shared Line " + suffix.title(),
+                        service.password_hash("Shared-Line-Test-Password9!"),
+                        now, "Shared", suffix.title(), "Shared " + suffix.title(),
+                        "SHARED-" + suffix, now,
+                    ),
+                )
+                user_ids.append(int(cursor.lastrowid))
+            task_cursor = db.execute(
+                """INSERT INTO staff_tasks
+                   (title, description, document_name, document_storage_name,
+                    document_mime_type, document_size, created_by, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                ("Shared notification line", "", "case.txt", "shared-line-test.txt",
+                 "text/plain", 0, user_ids[0], now),
+            )
+            task_id = int(task_cursor.lastrowid)
+            for user_id in user_ids[:2]:
+                db.execute(
+                    """INSERT INTO staff_task_assignments (task_id, user_id, assigned_at)
+                       VALUES (?, ?, ?)""",
+                    (task_id, user_id, now),
+                )
+
+        self.cookies = {"mg_session": service.create_session(user_ids[0])}
+        status, result = self.call(f"/api/tasks/{task_id}/notice-extra-line")
+        self.assertEqual(status, 200, result)
+        self.assertEqual(result["line"], "")
+
+        status, result = self.call(
+            f"/api/tasks/{task_id}/notice-extra-line",
+            {"line": "  Просьба   явиться в канцелярию суда до 18:00.  "},
+        )
+        self.assertEqual(status, 200, result)
+        self.assertEqual(result["line"], "Просьба явиться в канцелярию суда до 18:00.")
+
+        # A second employee assigned to the same task sees the very same saved line.
+        self.cookies = {"mg_session": service.create_session(user_ids[1])}
+        status, result = self.call(f"/api/tasks/{task_id}/notice-extra-line")
+        self.assertEqual(status, 200, result)
+        self.assertEqual(result["line"], "Просьба явиться в канцелярию суда до 18:00.")
+
+        # Any assigned colleague can update the common value; the first employee sees the update.
+        status, result = self.call(
+            f"/api/tasks/{task_id}/notice-extra-line",
+            {"line": "Новое единое указание для всех сотрудников."},
+        )
+        self.assertEqual(status, 200, result)
+        self.cookies = {"mg_session": service.create_session(user_ids[0])}
+        status, result = self.call(f"/api/tasks/{task_id}/notice-extra-line")
+        self.assertEqual(status, 200, result)
+        self.assertEqual(result["line"], "Новое единое указание для всех сотрудников.")
+
+        # Clearing the text removes it for everyone, and non-assignees cannot read or change it.
+        status, result = self.call(f"/api/tasks/{task_id}/notice-extra-line", {"line": ""})
+        self.assertEqual(status, 200, result)
+        self.assertEqual(result["line"], "")
+        self.cookies = {"mg_session": service.create_session(user_ids[2])}
+        self.assertEqual(self.call(f"/api/tasks/{task_id}/notice-extra-line")[0], 404)
+        self.assertEqual(self.call(
+            f"/api/tasks/{task_id}/notice-extra-line",
+            {"line": "Несанкционированная строка"},
+        )[0], 404)
+
+        self.cookies = {}
+        self.assertEqual(self.call(f"/api/tasks/{task_id}/notice-extra-line")[0], 401)
+
+    def test_shared_notice_line_ui_inserts_before_read_instruction_and_syncs(self):
+        page = (pathlib.Path(__file__).resolve().parents[1]
+                / "deploy" / "majestic-government" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('taskNoticeExtraLineByTask', page)
+        self.assertIn('"/notice-extra-line"', page)
+        self.assertIn('syncSharedTaskNoticeLines', page)
+        self.assertIn('taskNoticeMessage(name, parsed, sharedExtraLine)', page)
+        self.assertIn('className = "task-notice-copy task-notice-extra-line-toggle"', page)
+        self.assertIn('documentLine + "\\n" + customLine + "\\nОзнакомьтесь с ним на портале штата."', page)
+        self.assertIn('notificationsHead.append(copyAll)', page)
+
     def test_admin_dashboard_restores_session_without_missing_dom_targets(self):
         import re
         page = (pathlib.Path(__file__).resolve().parents[1]
