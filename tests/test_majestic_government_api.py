@@ -1343,6 +1343,20 @@ class Tests(unittest.TestCase):
         self.assertEqual(headers.get_content_type(), "application/pdf")
         self.assertEqual(payload, document_bytes)
 
+    def test_admin_dashboard_restores_session_without_missing_dom_targets(self):
+        page = (pathlib.Path(__file__).resolve().parents[1]
+                / "deploy" / "majestic-government" / "admin.html").read_text(encoding="utf-8")
+        self.assertIn('id="welcomeText"', page)
+        script = re.search(r"<script>\s*(.*?)</script>", page, re.S)
+        self.assertIsNotNone(script)
+        # Every statically named element lookup in the admin bootstrap must exist in the DOM.
+        referenced_ids = set(re.findall(r'\$\("([A-Za-z0-9_-]+)"\)', script.group(1)))
+        declared_ids = set(re.findall(r'\bid="([A-Za-z0-9_-]+)"', page))
+        self.assertFalse(
+            referenced_ids - declared_ids,
+            "Admin script references missing DOM ids: " + ", ".join(sorted(referenced_ids - declared_ids)),
+        )
+
     def test_admin_page_uses_separate_management_tabs(self):
         page = (pathlib.Path(__file__).resolve().parents[1]
                 / "deploy" / "majestic-government" / "admin.html").read_text(encoding="utf-8")
