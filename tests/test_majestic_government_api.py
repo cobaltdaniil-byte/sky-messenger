@@ -1343,6 +1343,17 @@ class Tests(unittest.TestCase):
         self.assertEqual(headers.get_content_type(), "application/pdf")
         self.assertEqual(payload, document_bytes)
 
+    def test_shared_notice_line_ui_inserts_before_read_instruction_and_syncs(self):
+        page = (pathlib.Path(__file__).resolve().parents[1]
+                / "deploy" / "majestic-government" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('taskNoticeExtraLineByTask', page)
+        self.assertIn('"/notice-extra-line"', page)
+        self.assertIn('syncSharedTaskNoticeLines', page)
+        self.assertIn('taskNoticeMessage(name, parsed, sharedExtraLine)', page)
+        self.assertIn('className = "task-notice-copy task-notice-extra-line-toggle"', page)
+        self.assertIn('documentLine + "\\n" + customLine + "\\nОзнакомьтесь с ним на портале штата."', page)
+        self.assertIn('notificationsHead.append(copyAll)', page)
+
     def test_task_notice_extra_line_is_shared_between_all_assignees(self):
         now = int(service.time.time())
         with service.connect_db() as db:

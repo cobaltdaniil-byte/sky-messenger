@@ -2479,6 +2479,19 @@ body:not(.has-session) .auth-footnote {
 @media(max-width:760px) {
   body:not(.has-session) { background-attachment:scroll; }
 }
+    .task-notice-extra-line-toggle{border-color:#d82c73!important;background:#d82c73!important;color:#fff!important}
+    .task-notice-extra-line-toggle:hover{border-color:#ef5792!important;background:#c71f65!important}
+    .task-notice-extra-line-editor{display:grid;gap:8px;padding:11px;border:1px solid #e8c5d5;border-radius:10px;background:#fff8fb}
+    .task-notice-extra-line-editor[hidden]{display:none!important}
+    .task-notice-extra-line-label{color:#7d3454;font-size:10px;font-weight:850}
+    .task-notice-extra-line-input{width:100%;min-height:38px;padding:8px 10px;border:1px solid #e7c7d4;border-radius:8px;background:#fff;color:#332b34;font:inherit;font-size:11px}
+    .task-notice-extra-line-status{color:#8e7582;font-size:9px;line-height:1.5}
+    .task-notice-extra-line-actions{display:flex;gap:7px;flex-wrap:wrap}
+    .task-notice-extra-line-save{border-color:#d82c73!important;background:#d82c73!important;color:#fff!important}
+    body.has-session #view-tasks .task-notice-extra-line-editor{border-color:#554050;background:#211d2b}
+    body.has-session #view-tasks .task-notice-extra-line-label{color:#f1bdd3}
+    body.has-session #view-tasks .task-notice-extra-line-input{border-color:#514151;background:#171622;color:#f5eef4}
+    body.has-session #view-tasks .task-notice-extra-line-status{color:#b6a5b2}
 </style>
 </head>
 <body>
@@ -4334,6 +4347,8 @@ body:not(.has-session) .auth-footnote {
       const TASK_PARSER_VERSION = "20261225-name-edge-punctuation-v1";
       const taskAnalysisCache = new Map();
       const taskAnalysisDataByPanel = new WeakMap();
+      const taskNoticeExtraLineByTask = new Map();
+      const taskNoticeExtraLineLoadByTask = new Map();
       const taskAnalysisRunTokenByPanel = new WeakMap();
       let taskAnalysisQueue = Promise.resolve();
       function queueTaskAnalysis(task, statusElement, options = {}) {
@@ -4874,7 +4889,7 @@ body:not(.has-session) .auth-footnote {
         }
       }
 
-      function taskNoticeMessage(recipient, parsed) {
+      function taskNoticeMessage(recipient, parsed, sharedExtraLine = "") {
         const profile = activeStaffProfile || window.__majesticCurrentStaffProfile || {};
         const agentName = String(profile.rpName || [profile.firstName, profile.lastName].filter(Boolean).join(" ") || profile.displayName || "").trim();
         const staticId = String(profile.staticId || "").trim();
@@ -4883,12 +4898,16 @@ body:not(.has-session) .auth-footnote {
         const documentType = parsed.documentType || "[вид документа не распознан]";
         const date = parsed.actDate ? formatDate(parsed.actDate) : "[дата не распознана]";
         const actNumber = parsed.actNumber || "[номер акта не распознан]";
+        const documentLine = date + " суд опубликовал " + documentType + " " + actNumber + ".";
+        const customLine = String(sharedExtraLine || "").replace(/\s+/g, " ").trim();
+        const documentNotice = customLine
+          ? documentLine + "\n" + customLine + "\nОзнакомьтесь с ним на портале штата."
+          : documentLine + " Ознакомьтесь с ним на портале штата.";
         return [
           "Уважаемый(ая) " + recipient + "!",
           "Секретная служба США уведомляет Вас по делу " + caseNumber +
             ", которое рассматривает " + court + " суд штата San-Andreas.",
-          date + " суд опубликовал " + documentType + " " + actNumber +
-            ". Ознакомьтесь с ним на портале штата.",
+          documentNotice,
           "С уважением, агент USSS " + (agentName || "[имя сотрудника]") +
             " " + (staticId || "[статик]")
         ].join("\n");
@@ -5526,7 +5545,85 @@ body:not(.has-session) .auth-footnote {
           button.addEventListener("click", () => addManualTaskNoticeRecipient(panel, result));
           return button;
         };
-        notificationsBlock.append(notificationsHead, recipientGrid);
+        const taskId = String(panel.dataset.taskId || "");
+        const sharedExtraLine = String(taskNoticeExtraLineByTask.get(taskId) || "");
+        const extraLineEditor = document.createElement("form");
+        extraLineEditor.className = "task-notice-extra-line-editor";
+        extraLineEditor.hidden = true;
+        const extraLineLabel = document.createElement("label");
+        extraLineLabel.className = "task-notice-extra-line-label";
+        extraLineLabel.textContent = "Одна общая строчка для всех сотрудников этого задания";
+        const extraLineInput = document.createElement("input");
+        extraLineInput.type = "text";
+        extraLineInput.className = "task-notice-extra-line-input";
+        extraLineInput.maxLength = 500;
+        extraLineInput.autocomplete = "off";
+        extraLineInput.placeholder = "Введите текст, который нужно добавить в каждое уведомление";
+        extraLineInput.value = sharedExtraLine;
+        const extraLineStatus = document.createElement("div");
+        extraLineStatus.className = "task-notice-extra-line-status";
+        extraLineStatus.textContent = sharedExtraLine
+          ? "Эта строка общая и уже видна всем сотрудникам задания."
+          : "После сохранения строка появится во всех уведомлениях этого задания.";
+        const extraLineActions = document.createElement("div");
+        extraLineActions.className = "task-notice-extra-line-actions";
+        const saveExtraLine = document.createElement("button");
+        saveExtraLine.type = "submit";
+        saveExtraLine.className = "task-notice-copy task-notice-extra-line-save";
+        saveExtraLine.textContent = "Сохранить для всех";
+        const clearExtraLine = document.createElement("button");
+        clearExtraLine.type = "button";
+        clearExtraLine.className = "task-notice-copy";
+        clearExtraLine.textContent = "Убрать строчку";
+        clearExtraLine.hidden = !sharedExtraLine;
+        const cancelExtraLine = document.createElement("button");
+        cancelExtraLine.type = "button";
+        cancelExtraLine.className = "task-notice-copy";
+        cancelExtraLine.textContent = "Отмена";
+        extraLineActions.append(saveExtraLine, clearExtraLine, cancelExtraLine);
+        extraLineEditor.append(extraLineLabel, extraLineInput, extraLineStatus, extraLineActions);
+        const persistExtraLine = async line => {
+          saveExtraLine.disabled = true;
+          clearExtraLine.disabled = true;
+          cancelExtraLine.disabled = true;
+          extraLineStatus.textContent = "Сохраняем общую строку для всех сотрудников…";
+          try {
+            const saved = await taskNoticeExtraLineApi(taskId, "POST", line);
+            taskNoticeExtraLineByTask.set(taskId, String(saved.line || ""));
+            renderTaskNoticePanelsForTask(taskId);
+          } catch (error) {
+            extraLineStatus.textContent = error.message || "Не удалось сохранить общую строку.";
+            saveExtraLine.disabled = false;
+            clearExtraLine.disabled = false;
+            cancelExtraLine.disabled = false;
+          }
+        };
+        extraLineEditor.addEventListener("submit", event => {
+          event.preventDefault();
+          const line = extraLineInput.value.trim().replace(/\s+/g, " ");
+          if (!line) {
+            extraLineStatus.textContent = "Введите строку или нажмите «Убрать строчку».";
+            extraLineInput.focus();
+            return;
+          }
+          void persistExtraLine(line);
+        });
+        clearExtraLine.addEventListener("click", () => { void persistExtraLine(""); });
+        cancelExtraLine.addEventListener("click", () => {
+          extraLineInput.value = String(taskNoticeExtraLineByTask.get(taskId) || "");
+          extraLineEditor.hidden = true;
+        });
+        const addExtraLine = document.createElement("button");
+        addExtraLine.type = "button";
+        addExtraLine.className = "task-notice-copy task-notice-extra-line-toggle";
+        addExtraLine.textContent = sharedExtraLine ? "Изменить строчку" : "Добавить строчку";
+        addExtraLine.addEventListener("click", () => {
+          extraLineEditor.hidden = false;
+          extraLineInput.value = String(taskNoticeExtraLineByTask.get(taskId) || "");
+          extraLineInput.focus();
+        });
+        notificationsBlock.append(notificationsHead, extraLineEditor, recipientGrid);
+        notificationsHead.append(addExtraLine);
         content.append(notificationsBlock,analysisDetails);
         renderTaskInstructionSummary(panel, result, analysisDetails);
         if (result.error) {
@@ -5679,7 +5776,7 @@ body:not(.has-session) .auth-footnote {
           const contact = result.officeContacts?.find(item => normalizePersonKey(item.name) === personKey);
           const savedPhone = personNumberSaved.has(personKey) ? (personNumberCache.get(personKey) || "") : "";
           const phone = savedPhone || contact?.number || "";
-          const message = taskNoticeMessage(name, parsed);
+          const message = taskNoticeMessage(name, parsed, sharedExtraLine);
           allMessages.push(message);
           const recipient = document.createElement("article");
           recipient.className = "task-notice-recipient";
@@ -5786,6 +5883,80 @@ body:not(.has-session) .auth-footnote {
         }
       }
 
+      async function taskNoticeExtraLineApi(taskId, method = "GET", line = "") {
+        const options = {
+          method,
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: {}
+        };
+        if (method === "POST") {
+          options.headers["Content-Type"] = "application/json";
+          options.body = JSON.stringify({ line });
+        }
+        const response = await fetch(
+          "/api/tasks/" + encodeURIComponent(taskId) + "/notice-extra-line",
+          options
+        );
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          throw new Error(data.error || "Не удалось получить общую строку уведомлений.");
+        }
+        return data;
+      }
+
+      async function loadTaskNoticeExtraLine(taskId, force = false) {
+        const key = String(taskId);
+        if (!force && taskNoticeExtraLineByTask.has(key)) {
+          return taskNoticeExtraLineByTask.get(key);
+        }
+        if (!force && taskNoticeExtraLineLoadByTask.has(key)) {
+          return taskNoticeExtraLineLoadByTask.get(key);
+        }
+        const pending = taskNoticeExtraLineApi(key).then(data => {
+          const line = String(data.line || "");
+          taskNoticeExtraLineByTask.set(key, line);
+          return line;
+        }).finally(() => taskNoticeExtraLineLoadByTask.delete(key));
+        taskNoticeExtraLineLoadByTask.set(key, pending);
+        return pending;
+      }
+
+      function renderTaskNoticePanelsForTask(taskId) {
+        const key = String(taskId);
+        document.querySelectorAll(".task-notice-panel[data-analysis-ready='true']").forEach(panel => {
+          if (String(panel.dataset.taskId || "") !== key) return;
+          const result = taskAnalysisDataByPanel.get(panel);
+          if (result) renderTaskNoticePanel(panel, result);
+        });
+      }
+
+      async function syncSharedTaskNoticeLines() {
+        if (document.visibilityState !== "visible") return;
+        const panels = [...document.querySelectorAll(".task-notice-panel[data-analysis-ready='true']")];
+        const taskIds = [...new Set(panels.map(panel => String(panel.dataset.taskId || "")).filter(Boolean))];
+        for (const taskId of taskIds) {
+          if (panels.some(panel =>
+            String(panel.dataset.taskId || "") === taskId &&
+            panel.querySelector(".task-notice-extra-line-editor:not([hidden])")
+          )) continue;
+          try {
+            const data = await taskNoticeExtraLineApi(taskId);
+            const nextLine = String(data.line || "");
+            const previousLine = String(taskNoticeExtraLineByTask.get(taskId) || "");
+            if (nextLine !== previousLine) {
+              taskNoticeExtraLineByTask.set(taskId, nextLine);
+              renderTaskNoticePanelsForTask(taskId);
+            }
+          } catch (error) {
+            // A temporary sync failure must not hide the already rendered notices.
+          }
+        }
+      }
+
+      window.setInterval(() => { void syncSharedTaskNoticeLines(); }, 15000);
+      window.addEventListener("focus", () => { void syncSharedTaskNoticeLines(); });
+
       async function taskInstructionApi(taskId, refresh = false) {
         const controller = new AbortController();
         const timeout = window.setTimeout(() => controller.abort(), 100000);
@@ -5865,6 +6036,9 @@ body:not(.has-session) .auth-footnote {
         const documents = Array.isArray(task.documents) ? task.documents : [];
         const cacheKey = String(task.id) + ":" + documents.map(item => String(item.id || item.document_name || "")).join("|");
         const forceRecognition = options.force === true;
+        const sharedExtraLinePromise = loadTaskNoticeExtraLine(task.id).catch(() =>
+          String(taskNoticeExtraLineByTask.get(String(task.id)) || "")
+        );
         if (forceRecognition) taskAnalysisCache.delete(cacheKey);
         let analysis = forceRecognition ? null : taskAnalysisCache.get(cacheKey);
         if (!analysis) {
@@ -6037,10 +6211,12 @@ body:not(.has-session) .auth-footnote {
           } catch (instructionError) {
             instructionAnalysisError = instructionError?.message || "Не удалось проанализировать описание и инструкцию.";
           }
+          const sharedExtraLine = await sharedExtraLinePromise;
           const displayedResult = {
             ...result,
             instructionAnalysis,
-            instructionAnalysisError
+            instructionAnalysisError,
+            sharedNotificationLine: sharedExtraLine
           };
           if (taskAnalysisRunTokenByPanel.get(panel) !== runToken) return displayedResult;
           renderTaskNoticePanel(panel,displayedResult);
