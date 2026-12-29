@@ -41,6 +41,7 @@ HOST = os.environ.get("MAJESTIC_BIND", "127.0.0.1")
 PORT = int(os.environ.get("MAJESTIC_PORT", "8765"))
 DB_PATH = Path(os.environ.get("MAJESTIC_DB_PATH", "/var/lib/majestic-government/app.sqlite3"))
 KNOWLEDGE_PATH = Path(os.environ.get("MAJESTIC_KNOWLEDGE_PATH", "/var/lib/majestic-government/legal-corpus.json"))
+SEATTLE_CORPUS_PATH = Path(os.environ.get("MAJESTIC_SEATTLE_CORPUS_PATH", "/opt/majestic-government/knowledge/seattle/corpus.json"))
 RECOGNITION_LEXICON_PATH = Path(os.environ.get("MAJESTIC_RECOGNITION_LEXICON_PATH", str(Path(__file__).with_name("recognition-lexicon.json"))))
 LOCAL_LLM_ENABLED = os.environ.get("MAJESTIC_LLM_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
 LOCAL_LLM_URL = os.environ.get("MAJESTIC_LLM_URL", "http://127.0.0.1:9931/v1/chat/completions")
@@ -1504,6 +1505,199 @@ def import_knowledge_file() -> None:
         + " CATEGORIES=" + json.dumps(counts, ensure_ascii=False, sort_keys=True),
         flush=True,
     )
+
+
+def _seattle_document_chunks(documents: list[dict]) -> list[dict]:
+    """Split the separate Seattle game-law source into article-level retrieval chunks."""
+    chunks = []
+    chapter_pattern = re.compile(r"^\s*Глава\s+([IVXLCDM]+|\d+)\.?\s*(.*?)\s*$", re.I)
+    article_pattern = re.compile(r"^\s*Статья\s+([0-9]+(?:\.[0-9]+)*)\s*[.:—–-]?\s*(.*?)\s*$", re.I)
+    for document in documents:
+        if not isinstance(document, dict):
+            continue
+        document_id = int(document.get("document_id") or 0)
+        title = str(document.get("title") or document.get("page_title") or "").strip()[:240]
+        source_url = str(document.get("source_url") or "").strip()
+        content = str(document.get("content") or "").replace("\r\n", "\n").replace("\r", "\n")
+        if not document_id or not title or len(content.strip()) < 50:
+            continue
+        if not re.fullmatch(r"https://docossum\.com/legal/seattle/document/\d+", source_url):
+            continue
+        lines = content.splitlines()
+        current_chapter = ""
+        article_starts = []
+        for line_index, line in enumerate(lines):
+            chapter_match = chapter_pattern.match(line)
+            if chapter_match:
+                current_chapter = "Глава " + chapter_match.group(1).upper()
+                if chapter_match.group(2).strip():
+                    current_chapter += ". " + chapter_match.group(2).strip()
+            article_match = article_pattern.match(line)
+            if article_match:
+                article_starts.append((line_index, article_match, current_chapter))
+        if article_starts:
+            for article_index, (start, article_match, chapter) in enumerate(article_starts):
+                end = article_starts[article_index + 1][0] if article_index + 1 < len(article_starts) else len(lines)
+                body = "\n".join(lines[start:end]).strip()
+                if not body:
+                    continue
+                article_number = article_match.group(1).strip()
+                article_title = article_match.group(2).strip()
+                chunk_title = title + ((" · " + chapter) if chapter else "") + (" · Статья " + article_number)
+                if article_title:
+                    chunk_title += ". " + article_title
+                chunks.append({
+                    "citation_id": f"{document_id}:article:{article_number}",
+                    "document_id": document_id,
+                    "document_title": title,
+                    "chapter": chapter[:240],
+                    "article": "Статья " + article_number,
+                    "article_title": article_title[:240],
+                    "chunk_title": chunk_title[:700],
+                    "text": body[:9000],
+                    "source_url": source_url,
+                })
+            continue
+
+        # Some charters and court-precedent collections use headings instead of numbered articles.
+        paragraphs = [part.strip() for part in re.split(r"\n\s*\n", content) if part.strip()]
+        buffer = ""
+        section_number = 0
+        for paragraph in paragraphs:
+            candidate = (buffer + "\n\n" + paragraph).strip() if buffer else paragraph
+            if len(candidate) > 1800 and buffer:
+                section_number += 1
+                chapter = ""
+                for line in buffer.splitlines():
+                    chapter_match = chapter_pattern.match(line)
+                    if chapter_match:
+                        chapter = "Глава " + chapter_match.group(1).upper()
+                        if chapter_match.group(2).strip():
+                            chapter += ". " + chapter_match.group(2).strip()
+                chunks.append({
+                    "citation_id": f"{document_id}:section:{section_number}",
+                    "document_id": document_id,
+                    "document_title": title,
+                    "chapter": chapter[:240],
+                    "article": "Раздел " + str(section_number),
+                    "article_title": "",
+                    "chunk_title": title + (" · " + chapter if chapter else "") + " · Раздел " + str(section_number),
+                    "text": buffer[:9000],
+                    "source_url": source_url,
+                })
+                buffer = paragraph
+            else:
+                buffer = candidate
+        if buffer:
+            section_number += 1
+            chapter = ""
+            for line in buffer.splitlines():
+                chapter_match = chapter_pattern.match(line)
+                if chapter_match:
+                    chapter = "Глава " + chapter_match.group(1).upper()
+                    if chapter_match.group(2).strip():
+                        chapter += ". " + chapter_match.group(2).strip()
+            chunks.append({
+                "citation_id": f"{document_id}:section:{section_number}",
+                "document_id": document_id,
+                "document_title": title,
+                "chapter": chapter[:240],
+                "article": "Раздел " + str(section_number),
+                "article_title": "",
+                "chunk_title": title + (" · " + chapter if chapter else "") + " · Раздел " + str(section_number),
+                "text": buffer[:9000],
+                "source_url": source_url,
+            })
+    return chunks
+
+
+@lru_cache(maxsize=2)
+def _load_seattle_chunks_cached(path_text: str, modified_ns: int, file_size: int) -> tuple:
+    path = Path(path_text)
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        print("MAJESTIC_SEATTLE_CORPUS_LOAD=invalid:" + type(exc).__name__, flush=True)
+        return ()
+    if not isinstance(raw, list):
+        print("MAJESTIC_SEATTLE_CORPUS_LOAD=expected_array", flush=True)
+        return ()
+    chunks = _seattle_document_chunks(raw)
+    if not chunks:
+        print("MAJESTIC_SEATTLE_CORPUS_LOAD=no_searchable_chunks", flush=True)
+    return tuple(chunks)
+
+
+def load_seattle_legal_chunks() -> list[dict]:
+    """Load cached article-level Seattle game-law passages from the private VDS corpus."""
+    try:
+        stat_result = SEATTLE_CORPUS_PATH.stat()
+    except OSError:
+        return []
+    return list(_load_seattle_chunks_cached(
+        str(SEATTLE_CORPUS_PATH),
+        int(stat_result.st_mtime_ns),
+        int(stat_result.st_size),
+    ))
+
+
+def seattle_legal_matches(situation: str, documents: list[dict] | None = None, limit: int = 4) -> list[dict]:
+    """Retrieve relevant Seattle in-game provisions independently of the MAJESTIC law corpus."""
+    chunks = load_seattle_legal_chunks() if documents is None else _seattle_document_chunks(documents)
+    query_tokens = _semantic_tokens(situation)
+    if not chunks or not query_tokens:
+        return []
+    tokenized = []
+    document_frequency: dict[str, int] = {}
+    for chunk in chunks:
+        title_tokens = _semantic_tokens(str(chunk.get("chunk_title") or ""))
+        chapter_tokens = _semantic_tokens(str(chunk.get("chapter") or ""))
+        body_tokens = _semantic_tokens(str(chunk.get("text") or ""))
+        all_tokens = title_tokens | chapter_tokens | body_tokens
+        tokenized.append((chunk, title_tokens, chapter_tokens, body_tokens, all_tokens))
+        for token in all_tokens:
+            document_frequency[token] = document_frequency.get(token, 0) + 1
+    total = max(1, len(tokenized))
+    scored = []
+    for chunk, title_tokens, chapter_tokens, body_tokens, all_tokens in tokenized:
+        score = 0.0
+        for token in query_tokens:
+            frequency = document_frequency.get(token, 0)
+            if not frequency:
+                continue
+            inverse = math.log(1.0 + (total - frequency + 0.5) / (frequency + 0.5))
+            if token in title_tokens:
+                weight = 5.0
+            elif token in chapter_tokens:
+                weight = 2.4
+            elif token in body_tokens:
+                weight = 1.0
+            elif len(token) >= 5 and any(
+                other.startswith(token[:5]) or token.startswith(other[:5])
+                for other in all_tokens if len(other) >= 5
+            ):
+                weight = 0.35
+            else:
+                continue
+            score += inverse * weight
+        if score > 0:
+            scored.append((score, chunk))
+    scored.sort(key=lambda item: (-item[0], int(item[1]["document_id"]), str(item[1]["citation_id"])))
+    results = []
+    seen = set()
+    for score, chunk in scored:
+        if chunk["citation_id"] in seen:
+            continue
+        seen.add(chunk["citation_id"])
+        results.append({
+            **chunk,
+            "score": round(score, 3),
+            "excerpt": str(chunk.get("text") or "")[:1800],
+        })
+        if len(results) >= max(1, min(int(limit), 6)):
+            break
+    return results
+
 
 
 def password_hash(password: str) -> str:
@@ -3682,7 +3876,7 @@ def _model_candidates(matches: list[sqlite3.Row], situation: str) -> list[dict]:
     return candidates
 
 
-def _call_local_language_model(situation: str, context: dict, matches: list[sqlite3.Row]) -> dict | None:
+def _call_local_language_model(situation: str, context: dict, matches: list[sqlite3.Row], seattle_sources: list[dict] | None = None) -> dict | None:
     """Use the VDS-reachable remote model first; legal citations remain corpus-grounded."""
     providers = []
     if GEMINI_ENABLED and GEMINI_API_KEY:
@@ -3704,7 +3898,11 @@ def _call_local_language_model(situation: str, context: dict, matches: list[sqli
         "Не путай ПД с LSPD, ФИБ с FBI, сотрудника USSS с задержанным, свидетелем, прокурором или сотрудником другого ведомства. "
         "Сначала восстанови факты и роли; явно учитывай отрицания («не сопротивлялся», «не было нападения»), "
         "не превращай предположения и чужие слова в установленные факты. "
-        "Используй только локальные законы MAJESTIC. Не применяй реальные законы и не придумывай статьи, "
+        "Основное правовое основание бери из действующей локальной базы MAJESTIC. Отдельно используй candidate_seattle_sources "
+        "как дополнительный корпус игрового законодательства Seattle с docossum.com. Это самостоятельный источник, "
+        "не подменяй им нормы MAJESTIC и не представляй его положения как нормы MAJESTIC. Если пользователь явно спрашивает "
+        "о Seattle или сравнивает два свода, отвечай по соответствующему источнику и называй его. Если источники расходятся, "
+        "покажи различие и укажи, какой документ относится к какому игровому своду. Не применяй реальные законы и не придумывай статьи, "
         "полномочия, места доставки, обязанности или обстоятельства. "
         "Тебе нужен не юридический доклад, а инструкция сотруднику: что сделать сейчас, что сказать человеку, "
         "когда надеть наручники, что зачитать, куда доставить и кому передать. "
@@ -3734,6 +3932,17 @@ def _call_local_language_model(situation: str, context: dict, matches: list[sqli
         "recognized_context_from_local_parser": context,
         "recognized_department_and_role_aliases": entities,
         "candidate_legal_articles": candidates,
+        "candidate_seattle_sources": [
+            {
+                "citation_id": item["citation_id"],
+                "document_title": item["document_title"],
+                "chapter": item.get("chapter", ""),
+                "article": item.get("article", ""),
+                "excerpt": item["excerpt"],
+                "source_url": item["source_url"],
+            }
+            for item in (seattle_sources or [])[:4]
+        ],
         "active_legal_relationships": build_legal_relationship_groups(situation, matches)[:2],
         "output_schema": {
             "quick_reply": "1–2 предложения, готовые для произнесения задержанному; если основания нет — короткая фраза без объявления задержания",
@@ -3744,6 +3953,7 @@ def _call_local_language_model(situation: str, context: dict, matches: list[sqli
             "checks_to_verify": ["не более двух обязательных проверок"],
             "legal_analysis": "не более 350 символов: почему применяются выбранные нормы",
             "selected_references": [{"category": "usss|criminal|administrative|constitution|procedural|ethics", "article": "точный номер из candidate_legal_articles", "reason": "одна простая строка: что норма разрешает/требует здесь"}],
+            "selected_seattle_sources": [{"citation_id": "точный citation_id из candidate_seattle_sources", "reason": "одна строка, почему этот источник относится к ситуации"}],
             "important_nuance": "одно критически важное условие или пустая строка",
             "recognized_departments": ["LSPD", "PD", "FIB", "FBI", "LSCSD", "USSS"],
             "recognized_positions": ["точно распознанная должность или роль"]
@@ -3763,7 +3973,8 @@ def _call_local_language_model(situation: str, context: dict, matches: list[sqli
             "Если в ситуации названо ОСПД, используй ОСПД как пункт внутренней передачи и напиши «передай уполномоченному процессуальному сотруднику ОСПД». Не приписывай ОСПД тексту статьи 17.",
             "Выбери максимум две статьи. В обычном задержании приоритет — статья 16 (основание) и статья 17 (порядок); статью 13 Закона о USSS упоминай только когда решается передача регионального преступления.",
             "Не перечисляй ссылки на связанные/смежные нормы. Не повторяй статьи в каждом шаге.",
-            "Номера статей и категории должны точно совпадать с candidate_legal_articles.",
+            "Номера статей и категории MAJESTIC должны точно совпадать с candidate_legal_articles. Для Seattle выбирай только точные citation_id из candidate_seattle_sources; не выдумывай главу, статью, заголовок или ссылку.",
+            "Не смешивай источники: candidate_legal_articles — база MAJESTIC, candidate_seattle_sources — отдельное игровое законодательство Seattle. Если Seattle не относится к вопросу, не выбирай его.",
             "Не выдумывай факты, показания, содержание ордера, документы, должности и полномочия.",
             "Различай факты, слова участника, предположения и отрицания.",
             "Называй подразделения так, как сказано пользователем: ПД/PD не превращай в LSPD, ФИБ/FIB не превращай в FBI.",
@@ -3811,7 +4022,9 @@ def _call_local_language_model(situation: str, context: dict, matches: list[sqli
             if not parsed:
                 print("MAJESTIC_" + provider.upper() + "_LLM_ERROR=INVALID_JSON", flush=True)
                 continue
-            validated = _validate_local_model_result(parsed, matches, entities, situation=situation)
+            validated = _validate_local_model_result(
+                parsed, matches, entities, situation=situation, seattle_sources=seattle_sources or []
+            )
             if validated:
                 validated["_provider"] = provider
                 return validated
@@ -3823,7 +4036,13 @@ def _call_local_language_model(situation: str, context: dict, matches: list[sqli
     return None
 
 
-def _validate_local_model_result(result: dict, matches: list[sqlite3.Row], recognized_entities: dict | None = None, situation: str = "") -> dict | None:
+def _validate_local_model_result(
+    result: dict,
+    matches: list[sqlite3.Row],
+    recognized_entities: dict | None = None,
+    situation: str = "",
+    seattle_sources: list[dict] | None = None,
+) -> dict | None:
     """Drop ungrounded law references and malformed fields before presenting model output."""
     allowed = {
         (str(row["category"]), str(row["article"])): row
@@ -3853,6 +4072,37 @@ def _validate_local_model_result(result: dict, matches: list[sqlite3.Row], recog
             "row": row,
             "reason": str(item.get("reason", "")).strip()[:280],
         })
+    allowed_seattle = {
+        str(item.get("citation_id")): item
+        for item in (seattle_sources or [])
+        if isinstance(item, dict) and str(item.get("citation_id") or "")
+    }
+    selected_seattle = []
+    seen_seattle = set()
+    raw_seattle = result.get("selected_seattle_sources", [])
+    for item in raw_seattle if isinstance(raw_seattle, list) else []:
+        if not isinstance(item, dict):
+            continue
+        citation_id = str(item.get("citation_id") or "").strip()
+        if citation_id not in allowed_seattle or citation_id in seen_seattle:
+            continue
+        source = allowed_seattle[citation_id]
+        selected_seattle.append({
+            "citation_id": citation_id,
+            "document_id": int(source.get("document_id") or 0),
+            "document_title": str(source.get("document_title") or "")[:240],
+            "chapter": str(source.get("chapter") or "")[:240],
+            "article": str(source.get("article") or "")[:100],
+            "article_title": str(source.get("article_title") or "")[:240],
+            "excerpt": str(source.get("excerpt") or source.get("text") or "")[:1800],
+            "source_url": str(source.get("source_url") or ""),
+            "score": source.get("score"),
+            "reason": str(item.get("reason") or "").strip()[:240],
+        })
+        seen_seattle.add(citation_id)
+        if len(selected_seattle) >= 3:
+            break
+
     steps = []
     raw_steps = result.get("steps", [])
     for item in raw_steps if isinstance(raw_steps, list) else []:
@@ -3894,6 +4144,7 @@ def _validate_local_model_result(result: dict, matches: list[sqlite3.Row], recog
         "steps": steps,
         "checks_to_verify": checks,
         "selected_references": selected,
+        "selected_seattle_sources": selected_seattle,
         "rejected_references": rejected_references[:12],
         "recognized_departments": recognized_departments,
         "recognized_positions": positions,
@@ -9881,7 +10132,10 @@ class Handler(BaseHTTPRequestHandler):
             return
         context = interpret_situation_context(situation)
         matches = legal_matches(situation)
-        model_result = None if context["key"] == "escort_ospd_presence" else _call_local_language_model(situation, context, matches)
+        seattle_sources = seattle_legal_matches(situation, limit=4)
+        model_result = None if context["key"] == "escort_ospd_presence" else _call_local_language_model(
+            situation, context, matches, seattle_sources=seattle_sources
+        )
         if model_result:
             answer, refs = _model_grounded_answer(model_result)
             quick_reply = model_result["quick_reply"]
@@ -9951,11 +10205,29 @@ class Handler(BaseHTTPRequestHandler):
             "mission_label": context.get("mission_label", ""),
             "incident_label": context.get("label", ""),
         }
+        model_selected_seattle = (model_result.get("selected_seattle_sources", []) if model_result else [])
+        selected_source_candidates = model_selected_seattle or seattle_sources[:3]
+        selected_seattle_sources = [
+            {
+                "citation_id": str(item.get("citation_id") or ""),
+                "document_id": int(item.get("document_id") or 0),
+                "document_title": str(item.get("document_title") or "")[:240],
+                "chapter": str(item.get("chapter") or "")[:240],
+                "article": str(item.get("article") or "")[:100],
+                "article_title": str(item.get("article_title") or "")[:240],
+                "excerpt": str(item.get("excerpt") or item.get("text") or "")[:1800],
+                "source_url": str(item.get("source_url") or ""),
+                "score": item.get("score"),
+                "reason": str(item.get("reason") or "")[:240],
+            }
+            for item in selected_source_candidates[:3]
+        ]
         legal_window = {
             "title": "Разбор законодательства",
             "explanation": answer,
             "relationships": [],
             "articles": legal_articles,
+            "seattle_sources": selected_seattle_sources,
         }
         self.send_json(200, {
             "action_window": action_window,
@@ -9981,7 +10253,7 @@ class Handler(BaseHTTPRequestHandler):
             "references": refs,
             "engine": engine,
             "ai_mode": (str(model_result.get("_provider") or "local") + "-language-model") if model_result else "local-rules-fallback",
-            "sources": ["constitution", "procedural", "ethics", "usss", "criminal", "administrative"],
+            "sources": ["constitution", "procedural", "ethics", "usss", "criminal", "administrative"] + (["seattle-game-law"] if selected_seattle_sources else []),
         })
 
     def do_OPTIONS(self):

@@ -4764,5 +4764,126 @@ class TestMajesticEagleWatermark(unittest.TestCase):
             ["Daniil Cobalt", "Turik Cardero"],
         )
 
+
+class SeattleAssistantRetrievalTests(unittest.TestCase):
+    def documents(self):
+        return [
+            {
+                "document_id": 2044093,
+                "title": "Закон о деятельности Секретной Службы Соединенных Штатов Америки",
+                "source_url": "https://docossum.com/legal/seattle/document/2044093",
+                "content": (
+                    "Глава III. Полномочия Секретной Службы\n"
+                    "Статья 6. Права Секретной Службы\n"
+                    "ч. 1 Секретная Служба вправе требовать от граждан и сотрудников государственных структур "
+                    "держать дистанцию в 5 метров от объекта защитной миссии.\n"
+                    "Статья 7. Обязанности Секретной Службы\n"
+                    "ч. 1 Секретная Служба обязана обеспечивать безопасность объектов государственной охраны."
+                ),
+            },
+            {
+                "document_id": 2044102,
+                "title": "Закон о деятельности Экстренной Медицинской Службы",
+                "source_url": "https://docossum.com/legal/seattle/document/2044102",
+                "content": (
+                    "Глава I. Общие положения\n"
+                    "Статья 1. Основные положения\n"
+                    "Экстренная медицинская служба оказывает медицинскую помощь гражданам."
+                ),
+            },
+        ]
+
+    def test_seattle_retrieval_returns_exact_article_and_source_metadata(self):
+        matches = service.seattle_legal_matches(
+            "Какие полномочия USSS требовать от граждан держать дистанцию 5 метров от объекта охраны?",
+            documents=self.documents(),
+            limit=4,
+        )
+        self.assertTrue(matches)
+        first = matches[0]
+        self.assertEqual(first["document_id"], 2044093)
+        self.assertEqual(first["article"], "Статья 6")
+        self.assertEqual(first["chapter"], "Глава III. Полномочия Секретной Службы")
+        self.assertIn("дистанцию в 5 метров", first["excerpt"])
+        self.assertEqual(first["source_url"], "https://docossum.com/legal/seattle/document/2044093")
+
+    def test_seattle_chunks_are_separate_from_existing_majestic_article_matches(self):
+        matches = service.seattle_legal_matches(
+            "Полномочия Секретной Службы требовать дистанцию 5 метров",
+            documents=self.documents(),
+        )
+        self.assertTrue(matches)
+        self.assertNotIn("category", matches[0])
+        self.assertIn("citation_id", matches[0])
+        self.assertEqual(matches[0]["document_id"], 2044093)
+
+    def test_model_cannot_cite_a_seattle_source_that_was_not_retrieved(self):
+        sources = service.seattle_legal_matches(
+            "Полномочия USSS дистанция 5 метров",
+            documents=self.documents(),
+        )
+        result = service._validate_local_model_result(
+            {
+                "quick_reply": "Сначала проверь границы охраняемого объекта.",
+                "steps": [{"title": "Проверь", "detail": "Убедись, что место относится к объекту защитной миссии."}],
+                "selected_references": [],
+                "selected_seattle_sources": [
+                    {"citation_id": sources[0]["citation_id"], "reason": "Найденное игровое правило."},
+                    {"citation_id": "2044112:article:999", "reason": "Вымышленная статья."},
+                ],
+            },
+            [],
+            situation="Полномочия USSS дистанция 5 метров",
+            seattle_sources=sources,
+        )
+        self.assertIsNotNone(result)
+        self.assertEqual(len(result["selected_seattle_sources"]), 1)
+        self.assertEqual(result["selected_seattle_sources"][0]["citation_id"], sources[0]["citation_id"])
+
+    def test_gemini_receives_seattle_candidates_as_a_separate_source_collection(self):
+        sources = service.seattle_legal_matches(
+            "Полномочия USSS дистанция 5 метров",
+            documents=self.documents(),
+        )
+        response = mock.MagicMock()
+        response.__enter__.return_value.read.return_value = json.dumps({
+            "choices": [{
+                "message": {
+                    "content": json.dumps({
+                        "quick_reply": "Сначала проверь границы охраняемого объекта.",
+                        "steps": [{"title": "Проверь объект", "detail": "Уточни, относится ли место к объекту защитной миссии."}],
+                        "selected_references": [],
+                        "selected_seattle_sources": [
+                            {"citation_id": sources[0]["citation_id"], "reason": "Источник прямо описывает дистанцию 5 метров."}
+                        ],
+                    })
+                }
+            }]
+        }).encode("utf-8")
+        with (
+            mock.patch.object(service, "GEMINI_ENABLED", True),
+            mock.patch.object(service, "GEMINI_API_KEY", "gemini-test-key"),
+            mock.patch.object(service, "SAMBANOVA_API_KEY", ""),
+            mock.patch.object(service, "GROQ_API_KEY", ""),
+            mock.patch.object(service, "LOCAL_LLM_ENABLED", False),
+            mock.patch.object(service, "_open_provider_request", return_value=response) as open_request,
+        ):
+            validated = service._call_local_language_model(
+                "Полномочия USSS дистанция 5 метров",
+                {},
+                [],
+                seattle_sources=sources,
+            )
+        self.assertIsNotNone(validated)
+        self.assertEqual(validated["selected_seattle_sources"][0]["citation_id"], sources[0]["citation_id"])
+        request = open_request.call_args.args[0]
+        payload = json.loads(request.data.decode("utf-8"))
+        user_payload = json.loads(payload["messages"][1]["content"])
+        self.assertIn("candidate_legal_articles", user_payload)
+        self.assertIn("candidate_seattle_sources", user_payload)
+        self.assertEqual(user_payload["candidate_seattle_sources"][0]["citation_id"], sources[0]["citation_id"])
+        self.assertIn("source_url", user_payload["candidate_seattle_sources"][0])
+
+
 if __name__ == "__main__":
     unittest.main()

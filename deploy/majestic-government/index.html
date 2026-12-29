@@ -369,6 +369,15 @@
     .assistant-step-legal { margin-top:8px; color:#8d244c; font-size:10px; line-height:1.55; }
     .assistant-legal-validation { margin:0 0 12px; color:#77717d; font-size:10px; line-height:1.55; }
     .assistant-legal-articles { display:grid; gap:10px; margin-top:14px; }
+    .assistant-seattle-sources { display:grid; gap:9px; margin-top:18px; padding-top:14px; border-top:1px solid #e8e1e9; }
+    .assistant-seattle-source-heading { color:#8d244c; font-size:9px; font-weight:900; letter-spacing:.11em; line-height:1.55; }
+    .assistant-seattle-source-list { display:grid; gap:9px; }
+    .assistant-seattle-source-card { min-width:0; padding:11px 12px; border:1px solid #ead8e1; border-radius:11px; background:#fff8fb; }
+    .assistant-seattle-source-card h4 { margin:0 0 6px; color:#493743; font-size:10px; line-height:1.5; }
+    .assistant-seattle-source-card small { display:block; color:#8b7784; font-size:9px; line-height:1.5; }
+    .assistant-seattle-source-card p { margin:7px 0 0; color:#514752; font-size:10px; line-height:1.6; white-space:pre-wrap; }
+    .assistant-seattle-source-card a { display:inline-block; margin-top:8px; color:#b51655; font-size:9px; font-weight:800; text-decoration:none; }
+    .assistant-seattle-source-card a:hover { text-decoration:underline; }
     .assistant-legal-article { padding:12px 13px; border:1px solid #ece8ed; border-radius:12px; background:#fcfbfc; }
     .assistant-legal-article h4 { margin:0 0 7px; color:#3e3540; font-size:11px; line-height:1.5; }
     .assistant-legal-article p { margin:6px 0 0; color:#5f5a64; font-size:10px; line-height:1.65; white-space:pre-wrap; }
@@ -2873,6 +2882,10 @@ body:not(.has-session) .auth-footnote {
           <div class="assistant-references" id="assistantReferences" hidden></div>
           <div class="assistant-legal-relationships" id="assistantLegalRelationships" hidden></div>
           <div class="assistant-legal-articles" id="assistantLegalArticles"></div>
+          <section class="assistant-seattle-sources" id="assistantSeattleSources" hidden aria-label="Дополнительные источники игрового законодательства Seattle">
+            <div class="assistant-seattle-source-heading">ДОПОЛНИТЕЛЬНЫЙ ИСТОЧНИК · ИГРОВОЕ ЗАКОНОДАТЕЛЬСТВО SEATTLE</div>
+            <div class="assistant-seattle-source-list" id="assistantSeattleSourceCards"></div>
+          </section>
         </section>
       </div>
     </section>
@@ -4385,7 +4398,7 @@ body:not(.has-session) .auth-footnote {
         $("assistantQuickReply").hidden=true;$("assistantQuickReplyText").textContent="";$("assistantScenario").textContent="";
         $("assistantActionPlan").hidden=true;$("assistantActionSteps").replaceChildren();$("assistantChecks").hidden=true;$("assistantCheckList").replaceChildren();
         $("assistantActionWindow").hidden=true;$("assistantLegalWindow").hidden=true;
-        $("assistantAnswer").hidden=true;$("assistantReferences").hidden=true;$("assistantLegalRelationships").replaceChildren();$("assistantLegalRelationships").hidden=true;$("assistantLegalArticles").replaceChildren();$("assistantLegalValidation").hidden=true;$("assistantLegalValidation").textContent="";
+        $("assistantAnswer").hidden=true;$("assistantReferences").hidden=true;$("assistantLegalRelationships").replaceChildren();$("assistantLegalRelationships").hidden=true;$("assistantLegalArticles").replaceChildren();$("assistantSeattleSourceCards").replaceChildren();$("assistantSeattleSources").hidden=true;$("assistantLegalValidation").hidden=true;$("assistantLegalValidation").textContent="";
         $("assistantStatus").textContent="Определяем порядок действий USSS и два ключевых правовых основания…";
         try{
           const data=await api("/api/assistant",{method:"POST",body:JSON.stringify({situation})});
@@ -4452,6 +4465,36 @@ body:not(.has-session) .auth-footnote {
             details.append(summary,quote,source);
             card.append(title,role,explanation,caution,details);legalCards.append(card);
           });
+          const seattleHost=$("assistantSeattleSources");
+          const seattleCards=$("assistantSeattleSourceCards");
+          seattleCards.replaceChildren();
+          (Array.isArray(data.legal_window?.seattle_sources)?data.legal_window.seattle_sources:[]).forEach(source=>{
+            const card=document.createElement("article");card.className="assistant-seattle-source-card";
+            const title=document.createElement("h4");
+            title.textContent=[
+              String(source.document_title||"Документ Seattle"),
+              String(source.chapter||""),
+              String(source.article||"")
+            ].filter(Boolean).join(" · ");
+            const excerpt=document.createElement("p");
+            excerpt.textContent=String(source.excerpt||"");
+            card.append(title);
+            if(source.reason){
+              const reason=document.createElement("small");
+              reason.textContent="Почему найдено: "+String(source.reason);
+              card.append(reason);
+            }
+            card.append(excerpt);
+            const url=String(source.source_url||"");
+            if(/^https:\/\/docossum\.com\/legal\/seattle\/document\/\d+$/.test(url)){
+              const link=document.createElement("a");
+              link.href=url;link.target="_blank";link.rel="noopener noreferrer";
+              link.textContent="Открыть оригинал документа";
+              card.append(link);
+            }
+            seattleCards.append(card);
+          });
+          seattleHost.hidden=!seattleCards.childElementCount;
           if(data.references?.length){$("assistantReferences").textContent="Проверенные положения: "+data.references.join("; ");$("assistantReferences").hidden=false;}
           $("assistantStatus").textContent="Готово: сначала показан порядок действий USSS, ниже — не более двух ключевых правовых оснований.";
         }catch(err){$("assistantStatus").textContent=err.message;}
