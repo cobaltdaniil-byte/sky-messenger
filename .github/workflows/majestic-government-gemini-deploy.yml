@@ -116,7 +116,19 @@ jobs:
         run: |
           set -Eeuo pipefail
           export SSHPASS="$VPS_ROOT_PASSWORD"
-          sshpass -e ssh -p "$VPS_SSH_PORT" -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" -o PreferredAuthentications=password -o PubkeyAuthentication=no -o ConnectTimeout=10 -o LogLevel=ERROR "root@$VPS_HOST" 'set -Eeuo pipefail; ROOT=/opt/majestic-government/knowledge/seattle; test -s "$ROOT/manifest.json"; test -s "$ROOT/corpus.json"; test -s "$ROOT/raw/2044093.html"; test -s "$ROOT/text/16-secret-service-usss.txt"; runuser -u majestic-government -- test -r "$ROOT/corpus.json"; runuser -u majestic-government -- test -r "$ROOT/text/16-secret-service-usss.txt"; python3 -c "import json,pathlib; p=pathlib.Path(\"$ROOT\"); m=json.loads((p/\"manifest.json\").read_text()); c=json.loads((p/\"corpus.json\").read_text()); assert m[\"document_count\"]==35 and len(c)==35; print(\"MAJESTIC_SEATTLE_VDS_ARCHIVE=35\")"; runuser -u majestic-government -- env PYTHONPATH=/opt/majestic-government /opt/majestic-government/venv/bin/python -c "import api; hits=api.seattle_legal_matches(\\"Полномочия Секретной Службы требовать держать дистанцию 5 метров от объекта защитной миссии\\", limit=4); assert any(item[\\"document_id\\"] == 2044093 and item[\\"article\\"] == \\"Статья 6\\" for item in hits), \\"Seattle USSS Article 6 not retrieved\\"; print(\\"MAJESTIC_SEATTLE_ASSISTANT_RETRIEVAL=OK\\")"; echo "MAJESTIC_SEATTLE_VDS_PATH=$ROOT"; find "$ROOT/raw" -maxdepth 1 -type f -name "*.html" | wc -l; find "$ROOT/text" -maxdepth 1 -type f -name "*.txt" | wc -l'
+          sshpass -e ssh -p "$VPS_SSH_PORT" -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" -o PreferredAuthentications=password -o PubkeyAuthentication=no -o ConnectTimeout=10 -o LogLevel=ERROR "root@$VPS_HOST" 'set -Eeuo pipefail; ROOT=/opt/majestic-government/knowledge/seattle; test -s "$ROOT/manifest.json"; test -s "$ROOT/corpus.json"; test -s "$ROOT/raw/2044093.html"; test -s "$ROOT/text/16-secret-service-usss.txt"; runuser -u majestic-government -- test -r "$ROOT/corpus.json"; runuser -u majestic-government -- test -r "$ROOT/text/16-secret-service-usss.txt"; python3 -c "import json,pathlib; p=pathlib.Path(\"$ROOT\"); m=json.loads((p/\"manifest.json\").read_text()); c=json.loads((p/\"corpus.json\").read_text()); assert m[\"document_count\"]==35 and len(c)==35; print(\"MAJESTIC_SEATTLE_VDS_ARCHIVE=35\")"; echo "MAJESTIC_SEATTLE_VDS_PATH=$ROOT"; find "$ROOT/raw" -maxdepth 1 -type f -name "*.html" | wc -l; find "$ROOT/text" -maxdepth 1 -type f -name "*.txt" | wc -l'
+          sshpass -e ssh -p "$VPS_SSH_PORT" -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" -o PreferredAuthentications=password -o PubkeyAuthentication=no -o ConnectTimeout=10 -o LogLevel=ERROR "root@$VPS_HOST" 'set -Eeuo pipefail; runuser -u majestic-government -- env PYTHONPATH=/opt/majestic-government /opt/majestic-government/venv/bin/python -' <<'PY'
+          import api
+
+          matches = api.seattle_legal_matches(
+              "Полномочия Секретной Службы требовать держать дистанцию 5 метров от объекта защитной миссии",
+              limit=4,
+          )
+          if not any(item["document_id"] == 2044093 and item["article"] == "Статья 6" for item in matches):
+              raise SystemExit("Seattle USSS Article 6 not retrieved")
+          print("MAJESTIC_SEATTLE_ASSISTANT_RETRIEVAL=OK")
+          PY
+
 
       - name: Smoke-test real user and administrator sign-in sessions
         shell: bash
