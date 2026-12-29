@@ -1265,26 +1265,43 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.call("/api/admin/review", {"userId": uid, "action": "approve"})[0], 200)
         self.cookies.clear()
         self.assertEqual(self.call("/api/auth/login", {"username": data["username"], "password": data["password"]})[0], 200)
+        seattle_fixture = {
+            "citation_id": "2044093:article:6",
+            "document_id": 2044093,
+            "document_title": "Закон о деятельности Секретной Службы Seattle",
+            "chapter": "Глава III. Полномочия Секретной Службы",
+            "article": "Статья 6",
+            "article_title": "Права Секретной Службы",
+            "chunk_title": "Закон о деятельности Секретной Службы · Статья 6",
+            "text": "Статья 6. Права Секретной Службы. USSS вправе обеспечивать безопасность объекта защитной миссии.",
+            "excerpt": "Статья 6. Права Секретной Службы. USSS вправе обеспечивать безопасность объекта защитной миссии.",
+            "source_url": "https://docossum.com/legal/seattle/document/2044093",
+            "score": 4.2,
+        }
         with (
             mock.patch.object(service, "GEMINI_ENABLED", False),
             mock.patch.object(service, "GEMINI_API_KEY", ""),
             mock.patch.object(service, "SAMBANOVA_API_KEY", ""),
             mock.patch.object(service, "GROQ_API_KEY", ""),
+            mock.patch.object(service, "seattle_legal_matches", return_value=[seattle_fixture]),
+            mock.patch.object(service, "legal_matches") as legacy_legal_search,
         ):
             status, answer = self.call("/api/assistant", {"situation": "Во время сопровождения гражданин дважды ударил другого человека."})
         self.assertEqual(status, 200, answer)
-        self.assertEqual(answer["engine"], "local-legal-rules-v4-lexicon-context")
+        self.assertEqual(answer["engine"], "seattle-corpus-local-fallback-v1")
         self.assertTrue(answer["quick_reply"])
-        self.assertLessEqual(len(answer["references"]), 2)
-        self.assertLessEqual(len(answer["legal_window"]["articles"]), 2)
+        self.assertEqual(answer["references"], [])
+        self.assertEqual(answer["legal_window"]["articles"], [])
+        self.assertEqual(answer["legal_window"]["source_scope"], "primary")
+        self.assertEqual(answer["legal_window"]["seattle_sources"][0]["citation_id"], "2044093:article:6")
         self.assertEqual(answer["scenario"]["key"], "violence_or_threat")
-        self.assertGreaterEqual(len(answer["employee_plan"]), 5)
-        self.assertIn("Представься и покажи удостоверение", [step["title"] for step in answer["employee_plan"]])
+        self.assertEqual(len(answer["employee_plan"]), 2)
         self.assertIn("checks_to_verify", answer)
         self.assertNotIn("follow_up_question", answer)
-        self.assertIn("локальный правовой модуль не нашёл достаточно точного совпадения", answer["answer"].lower())
-        self.assertIn("ПРОВЕРЬ НА МЕСТЕ", answer["answer"])
-        self.assertNotIn("РЕЖИМ РАБОТЫ", answer["answer"])
+        self.assertIn("Seattle", answer["answer"])
+        self.assertEqual(answer["sources"], ["seattle-game-law"])
+        self.assertEqual(answer["source_scope"], "primary")
+        legacy_legal_search.assert_not_called()
 
     def test_admin_wanted_registry_requires_admin_and_returns_active_cases(self):
         self.assertEqual(self.call("/api/admin/wanted")[0], 401)
@@ -4766,10 +4783,11 @@ class TestMajesticEagleWatermark(unittest.TestCase):
 
 
 class SeattleAssistantRetrievalTests(unittest.TestCase):
-    def test_explicit_seattle_questions_use_seattle_as_primary_source_only(self):
+    def test_every_assistant_request_uses_seattle_as_sole_source(self):
         self.assertEqual(service._seattle_source_scope("По игровым законам Seattle — какие полномочия USSS?"), "primary")
-        self.assertEqual(service._seattle_source_scope("Сравни Seattle и MAJESTIC по полномочиям USSS."), "comparison")
-        self.assertEqual(service._seattle_source_scope("Сотрудник USSS сопровождает губернатора."), "supplemental")
+        self.assertEqual(service._seattle_source_scope("Сравни два порядка действий."), "primary")
+        self.assertEqual(service._seattle_source_scope("Сотрудник USSS сопровождает губернатора."), "primary")
+        self.assertEqual(service._seattle_source_scope("Как оформить задержание?"), "primary")
 
     def documents(self):
         return [
@@ -4886,7 +4904,9 @@ class SeattleAssistantRetrievalTests(unittest.TestCase):
         payload = json.loads(request.data.decode("utf-8"))
         user_payload = json.loads(payload["messages"][1]["content"])
         self.assertIn("candidate_legal_articles", user_payload)
+        self.assertEqual(user_payload["candidate_legal_articles"], [])
         self.assertIn("candidate_seattle_sources", user_payload)
+        self.assertNotIn("Миранду", payload["messages"][0]["content"])
         self.assertEqual(user_payload["candidate_seattle_sources"][0]["citation_id"], sources[0]["citation_id"])
         self.assertEqual(user_payload["seattle_source_scope"], "primary")
         self.assertEqual(user_payload["active_legal_relationships"], [])

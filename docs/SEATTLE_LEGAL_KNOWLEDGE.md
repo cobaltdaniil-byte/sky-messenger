@@ -14,11 +14,12 @@ Private VDS destination:
 Assistant integration:
 
 - The private API reads `corpus.json` from the VDS path above.
-- On each assistant request, a local BM25-style search splits documents into article/section chunks and selects up to four relevant passages.
-- Gemini receives these passages as `candidate_seattle_sources`, separately from the existing MAJESTIC `candidate_legal_articles`.
-- Model citations are accepted only when their `citation_id` is one of the retrieved passages. The assistant UI displays source title, chapter/article, excerpt and original source link in a separate Seattle block.
-- Explicit Seattle questions run in Seattle-primary mode; comparison questions expose both databases separately; ordinary USSS operational questions keep MAJESTIC primary and Seattle supplemental.
-- Seattle rules are treated as a distinct game-law source. They must not be presented as MAJESTIC rules or mixed with the existing MAJESTIC database when the sources differ.
+- On every assistant request, Seattle is the sole enabled legal source. The local retrieval layer splits all 35 documents into article/section chunks and selects up to four relevant passages.
+- Gemini receives these passages as `candidate_seattle_sources`. The legacy MAJESTIC legal corpus is deliberately excluded from assistant retrieval and from answer citations.
+- Model citations are accepted only when their `citation_id` is one of the retrieved Seattle passages. The assistant UI displays source title, chapter/article, excerpt and original source link in a separate Seattle block.
+- The previous MAJESTIC legal articles and user-supplied MAJESTIC law corpus remain archived in their existing storage, but they are disabled for the assistant and are not used as a fallback if Seattle retrieval finds no match.
+- If Seattle retrieval finds no suitable passage, the assistant must say that no supporting Seattle provision was found rather than revive the old MAJESTIC articles or invent a rule.
+- The collection is in-game GTA 5 role-play law for the Armadaistic/Seattle setting, not real-world law.
 
 The text view normalizes whitespace only. The raw HTML is the preserved source if any formatting or extraction detail needs checking.
 

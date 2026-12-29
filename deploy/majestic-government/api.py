@@ -1700,14 +1700,44 @@ def seattle_legal_matches(situation: str, documents: list[dict] | None = None, l
 
 
 
-def _seattle_source_scope(situation: str) -> str:
-    """Choose whether Seattle is the primary law source, a comparison source, or supplemental."""
-    mentions_seattle = bool(re.search(r"\bseattle\b|сиэтл|docossum", str(situation or ""), re.I))
-    if not mentions_seattle:
-        return "supplemental"
-    if re.search(r"сравн\w*|сопостав\w*|разниц\w*|отличи\w*|сравнен\w*", str(situation or ""), re.I):
-        return "comparison"
+def _seattle_source_scope(situation: str = "") -> str:
+    """Seattle is the one and only legal source for the staff assistant."""
     return "primary"
+
+
+
+def _seattle_assistant_fallback(situation: str, sources: list[dict]) -> dict:
+    """Safe Seattle-only fallback when no language-model provider can answer."""
+    if sources:
+        first = sources[0]
+        article_label = " · ".join(
+            str(value).strip()
+            for value in (first.get("document_title"), first.get("chapter"), first.get("article"))
+            if str(value or "").strip()
+        )
+        return {
+            "answer": "Найден фрагмент игрового законодательства Seattle: " + article_label
+                + ". Для окончательного вывода необходимо сверить полный текст документа и условия нормы.",
+            "quick_reply": "Я сверю ситуацию по игровому законодательству Seattle и проверю, какие условия прямо указаны в найденной норме.",
+            "action_plan": {
+                "steps": [
+                    {"title": "Сверь найденное положение", "detail": "Открой оригинал документа Seattle и прочитай статью целиком, включая части, исключения и условия применения."},
+                    {"title": "Зафиксируй факты", "detail": "Сопоставь каждый установленный факт с текстом нормы. Не добавляй полномочия или процедуры, которых в документе нет."},
+                ],
+                "checks_to_verify": ["Подтверждает ли полный текст найденной статьи именно описанные обстоятельства и действие?"],
+            },
+        }
+    return {
+        "answer": "В подключённой базе игрового законодательства Seattle не найдено достаточно подходящего положения для этой ситуации. Старые статьи MAJESTIC отключены и вместо них не используются.",
+        "quick_reply": "По базе Seattle пока не найдено подтверждающее положение. Сначала проверю точные обстоятельства и формулировки документов, не подменяя их старой статьёй.",
+        "action_plan": {
+            "steps": [
+                {"title": "Зафиксируй обстоятельства", "detail": "Запиши точные действия участников, место, время и доступные доказательства."},
+                {"title": "Не приписывай неподтверждённые полномочия", "detail": "Пока подходящее положение Seattle не найдено, не ссылайся на старые нормы MAJESTIC и не выдумывай основание принудительных действий."},
+            ],
+            "checks_to_verify": ["Нужно найти подходящую статью в полной базе Seattle или уточнить поисковые формулировки."],
+        },
+    }
 
 
 def password_hash(password: str) -> str:
@@ -3891,7 +3921,7 @@ def _call_local_language_model(
     context: dict,
     matches: list[sqlite3.Row],
     seattle_sources: list[dict] | None = None,
-    seattle_scope: str = "supplemental",
+    seattle_scope: str = "primary",
 ) -> dict | None:
     """Use the VDS-reachable remote model first; legal citations remain corpus-grounded."""
     providers = []
@@ -3908,47 +3938,30 @@ def _call_local_language_model(
     candidates = _model_candidates(matches, situation)
     entities = recognize_rp_entities(situation)
     system_prompt = (
-        "Ты — практический оперативный помощник сотрудника USSS в игровом мире MAJESTIC. "
-        "Пиши только по-русски; всегда используй точное название подразделения USSS, не переводи и не сокращай его. "
-        "Понимай разговорную речь, жаргон, ошибки диктовки и аббревиатуры: USSS, ОСПД, PD, LSPD, FIB/ФИБ, FBI. "
-        "Не путай ПД с LSPD, ФИБ с FBI, сотрудника USSS с задержанным, свидетелем, прокурором или сотрудником другого ведомства. "
-        "Сначала восстанови факты и роли; явно учитывай отрицания («не сопротивлялся», «не было нападения»), "
-        "не превращай предположения и чужие слова в установленные факты. "
-        "Основное правовое основание бери из действующей локальной базы MAJESTIC. Отдельно используй candidate_seattle_sources "
-        "как дополнительный корпус игрового законодательства Seattle с docossum.com. Это самостоятельный источник, "
-        "не подменяй им нормы MAJESTIC и не представляй его положения как нормы MAJESTIC. Если пользователь явно спрашивает "
-        "о Seattle или сравнивает два свода, отвечай по соответствующему источнику и называй его. Если источники расходятся, "
-        "покажи различие и укажи, какой документ относится к какому игровому своду. При seattle_source_scope=primary "
-        "используй только candidate_seattle_sources: не применяй статьи, процедуры, Миранду или алгоритмы MAJESTIC, если они прямо "
-        "не содержатся в найденном документе Seattle. При comparison анализируй обе базы отдельно и не переноси нумерацию между ними. "
-        "Не применяй реальные законы и не придумывай статьи, полномочия, места доставки, обязанности или обстоятельства. "
-        "Тебе нужен не юридический доклад, а инструкция сотруднику: что сделать сейчас, что сказать человеку, "
-        "когда надеть наручники, что зачитать, куда доставить и кому передать. "
-        "Обязательная дословная формулировка Миранды по статье 17 ч. 4: «Вы имеете право хранить молчание. Всё, что вы скажете, может и будет использовано против Вас в суде. Вы имеете право на один телефонный звонок. Также Вы имеете право на частного либо государственного адвоката. Если вам необходим адвокат, он будет для Вас запрошен. Вам ясны Ваши права?». "
-        "При первом отказе задержанного воспринимать права зачитай Миранду повторно; при последующих отказах повторять не требуется. "
-        "Если описано законное задержание, распиши порядок из статьи 17 Процессуального кодекса по шагам: "
-        "сначала проверь наличие хотя бы одного основания из статьи 16; только после этого начинай задержание. "
-        "Далее следуй процедуре: наручники; представиться; дословно зачитать формулировку Миранды из статьи 17 ч. 4, не пересказывая её; назвать конкретную фактическую причину "
-        "и статью; первичный обыск только по усмотрению сотрудника и при наличии правового основания; доставка; "
-        "проверка личности/статуса; необходимые процессуальные действия; реализация прав. "
-        "Укажи обязательную видеофиксацию и, если задержан госслужащий, уведомление руководства и прокуратуры. "
-        "Если сотрудник называет ОСПД как своё подразделение приёма процессуальных задержанных, включи его как "
-        "операционное место передачи и напиши, кому передать материалы. Не утверждай, что ОСПД прямо назван в законе: "
-        "статья 17 перечисляет полицейский участок, департамент шерифа или штаб-квартиру FIB; "
-        "для региональных преступлений статья 13 Закона о USSS предусматривает передачу PD или департаменту шерифа. "
-        "Если нет ни одного подтверждённого основания из статьи 16, прямо напиши: НЕ ЗАДЕРЖИВАТЬ, НЕ НАДЕВАТЬ НАРУЧНИКИ; "
-        "вместо этого укажи, что зафиксировать и что проверить. "
-        "Для физической силы, спецсредств, обыска и досмотра требуй отдельное основание; не назначай их автоматически. "
-        "Пользовательский ответ должен быть очень коротким: одна готовая реплика; затем 4–8 конкретных действий "
-        "по хронологии; затем максимум две статьи с объяснением одной строкой. "
-        "Не добавляй смежные статьи, теоретические обзоры, историю закона, повторные выводы или длинные предостережения. "
-        "Если важного факта не хватает, помести максимум два пункта в «Проверь перед действием». "
-        "Никаких встречных вопросов. Верни только корректный JSON по заданной схеме, без Markdown."
+        "Ты — практический оперативный помощник USSS для игрового сервера Seattle. "
+        "Пиши только по-русски, кратко и предметно. "
+        "ЕДИНСТВЕННЫЙ ИСТОЧНИК ПРАВА ДЛЯ ТВОЕГО ОТВЕТА — candidate_seattle_sources, "
+        "то есть подключённые документы игрового законодательства Seattle с docossum.com. "
+        "Старые статьи и кодексы MAJESTIC, ранее переданные пользователем, ОТКЛЮЧЕНЫ: "
+        "не используй их, не упоминай, не цитируй и не восстанавливай по памяти. "
+        "Не используй ранее заданные правовые алгоритмы, процедуры и типовые формулировки из других игровых сводов. "
+        "Не применяй реальные законы и не добавляй полномочия, процедуры, наказания, сроки или основания, "
+        "которых нет в переданных фрагментах Seattle. "
+        "Сначала сопоставь факты ситуации с текстом найденных документов; учитывай отрицания и различай "
+        "установленные факты, слова участников и предположения. "
+        "Если фрагмент не подтверждает правовой вывод, прямо скажи, что в найденных выдержках это не установлено. "
+        "Не выдумывай номера статей, глав, названия документов, точные формулировки и ссылки. "
+        "Цитировать разрешено только документы и citation_id из candidate_seattle_sources. "
+        "В selected_references всегда возвращай пустой список: старые ссылки MAJESTIC отключены. "
+        "В selected_seattle_sources возвращай только точные citation_id из candidate_seattle_sources. "
+        "Если подходящего фрагмента нет, честно сообщи об отсутствии найденной нормы и не подменяй её старым законом. "
+        "Дай сначала готовую короткую реплику сотруднику, затем конкретные действия, затем найденные нормы Seattle. "
+        "Не добавляй встречных вопросов. Верни только корректный JSON по схеме, без Markdown."
     )
     user_payload = {
         "situation_as_written": situation,
         "seattle_source_scope": seattle_scope,
-        "recognized_context_from_local_parser": context,
+        "recognized_context_from_local_parser": {"roles": context.get("roles", []), "recognized_departments": context.get("recognized_departments", [])},
         "recognized_department_and_role_aliases": entities,
         "candidate_legal_articles": candidates,
         "candidate_seattle_sources": [
@@ -3962,7 +3975,7 @@ def _call_local_language_model(
             }
             for item in (seattle_sources or [])[:4]
         ],
-        "active_legal_relationships": [] if seattle_scope == "primary" else build_legal_relationship_groups(situation, matches)[:2],
+        "active_legal_relationships": [],
         "output_schema": {
             "quick_reply": "1–2 предложения, готовые для произнесения задержанному; если основания нет — короткая фраза без объявления задержания",
             "summary": "не более 180 символов: что делать сотруднику",
@@ -3971,35 +3984,19 @@ def _call_local_language_model(
             "steps": [{"title": "одно конкретное действие", "detail": "точное действие/реплика/порядок; до 650 символов для дословной Миранды"}],
             "checks_to_verify": ["не более двух обязательных проверок"],
             "legal_analysis": "не более 350 символов: почему применяются выбранные нормы",
-            "selected_references": [{"category": "usss|criminal|administrative|constitution|procedural|ethics", "article": "точный номер из candidate_legal_articles", "reason": "одна простая строка: что норма разрешает/требует здесь"}],
+            "selected_references": [],
             "selected_seattle_sources": [{"citation_id": "точный citation_id из candidate_seattle_sources", "reason": "одна строка, почему этот источник относится к ситуации"}],
             "important_nuance": "одно критически важное условие или пустая строка",
             "recognized_departments": ["LSPD", "PD", "FIB", "FBI", "LSCSD", "USSS"],
             "recognized_positions": ["точно распознанная должность или роль"]
         },
         "rules": [
-            "seattle_source_scope=primary: отвечай по найденным игровым документам Seattle; не используй и не цитируй нормы MAJESTIC, если пользователь не попросил сравнение.",
-            "seattle_source_scope=comparison: объясняй обе базы отдельно, явно называй их и не объединяй одинаковые номера статей.",
-            "seattle_source_scope=supplemental: основным остаётся MAJESTIC; Seattle упоминай только как отдельный дополнительный источник и не подменяй им локальную норму.",
-            "Верни 4–8 шагов, если это процесс задержания; не сжимай законную процедуру до трёх общих советов.",
-            "Для задержания обязательно проверь статью 16 Процессуального кодекса: назови конкретное подтверждённое основание (задержание с поличным, явные следы, 3 независимых свидетеля, фото/видео, ордер, требование прокурора, ориентировка или боло-розыск).",
-            "Если конкретное основание не описано, не сочиняй его: напиши, что задержание пока не начинать, наручники не надевать, сначала зафиксировать и проверить факты.",
-            "Если основание есть, соблюдай статью 17 по шагам и дай короткую готовую формулировку: «Вы задержаны по подозрению в ... на основании ... статьи ...». Не называй человека виновным.",
-            "Укажи наручники только после проверки основания задержания. Не добавляй применение силы, если нет необходимости и отдельного правового основания.",
-            "Миранду нельзя пересказывать или сокращать. В отдельном шаге напиши и предложи произнести дословно: «Вы имеете право хранить молчание. Всё, что вы скажете, может и будет использовано против Вас в суде. Вы имеете право на один телефонный звонок. Также Вы имеете право на частного либо государственного адвоката. Если вам необходим адвокат, он будет для Вас запрошен. Вам ясны Ваши права?».",
-            "Зачитай текст чётко и умеренным темпом. При первом отказе задержанного воспринимать права зачитай Миранду повторно; при последующих отказах повторять не требуется (статья 17 ч. 4).",
-            "Исключение статьи 17 ч. 1 по судебному решению или ордеру касается предложения/реализации права на адвоката; не выдумывай исключение из обязанности сообщить права по статье 17 ч. 4.",
-            "Первичный обыск по статье 17 части 1 пункту 4 — на усмотрение проводящего задержание, не обязательный автоматический шаг; не смешивай его с досмотром или обыском жилища/транспорта.",
-            "Видеозапись обязательна по статье 23. При задержании госслужащего сразу укажи уведомление его руководства и прокуратуры по статье 19.",
-            "Для регионального преступления укажи передачу PD или департаменту шерифа по юрисдикции; не перечисляй все варианты без нужды.",
-            "Если в ситуации названо ОСПД, используй ОСПД как пункт внутренней передачи и напиши «передай уполномоченному процессуальному сотруднику ОСПД». Не приписывай ОСПД тексту статьи 17.",
-            "Выбери максимум две статьи. В обычном задержании приоритет — статья 16 (основание) и статья 17 (порядок); статью 13 Закона о USSS упоминай только когда решается передача регионального преступления.",
-            "Не перечисляй ссылки на связанные/смежные нормы. Не повторяй статьи в каждом шаге.",
-            "Номера статей и категории MAJESTIC должны точно совпадать с candidate_legal_articles. Для Seattle выбирай только точные citation_id из candidate_seattle_sources; не выдумывай главу, статью, заголовок или ссылку.",
-            "Не смешивай источники: candidate_legal_articles — база MAJESTIC, candidate_seattle_sources — отдельное игровое законодательство Seattle. Если Seattle не относится к вопросу, не выбирай его.",
+            "Всегда отвечай только по документам Seattle из candidate_seattle_sources. Никаких правовых ссылок из других баз.",
+            "В selected_references верни []. Все выбранные ссылки передавай только через selected_seattle_sources.",
+            "Если фрагменты не подтверждают основание задержания, досмотра, применения силы, санкцию или полномочие, не назначай это действие и укажи, что основание по найденным материалам не установлено.",
+            "Не добавляй правовые процедуры или готовые формулировки из других игровых сводов, если они не содержатся прямо в найденном документе Seattle.",
             "Не выдумывай факты, показания, содержание ордера, документы, должности и полномочия.",
             "Различай факты, слова участника, предположения и отрицания.",
-            "Называй подразделения так, как сказано пользователем: ПД/PD не превращай в LSPD, ФИБ/FIB не превращай в FBI.",
             "Никаких встречных вопросов пользователю."
         ]
     }
@@ -10152,16 +10149,20 @@ class Handler(BaseHTTPRequestHandler):
         if len(situation) < 8 or len(situation) > 12000:
             self.send_json(400, {"error": "Опишите ситуацию подробнее (от 8 до 12 000 символов)."})
             return
-        seattle_scope = _seattle_source_scope(situation)
+
+        # Seattle is the assistant's sole enabled legal corpus. Legacy MAJESTIC
+        # laws remain archived but are deliberately excluded from retrieval.
+        seattle_scope = "primary"
         context = interpret_situation_context(situation)
-        matches = [] if seattle_scope == "primary" else legal_matches(situation)
+        matches = []
         seattle_sources = seattle_legal_matches(situation, limit=4)
-        model_result = None if context["key"] == "escort_ospd_presence" else _call_local_language_model(
-            situation, context, matches, seattle_sources=seattle_sources, seattle_scope=seattle_scope
-        )
+        model_result = _call_local_language_model(
+            situation, context, matches, seattle_sources=seattle_sources, seattle_scope="primary"
+        ) if seattle_sources else None
+
         if model_result:
-            answer, refs = _model_grounded_answer(model_result)
-            quick_reply = model_result["quick_reply"]
+            answer, _ = _model_grounded_answer(model_result)
+            quick_reply = str(model_result.get("quick_reply") or "").strip()
             action_plan = {
                 "steps": model_result["steps"],
                 "checks_to_verify": model_result["checks_to_verify"],
@@ -10172,64 +10173,21 @@ class Handler(BaseHTTPRequestHandler):
                 context["label"] = model_result["incident_label"]
             context["roles"] = list(dict.fromkeys(context["roles"] + model_result["recognized_positions"]))
             context["recognized_departments"] = model_result["recognized_departments"]
-            engine = str(model_result.get("_provider") or "local") + "-language-model-grounded-v2"
+            engine = str(model_result.get("_provider") or "local") + "-seattle-language-model-grounded-v1"
         else:
-            answer = local_legal_analysis(situation, matches)
-            quick_reply = primary_spoken_reply(situation, answer)
-            action_plan = employee_action_plan(situation)
-            refs = []
-            semantic_scores = _semantic_retrieval_scores(situation, matches)
-            for item in matches:
-                if not _article_candidate_is_applicable(situation, item, semantic_scores):
-                    continue
-                ref = _article_reference(item)
-                if ref not in refs:
-                    refs.append(ref)
-            engine = "local-legal-rules-v4-lexicon-context"
-            if context["key"] == "escort_ospd_presence":
-                refs = []
-        # Always present a separate, ready-to-say line, even when the LLM is available.
-        model_spoken_reply = model_result.get("quick_reply", "") if model_result else ""
-        quick_reply = primary_spoken_reply(situation, answer, model_spoken_reply)
+            fallback = _seattle_assistant_fallback(situation, seattle_sources)
+            answer = fallback["answer"]
+            quick_reply = fallback["quick_reply"]
+            action_plan = fallback["action_plan"]
+            engine = "seattle-corpus-local-fallback-v1"
 
-        action_plan = ensure_miranda_step(action_plan, context)
+        # Do not run legacy MAJESTIC Miranda, detention, article-selection,
+        # or legal-relationship helpers here. Only Seattle passages are displayed.
         action_plan, notification_contacts = ensure_notification_contacts(action_plan, answer + "\n" + situation)
         action_steps = attach_action_step_legal_basis(situation, action_plan["steps"], matches)
-        selected_rows = model_result["selected_references"] if model_result else None
-        semantic_scores = _semantic_retrieval_scores(situation, matches)
-        applicable_candidates = [
-            item for item in matches
-            if _article_candidate_is_applicable(situation, item, semantic_scores)
-        ]
-        legal_articles = build_legal_window_articles(situation, matches, selected_rows=selected_rows, limit=1 if context["key"] == "escort_ospd_presence" else 2)
-        # The final article cards are the sole legal-citation list shown in the UI. Do not also
-        # emit every retrieved candidate as a second, sprawling "checked provisions" list.
-        refs = []
-        conditional_candidates = sum(
-            1 for item in applicable_candidates
-            if (review := _article_specific_review(situation, item)) and review["status"] == "conditional"
-        )
-        relationship_groups = []
-        legal_validation = {
-            "checked_candidates": len(matches),
-            "applicable_candidates": len(applicable_candidates),
-            "conditional_candidates": conditional_candidates,
-            "relationship_groups": len(relationship_groups),
-            "rejected_irrelevant_candidates": max(0, len(matches) - len(applicable_candidates)),
-            "rejected_model_references": len(model_result.get("rejected_references", [])) if model_result else 0,
-            "method": "local-relationship-and-element-gate-v2",
-        }
-        action_window = {
-            "title": "Конкретные действия",
-            "quick_reply": quick_reply,
-            "steps": action_steps,
-            "checks_to_verify": action_plan["checks_to_verify"],
-            "notification_contacts": notification_contacts,
-            "mission_label": context.get("mission_label", ""),
-            "incident_label": context.get("label", ""),
-        }
-        model_selected_seattle = (model_result.get("selected_seattle_sources", []) if model_result else [])
-        selected_source_candidates = model_selected_seattle or seattle_sources[:3]
+        legal_articles = []
+        selected_seattle = model_result.get("selected_seattle_sources", []) if model_result else []
+        selected_source_candidates = selected_seattle or seattle_sources[:3]
         selected_seattle_sources = [
             {
                 "citation_id": str(item.get("citation_id") or ""),
@@ -10246,17 +10204,34 @@ class Handler(BaseHTTPRequestHandler):
             for item in selected_source_candidates[:3]
         ]
         legal_window = {
-            "title": "Разбор законодательства",
+            "title": "Законодательство Seattle",
             "explanation": answer,
             "relationships": [],
             "articles": legal_articles,
             "seattle_sources": selected_seattle_sources,
-            "source_scope": seattle_scope,
+            "source_scope": "primary",
+        }
+        action_window = {
+            "title": "Конкретные действия",
+            "quick_reply": quick_reply,
+            "steps": action_steps,
+            "checks_to_verify": action_plan["checks_to_verify"],
+            "notification_contacts": notification_contacts,
+            "mission_label": context.get("mission_label", ""),
+            "incident_label": context.get("label", ""),
         }
         self.send_json(200, {
             "action_window": action_window,
             "legal_window": legal_window,
-            "legal_validation": legal_validation,
+            "legal_validation": {
+                "checked_candidates": 0,
+                "applicable_candidates": 0,
+                "conditional_candidates": 0,
+                "relationship_groups": 0,
+                "rejected_irrelevant_candidates": 0,
+                "rejected_model_references": 0,
+                "method": "seattle-corpus-only-v1",
+            },
             "answer": answer,
             "quick_reply": quick_reply,
             "employee_plan": action_steps,
@@ -10274,11 +10249,11 @@ class Handler(BaseHTTPRequestHandler):
                 "departments": context.get("departments", []),
                 "positions": context.get("positions", []),
             },
-            "references": refs,
+            "references": [],
             "engine": engine,
-            "ai_mode": (str(model_result.get("_provider") or "local") + "-language-model") if model_result else "local-rules-fallback",
-            "sources": (["seattle-game-law"] if seattle_scope == "primary" else ["constitution", "procedural", "ethics", "usss", "criminal", "administrative"]) + (["seattle-game-law"] if selected_seattle_sources and seattle_scope != "primary" else []),
-            "source_scope": seattle_scope,
+            "ai_mode": (str(model_result.get("_provider") or "local") + "-language-model") if model_result else "seattle-corpus-fallback",
+            "sources": ["seattle-game-law"],
+            "source_scope": "primary",
         })
 
     def do_OPTIONS(self):
