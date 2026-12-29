@@ -42,8 +42,15 @@ jobs:
           node --test test/majestic-ai-parser.test.mjs test/majestic-task-cards.test.mjs
           python3 -m pip install --disable-pip-version-check --no-cache-dir "cryptography==51.0.0" "urllib3[socks]==2.8.1" "striprtf==0.0.35" "Pillow>=11,<13"
           bash -n deploy/majestic-government/install-nginx.sh
-          python3 -m py_compile deploy/majestic-government/api.py deploy/majestic-government/discord_intake.py
+          python3 -m py_compile deploy/majestic-government/api.py deploy/majestic-government/discord_intake.py deploy/majestic-government/fetch_seattle_legal.py
           python3 -m unittest discover -s tests -p "test_*.py" -v
+
+      - name: Fetch all 35 Seattle in-game legal documents
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          python3 deploy/majestic-government/fetch_seattle_legal.py --output "$RUNNER_TEMP/majestic-seattle-legal.tar.gz"
+          test -s "$RUNNER_TEMP/majestic-seattle-legal.tar.gz"
 
       - name: Validate credentials and install sshpass
         shell: bash
@@ -73,6 +80,7 @@ jobs:
           ship() { sshpass -e scp -P "$VPS_SSH_PORT" -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" -o PreferredAuthentications=password -o PubkeyAuthentication=no -o ConnectTimeout=10 -o LogLevel=ERROR "$1" "root@$VPS_HOST:$2"; }
           ship "$RUNNER_TEMP/provider.env" /tmp/majestic-groq.env
           ship "$RUNNER_TEMP/discord-bot.env" /tmp/majestic-discord-bot.env
+          ship "$RUNNER_TEMP/majestic-seattle-legal.tar.gz" /tmp/majestic-seattle-legal.tar.gz
           ship deploy/majestic-government/discord_intake.py /tmp/majestic-government-discord-intake.py
           ship deploy/majestic-government/index.html /tmp/majestic-government-index.html
           ship deploy/majestic-government/admin.html /tmp/majestic-government-admin.html
@@ -102,6 +110,13 @@ jobs:
           set -Eeuo pipefail
           export SSHPASS="$VPS_ROOT_PASSWORD"
           sshpass -e ssh -p "$VPS_SSH_PORT" -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" -o PreferredAuthentications=password -o PubkeyAuthentication=no -o ConnectTimeout=10 -o LogLevel=ERROR "root@$VPS_HOST" 'set -Eeuo pipefail; test ! -e /opt/majestic-government/ocr_engine.py; test ! -d /var/lib/majestic-government/ocr-models; test -x /opt/majestic-government/venv/bin/python; /opt/majestic-government/venv/bin/python -c "import discord"; ! /opt/majestic-government/venv/bin/python -c "import rapidocr, onnxruntime, cv2"; HEALTH="$(curl --fail --silent --max-time 10 http://127.0.0.1:8765/api/health)"; grep -Fq "\"document_ai_enabled\":true" <<<"$HEALTH"; test "$(curl --silent --max-time 8 -o /tmp/gemini-auth.json -w "%{http_code}" -X POST -H "Content-Type: application/json" --data "{}" http://127.0.0.1:8765/api/tasks/0/gemini-documents)" = "401"; test "$(curl --silent --max-time 8 -o /tmp/discord-intake-auth.json -w "%{http_code}" -X POST -H "Content-Type: application/json" --data "{}" http://127.0.0.1:8765/api/internal/discord/intake)" = "401"; echo "MAJESTIC_GEMINI_API=enabled"; echo "MAJESTIC_DISCORD_INTAKE_API=protected"; echo "MAJESTIC_LOCAL_RAPIDOCR=removed"'
+
+      - name: Verify private Seattle legal knowledge archive
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e ssh -p "$VPS_SSH_PORT" -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" -o PreferredAuthentications=password -o PubkeyAuthentication=no -o ConnectTimeout=10 -o LogLevel=ERROR "root@$VPS_HOST" 'set -Eeuo pipefail; ROOT=/opt/majestic-government/knowledge/seattle; test -s "$ROOT/manifest.json"; test -s "$ROOT/corpus.json"; test -s "$ROOT/raw/2044093.html"; test -s "$ROOT/text/16-secret-service-usss.txt"; runuser -u majestic-government -- test -r "$ROOT/corpus.json"; runuser -u majestic-government -- test -r "$ROOT/text/16-secret-service-usss.txt"; python3 -c "import json,pathlib; p=pathlib.Path(\"$ROOT\"); m=json.loads((p/\"manifest.json\").read_text()); c=json.loads((p/\"corpus.json\").read_text()); assert m[\"document_count\"]==35 and len(c)==35; print(\"MAJESTIC_SEATTLE_VDS_ARCHIVE=35\")"; echo "MAJESTIC_SEATTLE_VDS_PATH=$ROOT"; find "$ROOT/raw" -maxdepth 1 -type f -name "*.html" | wc -l; find "$ROOT/text" -maxdepth 1 -type f -name "*.txt" | wc -l'
 
       - name: Smoke-test real user and administrator sign-in sessions
         shell: bash

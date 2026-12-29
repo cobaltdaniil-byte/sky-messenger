@@ -10,11 +10,12 @@ DISCORD_SOURCE="/tmp/majestic-government-discord-intake.py"
 DISCORD_BOT_ENV_SOURCE="/tmp/majestic-discord-bot.env"
 LEGAL_CORPUS_SOURCE="/tmp/majestic-government-legal-corpus.json"
 LEXICON_SOURCE="/tmp/majestic-government-recognition-lexicon.json"
+SEATTLE_ARCHIVE_SOURCE="/tmp/majestic-seattle-legal.tar.gz"
 PAGE_DIR="/var/www/majestic-government"
 SNIPPET="/etc/nginx/snippets/majestic-government-cobaltinc.conf"
 
-if [[ ! -s "$PAGE_SOURCE" || ! -s "$ADMIN_SOURCE" || ! -s "$AI_SOURCE" || ! -s "$API_SOURCE" || ! -s "$DISCORD_SOURCE" || ! -s "$DISCORD_BOT_ENV_SOURCE" || ! -s "$LEGAL_CORPUS_SOURCE" || ! -s "$LEXICON_SOURCE" ]]; then
-  echo "Deployment stopped: staff/admin HTML, parser, private API, Discord intake worker/config, legal corpus, or recognition lexicon is missing." >&2
+if [[ ! -s "$PAGE_SOURCE" || ! -s "$ADMIN_SOURCE" || ! -s "$AI_SOURCE" || ! -s "$API_SOURCE" || ! -s "$DISCORD_SOURCE" || ! -s "$DISCORD_BOT_ENV_SOURCE" || ! -s "$LEGAL_CORPUS_SOURCE" || ! -s "$LEXICON_SOURCE" || ! -s "$SEATTLE_ARCHIVE_SOURCE" ]]; then
+  echo "Deployment stopped: staff/admin HTML, parser, private API, Discord intake worker/config, legal corpus, recognition lexicon, or Seattle in-game legal archive is missing." >&2
   exit 2
 fi
 if [[ "$(id -u)" -ne 0 ]]; then
@@ -483,6 +484,69 @@ fi
 # The service account needs group traversal of the deployment directory.
 chown root:majestic-government "$API_DIR"
 chmod 0750 "$API_DIR"
+# Preserve the complete Seattle in-game legal snapshot privately beside the API code.
+# This directory is outside the public Nginx root and readable by the API service group.
+SEATTLE_KNOWLEDGE_ROOT="$API_DIR/knowledge"
+SEATTLE_FINAL="$SEATTLE_KNOWLEDGE_ROOT/seattle"
+SEATTLE_STAGING="$SEATTLE_KNOWLEDGE_ROOT/.seattle-stage.$"
+SEATTLE_PREVIOUS="$SEATTLE_KNOWLEDGE_ROOT/.seattle-previous.$"
+if [[ -L "$SEATTLE_KNOWLEDGE_ROOT" || -L "$SEATTLE_FINAL" ]]; then
+  echo "Deployment stopped safely: Seattle knowledge directory cannot be a symlink." >&2
+  exit 31
+fi
+install -d -o root -g majestic-government -m 0750 "$SEATTLE_KNOWLEDGE_ROOT"
+rm -rf "$SEATTLE_STAGING" "$SEATTLE_PREVIOUS"
+install -d -o root -g majestic-government -m 0750 "$SEATTLE_STAGING"
+tar -xzf "$SEATTLE_ARCHIVE_SOURCE" --no-same-owner --no-same-permissions -C "$SEATTLE_STAGING"
+SEATTLE_EXTRACTED="$SEATTLE_STAGING/seattle"
+if [[ ! -s "$SEATTLE_EXTRACTED/manifest.json" || ! -s "$SEATTLE_EXTRACTED/corpus.json" ]]; then
+  echo "Deployment stopped: Seattle legal archive is incomplete." >&2
+  exit 32
+fi
+python3 - "$SEATTLE_EXTRACTED" <<'PY'
+import hashlib
+import json
+import pathlib
+import sys
+
+root = pathlib.Path(sys.argv[1])
+manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+corpus = json.loads((root / "corpus.json").read_text(encoding="utf-8"))
+documents = manifest.get("documents")
+if manifest.get("document_count") != 35 or not isinstance(documents, list) or len(documents) != 35:
+    raise SystemExit("Seattle archive manifest must contain exactly 35 documents.")
+expected_ids = list(range(2044078, 2044113))
+if [item.get("document_id") for item in documents] != expected_ids:
+    raise SystemExit("Seattle archive document IDs do not match the verified source inventory.")
+if not isinstance(corpus, list) or len(corpus) != 35:
+    raise SystemExit("Seattle search corpus must contain exactly 35 documents.")
+for item in documents:
+    for key, digest_key in (("raw_file", "raw_sha256"), ("text_file", "text_sha256")):
+        path = root / item[key]
+        if not path.is_file():
+            raise SystemExit("Seattle archive file is missing: " + item[key])
+        actual = hashlib.sha256(path.read_bytes()).hexdigest()
+        if actual != item[digest_key]:
+            raise SystemExit("Seattle archive checksum mismatch: " + item[key])
+if any(not isinstance(item.get("content"), str) or len(item["content"]) < 50 for item in corpus):
+    raise SystemExit("Seattle archive contains an empty or invalid extracted document.")
+print("MAJESTIC_SEATTLE_ARCHIVE_VALID documents=35")
+PY
+chown -R root:majestic-government "$SEATTLE_EXTRACTED"
+find "$SEATTLE_EXTRACTED" -type d -exec chmod 0750 {} +
+find "$SEATTLE_EXTRACTED" -type f -exec chmod 0640 {} +
+if [[ -e "$SEATTLE_FINAL" ]]; then
+  mv "$SEATTLE_FINAL" "$SEATTLE_PREVIOUS"
+fi
+if ! mv "$SEATTLE_EXTRACTED" "$SEATTLE_FINAL"; then
+  if [[ -e "$SEATTLE_PREVIOUS" ]]; then mv "$SEATTLE_PREVIOUS" "$SEATTLE_FINAL"; fi
+  echo "Deployment stopped: could not activate the Seattle legal archive." >&2
+  exit 33
+fi
+rm -rf "$SEATTLE_STAGING" "$SEATTLE_PREVIOUS"
+rm -f "$SEATTLE_ARCHIVE_SOURCE"
+echo "MAJESTIC_SEATTLE_LEGAL_DOCUMENTS=35"
+echo "MAJESTIC_SEATTLE_KNOWLEDGE_PATH=$SEATTLE_FINAL"
 install -d -o majestic-government -g majestic-government -m 0750 "$API_DATA/login-background"
 # The API process must traverse this directory to read the root-managed Fernet key,
 # but cannot modify the key or other root-owned environment files.
