@@ -4766,6 +4766,11 @@ class TestMajesticEagleWatermark(unittest.TestCase):
 
 
 class SeattleAssistantRetrievalTests(unittest.TestCase):
+    def test_explicit_seattle_questions_use_seattle_as_primary_source_only(self):
+        self.assertEqual(service._seattle_source_scope("По игровым законам Seattle — какие полномочия USSS?"), "primary")
+        self.assertEqual(service._seattle_source_scope("Сравни Seattle и MAJESTIC по полномочиям USSS."), "comparison")
+        self.assertEqual(service._seattle_source_scope("Сотрудник USSS сопровождает губернатора."), "supplemental")
+
     def documents(self):
         return [
             {
@@ -4873,6 +4878,7 @@ class SeattleAssistantRetrievalTests(unittest.TestCase):
                 {},
                 [],
                 seattle_sources=sources,
+                seattle_scope="primary",
             )
         self.assertIsNotNone(validated)
         self.assertEqual(validated["selected_seattle_sources"][0]["citation_id"], sources[0]["citation_id"])
@@ -4882,6 +4888,8 @@ class SeattleAssistantRetrievalTests(unittest.TestCase):
         self.assertIn("candidate_legal_articles", user_payload)
         self.assertIn("candidate_seattle_sources", user_payload)
         self.assertEqual(user_payload["candidate_seattle_sources"][0]["citation_id"], sources[0]["citation_id"])
+        self.assertEqual(user_payload["seattle_source_scope"], "primary")
+        self.assertEqual(user_payload["active_legal_relationships"], [])
         self.assertIn("source_url", user_payload["candidate_seattle_sources"][0])
 
 

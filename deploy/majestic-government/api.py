@@ -1700,6 +1700,16 @@ def seattle_legal_matches(situation: str, documents: list[dict] | None = None, l
 
 
 
+def _seattle_source_scope(situation: str) -> str:
+    """Choose whether Seattle is the primary law source, a comparison source, or supplemental."""
+    mentions_seattle = bool(re.search(r"\bseattle\b|сиэтл|docossum", str(situation or ""), re.I))
+    if not mentions_seattle:
+        return "supplemental"
+    if re.search(r"сравн\w*|сопостав\w*|разниц\w*|отличи\w*|сравнен\w*", str(situation or ""), re.I):
+        return "comparison"
+    return "primary"
+
+
 def password_hash(password: str) -> str:
     salt = secrets.token_bytes(16)
     digest = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=16384, r=8, p=1, dklen=64)
@@ -3876,7 +3886,13 @@ def _model_candidates(matches: list[sqlite3.Row], situation: str) -> list[dict]:
     return candidates
 
 
-def _call_local_language_model(situation: str, context: dict, matches: list[sqlite3.Row], seattle_sources: list[dict] | None = None) -> dict | None:
+def _call_local_language_model(
+    situation: str,
+    context: dict,
+    matches: list[sqlite3.Row],
+    seattle_sources: list[dict] | None = None,
+    seattle_scope: str = "supplemental",
+) -> dict | None:
     """Use the VDS-reachable remote model first; legal citations remain corpus-grounded."""
     providers = []
     if GEMINI_ENABLED and GEMINI_API_KEY:
@@ -3902,8 +3918,10 @@ def _call_local_language_model(situation: str, context: dict, matches: list[sqli
         "как дополнительный корпус игрового законодательства Seattle с docossum.com. Это самостоятельный источник, "
         "не подменяй им нормы MAJESTIC и не представляй его положения как нормы MAJESTIC. Если пользователь явно спрашивает "
         "о Seattle или сравнивает два свода, отвечай по соответствующему источнику и называй его. Если источники расходятся, "
-        "покажи различие и укажи, какой документ относится к какому игровому своду. Не применяй реальные законы и не придумывай статьи, "
-        "полномочия, места доставки, обязанности или обстоятельства. "
+        "покажи различие и укажи, какой документ относится к какому игровому своду. При seattle_source_scope=primary "
+        "используй только candidate_seattle_sources: не применяй статьи, процедуры, Миранду или алгоритмы MAJESTIC, если они прямо "
+        "не содержатся в найденном документе Seattle. При comparison анализируй обе базы отдельно и не переноси нумерацию между ними. "
+        "Не применяй реальные законы и не придумывай статьи, полномочия, места доставки, обязанности или обстоятельства. "
         "Тебе нужен не юридический доклад, а инструкция сотруднику: что сделать сейчас, что сказать человеку, "
         "когда надеть наручники, что зачитать, куда доставить и кому передать. "
         "Обязательная дословная формулировка Миранды по статье 17 ч. 4: «Вы имеете право хранить молчание. Всё, что вы скажете, может и будет использовано против Вас в суде. Вы имеете право на один телефонный звонок. Также Вы имеете право на частного либо государственного адвоката. Если вам необходим адвокат, он будет для Вас запрошен. Вам ясны Ваши права?». "
@@ -3929,6 +3947,7 @@ def _call_local_language_model(situation: str, context: dict, matches: list[sqli
     )
     user_payload = {
         "situation_as_written": situation,
+        "seattle_source_scope": seattle_scope,
         "recognized_context_from_local_parser": context,
         "recognized_department_and_role_aliases": entities,
         "candidate_legal_articles": candidates,
@@ -3943,7 +3962,7 @@ def _call_local_language_model(situation: str, context: dict, matches: list[sqli
             }
             for item in (seattle_sources or [])[:4]
         ],
-        "active_legal_relationships": build_legal_relationship_groups(situation, matches)[:2],
+        "active_legal_relationships": [] if seattle_scope == "primary" else build_legal_relationship_groups(situation, matches)[:2],
         "output_schema": {
             "quick_reply": "1–2 предложения, готовые для произнесения задержанному; если основания нет — короткая фраза без объявления задержания",
             "summary": "не более 180 символов: что делать сотруднику",
@@ -3959,6 +3978,9 @@ def _call_local_language_model(situation: str, context: dict, matches: list[sqli
             "recognized_positions": ["точно распознанная должность или роль"]
         },
         "rules": [
+            "seattle_source_scope=primary: отвечай по найденным игровым документам Seattle; не используй и не цитируй нормы MAJESTIC, если пользователь не попросил сравнение.",
+            "seattle_source_scope=comparison: объясняй обе базы отдельно, явно называй их и не объединяй одинаковые номера статей.",
+            "seattle_source_scope=supplemental: основным остаётся MAJESTIC; Seattle упоминай только как отдельный дополнительный источник и не подменяй им локальную норму.",
             "Верни 4–8 шагов, если это процесс задержания; не сжимай законную процедуру до трёх общих советов.",
             "Для задержания обязательно проверь статью 16 Процессуального кодекса: назови конкретное подтверждённое основание (задержание с поличным, явные следы, 3 независимых свидетеля, фото/видео, ордер, требование прокурора, ориентировка или боло-розыск).",
             "Если конкретное основание не описано, не сочиняй его: напиши, что задержание пока не начинать, наручники не надевать, сначала зафиксировать и проверить факты.",
@@ -10130,11 +10152,12 @@ class Handler(BaseHTTPRequestHandler):
         if len(situation) < 8 or len(situation) > 12000:
             self.send_json(400, {"error": "Опишите ситуацию подробнее (от 8 до 12 000 символов)."})
             return
+        seattle_scope = _seattle_source_scope(situation)
         context = interpret_situation_context(situation)
-        matches = legal_matches(situation)
+        matches = [] if seattle_scope == "primary" else legal_matches(situation)
         seattle_sources = seattle_legal_matches(situation, limit=4)
         model_result = None if context["key"] == "escort_ospd_presence" else _call_local_language_model(
-            situation, context, matches, seattle_sources=seattle_sources
+            situation, context, matches, seattle_sources=seattle_sources, seattle_scope=seattle_scope
         )
         if model_result:
             answer, refs = _model_grounded_answer(model_result)
@@ -10228,6 +10251,7 @@ class Handler(BaseHTTPRequestHandler):
             "relationships": [],
             "articles": legal_articles,
             "seattle_sources": selected_seattle_sources,
+            "source_scope": seattle_scope,
         }
         self.send_json(200, {
             "action_window": action_window,
@@ -10253,7 +10277,8 @@ class Handler(BaseHTTPRequestHandler):
             "references": refs,
             "engine": engine,
             "ai_mode": (str(model_result.get("_provider") or "local") + "-language-model") if model_result else "local-rules-fallback",
-            "sources": ["constitution", "procedural", "ethics", "usss", "criminal", "administrative"] + (["seattle-game-law"] if selected_seattle_sources else []),
+            "sources": (["seattle-game-law"] if seattle_scope == "primary" else ["constitution", "procedural", "ethics", "usss", "criminal", "administrative"]) + (["seattle-game-law"] if selected_seattle_sources and seattle_scope != "primary" else []),
+            "source_scope": seattle_scope,
         })
 
     def do_OPTIONS(self):

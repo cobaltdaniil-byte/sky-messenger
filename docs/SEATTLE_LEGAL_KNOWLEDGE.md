@@ -17,6 +17,7 @@ Assistant integration:
 - On each assistant request, a local BM25-style search splits documents into article/section chunks and selects up to four relevant passages.
 - Gemini receives these passages as `candidate_seattle_sources`, separately from the existing MAJESTIC `candidate_legal_articles`.
 - Model citations are accepted only when their `citation_id` is one of the retrieved passages. The assistant UI displays source title, chapter/article, excerpt and original source link in a separate Seattle block.
+- Explicit Seattle questions run in Seattle-primary mode; comparison questions expose both databases separately; ordinary USSS operational questions keep MAJESTIC primary and Seattle supplemental.
 - Seattle rules are treated as a distinct game-law source. They must not be presented as MAJESTIC rules or mixed with the existing MAJESTIC database when the sources differ.
 
 The text view normalizes whitespace only. The raw HTML is the preserved source if any formatting or extraction detail needs checking.
