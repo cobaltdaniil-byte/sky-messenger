@@ -658,7 +658,7 @@ def extract_wanted_document_static_ids(source_text: object) -> list[str]:
         r"(?:"
         r"\bID\s*[- ]?\s*карт(?:а|ы|у|е|ой)?\b"
         r"|\bID\s*[- ]?card(?:\s*(?:number|no\.?))?\b"
-        r"|\bпаспорт(?:а|у|е)?\b"
+        r"|\bпаспорт(?:а|у|е|ом)?\b"
         r"|\bpassport(?:\s*(?:number|no\.?))?\b"
         r")"
     )
