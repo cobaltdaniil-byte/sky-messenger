@@ -4214,7 +4214,8 @@ class Tests(unittest.TestCase):
     def test_single_wanted_person_uses_detached_passport_number_not_case_number(self):
         document_text = (
             "По материалам дела № 827 в отношении гражданина ранее известного как "
-            "Chika Markovkina с паспортом № 265510, о возмещении вреда."
+            "Chika Markovkina с паспортом\n"
+            "№ 265510, о возмещении вреда."
         )
         self.assertEqual(
             service.extract_wanted_static_ids_for_person(
