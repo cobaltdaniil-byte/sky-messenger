@@ -820,6 +820,46 @@ def extract_wanted_document_static_ids_for_person(
         r"(?<![A-Za-z0-9])" + re.escape(name) + r"(?![A-Za-z0-9])",
         re.IGNORECASE,
     )
+    # OCR can put the wanted person's name, the word "паспортом", and
+    # the number on separate visual lines. Bind the nearest explicitly labelled
+    # ID immediately following this person's name in the same sentence window.
+    flat_text = re.sub(r"\s+", " ", text_value)
+    labelled_identity_number = re.compile(
+        r"(?:(?:номер|number|no\.?)\s+)?"
+        r"(?:"
+        r"\bID\s*[- ]?\s*карт(?:а|ы|у|е|ой)?\b"
+        r"|\bID\s*[- ]?card(?:\s*(?:number|no\.?))?\b"
+        r"|\bпаспорт(?:а|у|е|ом)?\b"
+        r"|\bpassport(?:\s*(?:number|no\.?))?\b"
+        r")"
+        r"\s*(?:(?:номер|number|no\.?)\s*)?[:#№-]?\s*([0-9]{4,16})\b",
+        re.IGNORECASE,
+    )
+    nearby_found = []
+    for name_match in name_pattern.finditer(flat_text):
+        sentence_start = max(
+            (flat_text.rfind(mark, 0, name_match.start()) for mark in ".!?;"),
+            default=-1,
+        ) + 1
+        suffix = flat_text[name_match.end():]
+        sentence_ends = [
+            position for mark in ".!?;"
+            if (position := suffix.find(mark)) >= 0
+        ]
+        suffix_limit = min(sentence_ends) if sentence_ends else len(suffix)
+        suffix_scope = suffix[:min(suffix_limit, 280)]
+        nearest_after = labelled_identity_number.search(suffix_scope)
+        if nearest_after:
+            nearby_found.append(nearest_after.group(1))
+            continue
+        # A labelled identity can occasionally precede the person's name in OCR.
+        prefix_scope = flat_text[max(sentence_start, name_match.start() - 180):name_match.start()]
+        before_matches = list(labelled_identity_number.finditer(prefix_scope))
+        if before_matches:
+            nearby_found.append(before_matches[-1].group(1))
+    if nearby_found:
+        return sorted(set(nearby_found))
+
     lines = text_value.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     found = []
     identity_label_at_start = re.compile(
