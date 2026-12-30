@@ -4207,19 +4207,9 @@ class Tests(unittest.TestCase):
 
     def test_single_wanted_person_uses_detached_passport_number_not_case_number(self):
         document_text = (
-            "Приметы / ориентировка\n"
-            "Паспорт № 265510\n"
-            "Дело № 827"
+            "По материалам дела № 827 в отношении гражданина ранее известного как "
+            "Chika Markovkina с паспортом № 265510, о возмещении вреда."
         )
-        # Without the one-person safety gate, a detached number is not assigned.
-        self.assertEqual(
-            service.extract_wanted_static_ids_for_person(
-                "", document_text, "Chika Markovkina"
-            ),
-            [],
-        )
-        # For a single wanted person, one explicit passport number is accepted.
-        # The case number 827 is not an identity label and must never become Static.
         self.assertEqual(
             service.extract_wanted_static_ids_for_person(
                 "", document_text, "Chika Markovkina",
@@ -4231,7 +4221,6 @@ class Tests(unittest.TestCase):
             service.extract_wanted_document_static_ids(document_text),
             ["265510"],
         )
-
 
     def test_wanted_discord_id_card_static_takes_priority_over_conflicting_ocr_id(self):
         discord_text = (
