@@ -671,7 +671,13 @@ def extract_wanted_document_static_ids(source_text: object) -> list[str]:
         re.IGNORECASE,
     )
     found = []
-    lines = text_value.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    # OCR may split "паспортом № 265510" across separate lines. Search the
+    # normalized full text with whitespace-aware matching first, so an explicit
+    # passport label remains attached to its number across line breaks.
+    for match in labelled_number.finditer(text_value):
+        found.append(match.group(1))
+
+    lines = text_value.replace("\\r\\n", "\\n").replace("\\r", "\\n").split("\\n")
     for index, line in enumerate(lines):
         for match in labelled_number.finditer(line):
             found.append(match.group(1))
