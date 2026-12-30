@@ -96,6 +96,16 @@ jobs:
                   ).fetchone()
               discord_text = str((event["instruction_text"] if event else "") or row["description"] or "")
               global_document_ids = api.extract_wanted_document_static_ids(document_text)
+              passport_position = re.search(r"паспорт|passport", document_text, re.I)
+              number_position = document_text.find("265510")
+              identity_context = ""
+              if number_position >= 0:
+                  identity_context = document_text[max(0, number_position - 100):number_position + 100]
+                  identity_context = " ".join(identity_context.split())
+              passport_to_number_gap = (
+                  abs(number_position - passport_position.start())
+                  if passport_position and number_position >= 0 else -1
+              )
               print(
                   "WANTED_CASE_DIAGNOSTIC="
                   + str(row["id"]) + "|case=" + case_number
@@ -107,7 +117,9 @@ jobs:
                   + "|source_chars=" + str(len(document_text))
                   + "|labelled_ids=" + (",".join(global_document_ids) or "-")
                   + "|has_265510=" + str("265510" in document_text)
-                  + "|has_passport_label=" + str(bool(re.search(r"паспорт|passport", document_text, re.I)))
+                  + "|has_passport_label=" + str(bool(passport_position))
+                  + "|passport_to_265510_gap=" + str(passport_to_number_gap)
+                  + "|identity_context=" + identity_context[:240]
                   + "|discord_chars=" + str(len(discord_text))
               )
               for person in persons:
