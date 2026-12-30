@@ -1333,7 +1333,7 @@ class Tests(unittest.TestCase):
                 ("channel-1", "message-901", case_id, "Static: 712345",
                  "wanted_case_ready", created_at, created_at),
             )
-            document_bytes = b"%PDF-1.4\\nadmin-only-wanted-test"
+            document_bytes = b"%PDF-1.4\nadmin-only-wanted-test"
             filename = "wanted-admin-test.pdf"
             storage_name = "wanted-admin-test-" + uuid.uuid4().hex + ".pdf"
             service.TASK_DOCUMENTS_PATH.mkdir(parents=True, exist_ok=True)
@@ -1385,7 +1385,7 @@ class Tests(unittest.TestCase):
         self.assertIn('syncSharedTaskNoticeLines', page)
         self.assertIn('taskNoticeMessage(name, parsed, sharedExtraLine)', page)
         self.assertIn('className = "task-notice-copy task-notice-extra-line-toggle"', page)
-        self.assertIn('documentLine + "\\n" + customLine + "\\nОзнакомьтесь с ним на портале штата."', page)
+        self.assertIn('documentLine + "\n" + customLine + "\nОзнакомьтесь с ним на портале штата."', page)
         self.assertIn('notificationsHead.append(copyAll)', page)
 
     def test_task_notice_extra_line_is_shared_between_all_assignees(self):
@@ -1474,7 +1474,7 @@ class Tests(unittest.TestCase):
         self.assertIn('syncSharedTaskNoticeLines', page)
         self.assertIn('taskNoticeMessage(name, parsed, sharedExtraLine)', page)
         self.assertIn('className = "task-notice-copy task-notice-extra-line-toggle"', page)
-        self.assertIn('documentLine + "\\n" + customLine + "\\nОзнакомьтесь с ним на портале штата."', page)
+        self.assertIn('documentLine + "\n" + customLine + "\nОзнакомьтесь с ним на портале штата."', page)
         self.assertIn('notificationsHead.append(copyAll)', page)
 
     def test_admin_dashboard_restores_session_without_missing_dom_targets(self):
@@ -4207,8 +4207,8 @@ class Tests(unittest.TestCase):
 
     def test_single_wanted_person_uses_detached_passport_number_not_case_number(self):
         document_text = (
-            "Приметы / ориентировка\\n"
-            "Паспорт № 265510\\n"
+            "Приметы / ориентировка\n"
+            "Паспорт № 265510\n"
             "Дело № 827"
         )
         # Without the one-person safety gate, a detached number is not assigned.
