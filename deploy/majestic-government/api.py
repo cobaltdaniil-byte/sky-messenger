@@ -887,7 +887,22 @@ def extract_wanted_static_ids_for_person(
 
     # Attachments are a fallback only when the original Discord message has no
     # person-scoped ID-card/passport number.
-    return extract_wanted_document_static_ids_for_person(document_source_text, full_name)
+    document_identity_ids = extract_wanted_document_static_ids_for_person(
+        document_source_text, full_name
+    )
+    if document_identity_ids:
+        return document_identity_ids
+
+    # A one-person wanted card may place the person's passport/ID number in a
+    # separate "Приметы / ориентировка" block, away from the name line. In that
+    # narrow case, accept exactly one explicitly labelled identity number from
+    # the archived document. The extractor only recognises passport/ID-card
+    # labels, so a case number (for example, дело № 827) is never promoted.
+    if allow_single_global_static:
+        global_document_identity_ids = extract_wanted_document_static_ids(document_source_text)
+        if len(global_document_identity_ids) == 1:
+            return global_document_identity_ids
+    return []
 
 
 def normalize_wanted_person_identity(full_name: object, static_id: object = "") -> tuple[str, str]:
