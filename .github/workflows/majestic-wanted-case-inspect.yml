@@ -1,0 +1,140 @@
+name: Inspect one MAJESTIC wanted record
+
+on:
+  push:
+    branches: [majestic-government-auth-ai]
+    paths:
+      - ".github/workflows/majestic-wanted-case-inspect.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      VPS_HOST: "194.147.114.241"
+      VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT || '22' }}
+      VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install sshpass
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test -n "$VPS_ROOT_PASSWORD"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+      - name: Verify pinned VDS host key
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          ssh-keyscan -T 15 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" > "$RUNNER_TEMP/known_hosts"
+          ACTUAL_FP="$(ssh-keygen -lf "$RUNNER_TEMP/known_hosts" -E sha256 | awk '{print $2}' | sort -u)"
+          test "$ACTUAL_FP" = "SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8"
+      - name: Inspect case 827 and passport identity source
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e ssh -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            "root@$VPS_HOST" 'set -Eeuo pipefail; export PYTHONPATH=/opt/majestic-government; runuser -u majestic-government --preserve-environment -- /opt/majestic-government/venv/bin/python -' <<'PY'
+          import json
+          import re
+          import api
+
+          with api.connect_db() as db:
+              rows = db.execute(
+                  """SELECT id, title, description, analysis_json, status
+                     FROM wanted_cases ORDER BY id DESC"""
+              ).fetchall()
+
+          matches = 0
+          for row in rows:
+              try:
+                  analysis = json.loads(row["analysis_json"] or "{}")
+              except (TypeError, json.JSONDecodeError):
+                  analysis = {}
+              if not isinstance(analysis, dict):
+                  analysis = {}
+              case_info = analysis.get("case") if isinstance(analysis.get("case"), dict) else {}
+              case_number = str(case_info.get("caseNumber") or "").strip()
+              persons = analysis.get("persons") if isinstance(analysis.get("persons"), list) else []
+              names = [str(p.get("fullName") or "").strip() for p in persons if isinstance(p, dict)]
+              title = str(row["title"] or "")
+              if not (
+                  re.search(r"(?<!\\d)827(?!\\d)", case_number)
+                  or any("markovkin" in name.casefold() or "марковкин" in name.casefold()
+                         or "chiko" in name.casefold() or "чика" in name.casefold()
+                         for name in names)
+                  or "markovkin" in title.casefold()
+                  or "марковкин" in title.casefold()
+              ):
+                  continue
+
+              matches += 1
+              source_documents = analysis.get("sourceDocuments")
+              source_texts = [
+                  str(item.get("text") or "")
+                  for item in source_documents
+                  if isinstance(item, dict)
+              ] if isinstance(source_documents, list) else []
+              document_text = "\\n".join(source_texts)
+              with api.connect_db() as db:
+                  event = db.execute(
+                      """SELECT instruction_text FROM discord_intake_events
+                         WHERE wanted_case_id = ? AND instruction_text <> ''
+                         ORDER BY created_at DESC, rowid DESC LIMIT 1""",
+                      (int(row["id"]),),
+                  ).fetchone()
+              discord_text = str((event["instruction_text"] if event else "") or row["description"] or "")
+              global_document_ids = api.extract_wanted_document_static_ids(document_text)
+              passport_position = re.search(r"паспорт|passport", document_text, re.I)
+              number_position = document_text.find("265510")
+              identity_context = ""
+              if number_position >= 0:
+                  identity_context = document_text[max(0, number_position - 100):number_position + 100]
+                  identity_context = " ".join(identity_context.split())
+              passport_to_number_gap = (
+                  abs(number_position - passport_position.start())
+                  if passport_position and number_position >= 0 else -1
+              )
+              print(
+                  "WANTED_CASE_DIAGNOSTIC="
+                  + str(row["id"]) + "|case=" + case_number
+                  + "|title=" + title[:100]
+                  + "|status=" + str(row["status"] or "")
+                  + "|names=" + ",".join(names)[:180]
+                  + "|static=" + ",".join(str(p.get("staticId") or "-") for p in persons if isinstance(p, dict))
+                  + "|source_docs=" + str(len(source_texts))
+                  + "|source_chars=" + str(len(document_text))
+                  + "|labelled_ids=" + (",".join(global_document_ids) or "-")
+                  + "|has_265510=" + str("265510" in document_text)
+                  + "|has_passport_label=" + str(bool(passport_position))
+                  + "|passport_to_265510_gap=" + str(passport_to_number_gap)
+                  + "|identity_context=" + identity_context[:240]
+                  + "|discord_chars=" + str(len(discord_text))
+              )
+              for person in persons:
+                  if not isinstance(person, dict):
+                      continue
+                  extracted = api.extract_wanted_static_ids_for_person(
+                      discord_text, document_text, person.get("fullName"),
+                      allow_single_global_static=(len(persons) == 1),
+                  )
+                  print(
+                      "WANTED_PERSON_SOURCE="
+                      + str(person.get("fullName") or "")
+                      + "|api_static=" + str(person.get("staticId") or "-")
+                      + "|resolved=" + (",".join(extracted) or "-")
+                  )
+
+          print("WANTED_CASE_DIAGNOSTIC_MATCHES=" + str(matches))
+          PY

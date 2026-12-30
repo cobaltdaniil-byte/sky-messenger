@@ -1,0 +1,394 @@
+name: Deploy Majestic Government Gemini pipeline
+
+on:
+  push:
+    branches: [majestic-government-auth-ai]
+    paths:
+      - "deploy/majestic-government/**"
+      - "test/**"
+      - "tests/**"
+      - "docs/majestic-legal-corpus.json"
+      - ".github/workflows/majestic-government-gemini-deploy.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: majestic-government-vds-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      VPS_HOST: "194.147.114.241"
+      VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT || '22' }}
+      VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+      MAJESTIC_GEMINI_API_KEY: ${{ secrets.MAJESTIC_GEMINI_API_KEY }}
+      MAJESTIC_GROQ_API_KEY: ${{ secrets.MAJESTIC_GROQ_API_KEY }}
+      MAJESTIC_SAMBANOVA_API_KEY: ${{ secrets.MAJESTIC_SAMBANOVA_API_KEY }}
+      MAJESTIC_DISCORD_BOT_TOKEN: ${{ secrets.MAJESTIC_DISCORD_BOT_TOKEN }}
+      MAJESTIC_DISCORD_CHANNEL_ID: "1585660264290717726"
+      MAJESTIC_DISCORD_WANTED_CHANNEL_ID: "1585955545276485633"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Test Gemini document intake
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          node --check deploy/majestic-government/majestic-ai.js
+          node --test test/majestic-ai-parser.test.mjs test/majestic-task-cards.test.mjs
+          python3 -m pip install --disable-pip-version-check --no-cache-dir "cryptography==51.0.0" "urllib3[socks]==2.8.1" "striprtf==0.0.35" "Pillow>=11,<13"
+          bash -n deploy/majestic-government/install-nginx.sh
+          python3 -m py_compile deploy/majestic-government/api.py deploy/majestic-government/discord_intake.py deploy/majestic-government/fetch_seattle_legal.py
+          python3 -m unittest discover -s tests -p "test_*.py" -v
+
+      - name: Fetch all 35 Seattle in-game legal documents
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          python3 deploy/majestic-government/fetch_seattle_legal.py --output "$RUNNER_TEMP/majestic-seattle-legal.tar.gz"
+          test -s "$RUNNER_TEMP/majestic-seattle-legal.tar.gz"
+
+      - name: Validate credentials and install sshpass
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test -n "$VPS_ROOT_PASSWORD"
+          test -n "$MAJESTIC_GEMINI_API_KEY" || { echo "::error::Gemini API key is missing."; exit 1; }
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+
+      - name: Verify pinned VDS host key
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          ssh-keyscan -T 15 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" > "$RUNNER_TEMP/known_hosts"
+          ACTUAL_FP="$(ssh-keygen -lf "$RUNNER_TEMP/known_hosts" -E sha256 | awk '{print $2}' | sort -u)"
+          test "$ACTUAL_FP" = "SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8"
+
+      - name: Prepare Gemini credentials and upload release
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          printf '%s\n' "MAJESTIC_GEMINI_API_KEY=$MAJESTIC_GEMINI_API_KEY" "MAJESTIC_GEMINI_ENABLED=1" "MAJESTIC_GROQ_API_KEY=$MAJESTIC_GROQ_API_KEY" "MAJESTIC_SAMBANOVA_API_KEY=$MAJESTIC_SAMBANOVA_API_KEY" > "$RUNNER_TEMP/provider.env"
+          printf '%s\n' "MAJESTIC_DISCORD_BOT_TOKEN=$MAJESTIC_DISCORD_BOT_TOKEN" "MAJESTIC_DISCORD_CHANNEL_ID=$MAJESTIC_DISCORD_CHANNEL_ID" "MAJESTIC_DISCORD_WANTED_CHANNEL_ID=$MAJESTIC_DISCORD_WANTED_CHANNEL_ID" > "$RUNNER_TEMP/discord-bot.env"
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          ship() { sshpass -e scp -P "$VPS_SSH_PORT" -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" -o PreferredAuthentications=password -o PubkeyAuthentication=no -o ConnectTimeout=10 -o LogLevel=ERROR "$1" "root@$VPS_HOST:$2"; }
+          ship "$RUNNER_TEMP/provider.env" /tmp/majestic-groq.env
+          ship "$RUNNER_TEMP/discord-bot.env" /tmp/majestic-discord-bot.env
+          ship "$RUNNER_TEMP/majestic-seattle-legal.tar.gz" /tmp/majestic-seattle-legal.tar.gz
+          ship deploy/majestic-government/discord_intake.py /tmp/majestic-government-discord-intake.py
+          ship deploy/majestic-government/index.html /tmp/majestic-government-index.html
+          ship deploy/majestic-government/admin.html /tmp/majestic-government-admin.html
+          ship deploy/majestic-government/majestic-ai.js /tmp/majestic-government-ai.js
+          ship deploy/majestic-government/api.py /tmp/majestic-government-api.py
+          ship docs/majestic-legal-corpus.json /tmp/majestic-government-legal-corpus.json
+          ship deploy/majestic-government/recognition-lexicon.json /tmp/majestic-government-recognition-lexicon.json
+          ship deploy/majestic-government/install-nginx.sh /tmp/install-nginx.sh
+
+      - name: Install Gemini pipeline and publish site
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e ssh -p "$VPS_SSH_PORT" -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" -o PreferredAuthentications=password -o PubkeyAuthentication=no -o ConnectTimeout=10 -o LogLevel=ERROR "root@$VPS_HOST" 'set -Eeuo pipefail; install -d -o root -g root -m 0700 /etc/majestic-government; install -o root -g root -m 0600 /tmp/majestic-groq.env /etc/majestic-government/groq.env; rm -f /tmp/majestic-groq.env; chmod 700 /tmp/install-nginx.sh; /tmp/install-nginx.sh'
+
+      - name: Verify Discord wanted-channel worker registration
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e ssh -p "$VPS_SSH_PORT" -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" -o PreferredAuthentications=password -o PubkeyAuthentication=no -o ConnectTimeout=10 -o LogLevel=ERROR "root@$VPS_HOST" 'set -Eeuo pipefail; BOT_ENV=/etc/majestic-government/discord-bot.env; API_ENV=/etc/majestic-government/discord-api.env; test -s "$BOT_ENV" && test -s "$API_ENV"; test "$(sed -n "s/^MAJESTIC_DISCORD_CHANNEL_ID=//p" "$BOT_ENV" | head -n 1)" = "1585660264290717726"; test "$(sed -n "s/^MAJESTIC_DISCORD_WANTED_CHANNEL_ID=//p" "$BOT_ENV" | head -n 1)" = "1585955545276485633"; grep -q "^MAJESTIC_DISCORD_BOT_TOKEN=." "$BOT_ENV"; grep -q "^MAJESTIC_DISCORD_INTAKE_TOKEN=." "$API_ENV"; systemctl is-active --quiet majestic-government-discord.service; echo "MAJESTIC_DISCORD_WANTED_CHANNEL=1585955545276485633"; echo "MAJESTIC_DISCORD_WORKER=active"; journalctl -u majestic-government-discord.service --since "15 minutes ago" -n 35 --no-pager -o cat || true'
+
+      - name: Verify Gemini, local OCR removal and API authentication
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e ssh -p "$VPS_SSH_PORT" -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" -o PreferredAuthentications=password -o PubkeyAuthentication=no -o ConnectTimeout=10 -o LogLevel=ERROR "root@$VPS_HOST" 'set -Eeuo pipefail; test ! -e /opt/majestic-government/ocr_engine.py; test ! -d /var/lib/majestic-government/ocr-models; test -x /opt/majestic-government/venv/bin/python; /opt/majestic-government/venv/bin/python -c "import discord"; ! /opt/majestic-government/venv/bin/python -c "import rapidocr, onnxruntime, cv2"; HEALTH="$(curl --fail --silent --max-time 10 http://127.0.0.1:8765/api/health)"; grep -Fq "\"document_ai_enabled\":true" <<<"$HEALTH"; test "$(curl --silent --max-time 8 -o /tmp/gemini-auth.json -w "%{http_code}" -X POST -H "Content-Type: application/json" --data "{}" http://127.0.0.1:8765/api/tasks/0/gemini-documents)" = "401"; test "$(curl --silent --max-time 8 -o /tmp/discord-intake-auth.json -w "%{http_code}" -X POST -H "Content-Type: application/json" --data "{}" http://127.0.0.1:8765/api/internal/discord/intake)" = "401"; echo "MAJESTIC_GEMINI_API=enabled"; echo "MAJESTIC_DISCORD_INTAKE_API=protected"; echo "MAJESTIC_LOCAL_RAPIDOCR=removed"'
+
+      - name: Verify private Seattle legal knowledge archive
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e ssh -p "$VPS_SSH_PORT" -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" -o PreferredAuthentications=password -o PubkeyAuthentication=no -o ConnectTimeout=10 -o LogLevel=ERROR "root@$VPS_HOST" 'set -Eeuo pipefail; ROOT=/opt/majestic-government/knowledge/seattle; test -s "$ROOT/manifest.json"; test -s "$ROOT/corpus.json"; test -s "$ROOT/raw/2044093.html"; test -s "$ROOT/text/16-secret-service-usss.txt"; runuser -u majestic-government -- test -r "$ROOT/corpus.json"; runuser -u majestic-government -- test -r "$ROOT/text/16-secret-service-usss.txt"; python3 -c "import json,pathlib; p=pathlib.Path(\"$ROOT\"); m=json.loads((p/\"manifest.json\").read_text()); c=json.loads((p/\"corpus.json\").read_text()); assert m[\"document_count\"]==35 and len(c)==35; print(\"MAJESTIC_SEATTLE_VDS_ARCHIVE=35\")"; echo "MAJESTIC_SEATTLE_VDS_PATH=$ROOT"; find "$ROOT/raw" -maxdepth 1 -type f -name "*.html" | wc -l; find "$ROOT/text" -maxdepth 1 -type f -name "*.txt" | wc -l'
+          sshpass -e ssh -p "$VPS_SSH_PORT" -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" -o PreferredAuthentications=password -o PubkeyAuthentication=no -o ConnectTimeout=10 -o LogLevel=ERROR "root@$VPS_HOST" 'set -Eeuo pipefail; runuser -u majestic-government -- env PYTHONPATH=/opt/majestic-government /opt/majestic-government/venv/bin/python -' <<'PY'
+          import api
+
+          matches = api.seattle_legal_matches(
+              "Полномочия Секретной Службы требовать держать дистанцию 5 метров от объекта защитной миссии",
+              limit=4,
+          )
+          if not any(item["document_id"] == 2044093 and item["article"] == "Статья 6" for item in matches):
+              raise SystemExit("Seattle USSS Article 6 not retrieved")
+          print("MAJESTIC_SEATTLE_ASSISTANT_RETRIEVAL=OK")
+          PY
+
+
+      - name: Smoke-test real user and administrator sign-in sessions
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e ssh -p "$VPS_SSH_PORT" -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" -o PreferredAuthentications=password -o PubkeyAuthentication=no -o ConnectTimeout=10 -o LogLevel=ERROR "root@$VPS_HOST" 'set -Eeuo pipefail; if ! runuser -u majestic-government -- env PYTHONPATH=/opt/majestic-government /opt/majestic-government/venv/bin/python -; then journalctl -u majestic-government.service --since "15 minutes ago" -n 100 --no-pager || true; journalctl -k --since "15 minutes ago" --no-pager | grep -Ei "out of memory|oom-kill|killed process" | tail -n 20 || true; exit 1; fi' <<'PY'
+          import json
+          import secrets
+          import subprocess
+          import tempfile
+          import time
+          from pathlib import Path
+          import api
+
+          suffix = secrets.token_hex(4)
+          password = secrets.token_urlsafe(24) + "Aa1!"
+          now = int(time.time())
+          accounts = {"user": "mgsmoke" + suffix + "u", "admin": "mgsmoke" + suffix + "a"}
+          inserted = []
+
+          def insert_probe_account(role, username):
+              with api.connect_db() as db:
+                  cursor = db.execute(
+                      """INSERT INTO users
+                         (username, display_name, password_hash, created_at,
+                          first_name, last_name, rp_name, static_id, status,
+                          role, reviewed_at, reviewed_by)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'approved', ?, ?, NULL)""",
+                      (username, "MAJESTIC Auth Probe", api.password_hash(password), now,
+                       "MAJESTIC", "Probe", "Auth Smoke",
+                       "MGSMOKE-" + suffix + "-" + role.upper(), role, now),
+                  )
+                  inserted.append(cursor.lastrowid)
+
+          def request(path, output_path, cookie_path=None, payload=None):
+              command = [
+                  "curl", "--noproxy", "*", "--silent", "--show-error",
+                  "--connect-timeout", "5", "--max-time", "20",
+                  "--resolve", "gov.cobaltinc.ru:443:127.0.0.1",
+                  "-H", "Origin: https://gov.cobaltinc.ru",
+                  "-H", "Content-Type: application/json",
+                  "-o", str(output_path), "-w", "%{http_code}",
+              ]
+              if payload is not None:
+                  command += ["--request", "POST", "--data-binary", json.dumps(payload)]
+              if cookie_path is not None:
+                  command += (["--cookie", str(cookie_path)] if payload is None
+                              else ["--cookie-jar", str(cookie_path)])
+              command.append("https://gov.cobaltinc.ru" + path)
+              result = subprocess.run(command, capture_output=True, text=True)
+              if result.returncode:
+                  raise RuntimeError(path + ": curl failed: " + result.stderr[-300:])
+              status = int(result.stdout.strip())
+              try:
+                  data = json.loads(output_path.read_text(encoding="utf-8"))
+              except (OSError, json.JSONDecodeError):
+                  preview = output_path.read_text(encoding="utf-8", errors="replace")[:180]
+                  raise RuntimeError(path + ": HTTP " + str(status) + " returned non-JSON: " + preview)
+              if status != 200:
+                  raise RuntimeError(path + ": HTTP " + str(status) + ": " + str(data.get("error", data))[:240])
+              return data
+
+          try:
+              insert_probe_account("user", accounts["user"])
+              insert_probe_account("admin", accounts["admin"])
+              with tempfile.TemporaryDirectory(prefix="majestic-auth-smoke-") as directory:
+                  root = Path(directory)
+                  user_cookie = root / "user.cookies"
+                  admin_cookie = root / "admin.cookies"
+                  user_login = request("/api/auth/login", root / "user-login.json", user_cookie,
+                                       {"username": accounts["user"], "password": password})
+                  assert user_login.get("user", {}).get("username") == accounts["user"]
+                  assert user_cookie.exists() and "mg_session" in user_cookie.read_text(encoding="utf-8")
+                  user_session = request("/api/auth/me", root / "user-session.json", user_cookie)
+                  assert user_session.get("user", {}).get("username") == accounts["user"]
+                  print("MAJESTIC_USER_LOGIN_AND_SESSION=ok")
+
+                  admin_login = request("/api/admin/auth/login", root / "admin-login.json", admin_cookie,
+                                        {"username": accounts["admin"], "password": password})
+                  assert admin_login.get("user", {}).get("username") == accounts["admin"]
+                  assert admin_cookie.exists() and "mg_admin_session" in admin_cookie.read_text(encoding="utf-8")
+                  admin_session = request("/api/admin/auth/me", root / "admin-session.json", admin_cookie)
+                  assert admin_session.get("user", {}).get("username") == accounts["admin"]
+                  print("MAJESTIC_ADMIN_LOGIN_AND_SESSION=ok")
+          finally:
+              if inserted:
+                  with api.connect_db() as db:
+                      placeholders = ",".join("?" for _ in inserted)
+                      db.execute("DELETE FROM sessions WHERE user_id IN (" + placeholders + ")", inserted)
+                      db.execute("DELETE FROM users WHERE id IN (" + placeholders + ")", inserted)
+              print("MAJESTIC_AUTH_SMOKE_TEST_ACCOUNTS_CLEANED", flush=True)
+          PY
+
+      - name: Create and verify task instruction analysis on VDS
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e ssh -p "$VPS_SSH_PORT" -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" -o PreferredAuthentications=password -o PubkeyAuthentication=no -o ConnectTimeout=10 -o LogLevel=ERROR "root@$VPS_HOST" 'set -Eeuo pipefail; set -a; . /etc/majestic-government/groq.env; set +a; export PYTHONPATH=/opt/majestic-government; runuser -u majestic-government --preserve-environment -- /opt/majestic-government/venv/bin/python -' <<'PY'
+          import json
+          import api
+
+          with api.connect_db() as db:
+              rows = db.execute(
+                  """SELECT task_id, created_at, instruction_text
+                     FROM discord_intake_events
+                     WHERE task_id IS NOT NULL AND instruction_text <> ''
+                     ORDER BY created_at DESC, rowid DESC LIMIT 500"""
+              ).fetchall()
+
+          matches = []
+          seen = set()
+          for row in rows:
+              instruction = str(row["instruction_text"] or "")
+              if (
+                  "генеральному прокурору" not in instruction.casefold()
+                  and "генпрокурору" not in instruction.casefold()
+                  and "<@893205281050353704>" not in instruction
+                  and "<@!893205281050353704>" not in instruction
+              ):
+                  continue
+              task_id = int(row["task_id"])
+              if task_id in seen:
+                  continue
+              seen.add(task_id)
+              with api.connect_db() as db:
+                  assigned = db.execute(
+                      """SELECT user_id FROM staff_task_assignments
+                         WHERE task_id = ? ORDER BY rowid DESC LIMIT 1""",
+                      (task_id,),
+                  ).fetchone()
+                  cached = db.execute(
+                      "SELECT source_hash, analysis_json FROM staff_task_instruction_analyses WHERE task_id = ?",
+                      (task_id,),
+                  ).fetchone()
+              matches.append((task_id, int(assigned["user_id"]) if assigned else None, bool(cached), instruction))
+
+          print("MAJESTIC_TASK_INSTRUCTION_PROBE_MATCHES=" + str(len(matches)))
+          selected = (
+              next((item for item in matches if item[1] is not None and ("<@893205281050353704>" in item[3] or "<@!893205281050353704>" in item[3])), None)
+              or next((item for item in matches if item[1] is not None), None)
+          )
+          if selected is None:
+              print("MAJESTIC_TASK_INSTRUCTION_PROBE_RESULT=no_assigned_matching_task")
+          else:
+              task_id, user_id, has_cache, matched_instruction = selected
+              print("MAJESTIC_TASK_INSTRUCTION_PROBE_SOURCE_HAS_KEZ_MENTION=" + str("<@893205281050353704>" in matched_instruction or "<@!893205281050353704>" in matched_instruction).lower())
+              print("MAJESTIC_TASK_INSTRUCTION_PROBE_TASK_ID=" + str(task_id))
+              print("MAJESTIC_TASK_INSTRUCTION_PROBE_HAS_CACHE=" + str(has_cache).lower())
+              try:
+                  handler = api.Handler.__new__(api.Handler)
+                  result = handler.get_or_create_task_instruction_analysis(task_id, user_id, force=False)
+                  if result is None:
+                      print("MAJESTIC_TASK_INSTRUCTION_PROBE_RESULT=not_assigned")
+                  else:
+                      analysis = result.get("analysis") if isinstance(result, dict) else {}
+                      recipients = analysis.get("recipients", []) if isinstance(analysis, dict) else []
+                      recipients = recipients if isinstance(recipients, list) else []
+                      has_name = any(
+                          isinstance(item, dict) and str(item.get("name") or "").strip().casefold() == "kez orlov"
+                          for item in recipients
+                      )
+                      has_role = any(
+                          isinstance(item, dict)
+                          and item.get("role") == "discord_role_contact"
+                          and (item.get("contactKey") or item.get("contact_key")) == "general_prosecutor"
+                          and str(item.get("contactNumber") or item.get("contact_number") or item.get("number") or "") == "27913542"
+                          for item in recipients
+                      )
+                      print("MAJESTIC_TASK_INSTRUCTION_PROBE_RESULT=" + ("cache_hit" if result.get("cached") else "analysis_created"))
+                      print("MAJESTIC_TASK_INSTRUCTION_PROBE_PROVIDER=" + str(analysis.get("provider") or "unknown"))
+                      print("MAJESTIC_TASK_INSTRUCTION_PROBE_KEZ_ORLOV=" + str(has_name).lower())
+                      print("MAJESTIC_TASK_INSTRUCTION_PROBE_GENERAL_PROSECUTOR_ROLE=" + str(has_role).lower())
+              except Exception as exc:
+                  print("MAJESTIC_TASK_INSTRUCTION_PROBE_RESULT=error")
+                  print("MAJESTIC_TASK_INSTRUCTION_PROBE_ERROR_TYPE=" + type(exc).__name__)
+                  print("MAJESTIC_TASK_INSTRUCTION_PROBE_ERROR=" + str(exc)[:180])
+          PY
+
+      - name: Inspect real wanted-card Static values returned by VDS API
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e ssh -p "$VPS_SSH_PORT" -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" -o PreferredAuthentications=password -o PubkeyAuthentication=no -o ConnectTimeout=10 -o LogLevel=ERROR "root@$VPS_HOST" 'set -Eeuo pipefail; export PYTHONPATH=/opt/majestic-government; runuser -u majestic-government --preserve-environment -- /opt/majestic-government/venv/bin/python -' <<'PY'
+          import json
+          import api
+
+          handler = api.Handler.__new__(api.Handler)
+          response_cases = handler.wanted_case_rows()
+          print("MAJESTIC_WANTED_API_CARD_COUNT=" + str(len(response_cases)))
+          for card in response_cases[:25]:
+              case_id = int(card.get("id") or 0)
+              analysis = card.get("analysis") if isinstance(card.get("analysis"), dict) else {}
+              people = analysis.get("persons") if isinstance(analysis.get("persons"), list) else []
+              with api.connect_db() as db:
+                  event = db.execute(
+                      """SELECT instruction_text FROM discord_intake_events
+                         WHERE wanted_case_id = ? AND instruction_text <> ''
+                         ORDER BY created_at DESC, rowid DESC LIMIT 1""",
+                      (case_id,),
+                  ).fetchone()
+                  row = db.execute(
+                      "SELECT description, analysis_json FROM wanted_cases WHERE id = ?",
+                      (case_id,),
+                  ).fetchone()
+                  documents = db.execute(
+                      """SELECT d.document_name, d.document_storage_name
+                         FROM wanted_case_documents d WHERE d.wanted_case_id = ?""",
+                      (case_id,),
+                  ).fetchall()
+              discord_text = str(
+                  (event["instruction_text"] if event else "")
+                  or (row["description"] if row else "")
+                  or ""
+              )
+              doc_texts = []
+              for document in documents:
+                  filename = str(document["document_storage_name"] or "")
+                  if filename and api.Path(filename).name == filename:
+                      path = api.TASK_DOCUMENTS_PATH / filename
+                      if path.is_file() and path.suffix.lower() in {".txt", ".md"}:
+                          try:
+                              doc_texts.append(path.read_text(encoding="utf-8", errors="replace")[:200000])
+                          except OSError:
+                              pass
+              for person in people:
+                  if not isinstance(person, dict):
+                      continue
+                  name = str(person.get("fullName") or "").strip()
+                  extracted = api.extract_wanted_static_ids_for_person(
+                      discord_text, "\n".join(doc_texts), name,
+                      allow_single_global_static=(len(people) == 1),
+                  )
+                  print(
+                      "MAJESTIC_WANTED_STATIC_CARD="
+                      + str(case_id) + "|"
+                      + name[:90]
+                      + "|api=" + (str(person.get("staticId") or "") or "-")
+                      + "|source=" + (",".join(extracted) or "-")
+                      + "|event=" + str(bool(event)).lower()
+                      + "|source_chars=" + str(len(discord_text))
+                  )
+          PY
+
+      - name: Verify public portal and protected routes
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          curl --noproxy '*' -4 -fsSL --max-time 25 https://gov.cobaltinc.ru/ -o "$RUNNER_TEMP/majestic-gov-public.html"
+          grep -q "MAJESTIC GOVERNMENT" "$RUNNER_TEMP/majestic-gov-public.html"
+          grep -q "function taskGeminiDocumentsApi(taskId)" "$RUNNER_TEMP/majestic-gov-public.html"
+          grep -q "TASK_OCR_VERSION = \"20261224-gemini-single-response-v1\"" "$RUNNER_TEMP/majestic-gov-public.html"
+          grep -q "TASK_PARSER_VERSION = \"20261225-name-edge-punctuation-v1\"" "$RUNNER_TEMP/majestic-gov-public.html"
+          grep -Fq '<script src="./majestic-ai.browser.js?v=20261225-name-edge-punctuation-v1"></script>' "$RUNNER_TEMP/majestic-gov-public.html"
+          if grep -q "tesseract.js@5.1.1" "$RUNNER_TEMP/majestic-gov-public.html"; then echo "::error::Legacy browser OCR remains."; exit 1; fi
+          HEALTH_JSON="$(curl --noproxy '*' -4 -fsS --max-time 15 https://gov.cobaltinc.ru/api/health)"
+          python3 -c 'import json,sys; p=json.load(sys.stdin); assert p.get("ok") is True and p.get("document_ai_enabled") is True' <<<"$HEALTH_JSON"
+          test "$(curl --noproxy '*' -4 -sS --max-time 15 -o "$RUNNER_TEMP/majestic-auth.json" -w "%{http_code}" https://gov.cobaltinc.ru/api/auth/me)" = "401"
+          test "$(curl --noproxy '*' -4 -sS --max-time 15 -o "$RUNNER_TEMP/majestic-admin-auth.json" -w "%{http_code}" https://gov.cobaltinc.ru/api/admin/auth/me)" = "401"
+          test "$(curl --noproxy '*' -4 -sS --max-time 15 -X POST -H 'Content-Type: application/json' --data '{}' -o "$RUNNER_TEMP/majestic-gemini-auth.json" -w "%{http_code}" https://gov.cobaltinc.ru/api/tasks/0/gemini-documents)" = "401"
+          echo "MAJESTIC_GEMINI_PUBLIC_AND_AUTH_CHECKS=ok"
