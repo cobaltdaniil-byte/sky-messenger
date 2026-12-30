@@ -4229,6 +4229,27 @@ class Tests(unittest.TestCase):
             ["265510"],
         )
 
+    def test_wanted_person_passport_survives_split_lines_and_other_ids(self):
+        document_text = (
+            "Дело № 827\n"
+            "Chika Markovkina\n"
+            "с паспортом\n"
+            "№ 265510.\n"
+            "Представитель стороны: Jane Doe с паспортом № 771122."
+        )
+        self.assertEqual(
+            service.extract_wanted_document_static_ids_for_person(
+                document_text, "Chika Markovkina"
+            ),
+            ["265510"],
+        )
+        self.assertEqual(
+            service.extract_wanted_static_ids_for_person(
+                "", document_text, "Chika Markovkina"
+            ),
+            ["265510"],
+        )
+
     def test_wanted_discord_id_card_static_takes_priority_over_conflicting_ocr_id(self):
         discord_text = (
             "По материалам дела выдан ордер в отношении: Floyd Might — ID-карта №215267. "
