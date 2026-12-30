@@ -1,0 +1,103 @@
+name: Read-only VDS diagnostics for FiveM planning
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/vds-fivem-diagnostics.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vds-fivem-diagnostics
+  cancel-in-progress: false
+
+jobs:
+  inspect:
+    name: Inspect existing VDS without changing services
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      VPS_HOST: "194.147.114.241"
+      VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT || '22' }}
+      VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+    steps:
+      - name: Validate existing VDS credential
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test -n "${VPS_ROOT_PASSWORD:-}" || {
+            echo "::error::VPS_ROOT_PASSWORD is not available from repository secrets."
+            exit 1
+          }
+          echo "VDS credential is available; its value will not be printed."
+
+      - name: Install SSH password client
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+
+      - name: Verify the pinned VDS host fingerprint
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$RUNNER_TEMP/vps_known_hosts"
+          test -s "$RUNNER_TEMP/vps_known_hosts"
+          ACTUAL_FP="$(ssh-keygen -lf "$RUNNER_TEMP/vps_known_hosts" -E sha256 | awk '{print $2}' | sort -u)"
+          if [[ "$ACTUAL_FP" != "SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8" ]]; then
+            echo "::error::VDS SSH fingerprint mismatch. No login or server change was attempted."
+            exit 1
+          fi
+          echo "Pinned VDS host fingerprint verified."
+
+      - name: Collect read-only resource and workload diagnostics
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e ssh -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            "root@$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -u
+          echo "===== HOST / OS ====="
+          hostname
+          . /etc/os-release 2>/dev/null && printf 'OS=%s %s\n' "${NAME:-unknown}" "${VERSION_ID:-unknown}"
+          uname -r
+          echo "===== CPU ====="
+          nproc
+          lscpu | grep -E '^(Model name|CPU\(s\)|Thread\(s\) per core|Core\(s\) per socket|Socket\(s\)):' || true
+          echo "===== MEMORY ====="
+          free -h
+          echo "===== SWAP ====="
+          swapon --show || true
+          echo "===== DISK ====="
+          df -hT
+          echo "===== LOAD ====="
+          uptime
+          echo "===== TOP MEMORY PROCESSES (names and RSS only) ====="
+          ps -eo comm=,rss= --sort=-rss | head -n 15 | awk '{printf "%-28s %8.1f MiB\n", $1, $2/1024}'
+          echo "===== RUNNING SERVICES (names only) ====="
+          systemctl list-units --type=service --state=running --no-legend --no-pager | awk '{print $1}' | head -n 80
+          echo "===== LISTENING TCP/UDP SOCKETS ====="
+          ss -lntup 2>/dev/null | sed -E 's/users:\(\(.*$/users:(redacted)/' | head -n 80
+          echo "===== COMMON SERVICE STATUS ====="
+          for unit in sky-messenger majestic-government nginx postgresql mariadb mysql docker; do
+            if systemctl list-unit-files "${unit}.service" --no-legend 2>/dev/null | grep -q .; then
+              printf '%s: ' "$unit"
+              systemctl is-active "$unit" 2>/dev/null || true
+            fi
+          done
+          echo "===== COMMON DATA DIRECTORY SIZES ====="
+          for path in /opt/majestic-government /var/www/majestic-government /opt/sky-messenger /var/lib/postgresql /var/lib/mysql; do
+            if [ -e "$path" ]; then du -sh "$path" 2>/dev/null || true; fi
+          done
+          echo "===== END: NO SERVER CONFIGURATION WAS CHANGED ====="
+          REMOTE
