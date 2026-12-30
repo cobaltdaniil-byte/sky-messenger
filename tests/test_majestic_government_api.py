@@ -1385,9 +1385,9 @@ class Tests(unittest.TestCase):
         self.assertIn('syncSharedTaskNoticeLines', page)
         self.assertIn('taskNoticeMessage(name, parsed, sharedExtraLine)', page)
         self.assertIn('className = "task-notice-copy task-notice-extra-line-toggle"', page)
-        self.assertRegex(
-            page,
-            r'documentLine \\+ "\\n" \\+ customLine \\+ "\\nОзнакомьтесь с ним на портале штата\\."'
+        self.assertIn(
+            'documentLine + "' + chr(92) + 'n" + customLine + "' +
+            chr(92) + 'nОзнакомьтесь с ним на портале штата."', page
         )
         self.assertIn('notificationsHead.append(copyAll)', page)
 
