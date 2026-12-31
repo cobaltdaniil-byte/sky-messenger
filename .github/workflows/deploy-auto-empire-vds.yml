@@ -1,0 +1,216 @@
+name: Deploy Auto Empire browser game to existing VDS
+on:
+  push:
+    branches: [game/auto-empire]
+    paths:
+      - "game/auto-empire/**"
+      - ".github/workflows/deploy-auto-empire-vds.yml"
+permissions:
+  contents: read
+concurrency:
+  group: auto-empire-vds-deploy
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      VPS_HOST: "194.147.114.241"
+      VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT || '22' }}
+      VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+    steps:
+      - name: Checkout isolated game source
+        uses: actions/checkout@v4
+      - name: Validate source and existing VDS credential
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test -s game/auto-empire/index.html
+          test -s game/auto-empire/main.js
+          test -s game/auto-empire/styles.css
+          node --check game/auto-empire/main.js
+          test -n "${VPS_ROOT_PASSWORD:-}" || {
+            echo "::error::VPS_ROOT_PASSWORD is not available from SKY repository secrets."
+            exit 1
+          }
+          echo "Game source and VDS credential validated; secret value is hidden."
+      - name: Install SSH password client
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+      - name: Verify the pinned VDS host fingerprint
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$RUNNER_TEMP/vps_known_hosts"
+          test -s "$RUNNER_TEMP/vps_known_hosts"
+          ACTUAL_FP="$(ssh-keygen -lf "$RUNNER_TEMP/vps_known_hosts" -E sha256 | awk '{print $2}' | sort -u)"
+          if [[ "$ACTUAL_FP" != "SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8" ]]; then
+            echo "::error::The SSH host fingerprint does not match the previously verified VDS. No login or server change was attempted."
+            exit 1
+          fi
+          echo "Pinned VDS host fingerprint verified."
+      - name: Package the browser game
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          tar -C game/auto-empire -czf "$RUNNER_TEMP/auto-empire-game.tar.gz" .
+      - name: Upload the isolated game archive
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e scp -P "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            "$RUNNER_TEMP/auto-empire-game.tar.gz" \
+            "root@$VPS_HOST:/tmp/auto-empire-game.tar.gz"
+      - name: Install the game and add only its Nginx path
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e ssh -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            "root@$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          TARGET=/var/www/auto-empire
+          STAGE=/var/www/.auto-empire-stage
+          ARCHIVE=/tmp/auto-empire-game.tar.gz
+          test -s "$ARCHIVE"
+          install -d -m 0755 /var/www
+          install -d -m 0755 "$STAGE"
+          tar -xzf "$ARCHIVE" -C "$STAGE"
+          test -s "$STAGE/index.html"
+          test -s "$STAGE/main.js"
+          test -s "$STAGE/styles.css"
+          touch "$STAGE/.auto-empire-owned"
+          find "$STAGE" -type d -exec chmod 0755 {} +
+          find "$STAGE" -type f -exec chmod 0644 {} +
+          chown -R www-data:www-data "$STAGE"
+          if [ -e "$TARGET" ]; then
+            test -f "$TARGET/.auto-empire-owned" || {
+              echo "Refusing to overwrite an unmarked existing path: $TARGET" >&2
+              exit 1
+            }
+            rm -rf "$TARGET"
+          fi
+          mv "$STAGE" "$TARGET"
+          rm -f "$ARCHIVE"
+          python3 - <<'PY'
+          from pathlib import Path
+          import re, shutil, subprocess, sys, time
+          roots = [Path('/etc/nginx/sites-enabled'), Path('/etc/nginx/conf.d')]
+          candidates = []
+          for root in roots:
+              if root.exists():
+                  for p in root.glob('*.conf'):
+                      try:
+                          real = p.resolve(strict=True)
+                          if real.is_file() and real not in candidates:
+                              candidates.append(real)
+                      except OSError:
+                          pass
+          def matching_close(text, opening):
+              depth = 0
+              quote = None
+              escaped = False
+              comment = False
+              for i in range(opening, len(text)):
+                  ch = text[i]
+                  if comment:
+                      if ch == '\\n': comment = False
+                      continue
+                  if quote:
+                      if escaped: escaped = False
+                      elif ch == '\\\\': escaped = True
+                      elif ch == quote: quote = None
+                      continue
+                  if ch == '#': comment = True
+                  elif ch in ('"', "'"): quote = ch
+                  elif ch == '{': depth += 1
+                  elif ch == '}':
+                      depth -= 1
+                      if depth == 0: return i
+              return -1
+          matches = []
+          for file in candidates:
+              try: text = file.read_text()
+              except (OSError, UnicodeError): continue
+              for m in re.finditer(r'\\bserver\\s*\\{', text):
+                  close = matching_close(text, m.end()-1)
+                  if close < 0: continue
+                  block = text[m.end():close]
+                  names = re.findall(r'\\bserver_name\\s+([^;]+);', block)
+                  listens = re.findall(r'\\blisten\\s+([^;]+);', block)
+                  exact = any('panel.cobaltinc.ru' in n.split() for n in names)
+                  tls = any(re.search(r'(^|\\s)(443|\\[::\\]:443)(\\s|$)', v) for v in listens)
+                  if exact and tls: matches.append((file, text, close))
+          if len(matches) != 1:
+              sys.stderr.write(f'Expected exactly one TLS server block for panel.cobaltinc.ru; found {len(matches)}. Nginx was not changed.\\n')
+              sys.exit(1)
+          file, original, close = matches[0]
+          if 'AUTO-EMPIRE-GAME-LOCATION' in original:
+              sys.stdout.write('Game Nginx location already installed; no duplicate added.\\n')
+              sys.exit(0)
+          if re.search(r'location\\s+(?:\\^~\\s+)?/game/', original):
+              sys.stderr.write('An existing /game/ Nginx location is present but is not managed by Auto Empire; refusing to replace it.\\n')
+              sys.exit(1)
+          snippet = '''
+              # AUTO-EMPIRE-GAME-LOCATION
+              location = /game {
+                  return 301 /game/;
+              }
+              location ^~ /game/ {
+                  alias /var/www/auto-empire/;
+                  index index.html;
+                  autoindex off;
+                  add_header X-Content-Type-Options nosniff always;
+                  add_header Referrer-Policy strict-origin-when-cross-origin always;
+              }
+              # END AUTO-EMPIRE-GAME-LOCATION
+          '''
+          backup_dir = Path('/var/backups/auto-empire-nginx')
+          backup_dir.mkdir(parents=True, exist_ok=True)
+          backup = backup_dir / (file.name + '.' + str(int(time.time())) + '.bak')
+          shutil.copy2(file, backup)
+          updated = original[:close] + snippet + original[close:]
+          file.write_text(updated)
+          test = subprocess.run(['nginx','-t'], text=True, capture_output=True)
+          if test.returncode:
+              shutil.copy2(backup, file)
+              subprocess.run(['nginx','-t'], text=True, capture_output=True)
+              sys.stderr.write('Nginx config test failed; original configuration restored.\\n' + test.stderr[-3000:])
+              sys.exit(1)
+          reload_result = subprocess.run(['systemctl','reload','nginx'], text=True, capture_output=True)
+          if reload_result.returncode:
+              shutil.copy2(backup, file)
+              subprocess.run(['nginx','-t'], text=True, capture_output=True)
+              sys.stderr.write('Nginx reload failed; original configuration restored.\\n' + reload_result.stderr[-3000:])
+              sys.exit(1)
+          print('AUTO_EMPIRE_NGINX_ROUTE=installed')
+          print('NGINX_CONFIG_TEST=ok')
+          print('NGINX_RELOAD=ok')
+          PY
+          curl --noproxy '*' -kfsSL --max-time 15 --resolve panel.cobaltinc.ru:443:127.0.0.1 https://panel.cobaltinc.ru/game/ -o /tmp/auto-empire-local.html
+          grep -q 'Перекуп: Автоимперия' /tmp/auto-empire-local.html
+          curl --noproxy '*' -kfsSL --max-time 15 --resolve panel.cobaltinc.ru:443:127.0.0.1 https://panel.cobaltinc.ru/game/main.js -o /dev/null
+          echo "AUTO_EMPIRE_LOCAL_HTTPS_CHECK=ok"
+          REMOTE
+      - name: Verify the public browser game URL
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          curl --noproxy '*' -4 -fsSL --max-time 25 https://panel.cobaltinc.ru/game/ -o "$RUNNER_TEMP/auto-empire-public.html"
+          grep -q 'Перекуп: Автоимперия' "$RUNNER_TEMP/auto-empire-public.html"
+          curl --noproxy '*' -4 -fsSL --max-time 25 https://panel.cobaltinc.ru/game/main.js -o /dev/null
+          echo "AUTO_EMPIRE_PUBLIC_HTTPS_CHECK=ok"
