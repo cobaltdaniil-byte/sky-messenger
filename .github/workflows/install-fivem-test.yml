@@ -74,8 +74,29 @@ jobs:
           ARTIFACT_URL=https://cfx-downloads.akamaized.net/prod/01a23105-a67f-78e3-9b08-b9484342f464/fx.tar.xz
           BUILD=38435
 
+          if [[ -x "$SERVER/run.sh" ]] && systemctl cat fivem-test-txadmin.service >/dev/null 2>&1; then
+            echo "Existing isolated FXServer found; applying the four-slot cap without reinstalling files."
+            install -d -m 0755 /etc/systemd/system/fivem-test-txadmin.service.d
+            cat > /etc/systemd/system/fivem-test-txadmin.service.d/override.conf <<'OVERRIDE'
+          [Service]
+          Environment=TXHOST_MAX_SLOTS=4
+          OVERRIDE
+            chmod 0644 /etc/systemd/system/fivem-test-txadmin.service.d/override.conf
+            systemctl daemon-reload
+            systemctl restart fivem-test-txadmin.service
+            sleep 6
+            systemctl is-active --quiet fivem-test-txadmin.service
+            ss -lnt | grep -q '127.0.0.1:40120'
+            echo "FIVEM_SLOT_CAP=4"
+            echo "===== TXADMIN REGISTRATION PIN ====="
+            journalctl -u fivem-test-txadmin.service --since "-2 minutes" --no-pager -o cat | grep -A 3 -B 2 -E 'Use the PIN below to register|All ready! Please access' | tail -n 10 || true
+            echo "===== RESOURCE CHECK ====="
+            free -h
+            exit 0
+          fi
+
           if [[ -e "$ROOT" ]] || id fivemtest >/dev/null 2>&1 || systemctl cat fivem-test-txadmin.service >/dev/null 2>&1; then
-            echo "Refusing to overwrite an existing FiveM test installation."
+            echo "Refusing to overwrite an incomplete or conflicting FiveM test installation."
             exit 20
           fi
 
