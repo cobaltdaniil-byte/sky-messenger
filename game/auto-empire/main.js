@@ -1420,8 +1420,8 @@ function dealershipWallColliders(layout){
     {x:layout.x-9.45,z:layout.z,w:.9,d:13},
     {x:layout.x+9.45,z:layout.z,w:.9,d:13},
     {x:layout.x,z:backZ,w:19,d:.9},
-    {x:layout.x-5.25,z:frontZ,w:8.5,d:.9},
-    {x:layout.x+5.25,z:frontZ,w:8.5,d:.9}
+    {x:layout.x-6.25,z:frontZ,w:7.5,d:.9},
+    {x:layout.x+6.25,z:frontZ,w:7.5,d:.9}
   ];
 }
 const obstacles=[
