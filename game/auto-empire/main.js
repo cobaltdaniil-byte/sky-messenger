@@ -852,6 +852,8 @@ function vehicleRecord(def){
     body:def.body||'Седан',category:def.category||'Эконом',price:Number(def.price)||0,
     resale:Number(def.resale)||0,condition:Number(def.condition)||60,
     engine:Number(def.engine)||60,bodyCondition:Number(def.bodyCondition)||60,
+    estimatedRepair:Number(def.estimatedRepair)||0,repairRequired:def.repairRequired===true,
+    source:def.source||'market',
     asset:def.asset,rotationY:Number(def.rotationY)||0,
     width:Number(def.width)||1.9,length:Number(def.length)||4.6
   };
@@ -877,9 +879,62 @@ function auctionCarRecord(car){
     resale:Number(car.marketPrice||template.resale),
     condition:Number(car.condition||60),engine:Number(car.engineCondition||60),
     bodyCondition:Number(car.bodyCondition||60),asset:model.asset,
+    estimatedRepair:Number(car.estimatedRepair)||0,repairRequired:car.repairRequired===true,
+    source:car.source||'auction',
     rotationY:model.rotationY,width:model.width,length:model.length
   };
 }
+let scrapyardDisplayVehicle=null;
+let scrapyardDisplayLotId='';
+let scrapyardAwardToastLotId='';
+function scrapyardVehicleRecord(lot){
+  const model=auctionVehicleModels[lot.vehicleId]||auctionVehicleModels['audi-a6'];
+  const template=carCatalogue.find(item=>item.id===model.baseId)||carCatalogue[0];
+  return {
+    ...template,
+    id:'scrapyard-display-'+lot.id,
+    baseId:model.baseId,
+    name:lot.name,
+    year:'Автомобиль со свалки',
+    category:lot.category,
+    price:lot.openingPrice,
+    resale:lot.marketPrice,
+    condition:lot.condition,
+    engine:lot.engineCondition,
+    bodyCondition:lot.bodyCondition,
+    estimatedRepair:lot.repairCost,
+    repairRequired:true,
+    source:'scrapyard',
+    asset:model.asset,
+    rotationY:model.rotationY,
+    width:model.width,
+    length:model.length
+  };
+}
+function renderScrapyardVehicle(lot){
+  if(!lot||scrapyardDisplayLotId===lot.id)return;
+  if(scrapyardDisplayVehicle)scene.remove(scrapyardDisplayVehicle);
+  const record=scrapyardVehicleRecord(lot);
+  scrapyardDisplayVehicle=makeCar(record);
+  scrapyardDisplayVehicle.position.set(11,.15,126);
+  scrapyardDisplayVehicle.rotation.y=Math.PI*.5;
+  scene.add(scrapyardDisplayVehicle);
+  scrapyardDisplayLotId=lot.id;
+  // Loose tyres and scrap parts make the delivery bay read as a damaged-car intake yard.
+  const debris= new THREE.Group();
+  debris.position.set(11,.02,126);
+  for(const [x,z,r] of [[-2.8,-1.5,.48],[3.1,1.4,.42],[2.5,-2.1,.36]]){
+    const tyre=new THREE.Mesh(new THREE.TorusGeometry(r,.12,8,18),mat(0x171b1d,.98));
+    tyre.rotation.x=Math.PI/2;tyre.position.set(x,.26,z);debris.add(tyre);
+  }
+  for(const [x,z] of [[-3.1,2.5],[3.2,-2.7]]){
+    const part=box(debris,x,.22,z,.75,.24,.52,mat(0x62584d,.95),{cast:false});
+    part.rotation.y=.35;
+  }
+  scene.add(debris);
+  scrapyardDisplayVehicle.userData.scrapDebris=debris;
+}
+
 function spawnActiveVehicle(record,layout){
   const vehicle=makeCar({...record,id:'active-'+(state.activeInventoryId||record.baseId||record.name)});
   scene.add(vehicle);
@@ -1071,7 +1126,7 @@ function marker(type,x,z,label,color=0xc8ed78,slot=null,marketCategory=null){
 for(const [index,hall] of marketHalls.entries())marker('market',hall.x,87,'Авторынок '+hall.category.toUpperCase()+' · '+(index+1),0xc8ed78,null,hall.category);
 marker('auction',153,87,'Автомобильный аукцион',0x8bc4e0);
 marker('workshop',-153,87,'Заехать в автосервис',0xf2a76e);
-marker('junkyard',0,116,'Поиск на свалке',0xf2a76e);
+marker('junkyard',4.5,115,'Приёмщик Борис · торги за авто',0xf2a76e);
 marker('bus',-23,-6.5,'Автобусная остановка',0x8bc4e0);
 for(const layout of dealershipLayouts){
   marker('laptop',layout.x+2,layout.spawnZ,'Ноутбук · салон №'+layout.slot,0xc8ed78,layout.slot);
@@ -1171,6 +1226,7 @@ function updateHud(){
     document.getElementById('gear').textContent=speed>2?'D':'N';
   }else vehicleHud.classList.add('hidden');
   if(!state.carOwned&&!state.carSold)setObjective('Найди первый автомобиль на авторынке');
+  else if(state.carOwned&&!state.carListed&&state.activeVehicleData?.repairRequired)setObjective('Обязательно восстанови аварийный автомобиль в автосервисе');
   else if(state.carOwned&&!state.carListed&&state.carCondition<90)setObjective('Восстанови автомобиль в автосервисе');
   else if(state.carOwned&&!state.carListed)setObjective('Припаркуйся у салона и выставь машину на ноутбуке');
   else if(state.carListed&&!state.customerReady)setObjective('Покупатель уже ищет твоё объявление. Подожди немного');
@@ -1400,22 +1456,36 @@ function openMarket(initialCategory='Эконом'){
 function openWorkshop(){
   if(!state.carOwned||state.carSold){modal('Автосервис','Пока нечего ремонтировать. Сначала купи автомобиль на авторынке.','<div class="notice">Механик осмотрит машину, проверит двигатель и кузов. Ремонт оплачивается отдельно.</div>');return;}
   const serviceEfficiency=departmentEfficiency('service');
-  const diagnosticCost=Math.max(1500,Math.round(2000*(1-serviceEfficiency*.02)/100)*100);
-  const repairCost=Math.max(8500,Math.round(10000*(1-serviceEfficiency*.02)/100)*100);
-  const canRepair=state.cash>=repairCost&&state.carCondition<100;
+  const baseRepair=state.activeVehicleData?.repairRequired
+    ?Math.max(1000,Number(state.activeVehicleData.estimatedRepair)||1000)
+    :10000;
+  const serviceDiscount=Math.min(.25,serviceEfficiency*.02);
+  const diagnosticCost=Math.max(1500,Math.round(2000*(1-serviceDiscount)/100)*100);
+  const repairCost=Math.max(1000,Math.round(baseRepair*(1-serviceDiscount)/1000)*1000);
+  const mandatory=state.activeVehicleData?.repairRequired===true;
+  const canRepair=state.cash>=repairCost&&(state.carCondition<100||mandatory);
   const body='<div class="stat-row"><span>Общее состояние</span><strong>'+Math.round(state.carCondition)+'%</strong></div>'+
     '<div class="stat-row"><span>Двигатель</span><strong>'+Math.round(state.engineCondition)+'%</strong></div>'+
     '<div class="stat-row"><span>Кузов</span><strong>'+Math.round(state.bodyCondition)+'%</strong></div>'+
+    (mandatory?'<div class="notice">Обязательное восстановление после свалки. До полного ремонта автомобиль нельзя выставить на продажу.</div>':'')+
     '<div class="stat-row"><span>Диагностика</span><strong>'+money(diagnosticCost)+'</strong></div>'+
-    '<div class="stat-row"><span>Комплексный ремонт</span><strong>'+money(repairCost)+'</strong></div>'+
-    '<div class="notice">После ремонта автомобиль станет привлекательнее для покупателей. Не вкладывай больше, чем сможешь вернуть при продаже.</div>';
-  const m=modal('Автосервис «Гараж №1»','Механик посмотрит машину и предложит восстановление.',body,[
-    {label:'Диагностика · '+money(diagnosticCost),kind:'secondary',disabled:state.cash<diagnosticCost,onClick:close=>{state.cash-=diagnosticCost;state.dealCost+=diagnosticCost;awardStaffDepartmentXp('service',12);save();updateHud();close();showToast('Диагностика завершена. Механик выявил износ двигателя и кузова.');}},
-    {label:'Комплексный ремонт · '+money(repairCost),disabled:!canRepair,onClick:close=>{
-      state.cash-=repairCost;state.dealCost+=repairCost;state.engineCondition=98;state.bodyCondition=94;state.carCondition=96;state.carPrice+=20000;awardStaffDepartmentXp('service',35);awardStaffDepartmentXp('finance',8);save();updateHud();close();showToast('Готово! Машина восстановлена. Экономия благодаря отделу сервиса: '+money(10000-repairCost)+'.');}}
+    '<div class="stat-row"><span>'+(mandatory?'Полное восстановление аварийного автомобиля':'Комплексный ремонт')+'</span><strong>'+money(repairCost)+'</strong></div>'+
+    '<div class="notice">Оценка включает двигатель и кузов. Скидка отдела сервиса: '+Math.round(serviceDiscount*100)+'%.</div>';
+  const m=modal('Автосервис «Гараж №1»','Механик рассчитает вложения перед началом ремонта.',body,[
+    {label:'Диагностика · '+money(diagnosticCost),kind:'secondary',disabled:state.cash<diagnosticCost,onClick:close=>{state.cash-=diagnosticCost;state.dealCost+=diagnosticCost;awardStaffDepartmentXp('service',12);save();updateHud();close();showToast('Диагностика завершена. Механик подтвердил стоимость восстановления.');}},
+    {label:(mandatory?'Восстановить автомобиль · ':'Комплексный ремонт · ')+money(repairCost),disabled:!canRepair,onClick:close=>{
+      state.cash-=repairCost;state.dealCost+=repairCost;state.engineCondition=98;state.bodyCondition=94;state.carCondition=96;state.carPrice+=20000;
+      if(state.activeVehicleData){state.activeVehicleData.repairRequired=false;state.activeVehicleData.estimatedRepair=0;}
+      awardStaffDepartmentXp('service',35);awardStaffDepartmentXp('finance',8);save();updateHud();close();
+      showToast('Автомобиль восстановлен. Вложено в ремонт: '+money(repairCost)+'. Теперь его можно выставить на продажу.');
+    }}
   ]);
 }
 function openLaptop(){
+  if(state.activeVehicleData?.repairRequired){
+    modal('Продажа недоступна','Сначала восстанови автомобиль, выигранный на свалке.','<div class="notice">Механик оценил обязательные вложения в '+money(state.activeVehicleData.estimatedRepair||0)+'. После ремонта объявление станет доступно.</div>');
+    return;
+  }
   if(!state.carOwned||state.carSold){modal('Рабочий стол','Твой ноутбук готов к работе. Сначала купи автомобиль, чтобы разместить объявление.','<div class="notice">Здесь будет твоя площадка объявлений. Покупатели будут видеть цену и состояние машины.</div>');return;}
   const def=state.activeVehicleData||carCatalogue.find(item=>item.id===state.ownedCarId)||carCatalogue[0];
   const carName=def.name+' · '+def.year;
@@ -1443,26 +1513,92 @@ function openLaptop(){
     };
   }
 }
-function openJunkyard(){
-  if(state.carOwned&&!state.carSold){modal('Свалка','Сначала заверши текущую сделку, чтобы освободить место для новой машины.','<div class="notice">На свалке в основном автомобили с тяжёлым износом, но иногда попадаются редкие выгодные экземпляры.</div>');return;}
-  const m=modal('Автомобильная свалка','Новые машины поступают примерно раз в минуту. Большинство требуют серьёзного ремонта, но иногда здесь можно найти настоящую жемчужину.','<div class="stat-row"><span>Осмотр и поиск</span><strong>1 500 ₽</strong></div><div class="stat-row"><span>Риск скрытых дефектов</span><strong>Высокий</strong></div><div class="notice">Пока это первый этап механики поиска. Следующий шаг — показать прибывающие машины прямо на площадке, с индивидуальными повреждениями и возможностью торговаться.</div>');
-  const b=document.createElement('button');b.className='btn';b.textContent='Осмотреть поступивший автомобиль · 1 500 ₽';m.panel.querySelector('.modal-actions').appendChild(b);
-  b.onclick=()=>{
-    if(state.cash<1500){showToast('Не хватает денег');return;}
-    state.cash-=1500;
-    const rarity=Math.random();
-    if(rarity<.12){
-      const salvageValue=25000+Math.round(Math.random()*35000);
-      state.cash+=salvageValue;
-      state.reputation+=1;
-      showToast('Редкая находка! Нашёл комплект ценных деталей на '+money(salvageValue)+'.');
-    }else if(rarity<.45){
-      showToast('Нашёл машину с тяжёлыми повреждениями. Вложения пока слишком рискованные.');
-    }else{
-      showToast('Сегодня попалась только машина под разбор. Попробуй следующий завоз.');
-    }
-    save();updateHud();m.close();
-  };
+async function openJunkyard(){
+  if(state.carOwned&&!state.carSold){
+    modal('Приёмка автомобилей','Сначала заверши текущую сделку с машиной у своего автосалона.','<div class="notice">Нельзя принять второй автомобиль, пока текущий не продан. После продажи возвращайся к Борису — он покажет следующий привоз.</div>');
+    return;
+  }
+  const m=modal('Свалка · приёмка Бориса','Аварийные автомобили привозят примерно раз в минуту. Начальная цена — около половины рыночной стоимости. Игроки соревнуются предложениями; побеждает самая высокая ставка.','<div class="notice" id="scrapyard-content">Связь с приёмщиком…</div>');
+  const body=m.panel.querySelector('#scrapyard-content');
+  const actions=m.panel.querySelector('.modal-actions');
+  let refreshTimer=0,refreshBusy=false,awardedId='';
+  async function refresh(){
+    if(!m.panel.isConnected){clearInterval(refreshTimer);return;}
+    if(refreshBusy)return;
+    refreshBusy=true;
+    try{
+      const response=await apiRequest('/scrapyard/current');
+      const lot=response.lot;
+      renderScrapyardVehicle(lot);
+      if(lot.status==='sold'&&lot.winnerId===accountProfile?.id&&response.save){
+        const owned=Array.isArray(response.save.ownedCars)?response.save.ownedCars:[];
+        const won=owned.find(item=>item.scrapyardLotId===lot.id);
+        if(won&&awardedId!==lot.id){
+          awardedId=lot.id;
+          state.cash=Number(response.save.cash)||state.cash;
+          state.ownedCars=owned;
+          state.companyXp=Number(response.save.companyXp)||state.companyXp;
+          refreshCompanyLevel(true);save();updateHud();
+          showToast('Ты выиграл '+lot.name+'. Машина добавлена в автопарк — ремонт обязательный.');
+        }
+      }
+      const seconds=lot.status==='open'?Math.max(0,Math.ceil((lot.endsAt-Date.now())/1000)):0;
+      const garageCapacity=Math.max(1,Math.min(100,Number(state.companyLevel)||1));
+      const garageFull=(state.ownedCars||[]).length>=garageCapacity;
+      const bidRows=(lot.bids||[]).map((bid,index)=>
+        '<div class="stat-row"><span>'+(index===0?'Лидер · ':'')+escapeStaffText(bid.companyName)+'</span><strong>'+money(bid.amount)+'</strong></div>'
+      ).join('');
+      const conditionLabel=lot.condition<=15?'Критическое · под восстановление':lot.condition<=22?'Тяжёлые повреждения':'Серьёзные повреждения';
+      let statusBlock='';
+      if(lot.status==='open'){
+        statusBlock='<div class="notice">Приёмщик Борис ждёт предложения. До закрытия торгов: <strong>'+seconds+' сек.</strong>'+(lot.leaderId===accountProfile?.id?' Ты сейчас лидируешь.':'')+'</div>';
+      }else if(lot.status==='sold'){
+        statusBlock='<div class="notice">'+(lot.winnerId===accountProfile?.id?'Ты забрал автомобиль! Он уже находится в твоём автопарке.':'Автомобиль передан компании «'+escapeStaffText(lot.winnerName||'Победитель')+'».')+' Следующий привоз будет скоро.</div>';
+      }else{
+        statusBlock='<div class="notice">Покупателей не нашлось. Машину отправили на повторную обработку. Следующий привоз скоро.</div>';
+      }
+      body.innerHTML='<div class="game-card"><div class="eyebrow">НОВЫЙ ПРИВОЗ · '+escapeStaffText(lot.category)+'</div><h3>'+escapeStaffText(lot.name)+'</h3><div class="muted">'+conditionLabel+' · обязательный ремонт</div>'+
+        '<div class="stat-row"><span>Рыночная стоимость исправной машины</span><strong>'+money(lot.marketPrice)+'</strong></div>'+
+        '<div class="stat-row"><span>Начальная цена (50%)</span><strong>'+money(lot.openingPrice)+'</strong></div>'+
+        '<div class="stat-row"><span>Текущая максимальная ставка</span><strong>'+money(lot.currentBid||lot.openingPrice)+'</strong></div>'+
+        '<div class="stat-row"><span>Твоё предложение</span><strong>'+(lot.ownBid?money(lot.ownBid):'Пока нет')+'</strong></div>'+
+        '<div class="stat-row"><span>Общее состояние</span><strong>'+lot.condition+'%</strong></div>'+
+        '<div class="stat-row"><span>Двигатель</span><strong>'+lot.engineCondition+'%</strong></div>'+
+        '<div class="stat-row"><span>Кузов</span><strong>'+lot.bodyCondition+'%</strong></div>'+
+        '<div class="stat-row"><span>Обязательные вложения в ремонт</span><strong style="color:#edb777">'+money(lot.repairCost)+'</strong></div>'+
+        '<div class="stat-row"><span>Всего вложений при стартовой цене</span><strong>'+money(lot.openingPrice+lot.repairCost)+'</strong></div>'+
+        '<div class="stat-row"><span>Участников торгов</span><strong>'+lot.bidsCount+'</strong></div>'+
+        '<div class="stat-row"><span>Лидер торгов</span><strong>'+escapeStaffText(lot.leaderName||'Пока нет ставок')+'</strong></div>'+
+        '</div>'+statusBlock+(bidRows?'<div class="game-card"><div class="eyebrow">ПРЕДЛОЖЕНИЯ ИГРОКОВ</div>'+bidRows+'</div>':'<div class="muted">Пока никто не сделал предложение. Если ты один — достаточно твоей ставки, и после завершения торгов машина достанется тебе.</div>');
+      actions.innerHTML='';
+      if(lot.status==='open'){
+        const input=document.createElement('input');
+        input.className='field';input.type='number';input.id='scrapyard-bid';input.min=lot.minNextBid;input.step=1000;input.value=lot.ownBid?Math.max(lot.minNextBid,lot.ownBid+1000):lot.minNextBid;
+        input.setAttribute('aria-label','Твоё предложение за аварийный автомобиль в рублях');
+        actions.appendChild(input);
+        const button=document.createElement('button');
+        button.className='btn';button.textContent=garageFull?'Гараж заполнен · '+garageCapacity+' мест':'Предложить цену · от '+money(lot.minNextBid);
+        button.disabled=garageFull;
+        button.onclick=async()=>{
+          const amount=Number(input.value);
+          button.disabled=true;
+          try{
+            const placed=await apiRequest('/scrapyard/bid',{method:'POST',body:JSON.stringify({lotId:lot.id,amount})});
+            showToast(placed.message||'Предложение принято.');
+            await refresh();
+          }catch(error){showToast(error.message);await refresh();}
+          finally{button.disabled=false;}
+        };
+        actions.appendChild(button);
+      }else{
+        const info=document.createElement('div');info.className='notice';info.textContent='Следующий аварийный автомобиль приедет скоро.';actions.appendChild(info);
+      }
+    }catch(error){
+      body.innerHTML='<div class="notice">'+escapeStaffText(error.message)+'</div>';
+    }finally{refreshBusy=false;}
+  }
+  await refresh();
+  refreshTimer=setInterval(refresh,2000);
 }
 async function openAuction(){
   const m=modal('Автомобильный аукцион','Здесь торгуются четыре компании и независимые боты. У каждого лота своя рыночная цена, состояние и предполагаемые вложения.','<div class="notice">Загружаем текущие торги…</div>');
@@ -1575,6 +1711,9 @@ function openBus(){
 }
 const customer=createHumanoidRig(4);scene.add(customer);customer.visible=!!state.customerReady;
 customer.position.set(dealershipLayouts[0].x+7,.1,dealershipLayouts[0].spawnZ);
+const scrapyardKeeper=createHumanoidRig(5,'Борис · приёмщик',true);scene.add(scrapyardKeeper);
+scrapyardKeeper.position.set(8,.1,115.2);scrapyardKeeper.rotation.y=-Math.PI*.25;
+
 const pedestrians=[];
 for(let i=0;i<6;i++){
   const side=i%2===0?-1:1;
@@ -1597,6 +1736,9 @@ function updatePedestrianTraffic(dt){
     if(person.mesh.visible)animateHumanoid(person.mesh,dt,true);
   }
   animateHumanoid(customer,dt,false);
+  animateHumanoid(scrapyardKeeper,dt,false);
+  const keeperDistance=(scrapyardKeeper.position.x-camera.position.x)**2+(scrapyardKeeper.position.z-camera.position.z)**2;
+  scrapyardKeeper.visible=keeperDistance<120*120;
 }
 function makeBuyerProfile(){
   const profiles=[
