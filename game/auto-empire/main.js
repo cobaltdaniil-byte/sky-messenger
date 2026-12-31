@@ -1383,12 +1383,30 @@ function attachAnimatedCharacter(group,displayName='',withLabel=false){
   const task=getCharacterGltf().then(gltf=>{
     if(!group)return;
     const model=cloneSkeleton(gltf.scene);
-    const bounds=new THREE.Box3().setFromObject(model);
-    const size=bounds.getSize(new THREE.Vector3());
-    const centre=bounds.getCenter(new THREE.Vector3());
-    const scale=2.2/Math.max(.1,size.y); // Full-size game character, matched against real vehicle dimensions.
+    // Evaluate the cloned skeleton in world space before normalising; stale GLTF
+    // matrices can otherwise make the character render at a fraction of its size.
+    model.scale.set(1,1,1);
+    model.position.set(0,0,0);
+    model.updateWorldMatrix(true,true);
+    const sourceBounds=new THREE.Box3().setFromObject(model,true);
+    const sourceSize=sourceBounds.getSize(new THREE.Vector3());
+    const targetHeight=2.15;
+    const scale=targetHeight/Math.max(.001,sourceSize.y);
     model.scale.setScalar(scale);
-    model.position.set(-centre.x*scale,-bounds.min.y*scale,-centre.z*scale);
+    model.updateWorldMatrix(true,true);
+    const scaledBounds=new THREE.Box3().setFromObject(model,true);
+    const actualHeight=scaledBounds.getSize(new THREE.Vector3()).y;
+    if(actualHeight>.001){
+      model.scale.multiplyScalar(targetHeight/actualHeight);
+      model.updateWorldMatrix(true,true);
+    }
+    const finalBounds=new THREE.Box3().setFromObject(model,true);
+    const centre=finalBounds.getCenter(new THREE.Vector3());
+    model.position.x-=centre.x;
+    model.position.y-=finalBounds.min.y;
+    model.position.z-=centre.z;
+    model.updateWorldMatrix(true,true);
+    console.info('Player character world height:',new THREE.Box3().setFromObject(model,true).getSize(new THREE.Vector3()).y.toFixed(2),'m');
     // Source model faces +Z; this game character faces -Z at yaw=0.
     model.rotation.y=Math.PI;
     model.traverse(node=>{
