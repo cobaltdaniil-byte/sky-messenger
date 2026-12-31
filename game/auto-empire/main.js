@@ -433,14 +433,14 @@ function addDealershipFacade(building,layout){
 }
 function addDealershipInterior(building,layout){
   const dir=layout.side==='north'?1:-1;
-  const floor=box(building,0,.12,0,18.6,.2,11.5,materials.concrete,{cast:false});
+  const floor=box(building,0,.035,0,18.6,.07,11.5,materials.concrete,{cast:false});
   floor.receiveShadow=true;
   box(building,0,5.62,-dir*5.78,18.8,.3,.28,materials.roof,{cast:true});
-  box(building,0,2.78,-dir*5.72,18.6,5.25,.28,materials.dark,{cast:true});
-  box(building,0,2.72,-dir*5.55,17.9,4.95,.05,materials.concrete,{cast:false});
+  box(building,0,2.65,-dir*5.72,18.6,5.2,.28,materials.dark,{cast:true});
+  box(building,0,2.65,-dir*5.55,17.9,4.95,.05,materials.concrete,{cast:false});
   // Panoramic side glazing and slim dark structural mullions.
   for(const side of [-1,1]){
-    box(building,side*9.24,2.72,0,.14,5.0,10.95,materials.glass,{cast:false});
+    box(building,side*9.24,2.65,0,.14,5.2,10.95,materials.glass,{cast:false});
     for(const z of [-4.6,-1.55,1.55,4.6]){
       box(building,side*9.31,2.72,z,.18,5.05,.12,materials.dark,{cast:true});
     }
