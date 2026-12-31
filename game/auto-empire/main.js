@@ -911,10 +911,29 @@ function openBus(){
   const b=document.createElement('button');b.className='btn';b.textContent='Поехать на авторынок';m.panel.querySelector('.modal-actions').appendChild(b);
   b.onclick=()=>{if(state.cash<250){showToast('Не хватает на проезд');return;}state.cash-=250;player.position.set(39,.1,2);m.close();save();updateHud();showToast('Ты приехал к авторынку.');};
 }
-const customer=new THREE.Group();scene.add(customer);customer.visible=!!state.customerReady;customer.position.set(-20,.1,-16);
-const custBody=new THREE.Mesh(new THREE.CapsuleGeometry(.29,.64,5,10),mat(0x334c61));custBody.position.y=1.15;custBody.castShadow=true;customer.add(custBody);
-const custHead=new THREE.Mesh(new THREE.SphereGeometry(.25,20,16),skin);custHead.position.y=1.84;custHead.castShadow=true;customer.add(custHead);
-const custLegs=new THREE.Mesh(new THREE.CapsuleGeometry(.13,.5,4,8),mat(0x263039));custLegs.position.y=.43;custLegs.castShadow=true;customer.add(custLegs);
+const customer=createHumanoidRig(4);scene.add(customer);customer.visible=!!state.customerReady;
+customer.position.set(dealershipLayouts[0].x+7,.1,dealershipLayouts[0].spawnZ);
+const pedestrians=[];
+for(let i=0;i<10;i++){
+  const side=i%2===0?-1:1;
+  const startX=-73+((i*31)%142);
+  const walker=createHumanoidRig((i+1)%humanPalettes.length);
+  walker.position.set(startX,.1,side*9.15);
+  const direction=i%3===0?-1:1;
+  walker.rotation.y=direction>0?-Math.PI/2:Math.PI/2;
+  scene.add(walker);
+  pedestrians.push({mesh:walker,direction,speed:1.0+(i%4)*.24,min:-82,max:82});
+}
+function updatePedestrianTraffic(dt){
+  for(const person of pedestrians){
+    person.mesh.position.x+=person.direction*person.speed*dt;
+    if(person.mesh.position.x>person.max){person.mesh.position.x=person.max;person.direction=-1;}
+    if(person.mesh.position.x<person.min){person.mesh.position.x=person.min;person.direction=1;}
+    person.mesh.rotation.y=person.direction>0?-Math.PI/2:Math.PI/2;
+    animateHumanoid(person.mesh,dt,true);
+  }
+  animateHumanoid(customer,dt,false);
+}
 function openCustomer(){
   const base=Math.round(state.carPrice*(state.customerMood?1.02:.91));
   const offer=Math.min(state.carPrice-500,base);
@@ -1072,22 +1091,9 @@ function remoteNameTexture(name){
   const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;return texture;
 }
 function createRemoteActor(info){
-  const group=new THREE.Group();
-  const cloth=mat(0x567b70),trousers=mat(0x283b47),skinTone=mat(0xc99d7d),shoes=mat(0x151d20);
-  const torsoMesh=new THREE.Mesh(new THREE.CapsuleGeometry(.29,.64,5,12),cloth);torsoMesh.position.y=1.2;torsoMesh.castShadow=true;group.add(torsoMesh);
-  const headMesh=new THREE.Mesh(new THREE.SphereGeometry(.235,20,16),skinTone);headMesh.position.y=1.82;headMesh.castShadow=true;group.add(headMesh);
-  const legsMesh=[];
-  for(const x of [-.14,.14]){
-    const leg=new THREE.Mesh(new THREE.CapsuleGeometry(.105,.47,4,10),trousers);leg.position.set(x,.47,0);leg.castShadow=true;group.add(leg);legsMesh.push(leg);
-    const shoe=new THREE.Mesh(new THREE.BoxGeometry(.2,.11,.34),shoes);shoe.position.set(x,.12,-.06);group.add(shoe);
-  }
-  const armsMesh=[];
-  for(const x of [-.39,.39]){
-    const arm=new THREE.Mesh(new THREE.CapsuleGeometry(.085,.45,4,10),cloth);arm.position.set(x,1.18,0);arm.rotation.z=x<0?-.13:.13;arm.castShadow=true;group.add(arm);armsMesh.push(arm);
-  }
-  const label=new THREE.Sprite(new THREE.SpriteMaterial({map:remoteNameTexture(info.name||info.companyName),transparent:true,depthWrite:false}));
-  label.position.y=2.65;label.scale.set(4.6,1,1);group.add(label);
-  group.userData={id:info.id,legs:legsMesh,arms:armsMesh,lastX:0,lastZ:0};
+  const variant=String(info.id||info.username||'player').split('').reduce((sum,ch)=>sum+ch.charCodeAt(0),0);
+  const group=createHumanoidRig(variant,info.name||info.companyName||'Игрок',true);
+  group.userData.id=info.id;group.userData.lastX=0;group.userData.lastZ=0;
   scene.add(group);
   return group;
 }
@@ -1101,6 +1107,8 @@ function syncRemotePlayers(list){
     const st=info.state||{};
     const x=Number(st.inVehicle?st.carX:st.x)||0;
     const z=Number(st.inVehicle?st.carZ:st.z)||0;
+    const moved=Math.hypot(x-actor.position.x,z-actor.position.z)>.018;
+    actor.userData.moving=moved&&!st.inVehicle;
     actor.position.set(x,.1,z);
     actor.rotation.y=Number(st.inVehicle?st.carRotation:st.rotation)||0;
   }
