@@ -673,9 +673,12 @@ function createMarketOffer(template,slot,initial=false){
 function restockMarket(target=6,announce=false){
   const freeSlots=marketSlots.filter(slot=>!marketOffers.some(item=>item.slotKey===slot.x+':'+slot.z));
   while(marketOffers.length<target&&freeSlots.length){
-    const slot=freeSlots.shift();
-    const template=carCatalogue[Math.floor(Math.random()*carCatalogue.length)];
-    createMarketOffer(template,slot,false);
+    const economyCount=marketOffers.filter(item=>item.category==='Эконом').length;
+    const businessCount=marketOffers.filter(item=>item.category==='Бизнес').length;
+    const preferred=economyCount<2?'Эконом':businessCount<2?'Бизнес':null;
+    const pool=preferred?carCatalogue.filter(item=>item.category===preferred):carCatalogue;
+    const template=pool[Math.floor(Math.random()*pool.length)];
+    createMarketOffer(template,freeSlots.shift(),false);
   }
   if(announce)showToast('На авторынок поступили новые автомобили. Загляни на площадку.');
 }
@@ -1017,8 +1020,9 @@ async function openAuction(){
             state.companyXp=(Number(claimed.save.companyXp)||0)+70;
             refreshCompanyLevel(true);
             save();updateHud();
-            showToast('Автомобиль сохранён в автопарке. Открой «Автопарк», чтобы поставить его у салона.');
-            await refresh();
+            showToast('Автомобиль добавлен в автопарк. Здесь можно поставить его на площадку салона.');
+            m.close();
+            openGarage();
           }catch(error){showToast(error.message);}
           finally{claim.disabled=false;}
         };
