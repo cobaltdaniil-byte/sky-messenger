@@ -951,7 +951,7 @@ const carCatalogue = [
   {id:'bmw-m140i-f20',category:'Бизнес',name:'BMW M140i',year:'2018 · F20',body:'Хэтчбек · 3.0 Turbo',mileage:'145 000 км',price:185000,resale:260000,condition:70,engine:74,bodyCondition:72,asset:'bmw-m140i-f20.glb',rotationY:Math.PI,width:1.8,length:4.33,x:34,z:49.5},
   {id:'bmw-525i-e60',category:'Бизнес',name:'BMW 525i',year:'2007 · E60',body:'Седан · 2.5 бензин',mileage:'218 000 км',price:145000,resale:218000,condition:59,engine:55,bodyCondition:63,asset:'bmw-525i-e60.glb',rotationY:Math.PI,width:1.9,length:4.84,x:39,z:49.5},
   {id:'mercedes-e-w212',category:'Бизнес',name:'Mercedes-Benz E-Class',year:'2012 · W212',body:'Седан · E 250',mileage:'196 000 км',price:235000,resale:340000,condition:67,engine:69,bodyCondition:65,asset:'mercedes-e-w212.glb',rotationY:-Math.PI/2,width:1.9,length:4.87,x:26,z:56},
-  {id:'bmw-m4-g82',category:'Бизнес',name:'BMW M4 CS',year:'2021 · G82',body:'Купе · 3.0 Twin Turbo',mileage:'38 000 км',price:920000,resale:1280000,condition:91,engine:95,bodyCondition:93,asset:'bmw-m4-g82.glb',rotationY:Math.PI/2,width:2.0,length:4.79,x:34,z:56}
+  {id:'bmw-m4-g82',category:'Бизнес',name:'BMW M4 CS',year:'2021 · G82',body:'Купе · 3.0 Twin Turbo',mileage:'38 000 км',price:920000,resale:1280000,condition:91,engine:95,bodyCondition:93,asset:'bmw-m4-g82.glb',rotationY:-Math.PI/2,width:2.0,length:4.79,x:34,z:56}
 ];
 function makeCar(def){
   const g=new THREE.Group();
@@ -1011,7 +1011,7 @@ const auctionVehicleModels={
   'bmw-e60':{asset:'bmw-525i-e60.glb',baseId:'bmw-525i-e60',width:1.9,length:4.84,rotationY:Math.PI},
   'mercedes-w212':{asset:'mercedes-e-w212.glb',baseId:'mercedes-e-w212',width:1.9,length:4.87,rotationY:-Math.PI/2},
   'audi-a6':{asset:'sedan.glb',baseId:'volkswagen-passat-b55',width:1.92,length:4.92,rotationY:Math.PI},
-  'bmw-m4':{asset:'bmw-m4-g82.glb',baseId:'bmw-m4-g82',width:2.0,length:4.79,rotationY:Math.PI/2}
+  'bmw-m4':{asset:'bmw-m4-g82.glb',baseId:'bmw-m4-g82',width:2.0,length:4.79,rotationY:-Math.PI/2}
 };
 function auctionCarRecord(car){
   const storedId=String(car.vehicleId||car.id||'');
