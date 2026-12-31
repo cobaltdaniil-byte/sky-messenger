@@ -1,0 +1,56 @@
+name: Watch FiveM invalid and UDP firewall counters
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/watch-fivem-invalid-counter.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: watch-fivem-invalid-counter
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    env:
+      VPS_HOST: "194.147.114.241"
+      VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT || '22' }}
+      VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+    steps:
+      - name: Install SSH client
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test -n "$VPS_ROOT_PASSWORD"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+
+      - name: Verify host and observe counters for 30 seconds
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$RUNNER_TEMP/known_hosts"
+          ACTUAL_FP="$(ssh-keygen -lf "$RUNNER_TEMP/known_hosts" -E sha256 | awk '{print $2}' | sort -u)"
+          test "$ACTUAL_FP" = "SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8"
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e ssh -p "$VPS_SSH_PORT" -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" -o PreferredAuthentications=password -o PubkeyAuthentication=no -o ConnectTimeout=10 -o LogLevel=ERROR "root@$VPS_HOST" 'bash -s' <<'REMOTE'
+          set +e
+          show_counters() {
+            nft -a list ruleset 2>/dev/null | grep -E 'ct state invalid counter|udp dport 30120 counter' | head -n 8 | tr '\n' ' '
+          }
+          echo "COUNTER_WATCH_START_TRY_CONNECT_NOW"
+          show_counters
+          echo
+          for i in $(seq 1 15); do
+            sleep 2
+            printf 'COUNTER_SAMPLE_%02d ' "$i"
+            show_counters
+            echo
+          done
+          echo "COUNTER_WATCH_END"
+          REMOTE
