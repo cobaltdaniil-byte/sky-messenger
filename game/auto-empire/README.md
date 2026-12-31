@@ -20,3 +20,7 @@ Three.js подключается как ES module с jsDelivr; интернет
 
 ## Публикация
 Файлы должны попасть в статический каталог VDS и отдаваться Nginx location `/game/` как alias на выделенный каталог игры. Существующий корень `panel.cobaltinc.ru/` не изменять: там работает txAdmin. Перед применением Nginx-конфига выполнять `nginx -t`, затем только reload Nginx.
+
+## Nginx route for the requested host
+
+The game is intended for `https://panel.cobaltinc.ru/game/`. Keep the existing txAdmin `/` reverse-proxy location unchanged. The separate snippet in `nginx-panel-location.conf` is to be included inside the already existing `server { ... }` block for `panel.cobaltinc.ru`. Copy the game files to `/var/www/auto-empire/`, run `nginx -t`, and reload Nginx only after the config test succeeds.
