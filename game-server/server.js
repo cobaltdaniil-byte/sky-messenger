@@ -436,15 +436,16 @@ async function handleHttp(req, res) {
     if (body.auctionId !== lot.id) return sendJson(res, 409, { error: 'Этот лот уже сменился.' });
     if (lot.status !== 'open' || lot.endsAt > Date.now()) return sendJson(res, 409, { error: 'Торги ещё идут.' });
     if (lot.leader !== user.id) return sendJson(res, 409, { error: 'Ты не выиграл этот аукцион.' });
-    const total = lot.currentBid + lot.fees;
-    if (Number(user.save?.cash || 0) < total) return sendJson(res, 409, { error: 'Не хватает денег на оплату ставки и сборов.' });
-    user.save.cash -= total;
-    // The car stays in inventory until activated; its cost is applied when it enters the active deal.
+    // Check garage capacity before charging the winning bid.
     user.save.ownedCars = Array.isArray(user.save.ownedCars) ? user.save.ownedCars : [];
     const garageCapacity = Math.max(1, Math.min(100, Number(user.save.companyLevel) || 1));
     if (user.save.ownedCars.length >= garageCapacity) {
       return sendJson(res, 409, { error: 'Гараж заполнен: на уровне ' + garageCapacity + ' доступно ' + garageCapacity + ' мест. Продай автомобиль или повысь уровень автосалона.' });
     }
+    const total = lot.currentBid + lot.fees;
+    if (Number(user.save?.cash || 0) < total) return sendJson(res, 409, { error: 'Не хватает денег на оплату ставки и сборов.' });
+    user.save.cash -= total;
+    // The car stays in inventory until activated; its cost is applied when it enters the active deal.
     user.save.ownedCars.push({
       id: lot.vehicleId + '-' + randomUUID().slice(0, 8),
       model: lot.name,
