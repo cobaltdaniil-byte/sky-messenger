@@ -1,0 +1,282 @@
+name: Prepare isolated FiveM RP stack on VDS
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/prepare-fivem-rp-stack.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prepare-fivem-rp-stack
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Publish txAdmin panel and prepare MariaDB for Qbox
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      VPS_HOST: "194.147.114.241"
+      VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT || '22' }}
+      VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+    steps:
+      - name: Validate existing VDS credential
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test -n "${VPS_ROOT_PASSWORD:-}" || {
+            echo "::error::VPS_ROOT_PASSWORD is unavailable."
+            exit 1
+          }
+          echo "Existing VDS credential is available; its value will not be printed."
+
+      - name: Install SSH password client
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+
+      - name: Verify the pinned VDS host fingerprint
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$RUNNER_TEMP/vps_known_hosts"
+          test -s "$RUNNER_TEMP/vps_known_hosts"
+          ACTUAL_FP="$(ssh-keygen -lf "$RUNNER_TEMP/vps_known_hosts" -E sha256 | awk '{print $2}' | sort -u)"
+          test "$ACTUAL_FP" = "SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8" || {
+            echo "::error::VDS SSH fingerprint mismatch. No VDS changes were attempted."
+            exit 1
+          }
+          echo "Pinned VDS host fingerprint verified."
+
+      - name: Prepare RP database and HTTPS txAdmin panel
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e ssh -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            "root@$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+
+          DOMAIN=panel.cobaltinc.ru
+          PUBLIC_IP=194.147.114.241
+          ROOT=/opt/fivem-test
+          SERVICE=fivem-test-txadmin.service
+
+          echo "===== VERIFY EXISTING ISOLATED FXSERVER ====="
+          test -x "$ROOT/server/run.sh"
+          systemctl is-active --quiet "$SERVICE"
+          ss -lnt | grep -q '127.0.0.1:40120'
+          if ss -lntH | awk '{print $4}' | grep -Eq '(^|\])(:|\*)40120$|^0\.0\.0\.0:40120$'; then
+            echo "Refusing to continue: txAdmin appears to listen on a public interface."
+            exit 31
+          fi
+          echo "FXServer files present; txAdmin active on loopback only."
+
+          echo "===== CHECK DNS WITHOUT CHANGING NGINX ====="
+          DNS_IP="$(getent ahostsv4 "$DOMAIN" | awk 'NR==1 {print $1}')"
+          if [[ "$DNS_IP" != "$PUBLIC_IP" ]]; then
+            echo "PANEL_DNS=NOT_READY (resolved: ${DNS_IP:-none}; expected: $PUBLIC_IP)"
+            echo "Database preparation will continue; panel proxy/TLS will be skipped."
+            PANEL_READY=0
+          else
+            echo "PANEL_DNS=OK ($DNS_IP)"
+            PANEL_READY=1
+          fi
+
+          echo "===== PREPARE SUPPORTED MARIADB 12.3 FOR QBOX ====="
+          if systemctl is-active --quiet mariadb || systemctl is-active --quiet mysql; then
+            DB_VERSION="$(mariadb -Nse 'SELECT VERSION()' 2>/dev/null || mysql -Nse 'SELECT VERSION()' 2>/dev/null || true)"
+            echo "Existing database service detected: ${DB_VERSION:-version unavailable}"
+            if ! printf '%s' "$DB_VERSION" | grep -qi 'MariaDB'; then
+              echo "Existing database is not confirmed as MariaDB. No database upgrade or replacement was attempted."
+              exit 32
+            fi
+            DB_NUM="$(printf '%s' "$DB_VERSION" | sed -E 's/^[^0-9]*([0-9]+\.[0-9]+).*/\1/')"
+            if ! dpkg --compare-versions "$DB_NUM" ge 10.9; then
+              echo "Existing MariaDB is older than Qbox's 10.9 minimum. Refusing automatic upgrade of an existing database."
+              exit 33
+            fi
+          else
+            if dpkg-query -W -f=''${Status}'' mariadb-server 2>/dev/null | grep -q 'install ok installed'; then
+              echo "MariaDB package is installed but its service is not active. Starting existing installation without replacing it."
+              systemctl enable --now mariadb
+            else
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update -qq
+              apt-get install -y -qq --no-install-recommends ca-certificates curl
+              curl -fLsS --retry 3 https://r.mariadb.com/downloads/mariadb_repo_setup -o /tmp/mariadb_repo_setup
+              chmod 0755 /tmp/mariadb_repo_setup
+              /tmp/mariadb_repo_setup --mariadb-server-version=12.3
+              apt-get update -qq
+              apt-get install -y -qq --no-install-recommends mariadb-server mariadb-client
+              rm -f /tmp/mariadb_repo_setup
+              systemctl enable --now mariadb
+            fi
+            DB_VERSION="$(mariadb -Nse 'SELECT VERSION()')"
+            echo "MariaDB installed and running: $DB_VERSION"
+          fi
+
+          echo "===== APPLY LOW-MEMORY LOCAL-ONLY DATABASE SETTINGS ====="
+          install -d -m 0755 /etc/mysql/mariadb.conf.d
+          cat > /etc/mysql/mariadb.conf.d/60-fivem-test.cnf <<'DBCONF'
+          [mysqld]
+          bind-address = 127.0.0.1
+          port = 3306
+          max_connections = 35
+          performance_schema = OFF
+          innodb_buffer_pool_size = 192M
+          innodb_log_buffer_size = 8M
+          tmp_table_size = 16M
+          max_heap_table_size = 16M
+          max_allowed_packet = 64M
+          DBCONF
+          chmod 0644 /etc/mysql/mariadb.conf.d/60-fivem-test.cnf
+          install -d -m 0755 /etc/systemd/system/mariadb.service.d
+          cat > /etc/systemd/system/mariadb.service.d/fivem-test-memory.conf <<'DBUNIT'
+          [Service]
+          CPUQuota=20%
+          MemoryHigh=256M
+          MemoryMax=384M
+          MemorySwapMax=128M
+          DBUNIT
+          chmod 0644 /etc/systemd/system/mariadb.service.d/fivem-test-memory.conf
+          systemctl daemon-reload
+          systemctl restart mariadb
+          systemctl is-active --quiet mariadb
+          mariadb -Nse 'SELECT VERSION(), @@bind_address, @@port'
+          ss -lnt | grep -E '127\.0\.0\.1:3306'
+
+          if [[ "$PANEL_READY" == "1" ]]; then
+            echo "===== PREPARE HTTPS TXADMIN REVERSE PROXY ====="
+            if nginx -T 2>/dev/null | grep -q "server_name $DOMAIN"; then
+              if ! grep -Rqs "FIVEM_TXADMIN_MANAGED" /etc/nginx/sites-available /etc/nginx/conf.d 2>/dev/null; then
+                echo "A different Nginx site already claims $DOMAIN. Refusing to overwrite it."
+                exit 34
+              fi
+            fi
+
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get install -y -qq --no-install-recommends nginx certbot
+            install -d -m 0755 /var/www/letsencrypt
+            SITE=/etc/nginx/sites-available/fivem-txadmin-panel.conf
+            ENABLED=/etc/nginx/sites-enabled/fivem-txadmin-panel.conf
+
+            cat > "$SITE" <<'HTTP'
+          # FIVEM_TXADMIN_MANAGED
+          server {
+              listen 80;
+              listen [::]:80;
+              server_name panel.cobaltinc.ru;
+              location ^~ /.well-known/acme-challenge/ {
+                  root /var/www/letsencrypt;
+                  default_type "text/plain";
+              }
+              location / { return 404; }
+          }
+          HTTP
+            ln -sfn "$SITE" "$ENABLED"
+            nginx -t
+            systemctl reload nginx
+
+            if [[ ! -s /etc/letsencrypt/live/$DOMAIN/fullchain.pem ]]; then
+              certbot certonly --webroot -w /var/www/letsencrypt -d "$DOMAIN" \
+                --non-interactive --agree-tos --register-unsafely-without-email
+            fi
+            test -s "/etc/letsencrypt/live/$DOMAIN/fullchain.pem"
+            test -s "/etc/letsencrypt/live/$DOMAIN/privkey.pem"
+
+            cat > "$SITE" <<'HTTPS'
+          # FIVEM_TXADMIN_MANAGED
+          map $http_upgrade $fivem_txadmin_connection {
+              default upgrade;
+              '' close;
+          }
+          server {
+              listen 80;
+              listen [::]:80;
+              server_name panel.cobaltinc.ru;
+              location ^~ /.well-known/acme-challenge/ {
+                  root /var/www/letsencrypt;
+                  default_type "text/plain";
+              }
+              location / { return 301 https://$host$request_uri; }
+          }
+          server {
+              listen 443 ssl;
+              listen [::]:443 ssl;
+              http2 on;
+              server_name panel.cobaltinc.ru;
+              ssl_certificate /etc/letsencrypt/live/panel.cobaltinc.ru/fullchain.pem;
+              ssl_certificate_key /etc/letsencrypt/live/panel.cobaltinc.ru/privkey.pem;
+              ssl_session_timeout 1d;
+              ssl_session_cache shared:FiveMTLS:10m;
+              ssl_protocols TLSv1.2 TLSv1.3;
+              location / {
+                  proxy_pass http://127.0.0.1:40120;
+                  proxy_http_version 1.1;
+                  proxy_set_header Host $host;
+                  proxy_set_header X-Forwarded-Host $host;
+                  proxy_set_header X-Forwarded-Proto https;
+                  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+                  proxy_set_header X-Real-IP $remote_addr;
+                  proxy_set_header Upgrade $http_upgrade;
+                  proxy_set_header Connection $fivem_txadmin_connection;
+                  proxy_read_timeout 3600s;
+                  proxy_send_timeout 3600s;
+                  proxy_buffering off;
+                  proxy_cache off;
+              }
+          }
+          HTTPS
+            nginx -t
+            systemctl reload nginx
+
+            install -d -m 0755 /etc/systemd/system/$SERVICE.d
+            cat > /etc/systemd/system/$SERVICE.d/txadmin-public-url.conf <<'OVERRIDE'
+          [Service]
+          Environment=TXHOST_TXA_URL=https://panel.cobaltinc.ru
+          OVERRIDE
+            chmod 0644 /etc/systemd/system/$SERVICE.d/txadmin-public-url.conf
+            systemctl daemon-reload
+            systemctl restart "$SERVICE"
+            for _ in $(seq 1 30); do
+              if systemctl is-active --quiet "$SERVICE" && ss -lnt | grep -q '127.0.0.1:40120'; then break; fi
+              sleep 2
+            done
+            systemctl is-active --quiet "$SERVICE"
+            curl --fail --silent --show-error --max-time 20 --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/" -o /dev/null
+            echo "PANEL_HTTPS=https://$DOMAIN"
+          else
+            echo "PANEL_HTTPS=SKIPPED_DNS_NOT_READY"
+          fi
+
+          echo "===== FIREWALL RULES (NO FIREWALL IS ENABLED AUTOMATICALLY) ====="
+          if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then
+            ufw allow 80/tcp
+            ufw allow 443/tcp
+            ufw allow 30120/tcp
+            ufw allow 30120/udp
+            echo "UFW_RULES=80/tcp,443/tcp,30120/tcp,30120/udp"
+          else
+            echo "UFW inactive or unavailable; no firewall policy was changed."
+          fi
+
+          echo "===== RESOURCE SUMMARY ====="
+          free -h
+          df -h /
+          systemctl show "$SERVICE" -p ActiveState -p SubState -p MemoryCurrent
+          systemctl show mariadb -p ActiveState -p SubState -p MemoryCurrent
+          echo "FIVEM_RP_STACK_PREPARE=SUCCESS"
+          echo "QBOX_FRAMEWORK=READY_FOR_TXADMIN_RECIPE"
+          echo "Cfx license key and txAdmin account linking remain an interactive Cfx Portal step."
+          REMOTE
