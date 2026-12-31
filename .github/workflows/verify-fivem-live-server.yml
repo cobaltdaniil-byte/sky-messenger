@@ -1,0 +1,93 @@
+name: Verify live FiveM RP server status
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/verify-fivem-live-server.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-fivem-live-server
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      VPS_HOST: "194.147.114.241"
+      VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT || '22' }}
+      VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+    steps:
+      - name: Validate credentials and install SSH client
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test -n "${VPS_ROOT_PASSWORD:-}" || {
+            echo "::error::VPS_ROOT_PASSWORD unavailable"
+            exit 1
+          }
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+
+      - name: Verify pinned VDS host fingerprint
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$RUNNER_TEMP/known_hosts"
+          ACTUAL_FP="$(ssh-keygen -lf "$RUNNER_TEMP/known_hosts" -E sha256 | awk '{print $2}' | sort -u)"
+          test "$ACTUAL_FP" = "SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8"
+
+      - name: Read-only live FiveM and txAdmin status
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e ssh -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            "root@$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -u
+          echo "===== TXADMIN SERVICE ====="
+          systemctl is-active fivem-test-txadmin.service || true
+          systemctl show fivem-test-txadmin.service -p ActiveState -p SubState -p MemoryCurrent --no-pager || true
+
+          echo "===== FXSERVER PROCESS ====="
+          ps -eo pid,ppid,comm,etime,rss,args --sort=-rss | awk 'BEGIN{IGNORECASE=1} /FXServer|citizen-server-impl|run\.sh/ && !/awk/ {gsub(/sv_licenseKey[[:space:]]+[^ ]+/, "sv_licenseKey [redacted]"); gsub(/mysql_connection_string[[:space:]]+[^ ]+/, "mysql_connection_string [redacted]"); print}' || true
+
+          echo "===== GAME AND PANEL LISTENERS ====="
+          ss -lntup 2>/dev/null | grep -E ':30120|:40120' | sed -E 's/users:\(\(.*$/users:([redacted])/' || true
+
+          echo "===== UFW GAME AND PANEL RULES ====="
+          ufw status verbose 2>/dev/null | grep -E 'Status:|Default:|30120|40120|80/tcp|443/tcp' || true
+
+          echo "===== TXDATA LAYOUT ====="
+          find /opt/fivem-test/txData -maxdepth 3 -type f \( -name server.cfg -o -name admins.json -o -name recipe.yaml -o -name deployer.cfg \) -printf '%p\n' 2>/dev/null | head -n 40 || true
+
+          echo "===== SERVER CONFIG SAFE SUMMARY ====="
+          while IFS= read -r cfg; do
+            echo "CONFIG_FILE=$cfg"
+            grep -E '^[[:space:]]*(sv_maxclients|endpoint_add_tcp|endpoint_add_udp|ensure[[:space:]]+qbx_core|ensure[[:space:]]+oxmysql|set[[:space:]]+mysql_connection_string|sv_hostname|sv_projectName)' "$cfg" 2>/dev/null | sed -E 's/(mysql_connection_string).*/\1 [redacted]/; s/(sv_licenseKey).*/\1 [redacted]/' | head -n 40 || true
+          done < <(find /opt/fivem-test/txData -maxdepth 5 -type f -name server.cfg 2>/dev/null | head -n 10)
+
+          echo "===== RECENT SERVER LOG EVENTS ====="
+          journalctl -u fivem-test-txadmin.service --since "-20 minutes" --no-pager -o cat 2>/dev/null | grep -Ei 'FXServer|server thread|resources started|Started resource|qbx_core|oxmysql|mysql|license|error|fatal|crash|listening|server list|heartbeat|txAdmin' | tail -n 80 | sed -E 's/(sv_licenseKey|licenseKey|mysql_connection_string)[=: ]+[^ ]+/\1=[redacted]/Ig' || true
+
+          echo "===== MEMORY AND DISK ====="
+          free -h
+          df -h /opt/fivem-test
+
+          echo "===== SERVICE COUNTS ====="
+          printf 'FXSERVER_PROCESS_COUNT='
+          pgrep -af 'FXServer|citizen-server-impl' | grep -v 'pgrep -af' | wc -l
+          printf 'GAME_TCP_LISTENER='
+          if ss -lntH | grep -q ':30120'; then echo YES; else echo NO; fi
+          printf 'GAME_UDP_LISTENER='
+          if ss -lunH | grep -q ':30120'; then echo YES; else echo NO; fi
+          REMOTE
