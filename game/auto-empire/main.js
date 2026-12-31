@@ -559,7 +559,7 @@ function updateCityTraffic(dt){
 function applyDealershipLevel(level){
   const slot=Number(accountProfile?.dealershipSlot)||1;
   const building=dealershipBuildings.find(item=>item.userData.layout.slot===slot);
-  if(!building)return;
+  if(!building||building.userData.level===level)return;
   const group=building.userData.upgradeGroup;
   while(group.children.length)group.remove(group.children[group.children.length-1]);
   const layout=building.userData.layout;
