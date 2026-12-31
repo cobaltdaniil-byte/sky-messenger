@@ -23,14 +23,14 @@ function loadStore() {
   try {
     const parsed = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
     if (parsed && Array.isArray(parsed.users) && Array.isArray(parsed.sessions)) {
-      return { users: parsed.users, sessions: parsed.sessions, auction: parsed.auction || null };
+      return { users: parsed.users, sessions: parsed.sessions, auction: parsed.auction || null, scrapyard: parsed.scrapyard || null };
     }
   } catch (error) {
     if (error.code !== 'ENOENT') {
       process.stderr.write('AUTO_EMPIRE_STORE_READ_ERROR=' + error.message + '\n');
     }
   }
-  return { users: [], sessions: [], auction: null };
+  return { users: [], sessions: [], auction: null, scrapyard: null };
 }
 
 let store = loadStore();
@@ -298,6 +298,145 @@ function publicAuction(lot) {
   return { ...safe, minNextBid: lot.currentBid + Math.max(5000, Math.round(lot.currentBid * .025)) };
 }
 
+
+const scrapyardStock = [
+  { id: 'golf-v', name: 'Volkswagen Golf V', category: 'Эконом', market: 480000 },
+  { id: 'focus-3', name: 'Ford Focus III', category: 'Эконом', market: 620000 },
+  { id: 'octavia-a7', name: 'Skoda Octavia A7', category: 'Эконом', market: 980000 },
+  { id: 'passat-b7', name: 'Volkswagen Passat B7', category: 'Бизнес', market: 1450000 },
+  { id: 'bmw-e60', name: 'BMW 525i E60', category: 'Бизнес', market: 1250000 },
+  { id: 'mercedes-w212', name: 'Mercedes-Benz E-Class W212', category: 'Бизнес', market: 1950000 },
+  { id: 'audi-a6', name: 'Audi A6 C7', category: 'Бизнес', market: 2150000 }
+];
+
+function newScrapyardLot() {
+  const vehicle = scrapyardStock[Math.floor(Math.random() * scrapyardStock.length)];
+  const condition = Math.round(8 + Math.random() * 20);
+  const engineCondition = Math.round(3 + Math.random() * 23);
+  const bodyCondition = Math.round(5 + Math.random() * 28);
+  const repairCost = roundMoney(vehicle.market * (0.12 + (100 - condition) / 100 * 0.18));
+  return {
+    id: randomUUID(),
+    vehicleId: vehicle.id,
+    name: vehicle.name,
+    category: vehicle.category,
+    marketPrice: vehicle.market,
+    condition,
+    engineCondition,
+    bodyCondition,
+    repairCost,
+    openingPrice: roundMoney(vehicle.market * 0.5),
+    bids: {},
+    status: 'open',
+    createdAt: Date.now(),
+    endsAt: Date.now() + 60000,
+    nextArrivalAt: 0,
+    leaderId: null,
+    leaderName: 'Пока нет ставок',
+    currentBid: 0,
+    winnerId: null,
+    winnerName: null,
+    winningBid: 0
+  };
+}
+
+function settleScrapyardLot(lot) {
+  const bids = Object.values(lot.bids || {}).sort((a, b) =>
+    b.amount - a.amount || a.placedAt - b.placedAt
+  );
+  for (const bid of bids) {
+    const user = store.users.find(item => item.id === bid.userId);
+    if (!user) continue;
+    user.save = user.save || initialSave();
+    user.save.ownedCars = Array.isArray(user.save.ownedCars) ? user.save.ownedCars : [];
+    const garageCapacity = Math.max(1, Math.min(100, Number(user.save.companyLevel) || 1));
+    if (user.save.ownedCars.length >= garageCapacity) continue;
+    if (Number(user.save.cash || 0) < bid.amount) continue;
+
+    user.save.cash -= bid.amount;
+    user.save.ownedCars.push({
+      id: lot.vehicleId + '-scrap-' + randomUUID().slice(0, 8),
+      vehicleId: lot.vehicleId,
+      model: lot.name,
+      category: lot.category,
+      purchasePrice: bid.amount,
+      fees: 0,
+      marketPrice: lot.marketPrice,
+      condition: lot.condition,
+      engineCondition: lot.engineCondition,
+      bodyCondition: lot.bodyCondition,
+      estimatedRepair: lot.repairCost,
+      repairRequired: true,
+      source: 'scrapyard',
+      purchasedAt: new Date().toISOString()
+    });
+    user.save.companyXp = Math.max(0, Number(user.save.companyXp) || 0) + 35;
+    lot.status = 'sold';
+    lot.winnerId = user.id;
+    lot.winnerName = user.companyName || user.displayName;
+    lot.winningBid = bid.amount;
+    lot.leaderId = user.id;
+    lot.leaderName = user.companyName || user.displayName;
+    lot.currentBid = bid.amount;
+    lot.nextArrivalAt = Date.now() + 10000;
+    persist();
+    return;
+  }
+  lot.status = bids.length ? 'unsold' : 'unsold';
+  lot.winnerId = null;
+  lot.winnerName = null;
+  lot.nextArrivalAt = Date.now() + 10000;
+  persist();
+}
+
+function currentScrapyardLot() {
+  if (!store.scrapyard) {
+    store.scrapyard = newScrapyardLot();
+    persist();
+  }
+  let lot = store.scrapyard;
+  if (lot.status === 'open' && lot.endsAt <= Date.now()) {
+    settleScrapyardLot(lot);
+  }
+  if (lot.status !== 'open' && lot.nextArrivalAt <= Date.now()) {
+    store.scrapyard = newScrapyardLot();
+    persist();
+    lot = store.scrapyard;
+  }
+  return lot;
+}
+
+function publicScrapyardLot(lot, user) {
+  const bids = Object.values(lot.bids || {}).sort((a, b) => b.amount - a.amount || a.placedAt - b.placedAt);
+  const leading = bids[0] || null;
+  return {
+    id: lot.id,
+    vehicleId: lot.vehicleId,
+    name: lot.name,
+    category: lot.category,
+    marketPrice: lot.marketPrice,
+    condition: lot.condition,
+    engineCondition: lot.engineCondition,
+    bodyCondition: lot.bodyCondition,
+    repairCost: lot.repairCost,
+    openingPrice: lot.openingPrice,
+    currentBid: leading?.amount || 0,
+    leaderId: leading?.userId || null,
+    leaderName: leading?.companyName || 'Пока нет ставок',
+    bidsCount: bids.length,
+    bids: bids.map(item => ({ userId: item.userId, companyName: item.companyName, amount: item.amount, placedAt: item.placedAt })),
+    ownBid: lot.bids?.[user.id]?.amount || 0,
+    minNextBid: leading ? leading.amount + Math.max(5000, Math.round(leading.amount * 0.025)) : lot.openingPrice,
+    status: lot.status,
+    createdAt: lot.createdAt,
+    endsAt: lot.endsAt,
+    nextArrivalAt: lot.nextArrivalAt,
+    winnerId: lot.winnerId,
+    winnerName: lot.winnerName,
+    winningBid: lot.winningBid
+  };
+}
+
 async function handleHttp(req, res) {
   const url = new URL(req.url, 'http://127.0.0.1');
   if (req.method === 'GET' && url.pathname === '/health') {
@@ -384,6 +523,62 @@ async function handleHttp(req, res) {
     user.save = normalizeSave(body.save, user.save || initialSave());
     persist();
     return sendJson(res, 200, { ok: true, savedAt: new Date().toISOString() });
+  }
+
+  if (req.method === 'GET' && url.pathname === '/scrapyard/current') {
+    const user = authUser(req);
+    if (!user) return sendJson(res, 401, { error: 'Требуется вход в аккаунт.' });
+    const lot = currentScrapyardLot();
+    return sendJson(res, 200, { lot: publicScrapyardLot(lot, user), save: user.save || initialSave() });
+  }
+
+  if (req.method === 'POST' && url.pathname === '/scrapyard/bid') {
+    const user = authUser(req);
+    if (!user) return sendJson(res, 401, { error: 'Требуется вход в аккаунт.' });
+    let body;
+    try { body = await readJson(req); } catch { return sendJson(res, 400, { error: 'Некорректная ставка.' }); }
+    const lot = currentScrapyardLot();
+    if (body.lotId !== lot.id || lot.status !== 'open' || lot.endsAt <= Date.now()) {
+      return sendJson(res, 409, { error: 'Этот автомобиль уже передан победителю или торги завершены.', lot: publicScrapyardLot(lot, user) });
+    }
+    user.save = user.save || initialSave();
+    user.save.ownedCars = Array.isArray(user.save.ownedCars) ? user.save.ownedCars : [];
+    const garageCapacity = Math.max(1, Math.min(100, Number(user.save.companyLevel) || 1));
+    if (user.save.ownedCars.length >= garageCapacity) {
+      return sendJson(res, 409, { error: 'Гараж заполнен (' + garageCapacity + '/' + garageCapacity + '). Освободи место перед ставкой.' });
+    }
+    const amount = Math.round(Number(body.amount) / 1000) * 1000;
+    const bids = Object.values(lot.bids || {}).sort((a, b) => b.amount - a.amount || a.placedAt - b.placedAt);
+    const leader = bids[0] || null;
+    const previousOwnBid = lot.bids?.[user.id]?.amount || 0;
+    const minBid = leader
+      ? (leader.userId === user.id ? previousOwnBid + 1000 : leader.amount + Math.max(5000, Math.round(leader.amount * 0.025)))
+      : lot.openingPrice;
+    if (!Number.isFinite(amount) || amount < minBid) {
+      return sendJson(res, 400, { error: 'Минимальное предложение сейчас ' + roundMoney(minBid) + ' ₽.', lot: publicScrapyardLot(lot, user) });
+    }
+    if (amount > Number(user.save.cash || 0)) {
+      return sendJson(res, 409, { error: 'На счёте недостаточно денег для такой ставки.' });
+    }
+    lot.bids = lot.bids || {};
+    lot.bids[user.id] = {
+      userId: user.id,
+      companyName: cleanText(user.companyName || user.displayName, 48, 'Игрок'),
+      amount,
+      placedAt: Date.now()
+    };
+    const newLeader = Object.values(lot.bids).sort((a, b) => b.amount - a.amount || a.placedAt - b.placedAt)[0];
+    lot.leaderId = newLeader.userId;
+    lot.leaderName = newLeader.companyName;
+    lot.currentBid = newLeader.amount;
+    if (lot.endsAt - Date.now() < 10000) lot.endsAt = Date.now() + 10000;
+    persist();
+    return sendJson(res, 200, {
+      ok: true,
+      leading: newLeader.userId === user.id,
+      message: newLeader.userId === user.id ? 'Предложение принято. Пока ты лидируешь.' : 'Ставка сохранена, но лидирует другой игрок.',
+      lot: publicScrapyardLot(lot, user)
+    });
   }
 
   if (req.method === 'GET' && url.pathname === '/auction/current') {
@@ -609,6 +804,12 @@ const heartbeat = setInterval(() => {
   }
 }, 20000);
 
+const scrapyardLoop = setInterval(() => {
+  const lot = store.scrapyard;
+  if (lot && lot.status === 'open' && lot.endsAt <= Date.now()) currentScrapyardLot();
+  else if (lot && lot.status !== 'open' && lot.nextArrivalAt <= Date.now()) currentScrapyardLot();
+}, 1000);
+
 const auctionBotLoop = setInterval(() => {
   const lot = store.auction;
   if (!lot || lot.status !== 'open' || lot.endsAt <= Date.now()) return;
@@ -629,6 +830,7 @@ function shutdown() {
   clearInterval(broadcast);
   clearInterval(heartbeat);
   clearInterval(auctionBotLoop);
+  clearInterval(scrapyardLoop);
   for (const ws of wss.clients) ws.close(1001, 'Server restarting');
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(1), 5000).unref();
