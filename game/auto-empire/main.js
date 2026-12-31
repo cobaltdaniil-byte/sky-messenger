@@ -263,7 +263,7 @@ function openWorkshop(){
   const m=modal('Автосервис «Гараж №1»','Механик посмотрит машину и предложит восстановление.',body,[
     {label:'Диагностика · 2 000 ₽',kind:'secondary',disabled:state.cash<2000,onClick:close=>{state.cash-=2000;state.dealCost+=2000;state.reputation+=0;save();updateHud();close();showToast('Диагностика завершена. Механик выявил износ двигателя и кузова.');}},
     {label:'Комплексный ремонт · 10 000 ₽',disabled:!canRepair,onClick:close=>{
-      state.cash-=10000;state.dealCost+=10000;state.engineCondition=98;state.bodyCondition=94;state.carCondition=96;save();updateHud();close();showToast('Готово! Машина восстановлена.');}}
+      state.cash-=10000;state.dealCost+=10000;state.engineCondition=98;state.bodyCondition=94;state.carCondition=96;state.carPrice+=20000;save();updateHud();close();showToast('Готово! Машина восстановлена.');}}
   ]);
 }
 function openLaptop(){
