@@ -107,9 +107,12 @@ jobs:
               exit 33
             fi
           else
-            if dpkg-query -W -f=''${Status}'' mariadb-server 2>/dev/null | grep -q 'install ok installed'; then
+            if dpkg -s mariadb-server 2>/dev/null | grep -q '^Status: install ok installed'; then
               echo "MariaDB package is installed but its service is not active. Starting existing installation without replacing it."
               systemctl enable --now mariadb
+            elif dpkg -s mysql-server 2>/dev/null | grep -q '^Status: install ok installed'; then
+              echo "MySQL server package exists but is not active. Refusing to install MariaDB over it."
+              exit 35
             else
               export DEBIAN_FRONTEND=noninteractive
               apt-get update -qq
@@ -125,6 +128,12 @@ jobs:
             DB_VERSION="$(mariadb -Nse 'SELECT VERSION()')"
             echo "MariaDB installed and running: $DB_VERSION"
           fi
+
+          DB_VERSION="$(mariadb -Nse 'SELECT VERSION()')"
+          echo "Verified MariaDB version: $DB_VERSION"
+          printf '%s' "$DB_VERSION" | grep -qi 'MariaDB'
+          DB_NUM="$(printf '%s' "$DB_VERSION" | sed -E 's/^[^0-9]*([0-9]+\.[0-9]+).*/\1/')"
+          dpkg --compare-versions "$DB_NUM" ge 10.9
 
           echo "===== APPLY LOW-MEMORY LOCAL-ONLY DATABASE SETTINGS ====="
           install -d -m 0755 /etc/mysql/mariadb.conf.d
