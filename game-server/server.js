@@ -2,52 +2,411 @@
 'use strict';
 
 const http = require('node:http');
-const { randomUUID } = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const {
+  randomUUID, randomBytes, createHash, scryptSync, timingSafeEqual
+} = require('node:crypto');
 const { WebSocketServer, WebSocket } = require('ws');
 
 const HOST = '127.0.0.1';
 const PORT = Number(process.env.PORT || 30150);
-const MAX_PLAYERS = 12;
+const MAX_PLAYERS = 4;
+const MAX_ACCOUNTS = 4;
+const SESSION_DAYS = 30;
 const MAX_MESSAGES_PER_SECOND = 35;
-const players = new Map();
-const sockets = new Map();
+const DATA_FILE = process.env.DATA_FILE || '/var/lib/auto-empire/state.json';
+
+fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
+
+function loadStore() {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+    if (parsed && Array.isArray(parsed.users) && Array.isArray(parsed.sessions)) {
+      return { users: parsed.users, sessions: parsed.sessions, auction: parsed.auction || null };
+    }
+  } catch (error) {
+    if (error.code !== 'ENOENT') {
+      process.stderr.write('AUTO_EMPIRE_STORE_READ_ERROR=' + error.message + '\n');
+    }
+  }
+  return { users: [], sessions: [], auction: null };
+}
+
+let store = loadStore();
+
+function persist() {
+  const tempFile = DATA_FILE + '.tmp';
+  fs.writeFileSync(tempFile, JSON.stringify(store), { mode: 0o600 });
+  fs.renameSync(tempFile, DATA_FILE);
+  fs.chmodSync(DATA_FILE, 0o600);
+}
+
+function sendJson(res, status, payload) {
+  const body = JSON.stringify(payload);
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'content-length': Buffer.byteLength(body),
+    'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff'
+  });
+  res.end(body);
+}
+
+function readJson(req) {
+  return new Promise((resolve, reject) => {
+    let raw = '';
+    req.setEncoding('utf8');
+    req.on('data', chunk => {
+      raw += chunk;
+      if (raw.length > 16384) {
+        reject(new Error('REQUEST_TOO_LARGE'));
+        req.destroy();
+      }
+    });
+    req.on('end', () => {
+      try { resolve(raw ? JSON.parse(raw) : {}); }
+      catch { reject(new Error('INVALID_JSON')); }
+    });
+    req.on('error', reject);
+  });
+}
+
+function cleanText(value, maxLength, fallback = '') {
+  return typeof value === 'string'
+    ? value.trim().replace(/[\u0000-\u001f\u007f]/g, '').slice(0, maxLength)
+    : fallback;
+}
+
+function safeUser(user) {
+  return {
+    id: user.id,
+    username: user.username,
+    displayName: user.displayName,
+    companyName: user.companyName,
+    dealershipSlot: user.dealershipSlot,
+    createdAt: user.createdAt,
+    save: user.save
+  };
+}
+
+function findUserByToken(token) {
+  if (typeof token !== 'string' || token.length < 24) return null;
+  const tokenHash = createHash('sha256').update(token).digest('hex');
+  const session = store.sessions.find(item =>
+    item.tokenHash === tokenHash && item.expiresAt > Date.now()
+  );
+  if (!session) return null;
+  return store.users.find(user => user.id === session.userId) || null;
+}
+
+function authUser(req) {
+  const header = req.headers.authorization || '';
+  const token = header.startsWith('Bearer ') ? header.slice(7) : '';
+  return findUserByToken(token);
+}
+
+function issueSession(user) {
+  const token = randomBytes(32).toString('base64url');
+  const tokenHash = createHash('sha256').update(token).digest('hex');
+  const now = Date.now();
+  store.sessions = store.sessions.filter(item => item.expiresAt > now && item.userId !== user.id);
+  store.sessions.push({
+    tokenHash,
+    userId: user.id,
+    expiresAt: now + SESSION_DAYS * 24 * 60 * 60 * 1000
+  });
+  persist();
+  return token;
+}
+
+function initialSave() {
+  return {
+    cash: 100000,
+    reputation: 0,
+    sales: 0,
+    totalProfit: 0,
+    dealCost: 0,
+    companyXp: 0,
+    companyLevel: 1,
+    dealershipLevel: 1,
+    ownedCars: [],
+    staff: [],
+    carOwned: false,
+    carSold: false,
+    carListed: false,
+    carPrice: 92000,
+    carCondition: 66,
+    engineCondition: 72,
+    bodyCondition: 61,
+    ownedCarId: null,
+    customerReady: false,
+    tutorialStep: 0,
+    muted: false
+  };
+}
+
+function normalizeSave(input, previous) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return previous;
+  const next = { ...previous };
+  const numeric = [
+    'cash', 'reputation', 'sales', 'totalProfit', 'dealCost', 'companyXp',
+    'companyLevel', 'dealershipLevel', 'carPrice', 'carCondition',
+    'engineCondition', 'bodyCondition', 'tutorialStep'
+  ];
+  for (const key of numeric) {
+    if (Number.isFinite(Number(input[key]))) {
+      const min = key === 'cash' ? 0 : key.endsWith('Condition') ? 0 : 0;
+      const max = key === 'cash' ? 1000000000 : key.endsWith('Condition') ? 100 : 1000000000;
+      next[key] = Math.max(min, Math.min(max, Number(input[key])));
+    }
+  }
+  for (const key of ['carOwned', 'carSold', 'carListed', 'customerReady', 'muted']) {
+    if (typeof input[key] === 'boolean') next[key] = input[key];
+  }
+  if (input.ownedCarId === null || typeof input.ownedCarId === 'string') {
+    next.ownedCarId = cleanText(input.ownedCarId || '', 64) || null;
+  }
+  if (Array.isArray(input.ownedCars)) next.ownedCars = input.ownedCars.slice(0, 30);
+  if (Array.isArray(input.staff)) next.staff = input.staff.slice(0, 30);
+  return next;
+}
+
+const auctionStock = [
+  { id: 'golf-v', name: 'Volkswagen Golf V', category: 'Эконом', market: 480000 },
+  { id: 'focus-3', name: 'Ford Focus III', category: 'Эконом', market: 620000 },
+  { id: 'octavia-a7', name: 'Skoda Octavia A7', category: 'Эконом', market: 980000 },
+  { id: 'passat-b7', name: 'Volkswagen Passat B7', category: 'Бизнес', market: 1450000 },
+  { id: 'bmw-e60', name: 'BMW 525i E60', category: 'Бизнес', market: 1250000 },
+  { id: 'mercedes-w212', name: 'Mercedes-Benz E-Class W212', category: 'Бизнес', market: 1950000 },
+  { id: 'audi-a6', name: 'Audi A6 C7', category: 'Бизнес', market: 2150000 }
+];
+
+function roundMoney(value) {
+  return Math.max(1000, Math.round(value / 1000) * 1000);
+}
+
+function newAuctionLot() {
+  const vehicle = auctionStock[Math.floor(Math.random() * auctionStock.length)];
+  const condition = Math.round(24 + Math.random() * 69);
+  const engineCondition = Math.max(8, Math.min(98, condition + Math.round((Math.random() - .5) * 35)));
+  const bodyCondition = Math.max(8, Math.min(99, condition + Math.round((Math.random() - .5) * 28)));
+  const repairCost = roundMoney((100 - engineCondition) * 3200 + (100 - bodyCondition) * 1800);
+  const fees = roundMoney(vehicle.market * .025 + 12000);
+  const openingPrice = roundMoney(vehicle.market * (.16 + Math.random() * .14));
+  const botCeiling = roundMoney(Math.max(openingPrice + 10000, vehicle.market * (.66 + Math.random() * .08) - repairCost - fees));
+  return {
+    id: randomUUID(),
+    vehicleId: vehicle.id,
+    name: vehicle.name,
+    category: vehicle.category,
+    marketPrice: vehicle.market,
+    condition,
+    engineCondition,
+    bodyCondition,
+    repairCost,
+    fees,
+    openingPrice,
+    currentBid: openingPrice,
+    leader: 'auction-house',
+    leaderName: 'Аукционный дом',
+    botCeiling,
+    botName: ['АвтоТрейд', 'Север Моторс', 'Гараж 24', 'Профи Выкуп'][Math.floor(Math.random() * 4)],
+    endsAt: Date.now() + 120000,
+    createdAt: Date.now(),
+    status: 'open'
+  };
+}
+
+function currentAuction() {
+  if (!store.auction || (store.auction.status === 'open' && store.auction.endsAt < Date.now() && store.auction.leader === 'auction-house')) {
+    store.auction = newAuctionLot();
+    persist();
+  }
+  return store.auction;
+}
+
+function publicAuction(lot) {
+  if (!lot) return null;
+  const { botCeiling, ...safe } = lot;
+  return { ...safe, minNextBid: lot.currentBid + Math.max(5000, Math.round(lot.currentBid * .025)) };
+}
+
+async function handleHttp(req, res) {
+  const url = new URL(req.url, 'http://127.0.0.1');
+  if (req.method === 'GET' && url.pathname === '/health') {
+    return sendJson(res, 200, {
+      ok: true,
+      players: online.size,
+      capacity: MAX_PLAYERS,
+      accounts: store.users.length,
+      accountCapacity: MAX_ACCOUNTS
+    });
+  }
+
+  if (req.method === 'POST' && url.pathname === '/auth/register') {
+    let body;
+    try { body = await readJson(req); } catch { return sendJson(res, 400, { error: 'Некорректные данные запроса.' }); }
+    const username = cleanText(body.username, 20).toLowerCase();
+    const password = typeof body.password === 'string' ? body.password : '';
+    const displayName = cleanText(body.displayName, 28, username);
+    const companyName = cleanText(body.companyName, 36, 'Автосалон ' + (store.users.length + 1));
+    if (!/^[a-z0-9._-]{3,20}$/.test(username)) return sendJson(res, 400, { error: 'Логин: от 3 до 20 символов, латиница, цифры, точка, дефис или подчёркивание.' });
+    if (password.length < 8 || password.length > 128) return sendJson(res, 400, { error: 'Пароль должен содержать от 8 до 128 символов.' });
+    if (displayName.length < 2 || companyName.length < 2) return sendJson(res, 400, { error: 'Укажи имя игрока и название автосалона.' });
+    if (store.users.some(user => user.username === username)) return sendJson(res, 409, { error: 'Этот логин уже занят.' });
+    if (store.users.length >= MAX_ACCOUNTS) return sendJson(res, 409, { error: 'Все четыре автосалона уже заняты. Сейчас сессия рассчитана на четырёх владельцев.' });
+
+    const taken = new Set(store.users.map(user => user.dealershipSlot));
+    const dealershipSlot = [1, 2, 3, 4].find(slot => !taken.has(slot));
+    const salt = randomBytes(16).toString('hex');
+    const passwordHash = scryptSync(password, salt, 64).toString('hex');
+    const user = {
+      id: randomUUID(),
+      username,
+      displayName,
+      companyName,
+      dealershipSlot,
+      passwordSalt: salt,
+      passwordHash,
+      createdAt: new Date().toISOString(),
+      save: initialSave()
+    };
+    store.users.push(user);
+    const token = issueSession(user);
+    return sendJson(res, 201, { token, user: safeUser(user), capacity: MAX_PLAYERS });
+  }
+
+  if (req.method === 'POST' && url.pathname === '/auth/login') {
+    let body;
+    try { body = await readJson(req); } catch { return sendJson(res, 400, { error: 'Некорректные данные запроса.' }); }
+    const username = cleanText(body.username, 20).toLowerCase();
+    const password = typeof body.password === 'string' ? body.password : '';
+    const user = store.users.find(item => item.username === username);
+    if (!user || password.length > 128) return sendJson(res, 401, { error: 'Неверный логин или пароль.' });
+    const candidate = scryptSync(password, user.passwordSalt, 64);
+    const actual = Buffer.from(user.passwordHash, 'hex');
+    if (actual.length !== candidate.length || !timingSafeEqual(actual, candidate)) {
+      return sendJson(res, 401, { error: 'Неверный логин или пароль.' });
+    }
+    const token = issueSession(user);
+    return sendJson(res, 200, { token, user: safeUser(user), capacity: MAX_PLAYERS });
+  }
+
+  if (req.method === 'GET' && url.pathname === '/auth/me') {
+    const user = authUser(req);
+    return user ? sendJson(res, 200, { user: safeUser(user), capacity: MAX_PLAYERS })
+      : sendJson(res, 401, { error: 'Сессия истекла. Войди снова.' });
+  }
+
+  if (req.method === 'POST' && url.pathname === '/auth/logout') {
+    const user = authUser(req);
+    if (user) {
+      const header = req.headers.authorization || '';
+      const tokenHash = createHash('sha256').update(header.slice(7)).digest('hex');
+      store.sessions = store.sessions.filter(item => item.tokenHash !== tokenHash);
+      persist();
+    }
+    return sendJson(res, 200, { ok: true });
+  }
+
+  if (req.method === 'POST' && url.pathname === '/state') {
+    const user = authUser(req);
+    if (!user) return sendJson(res, 401, { error: 'Требуется вход в аккаунт.' });
+    let body;
+    try { body = await readJson(req); } catch { return sendJson(res, 400, { error: 'Некорректное сохранение.' }); }
+    user.save = normalizeSave(body.save, user.save || initialSave());
+    persist();
+    return sendJson(res, 200, { ok: true, savedAt: new Date().toISOString() });
+  }
+
+  if (req.method === 'GET' && url.pathname === '/auction/current') {
+    const user = authUser(req);
+    if (!user) return sendJson(res, 401, { error: 'Требуется вход в аккаунт.' });
+    return sendJson(res, 200, { auction: publicAuction(currentAuction()) });
+  }
+
+  if (req.method === 'POST' && url.pathname === '/auction/bid') {
+    const user = authUser(req);
+    if (!user) return sendJson(res, 401, { error: 'Требуется вход в аккаунт.' });
+    let body;
+    try { body = await readJson(req); } catch { return sendJson(res, 400, { error: 'Некорректная ставка.' }); }
+    const lot = currentAuction();
+    if (body.auctionId !== lot.id || lot.status !== 'open' || lot.endsAt <= Date.now()) {
+      return sendJson(res, 409, { error: 'Торги по этому лоту уже завершены.', auction: publicAuction(lot) });
+    }
+    const amount = Math.round(Number(body.amount));
+    const minBid = lot.currentBid + Math.max(5000, Math.round(lot.currentBid * .025));
+    if (!Number.isFinite(amount) || amount < minBid) return sendJson(res, 400, { error: 'Ставка ниже минимальной.', auction: publicAuction(lot) });
+    const cash = Number(user.save?.cash || 0);
+    if (amount > cash) return sendJson(res, 409, { error: 'На счёте недостаточно денег для такой ставки.' });
+
+    lot.currentBid = amount;
+    lot.leader = user.id;
+    lot.leaderName = user.companyName;
+
+    const botCanBid = amount < lot.botCeiling;
+    const botChoosesToBid = botCanBid && Math.random() < .72;
+    if (botChoosesToBid) {
+      lot.currentBid = Math.min(lot.botCeiling, amount + Math.max(5000, Math.round(amount * (.025 + Math.random() * .025))));
+      lot.leader = 'bot';
+      lot.leaderName = lot.botName;
+      lot.endsAt = Math.max(lot.endsAt, Date.now() + 18000);
+      persist();
+      return sendJson(res, 200, { ok: true, outbidByBot: true, auction: publicAuction(lot), message: lot.botName + ' перебили твою ставку.' });
+    }
+
+    lot.endsAt = Math.max(lot.endsAt, Date.now() + 12000);
+    persist();
+    return sendJson(res, 200, { ok: true, leading: true, auction: publicAuction(lot), message: 'Твоя ставка принята. Ты лидируешь.' });
+  }
+
+  if (req.method === 'POST' && url.pathname === '/auction/claim') {
+    const user = authUser(req);
+    if (!user) return sendJson(res, 401, { error: 'Требуется вход в аккаунт.' });
+    const lot = currentAuction();
+    if (lot.status !== 'open' || lot.endsAt > Date.now()) return sendJson(res, 409, { error: 'Торги ещё идут.' });
+    if (lot.leader !== user.id) return sendJson(res, 409, { error: 'Ты не выиграл этот аукцион.' });
+    const total = lot.currentBid + lot.fees;
+    if (Number(user.save?.cash || 0) < total) return sendJson(res, 409, { error: 'Не хватает денег на оплату ставки и сборов.' });
+    user.save.cash -= total;
+    user.save.dealCost = Number(user.save.dealCost || 0) + total;
+    user.save.ownedCars = Array.isArray(user.save.ownedCars) ? user.save.ownedCars : [];
+    user.save.ownedCars.push({
+      id: lot.vehicleId + '-' + randomUUID().slice(0, 8),
+      model: lot.name,
+      category: lot.category,
+      purchasePrice: lot.currentBid,
+      fees: lot.fees,
+      marketPrice: lot.marketPrice,
+      condition: lot.condition,
+      engineCondition: lot.engineCondition,
+      bodyCondition: lot.bodyCondition,
+      estimatedRepair: lot.repairCost,
+      purchasedAt: new Date().toISOString(),
+      source: 'auction'
+    });
+    lot.status = 'sold';
+    lot.winnerName = user.companyName;
+    lot.botCeiling = 0;
+    persist();
+    return sendJson(res, 200, { ok: true, paid: total, vehicle: user.save.ownedCars.at(-1), save: user.save, auction: publicAuction(lot) });
+  }
+
+  return sendJson(res, 404, { error: 'Not found' });
+}
 
 const server = http.createServer((req, res) => {
-  if (req.url === '/health') {
-    const body = JSON.stringify({ ok: true, players: players.size, capacity: MAX_PLAYERS });
-    res.writeHead(200, {
-      'content-type': 'application/json; charset=utf-8',
-      'content-length': Buffer.byteLength(body),
-      'cache-control': 'no-store'
-    });
-    res.end(body);
-    return;
-  }
-  res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
-  res.end('Not found');
+  Promise.resolve(handleHttp(req, res)).catch(error => {
+    process.stderr.write('AUTO_EMPIRE_HTTP_ERROR=' + error.message + '\n');
+    if (!res.headersSent) sendJson(res, 500, { error: 'Внутренняя ошибка сервера.' });
+    else res.end();
+  });
 });
 
-const wss = new WebSocketServer({
-  noServer: true,
-  maxPayload: 4096,
-  perMessageDeflate: false
-});
-
-server.on('upgrade', (req, socket, head) => {
-  let pathname = '/';
-  try {
-    pathname = new URL(req.url, 'http://127.0.0.1').pathname;
-  } catch {
-    socket.destroy();
-    return;
-  }
-  if (pathname !== '/ws/') {
-    socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
-    socket.destroy();
-    return;
-  }
-  wss.handleUpgrade(req, socket, head, ws => wss.emit('connection', ws, req));
-});
+const online = new Map();
+const sockets = new Map();
+const wss = new WebSocketServer({ noServer: true, maxPayload: 4096, perMessageDeflate: false });
 
 function send(ws, value) {
   if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(value));
@@ -58,9 +417,7 @@ function normalNumber(value, fallback = 0, min = -100, max = 100) {
   return Number.isFinite(number) ? Math.max(min, Math.min(max, number)) : fallback;
 }
 
-function normalizeState(input) {
-  const vehicleModel = ['sedan', 'hatch', 'truck'].includes(input.vehicleModel)
-    ? input.vehicleModel : 'sedan';
+function normalizePosition(input) {
   return {
     x: normalNumber(input.x),
     z: normalNumber(input.z),
@@ -69,43 +426,68 @@ function normalizeState(input) {
     carX: normalNumber(input.carX),
     carZ: normalNumber(input.carZ),
     carRotation: normalNumber(input.carRotation, 0, -Math.PI * 8, Math.PI * 8),
-    vehicleModel
+    vehicleModel: ['sedan', 'hatch', 'truck'].includes(input.vehicleModel) ? input.vehicleModel : 'sedan'
   };
 }
 
-wss.on('connection', ws => {
-  if (players.size >= MAX_PLAYERS) {
+server.on('upgrade', (req, socket, head) => {
+  let url;
+  try { url = new URL(req.url, 'http://127.0.0.1'); }
+  catch { socket.destroy(); return; }
+  if (url.pathname !== '/ws/') {
+    socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
+    socket.destroy();
+    return;
+  }
+  wss.handleUpgrade(req, socket, head, ws => wss.emit('connection', ws, url));
+});
+
+wss.on('connection', (ws, url) => {
+  const user = findUserByToken(url.searchParams.get('token') || '');
+  if (!user) {
+    send(ws, { type: 'unauthorized', message: 'Войди в аккаунт.' });
+    ws.close(1008, 'Unauthorized');
+    return;
+  }
+
+  const existing = online.get(user.id);
+  if (existing && existing !== ws) existing.close(1000, 'Reconnected from another tab');
+  if (!existing && online.size >= MAX_PLAYERS) {
     send(ws, { type: 'full', capacity: MAX_PLAYERS });
     ws.close(1013, 'Room is full');
     return;
   }
 
-  const id = randomUUID();
   const player = {
-    id,
-    name: 'Игрок ' + String(players.size + 1),
+    id: user.id,
+    name: user.displayName,
+    companyName: user.companyName,
+    dealershipSlot: user.dealershipSlot,
     state: {
-      x: 0, z: 0, rotation: 0,
-      inVehicle: false, carX: 0, carZ: 0,
-      carRotation: 0, vehicleModel: 'sedan'
+      x: -31 + (user.dealershipSlot - 1) * 2,
+      z: -16,
+      rotation: 0,
+      inVehicle: false,
+      carX: 0,
+      carZ: 0,
+      carRotation: 0,
+      vehicleModel: 'sedan'
     }
   };
-
-  players.set(id, player);
-  sockets.set(ws, id);
+  online.set(user.id, ws);
+  sockets.set(ws, player);
   ws.alive = true;
   ws.on('pong', () => { ws.alive = true; });
-
   send(ws, {
     type: 'welcome',
-    id,
+    id: user.id,
     maxPlayers: MAX_PLAYERS,
-    players: [...players.values()].filter(item => item.id !== id)
+    player: { id: user.id, name: user.displayName, companyName: user.companyName, dealershipSlot: user.dealershipSlot },
+    players: [...sockets.values()].filter(item => item.id !== user.id)
   });
 
   ws.messageWindowStart = Date.now();
   ws.messageCount = 0;
-
   ws.on('message', raw => {
     const now = Date.now();
     if (now - ws.messageWindowStart >= 1000) {
@@ -117,35 +499,25 @@ wss.on('connection', ws => {
       ws.close(1008, 'Rate limit');
       return;
     }
-
     let message;
-    try {
-      message = JSON.parse(raw.toString());
-    } catch {
-      return;
-    }
-    if (!message || message.type !== 'state' || !message.state || typeof message.state !== 'object') return;
-    player.state = normalizeState(message.state);
+    try { message = JSON.parse(raw.toString()); } catch { return; }
+    if (message?.type !== 'state' || !message.state || typeof message.state !== 'object') return;
+    player.state = normalizePosition(message.state);
   });
 
-  ws.on('close', () => {
-    const playerId = sockets.get(ws);
+  const remove = () => {
+    if (online.get(user.id) === ws) online.delete(user.id);
     sockets.delete(ws);
-    if (playerId) players.delete(playerId);
-  });
-
-  ws.on('error', () => {
-    const playerId = sockets.get(ws);
-    sockets.delete(ws);
-    if (playerId) players.delete(playerId);
-  });
+  };
+  ws.on('close', remove);
+  ws.on('error', remove);
 });
 
 const broadcast = setInterval(() => {
-  if (players.size === 0) return;
+  if (online.size === 0) return;
   const snapshot = JSON.stringify({
     type: 'snapshot',
-    players: [...players.values()]
+    players: [...sockets.values()]
   });
   for (const ws of wss.clients) {
     if (ws.readyState === WebSocket.OPEN) ws.send(snapshot);
@@ -173,7 +545,6 @@ function shutdown() {
 
 process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);
-
 server.listen(PORT, HOST, () => {
-  process.stdout.write('AUTO_EMPIRE_MULTIPLAYER_LISTENING=' + HOST + ':' + PORT + '\n');
+  process.stdout.write('AUTO_EMPIRE_MULTIPLAYER_LISTENING=' + HOST + ':' + PORT + ' CAPACITY=' + MAX_PLAYERS + '\n');
 });
