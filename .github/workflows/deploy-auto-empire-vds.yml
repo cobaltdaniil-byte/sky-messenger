@@ -5,6 +5,7 @@ on:
     paths:
       - "game/auto-empire/**"
       - "game-assets/auto-empire/**"
+      - "game-server/**"
       - ".github/workflows/deploy-auto-empire-vds.yml"
 permissions:
   contents: read
@@ -30,6 +31,8 @@ jobs:
           test -s game/auto-empire/main.js
           test -s game/auto-empire/styles.css
           node --check game/auto-empire/main.js
+          node --check game-server/server.js
+          test -s game-server/package.json
           test -n "${VPS_ROOT_PASSWORD:-}" || {
             echo "::error::VPS_ROOT_PASSWORD is not available from SKY repository secrets."
             exit 1
@@ -73,6 +76,7 @@ jobs:
             }
           done
           tar -C game/auto-empire -czf "$RUNNER_TEMP/auto-empire-game.tar.gz" .
+          tar -C game-server -czf "$RUNNER_TEMP/auto-empire-server.tar.gz" .
       - name: Upload the isolated game archive
         shell: bash
         run: |
@@ -86,6 +90,14 @@ jobs:
             -o ConnectTimeout=10 -o LogLevel=ERROR \
             "$RUNNER_TEMP/auto-empire-game.tar.gz" \
             "root@$VPS_HOST:/tmp/auto-empire-game.tar.gz"
+          sshpass -e scp -P "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            "$RUNNER_TEMP/auto-empire-server.tar.gz" \
+            "root@$VPS_HOST:/tmp/auto-empire-server.tar.gz"
       - name: Install the game and add only its Nginx path
         shell: bash
         run: |
@@ -221,6 +233,194 @@ jobs:
           grep -q 'Перекуп: Автоимперия' /tmp/auto-empire-local.html
           curl --noproxy '*' -kfsSL --max-time 15 --resolve panel.cobaltinc.ru:443:127.0.0.1 https://panel.cobaltinc.ru/game/main.js -o /dev/null
           echo "AUTO_EMPIRE_LOCAL_HTTPS_CHECK=ok"
+      - name: Install four-player backend and isolated game API route
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e ssh -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            "root@$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          ARCHIVE=/tmp/auto-empire-server.tar.gz
+          TARGET=/opt/auto-empire/server
+          STAGE=/opt/auto-empire/.server-stage
+          UNIT=/etc/systemd/system/auto-empire-game-server.service
+          test -s "$ARCHIVE"
+          command -v node >/dev/null
+          command -v npm >/dev/null
+          if ! id autoempire >/dev/null 2>&1; then
+            useradd --system --home-dir /var/lib/auto-empire --shell /usr/sbin/nologin autoempire
+          fi
+          install -d -o autoempire -g autoempire -m 0750 /var/lib/auto-empire
+          install -d -m 0755 /opt/auto-empire
+          rm -rf "$STAGE"
+          install -d -m 0755 "$STAGE"
+          tar -xzf "$ARCHIVE" -C "$STAGE"
+          test -s "$STAGE/server.js"
+          test -s "$STAGE/package.json"
+          node --check "$STAGE/server.js"
+          npm install --omit=dev --no-audit --no-fund --prefix "$STAGE"
+          touch "$STAGE/.auto-empire-backend-owned"
+          find "$STAGE" -type d -exec chmod 0755 {} +
+          find "$STAGE" -type f -exec chmod 0644 {} +
+          chown -R root:autoempire "$STAGE"
+          if [ -e "$TARGET" ]; then
+            test -f "$TARGET/.auto-empire-backend-owned" || {
+              echo "Refusing to overwrite an unmarked backend path: $TARGET" >&2
+              exit 1
+            }
+            rm -rf "$TARGET"
+          fi
+          mv "$STAGE" "$TARGET"
+          chown -R root:autoempire "$TARGET"
+          rm -f "$ARCHIVE"
+          NODE_BIN="$(command -v node)"
+          cat > "$UNIT" <<SERVICE
+          [Unit]
+          Description=Auto Empire four-player game backend
+          Wants=network-online.target
+          After=network-online.target
+
+          [Service]
+          Type=simple
+          User=autoempire
+          Group=autoempire
+          WorkingDirectory=$TARGET
+          Environment=NODE_ENV=production
+          Environment=PORT=30150
+          Environment=DATA_FILE=/var/lib/auto-empire/state.json
+          ExecStart=$NODE_BIN server.js
+          Restart=on-failure
+          RestartSec=3
+          TimeoutStopSec=15
+          NoNewPrivileges=true
+          PrivateTmp=true
+          ProtectSystem=strict
+          ProtectHome=true
+          ProtectKernelTunables=true
+          ProtectKernelModules=true
+          ProtectControlGroups=true
+          RestrictSUIDSGID=true
+          ReadWritePaths=/var/lib/auto-empire
+
+          [Install]
+          WantedBy=multi-user.target
+          SERVICE
+          chmod 0644 "$UNIT"
+          systemctl daemon-reload
+          systemctl enable --now auto-empire-game-server.service
+          systemctl restart auto-empire-game-server.service
+          for _ in $(seq 1 20); do
+            if systemctl is-active --quiet auto-empire-game-server.service && curl -fsS --max-time 2 http://127.0.0.1:30150/health -o /tmp/auto-empire-health.json; then
+              break
+            fi
+            sleep 1
+          done
+          systemctl is-active --quiet auto-empire-game-server.service
+          python3 - <<'PY'
+          from pathlib import Path
+          import re, shutil, subprocess, sys, time
+          roots = [Path('/etc/nginx/sites-enabled'), Path('/etc/nginx/conf.d')]
+          candidates = []
+          for root in roots:
+              if root.exists():
+                  for p in root.iterdir():
+                      try:
+                          real = p.resolve(strict=True)
+                          if real.is_file() and real not in candidates:
+                              candidates.append(real)
+                      except OSError:
+                          pass
+          def matching_close(text, opening):
+              depth = 0
+              quote = None
+              escaped = False
+              comment = False
+              for i in range(opening, len(text)):
+                  ch = text[i]
+                  if comment:
+                      if ch == '\n': comment = False
+                      continue
+                  if quote:
+                      if escaped: escaped = False
+                      elif ch == '\\': escaped = True
+                      elif ch == quote: quote = None
+                      continue
+                  if ch == '#': comment = True
+                  elif ch in ('"', "'"): quote = ch
+                  elif ch == '{': depth += 1
+                  elif ch == '}':
+                      depth -= 1
+                      if depth == 0: return i
+              return -1
+          matches = []
+          for file in candidates:
+              try: text = file.read_text()
+              except (OSError, UnicodeError): continue
+              for m in re.finditer(r'\bserver\s*\{', text):
+                  close = matching_close(text, m.end()-1)
+                  if close < 0: continue
+                  block = text[m.end():close]
+                  names = re.findall(r'\bserver_name\s+([^;]+);', block)
+                  listens = re.findall(r'\blisten\s+([^;]+);', block)
+                  exact = any('panel.cobaltinc.ru' in n.split() for n in names)
+                  tls = any('443' in v for v in listens)
+                  if exact and tls: matches.append((file, text, close, block))
+          if len(matches) != 1:
+              sys.stderr.write(f'Expected exactly one TLS server block for panel.cobaltinc.ru; found {len(matches)}. Nginx was not changed.\n')
+              sys.exit(1)
+          file, original, close, block = matches[0]
+          if 'AUTO-EMPIRE-API-LOCATION' in original:
+              print('AUTO_EMPIRE_API_NGINX_ROUTE=already-installed')
+              sys.exit(0)
+          if re.search(r'location\s+(?:\^~\s+)?/game-api/', block):
+              sys.stderr.write('An unmanaged /game-api/ Nginx location already exists; refusing to replace it.\n')
+              sys.exit(1)
+          snippet = '''
+              # AUTO-EMPIRE-API-LOCATION
+              location ^~ /game-api/ {
+                  proxy_pass http://127.0.0.1:30150/;
+                  proxy_http_version 1.1;
+                  proxy_set_header Upgrade $http_upgrade;
+                  proxy_set_header Connection "upgrade";
+                  proxy_set_header Host $host;
+                  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+                  proxy_read_timeout 75s;
+                  proxy_send_timeout 75s;
+              }
+              # END AUTO-EMPIRE-API-LOCATION
+          '''
+          backup_dir = Path('/var/backups/auto-empire-nginx')
+          backup_dir.mkdir(parents=True, exist_ok=True)
+          backup = backup_dir / (file.name + '.' + str(int(time.time())) + '.api.bak')
+          shutil.copy2(file, backup)
+          updated = original[:close] + snippet + original[close:]
+          file.write_text(updated)
+          test = subprocess.run(['nginx','-t'], text=True, capture_output=True)
+          if test.returncode:
+              shutil.copy2(backup, file)
+              subprocess.run(['nginx','-t'], text=True, capture_output=True)
+              sys.stderr.write('Nginx API route test failed; original configuration restored.\n' + test.stderr[-3000:])
+              sys.exit(1)
+          reload_result = subprocess.run(['systemctl','reload','nginx'], text=True, capture_output=True)
+          if reload_result.returncode:
+              shutil.copy2(backup, file)
+              subprocess.run(['nginx','-t'], text=True, capture_output=True)
+              sys.stderr.write('Nginx reload failed; original configuration restored.\n' + reload_result.stderr[-3000:])
+              sys.exit(1)
+          print('AUTO_EMPIRE_API_NGINX_ROUTE=installed')
+          print('NGINX_CONFIG_TEST=ok')
+          print('NGINX_RELOAD=ok')
+          PY
+          curl --noproxy '*' -kfsSL --max-time 15 --resolve panel.cobaltinc.ru:443:127.0.0.1 https://panel.cobaltinc.ru/game-api/health -o /tmp/auto-empire-public-health.json
+          grep -q '"capacity":4' /tmp/auto-empire-public-health.json
+          echo "AUTO_EMPIRE_BACKEND_HEALTH=ok"
+          echo "AUTO_EMPIRE_SESSION_CAPACITY=4"
           REMOTE
       - name: Verify the public browser game URL
         shell: bash
@@ -229,6 +429,10 @@ jobs:
           curl --noproxy '*' -4 -fsSL --max-time 25 https://panel.cobaltinc.ru/game/ -o "$RUNNER_TEMP/auto-empire-public.html"
           grep -q 'Перекуп: Автоимперия' "$RUNNER_TEMP/auto-empire-public.html"
           curl --noproxy '*' -4 -fsSL --max-time 25 https://panel.cobaltinc.ru/game/main.js -o /dev/null
+          curl --noproxy '*' -4 -fsSL --max-time 25 https://panel.cobaltinc.ru/game-api/health -o "$RUNNER_TEMP/auto-empire-health.json"
+          grep -q '"capacity":4' "$RUNNER_TEMP/auto-empire-health.json"
+          grep -q '"accountCapacity":4' "$RUNNER_TEMP/auto-empire-health.json"
+          echo "AUTO_EMPIRE_PUBLIC_API_CHECK=ok"
           assets=(
             dealership.glb workshop.glb market.glb scrapyard.glb
             bus-stop.glb streetlight.glb tree.glb shrubs.glb
