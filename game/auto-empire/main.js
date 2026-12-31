@@ -116,6 +116,7 @@ const state = {
   staffAutomation: {procurement:true,service:true,sales:true,logistics:true,finance:true},
   staffAutomationNextAt: {},
   staffLog: [],
+  staffInbox: [],
   staffRevision: 0,
   scrapyardRevision: 0,
   ownedCarId: 'vw-golf-r-mk6',
@@ -155,7 +156,7 @@ function savedState(){
     companyXp:state.companyXp,companyLevel:state.companyLevel,dealershipLevel:state.dealershipLevel,
     ownedCars:state.ownedCars,staff:state.staff,
     staffAutomation:state.staffAutomation,staffAutomationNextAt:state.staffAutomationNextAt,
-    staffLog:state.staffLog,staffRevision:state.staffRevision||0,
+    staffLog:state.staffLog,staffInbox:state.staffInbox||[],staffRevision:state.staffRevision||0,
     scrapyardRevision:state.scrapyardRevision||0,
     activeInventoryId:state.activeInventoryId,
     activeVehicleData:state.activeVehicleData
@@ -192,17 +193,20 @@ async function syncStaffOperations(){
   if(!accountProfile||staffSyncBusy)return false;
   staffSyncBusy=true;
   try{
+    const knownPending=new Set((state.staffInbox||[]).filter(item=>item.status==='pending').map(item=>item.id));
     const response=await apiRequest('/staff/status');
     const revision=Math.max(0,Number(response.revision)||0);
     if(revision<=Number(state.staffRevision||0))return false;
     const remote=response.save||{};
     state.staffRevision=revision;
-    for(const key of ['cash','ownedCars','totalProfit','sales','companyXp','companyLevel','dealershipLevel','staff','staffLog','staffAutomation','staffAutomationNextAt']){
+    for(const key of ['cash','ownedCars','totalProfit','sales','companyXp','companyLevel','dealershipLevel','staff','staffLog','staffInbox','staffAutomation','staffAutomationNextAt']){
       if(remote[key]!==undefined)state[key]=remote[key];
     }
     refreshCompanyLevel(false);
     refreshStaffFleetDisplay();
     updateHud();
+    const hasNewPending=(state.staffInbox||[]).some(item=>item.status==='pending'&&!knownPending.has(item.id));
+    renderSmsPanel(hasNewPending);renderActivityFeed();
     try{localStorage.setItem(SAVE_KEY,JSON.stringify(savedState()));}catch{}
     return true;
   }catch(error){
@@ -241,6 +245,7 @@ function applyAccountSave(user){
   if(!state.staffAutomation)state.staffAutomation={procurement:true,service:true,sales:true,logistics:true,finance:true};
   if(!state.staffAutomationNextAt)state.staffAutomationNextAt={};
   if(!Array.isArray(state.staffLog))state.staffLog=[];
+  if(!Array.isArray(state.staffInbox))state.staffInbox=[];
   state.currentVehicle=null;
   state.inVehicle=false;
   state.ownedCars=Array.isArray(state.ownedCars)?state.ownedCars:[];
@@ -1414,7 +1419,7 @@ function openPersonnel(){
         const progress=level>=staffLevelThresholds.length?100:Math.max(0,Math.min(100,(employee.xp-base)/(next-base)*100));
         const trainingCost=7000+level*3500;
         const canPromote=level>=3&&(state.companyLevel||1)>=4;
-        return '<article class="staff-card"><div class="staff-card-head"><div><div class="eyebrow">'+(employee.isHead?'РУКОВОДИТЕЛЬ ОТДЕЛА':'СПЕЦИАЛИСТ')+' · НАВЫК '+employee.skill+'/3</div><h4>'+escapeStaffText(employee.name)+'</h4><div class="muted">'+escapeStaffText(employee.trait)+'</div></div><strong class="staff-level">УР. '+level+'</strong></div><div class="level-track"><i style="width:'+progress+'%"></i></div><div class="staff-xp">'+(level>=staffLevelThresholds.length?'МАКСИМАЛЬНЫЙ УРОВЕНЬ':employee.xp+' / '+next+' XP')+'</div><label class="staff-select-label">Отдел<select class="field" data-staff-department="'+employee.id+'">'+staffOptions(employee.department)+'</select></label><div class="staff-actions"><button class="btn secondary" data-train-staff="'+employee.id+'" '+(state.cash<trainingCost||level>=staffLevelThresholds.length?'disabled':'')+'>Обучить · '+money(trainingCost)+'</button><button class="btn '+(employee.isHead?'secondary':'')+'" data-head-staff="'+employee.id+'" '+(!employee.isHead&&!canPromote?'disabled':'')+'>'+(employee.isHead?'Снять с должности':'Назначить руководителем')+'</button></div>'+(employee.isHead?'<div class="staff-bonus">Руководитель получает на 20% больше опыта.</div>':'')+'</article>';
+        return '<article class="staff-card"><div class="staff-card-head"><div><div class="eyebrow">'+(employee.isHead?'РУКОВОДИТЕЛЬ ОТДЕЛА':'СПЕЦИАЛИСТ')+' · НАВЫК '+employee.skill+'/3</div><h4>'+escapeStaffText(employee.name)+'</h4><div class="muted">'+escapeStaffText(employee.trait)+'</div></div><strong class="staff-level">УР. '+level+'</strong></div><div class="level-track"><i style="width:'+progress+'%"></i></div><div class="staff-xp">'+(level>=staffLevelThresholds.length?'МАКСИМАЛЬНЫЙ УРОВЕНЬ':employee.xp+' / '+next+' XP')+'</div><label class="staff-select-label">Отдел<select class="field" data-staff-department="'+employee.id+'">'+staffOptions(employee.department)+'</select></label><div class="staff-actions"><button class="btn secondary" data-train-staff="'+employee.id+'" '+(state.cash<trainingCost||level>=staffLevelThresholds.length?'disabled':'')+'>Обучить · '+money(trainingCost)+'</button><button class="btn '+(employee.isHead?'secondary':'')+'" data-head-staff="'+employee.id+'" '+(!employee.isHead&&!canPromote?'disabled':'')+'>'+(employee.isHead?'Снять с должности':'Назначить руководителем')+'</button><button class="btn danger" data-dismiss-staff="'+employee.id+'">Уволить</button></div>'+(employee.isHead?'<div class="staff-bonus">Руководитель получает на 20% больше опыта.</div>':'')+'</article>';
       }).join(''):'<div class="staff-empty">В отделе пока нет сотрудников. Найми специалиста ниже.</div>';
       return '<section class="department-card"><div class="department-head"><div><div class="eyebrow">ОТДЕЛ</div><h3>'+dep.name+'</h3><p>'+dep.desc+'</p></div><div class="department-efficiency">'+efficiency.toFixed(1)+'<small>эффект</small></div></div>'+(head?'<div class="department-manager">Руководитель: <strong>'+escapeStaffText(head.name)+'</strong></div>':'<div class="department-manager muted">Руководитель пока не назначен</div>')+employees+'</section>';
     }).join('');
@@ -1463,6 +1468,24 @@ function openPersonnel(){
       if((state.companyLevel||1)<4||staffLevel(employee.xp)<3){showToast('Для назначения руководителем нужен 4-й уровень компании и 3-й уровень специалиста.');return;}
       for(const colleague of state.staff)if(colleague.department===employee.department)colleague.isHead=false;
       employee.isHead=true;save();render();showToast(employee.name+' назначен руководителем отдела «'+departmentName(employee.department)+'».');
+    });
+    root.querySelectorAll('[data-dismiss-staff]').forEach(button=>button.onclick=async()=>{
+      await syncStaffOperations();
+      const employee=state.staff.find(item=>item.id===button.dataset.dismissStaff);
+      if(!employee)return;
+      if(!confirm('Уволить '+employee.name+'? Сотрудник покинет компанию, его опыт и должность не сохранятся.'))return;
+      try{
+        const result=await apiRequest('/staff/dismiss',{method:'POST',body:JSON.stringify({employeeId:employee.id})});
+        const remote=result.save||{};
+        state.staff=Array.isArray(remote.staff)?remote.staff:[];
+        state.staffLog=Array.isArray(remote.staffLog)?remote.staffLog:state.staffLog;
+        state.staffInbox=Array.isArray(remote.staffInbox)?remote.staffInbox:state.staffInbox;
+        state.staffRevision=Math.max(0,Number(result.revision)||state.staffRevision);
+        normalizeStaffRoster();
+        try{localStorage.setItem(SAVE_KEY,JSON.stringify(savedState()));}catch{}
+        updateHud();renderSmsPanel();render();
+        showToast(employee.name+' уволен из компании.');
+      }catch(error){showToast('Не удалось уволить сотрудника: '+error.message);}
     });
     root.querySelectorAll('[data-staff-department]').forEach(select=>select.onchange=async()=>{
       await syncStaffOperations();
