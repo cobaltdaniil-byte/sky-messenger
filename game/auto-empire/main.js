@@ -70,8 +70,8 @@ function mountAsset(file, parent, options = {}) {
     model.position.set(-center.x * scale, -bounds.min.y * scale, -center.z * scale);
     model.traverse(node => {
       if (node.isMesh) {
-        node.castShadow = false;
-        node.receiveShadow = false;
+        node.castShadow = options.castShadow === true;
+        node.receiveShadow = options.receiveShadow === true;
         node.frustumCulled = true;
       }
     });
@@ -273,13 +273,12 @@ const scene=new THREE.Scene();
 scene.background=new THREE.Color(0x9fc3d0);
 scene.fog=new THREE.Fog(0x9fc3d0,105,245);
 const camera=new THREE.PerspectiveCamera(62,innerWidth/innerHeight,.1,340);
-const renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:'high-performance'});
-let renderScale=Math.min(devicePixelRatio||1,1.2);
+const renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'});
+let renderScale=Math.min(devicePixelRatio||1,1.55);
 renderer.setPixelRatio(renderScale);
 renderer.setSize(innerWidth,innerHeight);
-// Shadow maps on every detailed showroom/vehicle mesh were the main GPU bottleneck.
-// Keep the full PBR materials and direct lighting, but remove the costly global shadow pass.
-renderer.shadowMap.enabled=false;
+renderer.shadowMap.enabled=true;
+renderer.shadowMap.type=THREE.PCFSoftShadowMap;
 renderer.shadowMap.autoUpdate=false;
 let fpsFrames=0,lastFpsSample=performance.now();
 function adaptRenderQuality(){
@@ -287,21 +286,25 @@ function adaptRenderQuality(){
   const now=performance.now();
   if(now-lastFpsSample<3000)return;
   const fps=fpsFrames*1000/(now-lastFpsSample);
-  const target=Math.min(devicePixelRatio||1,1.2);
-  if(fps<42&&renderScale>.82){renderScale=Math.max(.82,renderScale-.12);renderer.setPixelRatio(renderScale);}
-  else if(fps>57&&renderScale<target){renderScale=Math.min(target,renderScale+.06);renderer.setPixelRatio(renderScale);}
+  const target=Math.min(devicePixelRatio||1,1.55);
+  if(fps<35&&renderScale>.9){renderScale=Math.max(.9,renderScale-.1);renderer.setPixelRatio(renderScale);}
+  else if(fps>56&&renderScale<target){renderScale=Math.min(target,renderScale+.05);renderer.setPixelRatio(renderScale);}
   fpsFrames=0;lastFpsSample=now;
 }
 renderer.outputColorSpace=THREE.SRGBColorSpace;
 renderer.toneMapping=THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure=1.0;
 root.appendChild(renderer.domElement);
-scene.add(new THREE.HemisphereLight(0xe5f4ff,0x62685d,1.45));
-scene.add(new THREE.AmbientLight(0xffffff,0.28));
-const sun=new THREE.DirectionalLight(0xffe2bd,2.7);
-sun.position.set(-45,70,30);sun.castShadow=false;sun.intensity=2.35;
-sun.shadow.camera.left=-90;sun.shadow.camera.right=90;sun.shadow.camera.top=90;sun.shadow.camera.bottom=-90;
-sun.shadow.bias=-.0002;scene.add(sun);
+scene.add(new THREE.HemisphereLight(0xe5f4ff,0x62685d,1.35));
+scene.add(new THREE.AmbientLight(0xffffff,0.22));
+const sun=new THREE.DirectionalLight(0xffe2bd,2.55);
+sun.position.set(-45,70,30);sun.castShadow=true;
+sun.shadow.mapSize.set(2048,2048);
+sun.shadow.camera.left=-175;sun.shadow.camera.right=175;sun.shadow.camera.top=105;sun.shadow.camera.bottom=-105;
+sun.shadow.camera.near=.5;sun.shadow.camera.far=280;
+sun.shadow.radius=2.5;
+sun.shadow.bias=-.00015;sun.shadow.normalBias=.025;scene.add(sun);
+let shadowRefreshClock=0;
 
 function mat(color,rough=.8,metal=0){return new THREE.MeshStandardMaterial({color,roughness:rough,metalness:metal});}
 function surfaceTexture(base,kind) {
@@ -334,7 +337,7 @@ const materials={
   glass:new THREE.MeshPhysicalMaterial({color:0x55717a,roughness:.16,metalness:.12,transparent:true,opacity:.9}),
   wood:mat(0x80674a),roof:mat(0x39464a),leaf:mat(0x536d50),trunk:mat(0x5c4a38),yellow:mat(0xd5a64f),lime:mat(0xc8ed78)
 };
-function box(parent,x,y,z,w,h,d,material,opts={}){const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),material);m.position.set(x,y,z);m.castShadow=opts.cast===true;m.receiveShadow=false;parent.add(m);return m;}
+function box(parent,x,y,z,w,h,d,material,opts={}){const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),material);m.position.set(x,y,z);m.castShadow=opts.cast===true;m.receiveShadow=opts.receive===true;parent.add(m);return m;}
 function cylinder(parent,x,y,z,r,h,material,segments=12){const m=new THREE.Mesh(new THREE.CylinderGeometry(r,r,h,segments),material);m.position.set(x,y,z);m.castShadow=false;m.receiveShadow=false;parent.add(m);return m;}
 function labelTexture(text,bg='#1e3031',fg='#d8f09c'){
   const c=document.createElement('canvas');c.width=512;c.height=128;const ctx=c.getContext('2d');
@@ -347,11 +350,11 @@ function sign(parent,text,x,y,z,w=8,h=1.3,bg='#1e3031',fg='#d8f09c'){
 }
 function makeBuilding(x,z,w,d,height,wallColor,roofColor,name,assetFile,rotationY=0){
   const g=new THREE.Group();g.position.set(x,0,z);scene.add(g);
-  mountAsset(assetFile,g,{width:w,depth:d,rotationY});
+  mountAsset(assetFile,g,{width:w,depth:d,rotationY,castShadow:true,receiveShadow:true});
   return g;
 }
 
-const ground=box(scene,0,-.55,0,360,1,320,materials.grass,{cast:false});
+const ground=box(scene,0,-.55,0,360,1,320,materials.grass,{cast:false,receive:true});
 const roadMat=materials.road;
 // Удлинённый проспект на 300 метров: две полосы, широкие тротуары и никаких перекрёстков.
 box(scene,0,-.015,0,310,.14,15.2,roadMat,{cast:false});
@@ -369,30 +372,40 @@ for(let x=-150;x<=150;x+=4){
   box(scene,x,.115,9.55,.055,.025,3.8,materials.white,{cast:false});
 }
 const dealershipLayouts=[
-  {slot:1,x:-105,z:-30,side:'north',spawnX:-108,spawnZ:-18.5,yaw:0},
-  {slot:2,x:-35,z:-30,side:'north',spawnX:-38,spawnZ:-18.5,yaw:0},
-  {slot:3,x:35,z:30,side:'south',spawnX:38,spawnZ:18.5,yaw:Math.PI},
-  {slot:4,x:105,z:30,side:'south',spawnX:102,spawnZ:18.5,yaw:Math.PI}
+  {slot:1,x:-105,z:-30,side:'north',spawnX:-105,spawnZ:-18.5,yaw:0},
+  {slot:2,x:-35,z:-30,side:'north',spawnX:-35,spawnZ:-18.5,yaw:0},
+  {slot:3,x:35,z:30,side:'south',spawnX:35,spawnZ:18.5,yaw:Math.PI},
+  {slot:4,x:105,z:30,side:'south',spawnX:105,spawnZ:18.5,yaw:Math.PI}
 ];
 const dealershipBuildings=[];
 function dealershipFront(layout){return layout.side==='north'?6.65:-6.65;}
 function addDealershipFacade(building,layout){
   const dir=layout.side==='north'?1:-1;
   const front=dealershipFront(layout);
-  box(building,0,.36,front,19.5,.72,.42,materials.dark);
+  box(building,-5.35,.36,front,8.8,.72,.42,materials.dark);
+  box(building,5.35,.36,front,8.8,.72,.42,materials.dark);
+  box(building,0,.09,front,2.05,.18,.54,materials.dark);
   box(building,0,3.66,front,19.5,.28,.48,materials.roof);
   for(const x of [-8.7,-4.35,4.35,8.7]){
     box(building,x,2.03,front+dir*.17,.18,2.65,.2,materials.white);
     box(building,x,2.03,front+dir*.3,.095,2.42,.06,materials.dark);
   }
-  for(const x of [-6.5,-2.2,2.2,6.5]){
-    box(building,x,2.05,front+dir*.12,3.75,2.45,.10,materials.glass,{cast:false});
-    box(building,x,3.32,front+dir*.2,3.86,.13,.18,materials.white);
-    box(building,x,.8,front+dir*.2,3.86,.13,.18,materials.white);
+  for(const x of [-6.7,-2.8,2.8,6.7]){
+    box(building,x,2.05,front+dir*.12,3.15,2.45,.10,materials.glass,{cast:false});
+    box(building,x,3.32,front+dir*.2,3.22,.13,.18,materials.white);
+    box(building,x,.8,front+dir*.2,3.22,.13,.18,materials.white);
   }
-  box(building,0,1.86,front+dir*.32,1.7,2.95,.18,materials.dark);
-  box(building,0,1.91,front+dir*.44,1.35,2.58,.08,materials.glass,{cast:false});
-  box(building,.62,1.9,front+dir*.49,.035,2.48,.045,materials.white,{cast:false});
+  // The door is swung open; the centre remains a walkable portal.
+  const door=new THREE.Group();
+  door.position.set(.92,0,front+dir*.43);
+  box(door,-.78,1.88,0,1.55,2.56,.075,materials.glass,{cast:false});
+  box(door,-.12,1.9,-.055,.035,.16,.035,materials.yellow,{cast:false});
+  door.rotation.y=dir*.86;
+  building.add(door);
+  for(const x of [-1.12,1.12]){
+    box(building,x,1.9,front+dir*.44,.12,3.0,.22,materials.dark);
+    box(building,x,3.42,front+dir*.44,.16,.16,.3,materials.lime,{cast:false});
+  }
   box(building,0,3.58,front+dir*.44,20,.16,.72,materials.roof);
   box(building,0,3.96,front+dir*1.03,17,.22,2.25,materials.dark);
   box(building,0,4.12,front+dir*1.04,16.3,.09,1.95,materials.lime,{cast:false});
@@ -421,6 +434,7 @@ function addDealershipFacade(building,layout){
 function makeDealership(layout){
   const building=makeBuilding(layout.x,layout.z,19,12,6.2,0xc0ad8e,0x46534c,'АВТОСАЛОН','dealership.glb',layout.side==='north'?Math.PI:0);
   addDealershipFacade(building,layout);
+  building.traverse(node=>{if(node.isMesh){node.castShadow=true;node.receiveShadow=false;}});
   building.userData.layout=layout;
   const dir=layout.side==='north'?1:-1;
   const apronZ=layout.z+dir*10.8;
@@ -599,10 +613,13 @@ function applyDealershipLevel(level){
     }
   }
   if(level>=6){
-    box(group,0,7.02,0,13,.22,8,materials.dark);
-    box(group,0,7.52,0,12.5,.78,7.5,materials.glass,{cast:false});
-    for(const x of [-6,0,6])box(group,x,7.52,0,.12,.9,7.6,mat(accent,.35,.4));
-    sign(group,(accountProfile?.companyTag?accountProfile.companyTag+' · ':'')+(accountProfile?.companyName||'AUTO EMPIRE'),0,8.0,3.82,12,.72,'#101d22','#e5f1c8');
+    box(group,0,5.35,front+dir*3.85,18.4,.2,4.5,materials.dark);
+    box(group,0,5.48,front+dir*6.05,18.2,.11,.32,mat(accent,.32,.45));
+    for(const x of [-8.6,8.6]){
+      box(group,x,2.7,front+dir*4.1,.22,4.9,.22,materials.dark);
+      box(group,x,4.9,front+dir*4.15,.42,.12,.42,mat(accent,.28,.5));
+    }
+    sign(group,(accountProfile?.companyTag?accountProfile.companyTag+' · ':'')+(accountProfile?.companyName||'AUTO EMPIRE'),0,6.15,front+dir*5.95,15,.78,'#101d22','#e5f1c8');
   }
   building.userData.level=level;
 }
@@ -639,7 +656,7 @@ function makeCar(def){
     id:def.id,name:def.name,type:def.body,width:def.width*1.2,length:def.length*1.2,
     wheels:[],wheelRadius:def.wheelRadius||.36,speed:0,asset:def.asset
   };
-  mountAsset(def.asset,g,{width:def.width*1.2,depth:def.length*1.2,rotationY:def.rotationY}).then(model=>{
+  mountAsset(def.asset,g,{width:def.width*1.2,depth:def.length*1.2,rotationY:def.rotationY,castShadow:true}).then(model=>{
     if(!model)return;
     // Rotate complete wheel pivot groups, never individual rim/tyre meshes.
     // On the Golf GLB these are WHEEL_LF/RF/LR/RR with their axle on local X.
@@ -722,9 +739,7 @@ function createMarketOffer(template,slot,initial=false){
     marketValue:Math.round(template.resale*(1.02+Math.random()*.14)),
     x:slot.x,z:slot.z,slotKey:slot.x+':'+slot.z
   };
-  offer.vehicle=makeCar(offer);
-  offer.vehicle.position.set(offer.x,.15,offer.z);
-  scene.add(offer.vehicle);
+  offer.vehicle=null;
   marketOffers.push(offer);
   cars.push(offer);
   return offer;
@@ -748,13 +763,18 @@ function scheduleMarketRestock(){
 let marketVisibilityClock=0;
 function updateMarketVisibility(dt){
   marketVisibilityClock+=dt;
-  if(marketVisibilityClock<.45)return;
+  if(marketVisibilityClock<.35)return;
   marketVisibilityClock=0;
   const p=playerPosition();
   for(const offer of marketOffers){
     const dx=offer.x-p.x,dz=offer.z-p.z;
-    const visible=dx*dx+dz*dz<190*190;
-    if(offer.vehicle.visible!==visible)offer.vehicle.visible=visible;
+    const near=dx*dx+dz*dz<82*82;
+    if(near&&!offer.vehicle){
+      offer.vehicle=makeCar(offer);
+      offer.vehicle.position.set(offer.x,.15,offer.z);
+      scene.add(offer.vehicle);
+    }
+    if(offer.vehicle)offer.vehicle.visible=near;
   }
 }
 for(let i=0;i<marketSlots.length;i++)createMarketOffer(carCatalogue[i%carCatalogue.length],marketSlots[i],i<carCatalogue.length);
@@ -959,7 +979,9 @@ function modal(title,subtitle,body,actions=[]){
 }
 function buyFirstCar(def,close){
   if(state.carOwned||state.cash<def.price){showToast('Не хватает денег или сначала заверши текущую сделку');return;}
-  const car=def.vehicle;
+  if(def.vehicle)scene.remove(def.vehicle);
+  const car=makeCar(def);
+  scene.add(car);
   state.cash-=def.price;
   state.dealCost=def.price;
   state.carOwned=true;state.carSold=false;state.carListed=false;state.customerReady=false;
@@ -1390,9 +1412,23 @@ document.addEventListener('mousemove',e=>{if(!locked||modalRoot.childElementCoun
 document.getElementById('garage-button').onclick=()=>openGarage();
 document.getElementById('sound-toggle').onclick=()=>{state.muted=!state.muted;document.getElementById('sound-toggle').textContent=state.muted?'×':'♫';showToast(state.muted?'Звук выключен':'Звук включён');};
 
+function dealershipWallColliders(layout){
+  const dir=layout.side==='north'?1:-1;
+  const frontZ=layout.z+dir*6.45;
+  const backZ=layout.z-dir*6.45;
+  return [
+    {x:layout.x-9.45,z:layout.z,w:.9,d:13},
+    {x:layout.x+9.45,z:layout.z,w:.9,d:13},
+    {x:layout.x,z:backZ,w:19,d:.9},
+    {x:layout.x-5.25,z:frontZ,w:8.5,d:.9},
+    {x:layout.x+5.25,z:frontZ,w:8.5,d:.9}
+  ];
+}
 const obstacles=[
-  ...dealershipLayouts.map(item=>({x:item.x,z:item.z,w:19,d:13})),
-  {x:-153,z:78,w:20,d:13},{x:153,z:78,w:18,d:13},...marketHalls.map(h=>({x:h.x,z:h.z,w:23,d:12})),{x:0,z:130,w:30,d:25}
+  ...dealershipLayouts.flatMap(dealershipWallColliders),
+  {x:-153,z:78,w:20,d:13},{x:153,z:78,w:18,d:13},
+  ...marketHalls.map(h=>({x:h.x,z:h.z,w:23,d:12})),
+  {x:0,z:130,w:30,d:25}
 ];
 function movePlayer(dt){
   const forward=(keys.KeyW||keys.ArrowUp?1:0)-(keys.KeyS||keys.ArrowDown?1:0);
@@ -1527,6 +1563,8 @@ function animate(){
   updatePedestrianTraffic(dt);
   updateMarketVisibility(dt);
   adaptRenderQuality();
+  shadowRefreshClock+=dt;
+  if(shadowRefreshClock>=.33){sun.shadow.needsUpdate=true;shadowRefreshClock=0;}
   for(const actor of remoteActors.values())animateHumanoid(actor,dt,!!actor.userData.moving);
   networkSyncClock+=dt;
   if(networkSyncClock>=.1){networkSyncClock=0;sendMultiplayerState();}
