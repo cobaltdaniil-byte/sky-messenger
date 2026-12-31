@@ -694,6 +694,26 @@ for(const item of cityBuses){
   item.mesh.position.set(item.x,0,item.z);
   if(item.direction<0)item.mesh.rotation.y=Math.PI;
 }
+function busStaffConflict(item,lookAhead=4.8){
+  const busVx=item.direction*item.speed;
+  for(const route of staffVehicleRoutes.values()){
+    const vehicle=route.vehicle;
+    const target=route.points[route.segment];
+    if(!target)continue;
+    const dx=target.x-vehicle.position.x,dz=target.z-vehicle.position.z;
+    const distance=Math.hypot(dx,dz);
+    if(distance<.05)continue;
+    const vx=dx/distance*route.speed,vz=dz/distance*route.speed;
+    const rx=vehicle.position.x-item.x,rz=vehicle.position.z-item.z;
+    const rvx=vx-busVx,rvz=vz;
+    const denom=rvx*rvx+rvz*rvz;
+    const time=denom>.01?clamp(-(rx*rvx+rz*rvz)/denom,0,lookAhead):0;
+    const futureX=rx+rvx*time,futureZ=rz+rvz*time;
+    if(Math.abs(futureX)<8.7&&Math.abs(futureZ)<2.9)return true;
+  }
+  return false;
+}
+
 function busPlayerConflict(item,car,lookAhead=4.2){
   if(!car||!state.inVehicle||car!==state.currentVehicle)return false;
   const speed=Number(car.userData.speed)||0;
@@ -716,7 +736,7 @@ function busPlayerConflict(item,car,lookAhead=4.2){
 function updateCityTraffic(dt){
   for(const item of cityBuses){
     const playerCar=state.inVehicle?state.currentVehicle:null;
-    item.yielding=busPlayerConflict(item,playerCar,4.2);
+    item.yielding=busPlayerConflict(item,playerCar,4.2)||busStaffConflict(item,4.8);
     const targetSpeed=item.yielding?0:item.cruiseSpeed;
     const braking=item.yielding?6.8:1.6;
     item.speed=THREE.MathUtils.damp(item.speed,targetSpeed,braking,dt);
@@ -1113,8 +1133,16 @@ function staffRoadApproach(layout){
   return {x:layout.x,z:layout.z+dir*18.5};
 }
 function staffBypassX(layout){
-  const side=layout.x<0?1:-1;
+  // Use the outside edge of each dealership so exiting traffic never cuts
+  // through the neighbouring row of parked vehicles.
+  const side=layout.x<0?-1:1;
   return layout.x+side*(12.7*dealershipGrowth(state.companyLevel||1).x);
+}
+function staffParkingDriveway(layout){
+  const dir=layout.side==='north'?1:-1;
+  const front=dealershipFront(layout);
+  const scale=dealershipGrowth(state.companyLevel||1);
+  return {x:layout.x,z:layout.z+(-front-dir*7.9)*scale.z};
 }
 function startStaffVehicleRoute(id,vehicle,points,arrivalAt=0){
   const routePoints=points.map(point=>({x:Number(point.x),z:Number(point.z)}));
@@ -1125,19 +1153,21 @@ function startStaffVehicleRoute(id,vehicle,points,arrivalAt=0){
   const remaining=arrivalAt>0?arrivalAt-Date.now():0;
   const durationMs=clamp(remaining>0?remaining:15000,6500,22000);
   vehicle.position.set(routePoints[0].x,.16,routePoints[0].z);
-  staffVehicleRoutes.set(id,{vehicle,points:routePoints,segment:1,length,speed:length/(durationMs/1000),distance:0});
+  staffVehicleRoutes.set(id,{vehicle,points:routePoints,segment:1,length,speed:length/(durationMs/1000),distance:0,waiting:false});
+  if(!activeStaffRouteId)activeStaffRouteId=id;
 }
 function startStaffInboundRoute(id,vehicle,car,layout){
   const target=staffVehicleParking(car,layout);
   const approach=staffRoadApproach(layout);
+  const driveway=staffParkingDriveway(layout);
   const bypassX=staffBypassX(layout);
-  const side=layout.x<0?1:-1;
-  const start={x:layout.x+side*42,z:0};
+  const outside=layout.x<0?-1:1;
   startStaffVehicleRoute(id,vehicle,[
-    start,
-    {x:layout.x+side*15,z:0},
+    {x:layout.x+outside*42,z:0},
+    {x:bypassX,z:0},
     {x:bypassX,z:approach.z},
-    {x:bypassX,z:target.z},
+    {x:bypassX,z:driveway.z},
+    {x:target.x,z:driveway.z},
     target
   ],Number(car.deliveredAt)||0);
 }
@@ -1145,10 +1175,14 @@ function startStaffServiceRoute(id,vehicle,car,layout){
   const from={x:vehicle.position.x,z:vehicle.position.z};
   const target=staffServiceSite(layout).bay;
   const approach=staffRoadApproach(layout);
+  const driveway=staffParkingDriveway(layout);
   const bypassX=staffBypassX(layout);
+  // Leave the parking stall straight into the clear central aisle first.
+  // Only after reaching the aisle does the car turn towards the outer road.
   startStaffVehicleRoute(id,vehicle,[
     from,
-    {x:bypassX,z:from.z},
+    {x:from.x,z:driveway.z},
+    {x:bypassX,z:driveway.z},
     {x:bypassX,z:approach.z},
     approach,
     target
@@ -1158,12 +1192,14 @@ function startStaffReturnRoute(id,vehicle,car,layout){
   const target=staffVehicleParking(car,layout);
   const service=staffServiceSite(layout).bay;
   const approach=staffRoadApproach(layout);
+  const driveway=staffParkingDriveway(layout);
   const bypassX=staffBypassX(layout);
   startStaffVehicleRoute(id,vehicle,[
     service,
     approach,
     {x:bypassX,z:approach.z},
-    {x:bypassX,z:target.z},
+    {x:bypassX,z:driveway.z},
+    {x:target.x,z:driveway.z},
     target
   ],Number(car.returnAt)||0);
 }
@@ -1172,31 +1208,97 @@ function positionStaffVehicleAtService(vehicle,layout){
   vehicle.position.set(bay.x,.16,bay.z);
   vehicle.rotation.y=layout.side==='north'?Math.PI:0;
 }
+let activeStaffRouteId=null;
+function vehicleObb(vehicle,x=vehicle.position.x,z=vehicle.position.z,yaw=vehicle.rotation.y){
+  const width=Math.max(1.7,Math.min(3.9,Number(vehicle.userData.width)||2.25));
+  const length=Math.max(3.2,Math.min(13.5,Number(vehicle.userData.length)||5.5));
+  return {
+    x,z,yaw,
+    halfWidth:width*.5+.12,
+    halfLength:length*.5+.28,
+    rightX:Math.cos(yaw),rightZ:-Math.sin(yaw),
+    forwardX:-Math.sin(yaw),forwardZ:-Math.cos(yaw)
+  };
+}
+function vehicleObbsOverlap(a,b){
+  const axes=[[a.rightX,a.rightZ],[a.forwardX,a.forwardZ],[b.rightX,b.rightZ],[b.forwardX,b.forwardZ]];
+  const dx=b.x-a.x,dz=b.z-a.z;
+  for(const [ax,az] of axes){
+    const distance=Math.abs(dx*ax+dz*az);
+    const radiusA=a.halfWidth*Math.abs(a.rightX*ax+a.rightZ*az)+a.halfLength*Math.abs(a.forwardX*ax+a.forwardZ*az);
+    const radiusB=b.halfWidth*Math.abs(b.rightX*ax+b.rightZ*az)+b.halfLength*Math.abs(b.forwardX*ax+b.forwardZ*az);
+    if(distance>=radiusA+radiusB)return false;
+  }
+  return true;
+}
+function staffVehiclePathBlocked(id,vehicle,x,z,yaw){
+  const candidate=vehicleObb(vehicle,x,z,yaw);
+  for(const [otherId,other] of staffFleetVisuals){
+    if(otherId===id||!other.visible)continue;
+    if(vehicleObbsOverlap(candidate,vehicleObb(other)))return true;
+  }
+  const ownCar=state.currentVehicle;
+  if(ownCar&&ownCar!==vehicle&&ownCar.visible!==false){
+    if(vehicleObbsOverlap(candidate,vehicleObb(ownCar)))return true;
+  }
+  for(const bus of cityBuses||[]){
+    if(!bus?.mesh)continue;
+    const busBox={
+      x:bus.mesh.position.x,z:bus.mesh.position.z,
+      yaw:Math.PI/2,
+      halfWidth:1.55,
+      halfLength:6.25,
+      rightX:0,rightZ:-1,
+      forwardX:-1,forwardZ:0
+    };
+    if(vehicleObbsOverlap(candidate,busBox))return true;
+  }
+  return false;
+}
+function nextStaffRouteId(){
+  const first=staffVehicleRoutes.keys().next();
+  return first.done?null:first.value;
+}
 function updateStaffVehicleAnimations(dt){
-  for(const [id,route] of staffVehicleRoutes){
-    const vehicle=route.vehicle;
-    let distanceToMove=route.speed*dt;
-    while(distanceToMove>0&&route.segment<route.points.length){
-      const target=route.points[route.segment];
-      const dx=target.x-vehicle.position.x,dz=target.z-vehicle.position.z;
-      const distance=Math.hypot(dx,dz);
-      if(distance<.03){vehicle.position.set(target.x,.16,target.z);route.segment++;continue;}
-      vehicle.rotation.y=Math.atan2(-dx,-dz);
-      const step=Math.min(distance,distanceToMove);
-      vehicle.position.x+=dx/distance*step;
-      vehicle.position.z+=dz/distance*step;
-      const radius=Number(vehicle.userData.wheelRadius)||.36;
-      const spin=step/radius;
-      (vehicle.userData.wheels||[]).forEach(({pivot,axis})=>{pivot.rotation[axis]+=spin;});
-      route.distance+=step;
-      distanceToMove-=step;
-      if(step>=distance-.001){vehicle.position.set(target.x,.16,target.z);route.segment++;}
+  if(!staffVehicleRoutes.has(activeStaffRouteId))activeStaffRouteId=nextStaffRouteId();
+  if(!activeStaffRouteId)return;
+  // One car at a time uses the narrow dealership driveway. Other cars queue
+  // at their bays/service entrance instead of driving through one another.
+  const id=activeStaffRouteId;
+  const route=staffVehicleRoutes.get(id);
+  if(!route){activeStaffRouteId=null;return;}
+  const vehicle=route.vehicle;
+  let distanceToMove=route.speed*dt;
+  while(distanceToMove>0&&route.segment<route.points.length){
+    const target=route.points[route.segment];
+    const dx=target.x-vehicle.position.x,dz=target.z-vehicle.position.z;
+    const distance=Math.hypot(dx,dz);
+    if(distance<.03){vehicle.position.set(target.x,.16,target.z);route.segment++;continue;}
+    const nextYaw=Math.atan2(-dx,-dz);
+    const step=Math.min(distance,distanceToMove);
+    const nx=vehicle.position.x+dx/distance*step;
+    const nz=vehicle.position.z+dz/distance*step;
+    if(staffVehiclePathBlocked(id,vehicle,nx,nz,nextYaw)){
+      route.waiting=true;
+      vehicle.userData.speed=0;
+      break;
     }
-    if(route.segment>=route.points.length){
-      const last=route.points[route.points.length-1];
-      vehicle.position.set(last.x,.16,last.z);
-      staffVehicleRoutes.delete(id);
-    }
+    route.waiting=false;
+    vehicle.rotation.y=nextYaw;
+    vehicle.position.x=nx;
+    vehicle.position.z=nz;
+    const radius=Number(vehicle.userData.wheelRadius)||.36;
+    (vehicle.userData.wheels||[]).forEach(({pivot,axis})=>{pivot.rotation[axis]+=step/radius;});
+    route.distance+=step;
+    distanceToMove-=step;
+    if(step>=distance-.001){vehicle.position.set(target.x,.16,target.z);route.segment++;}
+  }
+  if(route.segment>=route.points.length){
+    const last=route.points[route.points.length-1];
+    vehicle.position.set(last.x,.16,last.z);
+    vehicle.userData.speed=0;
+    staffVehicleRoutes.delete(id);
+    activeStaffRouteId=null;
   }
 }
 function staffCarStatusText(status){
@@ -1219,6 +1321,7 @@ function refreshStaffFleetDisplay(){
       scene.remove(vehicle);
       staffFleetVisuals.delete(id);
       staffVehicleRoutes.delete(id);
+      if(activeStaffRouteId===id)activeStaffRouteId=null;
       staffVehicleStatuses.delete(id);
     }
   }
@@ -2587,6 +2690,10 @@ function moveCar(dt){
   let blocked=Math.abs(nx)>310||Math.abs(nz)>270;
   for(const o of obstacles){if(nx>o.x-o.w/2-1.2&&nx<o.x+o.w/2+1.2&&nz>o.z-o.d/2-1.2&&nz<o.z+o.d/2+1.2)blocked=true;}
   if(playerCarHitsCityBus(car,nx,nz)){blocked=true;}
+  for(const [staffId,staffVehicle] of staffFleetVisuals){
+    if(staffVehicle===car||!staffVehicle.visible)continue;
+    if(vehicleObbsOverlap(vehicleObb(car,nx,nz,car.rotation.y),vehicleObb(staffVehicle))){blocked=true;break;}
+  }
   if(blocked){speed*=-.22;state.carCondition=Math.max(15,state.carCondition-.12);}
   else{car.position.x=nx;car.position.z=nz;}
   car.userData.speed=speed;
