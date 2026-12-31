@@ -72,6 +72,7 @@ jobs:
           TXDATA="$ROOT/txData"
           UNIT=/etc/systemd/system/fivem-test-txadmin.service
           ARTIFACT_URL=https://cfx-downloads.akamaized.net/prod/01a23105-a67f-78e3-9b08-b9484342f464/fx.tar.xz
+          BUILD=38435
 
           if [[ -e "$ROOT" ]] || id fivemtest >/dev/null 2>&1 || systemctl cat fivem-test-txadmin.service >/dev/null 2>&1; then
             echo "Refusing to overwrite an existing FiveM test installation."
@@ -87,101 +88,11 @@ jobs:
           apt-get update -qq
           apt-get install -y -qq --no-install-recommends ca-certificates curl git xz-utils libatomic1
 
-          echo "===== USE CURRENT RECOMMENDED FXSERVER LINUX ARTIFACT ====="
-          BUILD=38435
+          echo "===== DOWNLOAD RECOMMENDED CFX.RE LINUX ARTIFACT ====="
           echo "Selected Cfx.re recommended Linux FXServer artifact build: $BUILD"
           curl -fL --retry 3 --connect-timeout 15 "$ARTIFACT_URL" -o /tmp/fivem-test-fx.tar.xz
           test "$(stat -c '%s' /tmp/fivem-test-fx.tar.xz)" -gt 1000000
           tar -tJf /tmp/fivem-test-fx.tar.xz | grep -E '(^|/)run\.sh$' >/dev/null
-
-          echo "===== CREATE ISOLATED SERVICE ACCOUNT AND FILES ====="
-          useradd --system --create-home --home-dir "$ROOT" --shell /usr/sbin/nologin fivemtest
-          install -d -o fivemtest -g fivemtest "$SERVER" "$TXDATA"
-          tar -xJf /tmp/fivem-test-fx.tar.xz -C "$SERVER"
-          rm -f /tmp/fivem-test-fx.tar.xz
-          test -f "$SERVER/run.sh"
-          chmod 0755 "$SERVER/run.sh"
-          chown -R fivemtest:fivemtest "$ROOT"
-
-          cat > "$UNIT" <<'SERVICE'
-          [Unit]
-          Description=Isolated FiveM test server - txAdmin bootstrap
-          Wants=network-online.target
-          After=network-online.target
-          StartLimitIntervalSec=300
-          StartLimitBurst=5
-
-          [Service]
-          Type=simple
-          User=fivemtest
-          Group=fivemtest
-          WorkingDirectory=/opt/fivem-test/server
-          Environment=TXHOST_TXA_PORT=40120
-          Environment=TXHOST_INTERFACE=127.0.0.1
-          Environment=TXHOST_DATA_PATH=/opt/fivem-test/txData
-          Environment=TXHOST_GAME_NAME=fivem
-          ExecStart=/opt/fivem-test/server/run.sh
-          Restart=on-failure
-          RestartSec=10
-          TimeoutStopSec=30
-          KillSignal=SIGINT
-          LimitNOFILE=65535
-          TasksMax=256
-          CPUQuota=70%
-          MemoryHigh=640M
-          MemoryMax=768M
-          MemorySwapMax=256M
-          OOMPolicy=kill
-          OOMScoreAdjust=300
-          NoNewPrivileges=true
-          PrivateTmp=true
-          ProtectSystem=strict
-          ProtectHome=true
-          ProtectKernelTunables=true
-          ProtectKernelModules=true
-          ProtectControlGroups=true
-          RestrictSUIDSGID=true
-          ReadWritePaths=/opt/fivem-test
-
-          [Install]
-          WantedBy=multi-user.target
-          SERVICE
-
-          chmod 0644 "$UNIT"
-          systemctl daemon-reload
-          systemctl enable --now fivem-test-txadmin.service
-
-          echo "===== WAIT FOR PRIVATE TXADMIN STARTUP ====="
-          READY=0
-          for _ in $(seq 1 30); do
-            if systemctl is-active --quiet fivem-test-txadmin.service && ss -lnt 2>/dev/null | grep -q '127.0.0.1:40120'; then
-              READY=1
-              break
-            fi
-            sleep 2
-          done
-
-          echo "===== SERVICE STATUS ====="
-          systemctl --no-pager --full status fivem-test-txadmin.service || true
-          echo "===== TXADMIN STARTUP DETAILS (LOCAL ONLY) ====="
-          journalctl -u fivem-test-txadmin.service --since "-3 minutes" --no-pager -o cat | grep -Ei 'txAdmin|PIN|http://|register|error|warn' | tail -n 35 || true
-          echo "===== POST-INSTALL RESOURCES ====="
-          free -h
-          systemctl show fivem-test-txadmin.service -p ActiveState -p SubState -p MemoryCurrent -p CPUUsageNSec
-          echo "===== LISTENER CHECK ====="
-          ss -lnt | grep '127.0.0.1:40120' || true
-
-          if [[ "$READY" != "1" ]]; then
-            echo "txAdmin did not become ready; inspect the service journal before retrying."
-            exit 22
-          fi
-
-          echo "FIVEM_TEST_INSTALL=SUCCESS"
-          echo "INSTALL_PATH=/opt/fivem-test"
-          echo "TXADMIN_BIND=127.0.0.1:40120 (SSH tunnel only)"
-          echo "GAME_SERVER=NOT_STARTED; Cfx registration key and txAdmin recipe setup are still required."
-          REMOTE
- >/dev/null
 
           echo "===== CREATE ISOLATED SERVICE ACCOUNT AND FILES ====="
           useradd --system --create-home --home-dir "$ROOT" --shell /usr/sbin/nologin fivemtest
