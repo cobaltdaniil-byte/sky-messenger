@@ -102,6 +102,21 @@ jobs:
             -o ConnectTimeout=10 -o LogLevel=ERROR \
             "root@$VPS_HOST" 'bash -s' <<'REMOTE'
           set +e
+          echo "===== CONTROLLED UDP CAPTURE WINDOW ====="
+          if command -v tcpdump >/dev/null 2>&1; then
+            rm -f /tmp/fivem-client-udp-window.pcap
+            timeout 38s tcpdump -ni any -w /tmp/fivem-client-udp-window.pcap 'udp port 30120' >/dev/null 2>&1 &
+            CAP_PID=$!
+            echo "UDP_CAPTURE_WINDOW_OPEN=YES; try connecting now"
+            sleep 32
+            kill -INT "$CAP_PID" 2>/dev/null || true
+            wait "$CAP_PID" 2>/dev/null || true
+            COUNT=$(tcpdump -nnr /tmp/fivem-client-udp-window.pcap 2>/dev/null | wc -l)
+            echo "UDP_30120_PACKETS_SEEN_DURING_WINDOW=$COUNT"
+            rm -f /tmp/fivem-client-udp-window.pcap
+          else
+            echo "TCPDUMP_NOT_INSTALLED"
+          fi
           echo "===== TXADMIN / FXSERVER ====="
           systemctl is-active fivem-test-txadmin.service
           pgrep -af 'FXServer|citizen-server-impl' | grep -v 'pgrep -af' | sed -E 's/(sv_licenseKey|mysql_connection_string)[[:space:]]+[^ ]+/\1 [redacted]/g' | head -n 8
