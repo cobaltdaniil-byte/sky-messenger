@@ -132,6 +132,8 @@ function initialSave() {
     dealershipLevel: 1,
     ownedCars: [],
     staff: [],
+    activeInventoryId: null,
+    activeVehicleData: null,
     carOwned: false,
     carSold: false,
     carListed: false,
@@ -166,6 +168,42 @@ function normalizeSave(input, previous) {
   }
   if (input.ownedCarId === null || typeof input.ownedCarId === 'string') {
     next.ownedCarId = cleanText(input.ownedCarId || '', 64) || null;
+  }
+  if (input.activeInventoryId === null || typeof input.activeInventoryId === 'string') {
+    next.activeInventoryId = cleanText(input.activeInventoryId || '', 96) || null;
+  }
+  if (input.activeVehicleData === null) {
+    next.activeVehicleData = null;
+  } else if (input.activeVehicleData && typeof input.activeVehicleData === 'object' && !Array.isArray(input.activeVehicleData)) {
+    const raw = input.activeVehicleData;
+    const allowedAssets = new Set([
+      'vw-golf-r-mk6.glb', 'volkswagen-passat-b55.glb', 'bmw-m140i-f20.glb',
+      'bmw-525i-e60.glb', 'mercedes-e-w212.glb', 'bmw-m4-g82.glb',
+      'sedan.glb', 'hatch.glb', 'truck.glb'
+    ]);
+    const asset = cleanText(raw.asset, 80);
+    if (allowedAssets.has(asset)) {
+      const safeNumber = (value, fallback, min, max) => {
+        const number = Number(value);
+        return Number.isFinite(number) ? Math.max(min, Math.min(max, number)) : fallback;
+      };
+      next.activeVehicleData = {
+        baseId: cleanText(raw.baseId, 64),
+        name: cleanText(raw.name, 80, 'Автомобиль'),
+        year: cleanText(raw.year, 40),
+        body: cleanText(raw.body, 80, 'Седан'),
+        category: cleanText(raw.category, 24, 'Эконом'),
+        asset,
+        price: safeNumber(raw.price, 0, 0, 1000000000),
+        resale: safeNumber(raw.resale, 0, 0, 1000000000),
+        condition: safeNumber(raw.condition, 60, 0, 100),
+        engine: safeNumber(raw.engine, 60, 0, 100),
+        bodyCondition: safeNumber(raw.bodyCondition, 60, 0, 100),
+        rotationY: safeNumber(raw.rotationY, 0, -6.3, 6.3),
+        width: safeNumber(raw.width, 1.9, 1, 3.2),
+        length: safeNumber(raw.length, 4.6, 3, 7.5)
+      };
+    }
   }
   if (Array.isArray(input.ownedCars)) next.ownedCars = input.ownedCars.slice(0, 30);
   if (Array.isArray(input.staff)) next.staff = input.staff.slice(0, 30);
