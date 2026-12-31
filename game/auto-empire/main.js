@@ -1203,6 +1203,9 @@ function animate(){
     if(nearby){promptEl.classList.remove('hidden');promptText.textContent=nearby.label;}else promptEl.classList.add('hidden');
   }else{promptEl.classList.add('hidden');}
   updateCamera(dt);
+  updateCityTraffic(dt);
+  updatePedestrianTraffic(dt);
+  for(const actor of remoteActors.values())animateHumanoid(actor,dt,!!actor.userData.moving);
   networkSyncClock+=dt;
   if(networkSyncClock>=.1){networkSyncClock=0;sendMultiplayerState();}
   renderer.render(scene,camera);
