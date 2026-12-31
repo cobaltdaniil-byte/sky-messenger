@@ -113,7 +113,9 @@ const state = {
   dealershipLevel: 1,
   ownedCars: [],
   staff: [],
-  ownedCarId: 'vw-golf-r-mk6'
+  ownedCarId: 'vw-golf-r-mk6',
+  activeInventoryId: null,
+  activeVehicleData: null
 };
 function loadSave(){
   try{
@@ -144,7 +146,9 @@ function savedState(){
     customerMood:state.customerMood,sales:state.sales,tutorialStep:state.tutorialStep,
     totalProfit:state.totalProfit,dealCost:state.dealCost,ownedCarId:state.ownedCarId,
     companyXp:state.companyXp,companyLevel:state.companyLevel,dealershipLevel:state.dealershipLevel,
-    ownedCars:state.ownedCars,staff:state.staff
+    ownedCars:state.ownedCars,staff:state.staff,
+    activeInventoryId:state.activeInventoryId,
+    activeVehicleData:state.activeVehicleData
   };
 }
 function scheduleRemoteSave(data){
@@ -199,10 +203,10 @@ function applyAccountSave(user){
   const ownCustomer=markers.find(item=>item.type==='customer'&&item.slot===layout.slot);
   if(ownLaptop)ownLaptop.position.set(layout.x+3.2,0,layout.z+(layout.side==='north'?3.75:-3.75));
   if(ownCustomer)ownCustomer.position.set(layout.x+7,0,layout.spawnZ);
-  const ownedDef=carCatalogue.find(def=>def.id===state.ownedCarId);
-  if(state.carOwned&&ownedDef){
-    cars.forEach(def=>{if(def.id!==ownedDef.id)def.vehicle.visible=false;});
-    marketCar=ownedDef.vehicle;
+  const savedVehicle=state.activeVehicleData||carCatalogue.find(def=>def.id===state.ownedCarId);
+  if(state.carOwned&&savedVehicle){
+    marketCar=makeCar({...savedVehicle,id:'active-'+(state.activeInventoryId||savedVehicle.baseId||savedVehicle.id)});
+    scene.add(marketCar);
     marketCar.position.set(layout.x+5,.15,layout.spawnZ+(layout.side==='north'?2:-2));
     state.currentVehicle=marketCar;
   }
@@ -596,19 +600,91 @@ function makeCar(def){
   });
   return g;
 }
-const cars=carCatalogue.map((def,index)=>{
-  def.vehicle=makeCar(def);
-  def.vehicle.position.set(def.x,.15,def.z);
-  scene.add(def.vehicle);
-  return def;
-});
-let marketCar=cars.find(def=>def.id===state.ownedCarId)?.vehicle||cars[0].vehicle;
-if(state.carOwned){
-  const owned=cars.find(def=>def.id===state.ownedCarId)||cars[0];
-  marketCar=owned.vehicle;
-  state.currentVehicle=marketCar;
-  marketCar.position.set(-23,.15,-17);
+function vehicleRecord(def){
+  return {
+    baseId:def.baseId||def.id,name:def.name,year:def.year||'Автомобиль с авторынка',
+    body:def.body||'Седан',category:def.category||'Эконом',price:Number(def.price)||0,
+    resale:Number(def.resale)||0,condition:Number(def.condition)||60,
+    engine:Number(def.engine)||60,bodyCondition:Number(def.bodyCondition)||60,
+    asset:def.asset,rotationY:Number(def.rotationY)||0,
+    width:Number(def.width)||1.9,length:Number(def.length)||4.6
+  };
 }
+const auctionVehicleModels={
+  'golf-v':{asset:'vw-golf-r-mk6.glb',baseId:'vw-golf-r-mk6',width:2.02,length:4.21,rotationY:Math.PI},
+  'focus-3':{asset:'hatch.glb',baseId:'bmw-m140i-f20',width:1.82,length:4.35,rotationY:Math.PI},
+  'octavia-a7':{asset:'sedan.glb',baseId:'volkswagen-passat-b55',width:1.9,length:4.65,rotationY:Math.PI},
+  'passat-b7':{asset:'volkswagen-passat-b55.glb',baseId:'volkswagen-passat-b55',width:1.9,length:4.7,rotationY:Math.PI},
+  'bmw-e60':{asset:'bmw-525i-e60.glb',baseId:'bmw-525i-e60',width:1.9,length:4.84,rotationY:Math.PI},
+  'mercedes-w212':{asset:'mercedes-e-w212.glb',baseId:'mercedes-e-w212',width:1.9,length:4.87,rotationY:Math.PI/2},
+  'audi-a6':{asset:'sedan.glb',baseId:'volkswagen-passat-b55',width:1.92,length:4.92,rotationY:Math.PI}
+};
+function auctionCarRecord(car){
+  const model=auctionVehicleModels[car.vehicleId]||auctionVehicleModels['audi-a6'];
+  const template=carCatalogue.find(item=>item.id===model.baseId)||carCatalogue[0];
+  return {
+    baseId:model.baseId,name:car.model||car.name||'Автомобиль с аукциона',
+    year:'Аукционный лот',body:template.body,category:car.category||template.category,
+    price:Number(car.purchasePrice||0)+Number(car.fees||0),
+    resale:Number(car.marketPrice||template.resale),
+    condition:Number(car.condition||60),engine:Number(car.engineCondition||60),
+    bodyCondition:Number(car.bodyCondition||60),asset:model.asset,
+    rotationY:model.rotationY,width:model.width,length:model.length
+  };
+}
+function spawnActiveVehicle(record,layout){
+  const vehicle=makeCar({...record,id:'active-'+(state.activeInventoryId||record.baseId||record.name)});
+  scene.add(vehicle);
+  vehicle.position.set(layout.x+5,.15,layout.spawnZ+(layout.side==='north'?2:-2));
+  marketCar=vehicle;state.currentVehicle=vehicle;
+  return vehicle;
+}
+const marketSlots=[
+  {x:23,z:48},{x:29,z:48},{x:35,z:48},{x:41,z:48},
+  {x:25,z:55},{x:33,z:55},{x:41,z:55},{x:49,z:55}
+];
+const cars=[];
+const marketOffers=[];
+let marketOfferSequence=0;
+let marketRestockTimer=0;
+function createMarketOffer(template,slot,initial=false){
+  const wear=initial?0:Math.round(Math.random()*22);
+  const factor=initial?1:(.86+Math.random()*.3);
+  const id='market-offer-'+(++marketOfferSequence);
+  const price=Math.max(15000,Math.round(template.price*factor/1000)*1000);
+  const condition=initial?template.condition:Math.max(28,Math.min(99,template.condition-wear+Math.round(Math.random()*12)));
+  const engine=initial?template.engine:Math.max(18,Math.min(100,template.engine-wear+Math.round(Math.random()*16)));
+  const bodyCondition=initial?template.bodyCondition:Math.max(18,Math.min(100,template.bodyCondition-wear+Math.round(Math.random()*18)));
+  const offer={
+    ...template,id,baseId:template.id,price,
+    resale:Math.round(template.resale*factor),
+    condition,engine,bodyCondition,
+    mileage:initial?template.mileage:(Math.round((Number.parseInt(template.mileage,10)||80000)*(1+Math.random()*.55)/1000)*1000).toLocaleString('ru-RU')+' км',
+    marketValue:Math.round(template.resale*(1.02+Math.random()*.14)),
+    x:slot.x,z:slot.z,slotKey:slot.x+':'+slot.z
+  };
+  offer.vehicle=makeCar(offer);
+  offer.vehicle.position.set(offer.x,.15,offer.z);
+  scene.add(offer.vehicle);
+  marketOffers.push(offer);
+  cars.push(offer);
+  return offer;
+}
+function restockMarket(target=6,announce=false){
+  const freeSlots=marketSlots.filter(slot=>!marketOffers.some(item=>item.slotKey===slot.x+':'+slot.z));
+  while(marketOffers.length<target&&freeSlots.length){
+    const slot=freeSlots.shift();
+    const template=carCatalogue[Math.floor(Math.random()*carCatalogue.length)];
+    createMarketOffer(template,slot,false);
+  }
+  if(announce)showToast('На авторынок поступили новые автомобили. Загляни на площадку.');
+}
+function scheduleMarketRestock(){
+  clearTimeout(marketRestockTimer);
+  marketRestockTimer=setTimeout(()=>restockMarket(6,true),9000);
+}
+restockMarket(6,false);
+let marketCar=null;
 
 const humanPalettes=[
   {jacket:0x365c50,shirt:0xd9ded8,pants:0x27343b,skin:0xc99a7c,hair:0x30251f,shoes:0x171d20},
