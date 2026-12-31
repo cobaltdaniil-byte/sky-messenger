@@ -33,6 +33,8 @@ jobs:
           grep -q "apiRequest('/staff/department'" game/auto-empire/main.js
           grep -q 'nissan-gtr-r34.glb' game/auto-empire/main.js
           grep -q 'toyota-supra-a90.glb' game/auto-empire/main.js
+          grep -q 'luxury-limousine.glb' game/auto-empire/main.js
+          grep -q 'gt-race-supercar.glb' game/auto-empire/main.js
           grep -q 'marketSlots.length' game/auto-empire/main.js
           test -s game/auto-empire/ASSET-CREDITS.md
           grep -q 'service-queue' game-server/server.js
