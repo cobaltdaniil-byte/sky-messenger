@@ -92,7 +92,7 @@ jobs:
           echo "Selected Cfx.re recommended Linux FXServer artifact build: $BUILD"
           curl -fL --retry 3 --connect-timeout 15 "$ARTIFACT_URL" -o /tmp/fivem-test-fx.tar.xz
           test "$(stat -c '%s' /tmp/fivem-test-fx.tar.xz)" -gt 1000000
-          tar -tJf /tmp/fivem-test-fx.tar.xz | grep -E '(^|/)run\.sh
+          tar -tJf /tmp/fivem-test-fx.tar.xz | grep -E '(^|/)run\.sh$' >/dev/null
 
           echo "===== CREATE ISOLATED SERVICE ACCOUNT AND FILES ====="
           useradd --system --create-home --home-dir "$ROOT" --shell /usr/sbin/nologin fivemtest
