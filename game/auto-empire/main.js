@@ -710,7 +710,7 @@ function garageSlotLocal(index,layout,level){
   const row=Math.floor(index/columns),column=index%columns;
   const dir=layout.side==='north'?1:-1;
   // Customer parking is behind the showroom, away from the boulevard.
-  return {x:(column-(columns-1)/2)*3.55,z:dealershipFront(layout)-dir*(9.6+row*7.1+3.55)};
+  return {x:(column-(columns-1)/2)*3.55,z:-dealershipFront(layout)-dir*(9.6+row*7.1+3.55)};
 }
 function garageSlotWorld(index,layout,level){
   const scale=dealershipGrowth(level);
@@ -739,11 +739,11 @@ function buildDealershipParking(group,layout,level){
   const front=dealershipFront(layout);
   const bayWidth=3.55,bayDepth=7.1;
   const padWidth=columns*bayWidth+2.2,padDepth=rows*bayDepth+1.4;
-  const firstCenter=front-dir*(9.6+bayDepth/2);
+  const firstCenter=-front-dir*(9.6+bayDepth/2);
   const padCenter=firstCenter-dir*(rows-1)*bayDepth/2;
   box(group,0,.025,padCenter,padWidth,.16,padDepth,materials.concrete,{cast:false});
   // Broad driveway connects the showroom doors to the growing parking field.
-  box(group,0,.018,front-dir*7.9,padWidth*.58,.12,4.2,materials.concrete,{cast:false});
+  box(group,0,.018,-front-dir*7.9,padWidth*.58,.12,4.2,materials.concrete,{cast:false});
   const vertices=[];
   const addLine=(x1,z1,x2,z2)=>{
     vertices.push(x1,.13,z1,x2,.13,z2);
