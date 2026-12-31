@@ -1,1 +1,1 @@
-Trigger isolated VDS deployment after workflow registration.
+Second deploy attempt after Nginx parser correction.
