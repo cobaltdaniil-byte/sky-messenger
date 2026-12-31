@@ -116,10 +116,10 @@ jobs:
           dpkg --compare-versions "$DB_NUM" ge 10.9
 
           mariadb <<SQL
-          CREATE DATABASE IF NOT EXISTS `qbox` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+          CREATE DATABASE IF NOT EXISTS qbox CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
           CREATE USER IF NOT EXISTS 'qbox'@'127.0.0.1' IDENTIFIED BY '$DB_PASSWORD';
           ALTER USER 'qbox'@'127.0.0.1' IDENTIFIED BY '$DB_PASSWORD';
-          GRANT ALL PRIVILEGES ON `qbox`.* TO 'qbox'@'127.0.0.1';
+          GRANT ALL PRIVILEGES ON qbox.* TO 'qbox'@'127.0.0.1';
           CREATE USER IF NOT EXISTS 'qbox'@'localhost' IDENTIFIED BY '$DB_PASSWORD';
           ALTER USER 'qbox'@'localhost' IDENTIFIED BY '$DB_PASSWORD';
           GRANT ALL PRIVILEGES ON `qbox`.* TO 'qbox'@'localhost';
@@ -147,7 +147,7 @@ jobs:
           unset MYSQL_PWD
 
           ADMIN_PASSWORD="$(openssl rand -hex 24)"
-          ADMIN_HASH="$(htpasswd -bnBC 12 -i cobaltadmin <<<"$ADMIN_PASSWORD" | cut -d: -f2 | sed 's/^\$2y\$/\$2a\$/')"
+          ADMIN_HASH="$(htpasswd -n -B -C 12 -i cobaltadmin <<<"$ADMIN_PASSWORD" | cut -d: -f2 | sed 's/^\$2y\$/\$2a\$/')"
           [[ "$ADMIN_HASH" =~ ^\$2a\$12\$[./A-Za-z0-9]{53}$ ]] || {
             echo "Bcrypt hash creation failed."
             exit 45
