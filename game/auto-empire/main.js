@@ -1114,8 +1114,9 @@ function openLaptop(){
       const price=Number(m.panel.querySelector('#ask-price').value||0);
       if(state.cash<500||price<minPrice||price>maxPrice){showToast('Проверь цену или баланс');return;}
       const ownLayout=dealershipLayouts.find(item=>item.slot===Number(accountProfile?.dealershipSlot))||dealershipLayouts[0];
-      const shopPoint={x:ownLayout.x,z:ownLayout.spawnZ};
-      if(dist2(player.position,shopPoint)>64||dist2(marketCar.position,shopPoint)>225){showToast('Припаркуй автомобиль на площадке своего автосалона и подойди к ноутбуку');return;}
+      const shopPoint={x:ownLayout.x+3.2,z:ownLayout.z+(ownLayout.side==='north'?3.75:-3.75)};
+      const parkingPoint={x:ownLayout.x+5,z:ownLayout.spawnZ+(ownLayout.side==='north'?2:-2)};
+      if(dist2(player.position,shopPoint)>5.8||dist2(marketCar.position,parkingPoint)>7.5){showToast('Подойди к ноутбуку внутри салона и припаркуй машину на площадке перед входом');return;}
       state.cash-=500;state.dealCost+=500;state.carPrice=Math.round(price);state.carListed=true;state.listingFeePaid=true;state.tutorialStep=4;
       state.customerReady=false;save();updateHud();m.close();showToast('Объявление опубликовано! Покупатель скоро подъедет.');
       activeBuyer=null;scheduleNextBuyer(12000);
