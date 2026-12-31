@@ -1208,10 +1208,12 @@ function openMarket(initialCategory='Эконом'){
     const available=!state.carOwned;
     const listed=marketOffers.filter(def=>def.category===selected);
     cardRoot.innerHTML=listed.map(def=>{
-      const disabled=!available||state.cash<def.price;
-      const status=!available?'Сначала заверши текущую сделку':state.cash<def.price?'Не хватает денег':'Доступен к покупке';
+      const discount=Math.min(.09,departmentEfficiency('procurement')*.015);
+      const purchasePrice=Math.round(def.price*(1-discount));
+      const disabled=!available||state.cash<purchasePrice;
+      const status=!available?'Сначала заверши текущую сделку':state.cash<purchasePrice?'Не хватает денег':'Доступен к покупке';
       const repair=Math.round((100-def.condition)*650);
-      return '<div class="game-card"><div class="eyebrow">'+def.category+' · '+def.year+'</div><h3>'+def.name+'</h3><div class="muted">'+def.body+' · '+def.mileage+'</div><div class="stat-row"><span>Состояние</span><strong>'+def.condition+'%</strong></div><div class="stat-row"><span>Двигатель / кузов</span><strong>'+def.engine+'% / '+def.bodyCondition+'%</strong></div><div class="stat-row"><span>Средняя цена рынка</span><strong>'+money(def.marketValue)+'</strong></div><div class="stat-row"><span>Покупка</span><strong>'+money(def.price)+'</strong></div><div class="stat-row"><span>Ориентир ремонта</span><strong>'+money(repair)+'</div><div class="price">'+money(def.price)+'</div><div class="muted">'+status+'</div><button class="btn" data-buy-car="'+def.id+'" '+(disabled?'disabled':'')+'>Купить автомобиль</button></div>';
+      return '<div class="game-card"><div class="eyebrow">'+def.category+' · '+def.year+'</div><h3>'+def.name+'</h3><div class="muted">'+def.body+' · '+def.mileage+'</div><div class="stat-row"><span>Состояние</span><strong>'+def.condition+'%</strong></div><div class="stat-row"><span>Двигатель / кузов</span><strong>'+def.engine+'% / '+def.bodyCondition+'%</strong></div><div class="stat-row"><span>Средняя цена рынка</span><strong>'+money(def.marketValue)+'</strong></div><div class="stat-row"><span>Цена до скидки</span><strong>'+money(def.price)+'</strong></div>'+(discount>0?'<div class="stat-row"><span>Скидка отдела закупок</span><strong>−'+Math.round(discount*100)+'%</strong></div>':'')+'<div class="stat-row"><span>Ориентир ремонта</span><strong>'+money(repair)+'</strong></div><div class="price">'+money(purchasePrice)+'</div><div class="muted">'+status+'</div><button class="btn" data-buy-car="'+def.id+'" '+(disabled?'disabled':'')+'>Купить автомобиль</button></div>';
     }).join('')||'<div class="notice">В этой категории сейчас нет автомобилей. Новые лоты уже готовятся к поступлению.</div>';
     m.panel.querySelectorAll('[data-market-category]').forEach(button=>{
       button.classList.toggle('secondary',button.dataset.marketCategory!==selected);
