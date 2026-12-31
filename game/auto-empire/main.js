@@ -1152,9 +1152,10 @@ function startStaffVehicleRoute(id,vehicle,points,arrivalAt=0){
   if(length<.1)return;
   const remaining=arrivalAt>0?arrivalAt-Date.now():0;
   const durationMs=clamp(remaining>0?remaining:15000,6500,22000);
-  vehicle.position.set(routePoints[0].x,.16,routePoints[0].z);
-  staffVehicleRoutes.set(id,{vehicle,points:routePoints,segment:1,length,speed:length/(durationMs/1000),distance:0,waiting:false});
-  if(!activeStaffRouteId)activeStaffRouteId=id;
+  const startsImmediately=!activeStaffRouteId||!staffVehicleRoutes.has(activeStaffRouteId);
+  if(startsImmediately)vehicle.position.set(routePoints[0].x,.16,routePoints[0].z);
+  staffVehicleRoutes.set(id,{vehicle,points:routePoints,segment:1,length,speed:length/(durationMs/1000),distance:0,waiting:false,started:startsImmediately});
+  if(startsImmediately)activeStaffRouteId=id;
 }
 function startStaffInboundRoute(id,vehicle,car,layout){
   const target=staffVehicleParking(car,layout);
@@ -1268,6 +1269,12 @@ function updateStaffVehicleAnimations(dt){
   const route=staffVehicleRoutes.get(id);
   if(!route){activeStaffRouteId=null;return;}
   const vehicle=route.vehicle;
+  if(!route.started){
+    // Queued vehicles stay in their own bay/service slot and only enter the
+    // shared roadway once the previous vehicle has cleared it.
+    vehicle.position.set(route.points[0].x,.16,route.points[0].z);
+    route.started=true;
+  }
   let distanceToMove=route.speed*dt;
   while(distanceToMove>0&&route.segment<route.points.length){
     const target=route.points[route.segment];
