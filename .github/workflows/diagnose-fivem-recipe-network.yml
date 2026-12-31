@@ -1,0 +1,73 @@
+name: Diagnose FiveM recipe download networking
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/diagnose-fivem-recipe-network.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: diagnose-fivem-recipe-network
+  cancel-in-progress: false
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      VPS_HOST: "194.147.114.241"
+      VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT || '22' }}
+      VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+    steps:
+      - name: Validate credentials and install SSH client
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test -n "${VPS_ROOT_PASSWORD:-}"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+
+      - name: Verify pinned VDS host fingerprint
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$RUNNER_TEMP/known_hosts"
+          ACTUAL_FP="$(ssh-keygen -lf "$RUNNER_TEMP/known_hosts" -E sha256 | awk '{print $2}' | sort -u)"
+          test "$ACTUAL_FP" = "SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8"
+
+      - name: Test recipe URL network path and txAdmin interface
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e ssh -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            "root@$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          echo "===== SERVICE AND ENVIRONMENT ====="
+          systemctl is-active fivem-test-txadmin.service
+          systemctl show fivem-test-txadmin.service -p Environment --value | tr ' ' '\n' | grep -E '^TXHOST_' | sed -E 's/(PASSWORD|PASS|KEY|TOKEN)=.*/\1=[redacted]/' || true
+          echo "===== PROCESS BIND / ROUTE ====="
+          ss -lntp | grep -E ':40120|:30120' || true
+          ip route get 185.199.109.133 || true
+          echo "===== FIREWALL ====="
+          ufw status verbose 2>&1 || true
+          echo "===== ROOT HTTPS FETCH ====="
+          curl -4 -fsSL --connect-timeout 8 --max-time 20 -o /dev/null -w 'root_http_code=%{http_code} remote_ip=%{remote_ip} local_ip=%{local_ip}\n' 'https://raw.githubusercontent.com/Qbox-project/txAdminRecipe/main/qbox-lean.yaml'
+          echo "===== SERVICE-USER HTTPS FETCH ====="
+          runuser -u fivemtest -- curl -4 -fsSL --connect-timeout 8 --max-time 20 -o /dev/null -w 'service_http_code=%{http_code} remote_ip=%{remote_ip} local_ip=%{local_ip}\n' 'https://raw.githubusercontent.com/Qbox-project/txAdminRecipe/main/qbox-lean.yaml'
+          echo "===== NODE NETWORK FETCH WITHOUT LOOPBACK BIND ====="
+          runuser -u fivemtest -- node -e "require('https').get('https://raw.githubusercontent.com/Qbox-project/txAdminRecipe/main/qbox-lean.yaml',r=>{console.log('node_status='+r.statusCode);r.resume()}).on('error',e=>{console.error('node_error='+e.code+': '+e.message);process.exit(2)})"
+          echo "===== NODE NETWORK FETCH BOUND TO LOOPBACK ====="
+          runuser -u fivemtest -- node -e "require('https').get('https://raw.githubusercontent.com/Qbox-project/txAdminRecipe/main/qbox-lean.yaml',{localAddress:'127.0.0.1'},r=>{console.log('loopback_node_status='+r.statusCode);r.resume()}).on('error',e=>{console.error('loopback_node_error='+e.code+': '+e.message);process.exitCode=2})" || true
+          echo "===== MEMORY ====="
+          free -h
+          echo "DIAGNOSTIC_COMPLETE=YES"
+          REMOTE
