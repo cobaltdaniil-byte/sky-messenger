@@ -678,8 +678,8 @@ for(const [index,hall] of marketHalls.entries()){
   const building=makeBuilding(hall.x,hall.z,23,12,5.8,0xb7a17b,0x5b5144,hall.title,'market.glb',0);
   addFacilitySign(building,hall.title);
   addMarketHallFacade(building,hall,index);
-  box(scene,hall.x,.025,hall.z+15,29,.16,17,materials.concrete,{cast:false});
-  for(const dx of [-7,0,7]){
+  box(scene,hall.x,.025,hall.z+15,35,.16,17,materials.concrete,{cast:false});
+  for(const dx of [-14,-7,0,7,14]){
     box(scene,hall.x+dx,.12,hall.z+15,.08,.035,13,materials.white,{cast:false});
     box(scene,hall.x+dx+2.25,.12,hall.z+15,.08,.035,13,materials.white,{cast:false});
   }
@@ -1603,10 +1603,10 @@ function openStaffCarInfo(carId){
 
 // replaces the previous static fleet parking display
 const marketSlots=[
-  {x:-115,z:99},{x:-108,z:99},{x:-101,z:99},
-  {x:-43,z:99},{x:-36,z:99},{x:-29,z:99},
-  {x:29,z:99},{x:36,z:99},{x:43,z:99},
-  {x:101,z:99},{x:108,z:99},{x:115,z:99}
+  {x:-122,z:99},{x:-115,z:99},{x:-108,z:99},{x:-101,z:99},{x:-94,z:99},
+  {x:-50,z:99},{x:-43,z:99},{x:-36,z:99},{x:-29,z:99},{x:-22,z:99},
+  {x:22,z:99},{x:29,z:99},{x:36,z:99},{x:43,z:99},{x:50,z:99},
+  {x:94,z:99},{x:101,z:99},{x:108,z:99},{x:115,z:99},{x:122,z:99}
 ];
 const cars=[];
 const marketOffers=[];
@@ -1633,7 +1633,7 @@ function createMarketOffer(template,slot,initial=false){
   cars.push(offer);
   return offer;
 }
-function restockMarket(target=12,announce=false){
+function restockMarket(target=marketSlots.length,announce=false){
   const freeSlots=marketSlots.filter(slot=>!marketOffers.some(item=>item.slotKey===slot.x+':'+slot.z));
   while(marketOffers.length<target&&freeSlots.length){
     const economyCount=marketOffers.filter(item=>item.category==='Эконом').length;
@@ -1648,7 +1648,7 @@ function restockMarket(target=12,announce=false){
 function scheduleMarketRestock(){
   clearTimeout(marketRestockTimer);
   const logisticsEfficiency=departmentEfficiency('logistics');
-  marketRestockTimer=setTimeout(()=>restockMarket(12,true),Math.max(5000,9000-Math.round(logisticsEfficiency*500)));
+  marketRestockTimer=setTimeout(()=>restockMarket(marketSlots.length,true),Math.max(5000,9000-Math.round(logisticsEfficiency*500)));
 }
 let marketVisibilityClock=0;
 function updateMarketVisibility(dt){
