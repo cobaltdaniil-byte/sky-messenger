@@ -1,0 +1,87 @@
+name: Verify private FiveM Qbox migration snapshot
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/verify-fivem-qbox-migration.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-fivem-qbox-migration
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      VPS_HOST: "194.147.114.241"
+      VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT || '22' }}
+      VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+    steps:
+      - name: Validate credentials and install SSH client
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test -n "${VPS_ROOT_PASSWORD:-}"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+
+      - name: Verify pinned VDS host fingerprint
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$RUNNER_TEMP/known_hosts"
+          ACTUAL_FP="$(ssh-keygen -lf "$RUNNER_TEMP/known_hosts" -E sha256 | awk '{print $2}' | sort -u)"
+          test "$ACTUAL_FP" = "SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8"
+
+      - name: Verify archive checksum and sanitized contents
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e ssh -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            "root@$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          DIR="/opt/fivem-test/migration-stage"
+          ARCH="$DIR/qbox-migration.tar.gz"
+          test -s "$ARCH"
+          cd "$DIR"
+          sha256sum -c qbox-migration.sha256 >/dev/null
+          gzip -t "$ARCH"
+          LIST="$(tar -tzf "$ARCH")"
+          for member in \
+            "payload/fxserver/" \
+            "payload/qbox/resources/" \
+            "payload/qbox/server.cfg" \
+            "payload/qbox/kt5rp_qbox.sql" \
+            "payload/MANIFEST.txt"; do
+            printf '%s\n' "$LIST" | grep -Fq "$member"
+          done
+          if printf '%s\n' "$LIST" | grep -Eiq '(^|/)(admins\.json|.*\.env)$'; then
+            echo "VERIFY_FAILED: private account or env file found in archive."
+            exit 1
+          fi
+          CFG="$(mktemp)"
+          SQL_BYTES="$(tar -xOzf "$ARCH" payload/qbox/kt5rp_qbox.sql | wc -c)"
+          tar -xOzf "$ARCH" payload/qbox/server.cfg > "$CFG"
+          if grep -Eiq '^[[:space:]]*sv_licenseKey\b|^[[:space:]]*(set[[:space:]]+)?mysql_connection_string\b' "$CFG"; then
+            rm -f "$CFG"
+            echo "VERIFY_FAILED: source license or DB connection directive was not sanitized."
+            exit 1
+          fi
+          rm -f "$CFG"
+          test "$SQL_BYTES" -gt 100
+          echo "QBOX_SNAPSHOT_INTEGRITY=OK"
+          echo "QBOX_SNAPSHOT_SECRETS_CHECK=OK"
+          echo "QBOX_DATABASE_DUMP_BYTES=$SQL_BYTES"
+          echo "QBOX_ARCHIVE_BYTES=$(stat -c '%s' "$ARCH")"
+          REMOTE
