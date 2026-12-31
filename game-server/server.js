@@ -42,6 +42,31 @@ function persist() {
   fs.chmodSync(DATA_FILE, 0o600);
 }
 
+// One-time profile migration for the explicitly requested Cobalt player.
+// The predicate is intentionally identity-specific; all other player records remain untouched.
+function applyCobaltAutogradProfile() {
+  const match = store.users.find(user => {
+    const username = String(user.username || '').trim().toLowerCase();
+    const display = String(user.displayName || '').trim().toLocaleLowerCase('ru-RU');
+    const company = String(user.companyName || '').trim().toLocaleLowerCase('ru-RU');
+    return username === 'cobalt' || display === 'кобальт' || display === 'cobalt' || company === 'dfa' || company === 'dfa автосалон';
+  });
+  if (!match) return;
+  let changed = false;
+  if (match.displayName !== 'Кобальт') { match.displayName = 'Кобальт'; changed = true; }
+  if (match.companyName !== 'Автоград') { match.companyName = 'Автоград'; changed = true; }
+  if (match.companyTag !== 'DFA') { match.companyTag = 'DFA'; changed = true; }
+  if (!match.save || typeof match.save !== 'object') { match.save = initialSave(); changed = true; }
+  if (Number(match.save.companyXp || 0) < 3100) { match.save.companyXp = 3100; changed = true; }
+  if (Number(match.save.companyLevel || 0) !== 6) { match.save.companyLevel = 6; changed = true; }
+  if (Number(match.save.dealershipLevel || 0) !== 6) { match.save.dealershipLevel = 6; changed = true; }
+  if (changed) {
+    persist();
+    process.stdout.write('AUTO_EMPIRE_COBALT_PROFILE=updated\n');
+  }
+}
+applyCobaltAutogradProfile();
+
 function sendJson(res, status, payload) {
   const body = JSON.stringify(payload);
   res.writeHead(status, {
@@ -84,6 +109,7 @@ function safeUser(user) {
     username: user.username,
     displayName: user.displayName,
     companyName: user.companyName,
+    companyTag: user.companyTag || '',
     dealershipSlot: user.dealershipSlot,
     createdAt: user.createdAt,
     save: user.save
