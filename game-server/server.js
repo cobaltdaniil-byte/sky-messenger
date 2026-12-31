@@ -232,6 +232,9 @@ function normalizeSave(input, previous) {
       'executive-sedan.glb','sport-sedan.glb','boxy-off-roader.glb','luxury-suv.glb',
       'rear-engine-sports-coupe.glb','grand-tourer.glb','muscle-coupe.glb','hot-hatchback.glb',
       'wedge-supercar.glb','electric-hypercar.glb','american-v8-supercar.glb',
+      'luxury-limousine.glb','retro-city-car.glb','electric-fastback.glb','mid-engine-supercar.glb',
+      'gt-race-supercar.glb','electric-super-gt.glb','v12-grand-tourer.glb',
+      'front-engine-track-supercar.glb','four-door-super-saloon.glb','super-suv.glb',
       'ford-mustang-2005.glb','dodge-charger.glb','sedan.glb','hatch.glb','truck.glb'
     ]);
     const asset = cleanText(raw.asset, 80);
@@ -346,7 +349,17 @@ const staffVehicleStock = [
   { id: 'hot-hatchback', name: 'Hot Hatchback', category: 'Бизнес', market: 295000, buy: 190000 },
   { id: 'wedge-supercar', name: 'Wedge Supercar', category: 'Гиперкар', market: 7000000, buy: 4800000 },
   { id: 'electric-hypercar', name: 'Electric Hypercar', category: 'Гиперкар', market: 12000000, buy: 8500000 },
-  { id: 'american-v8-supercar', name: 'American V8 Supercar', category: 'Гиперкар', market: 6000000, buy: 4000000 }
+  { id: 'american-v8-supercar', name: 'American V8 Supercar', category: 'Гиперкар', market: 6000000, buy: 4000000 },
+  { id: 'luxury-limousine', name: 'Luxury Limousine', category: 'Премиум', market: 2400000, buy: 1650000 },
+  { id: 'retro-city-car', name: 'Retro City Car', category: 'Эконом', market: 85000, buy: 52000 },
+  { id: 'electric-fastback', name: 'Electric Fastback', category: 'Бизнес', market: 720000, buy: 490000 },
+  { id: 'mid-engine-supercar', name: 'Mid-Engine Supercar', category: 'Гиперкар', market: 6500000, buy: 4400000 },
+  { id: 'gt-race-supercar', name: 'GT Race Supercar', category: 'Гиперкар', market: 7200000, buy: 4900000 },
+  { id: 'electric-super-gt', name: 'Electric Super GT', category: 'Премиум', market: 2800000, buy: 1900000 },
+  { id: 'v12-grand-tourer', name: 'V12 Grand Tourer', category: 'Премиум', market: 3300000, buy: 2250000 },
+  { id: 'front-engine-track-supercar', name: 'Front-Engine Track Supercar', category: 'Гиперкар', market: 5800000, buy: 3900000 },
+  { id: 'four-door-super-saloon', name: 'Four-Door Super Saloon', category: 'Премиум', market: 1950000, buy: 1300000 },
+  { id: 'super-suv', name: 'Super SUV', category: 'Премиум', market: 2500000, buy: 1700000 }
 ];
 const staffDepartmentIds = ['procurement', 'service', 'sales', 'logistics', 'finance'];
 const staffExperienceLevel = xp => {
