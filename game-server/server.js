@@ -388,7 +388,7 @@ function processStaffOperationsForUser(user) {
       if (candidates.length) {
         const chosen = candidates[0];
         const vehicle = chosen.vehicle;
-        const logisticsTeam = staffTeam(save, 'logistics');
+        const logisticsTeam = enabled('logistics') ? staffTeam(save, 'logistics') : [];
         const deliverySeconds = Math.max(12000, 45000 - logisticsTeam.length * 8000);
         const car = {
           id: vehicle.id + '-staff-' + randomUUID().slice(0, 8),
