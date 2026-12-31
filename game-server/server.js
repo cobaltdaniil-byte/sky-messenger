@@ -524,16 +524,6 @@ function processStaffOperationsForUser(user) {
     }
   }
 
-  // Delivery and mandatory restoration.
-  for (const car of save.ownedCars) {
-    if (car.staffManaged && car.businessStatus === 'in-transit' && Number(car.deliveredAt) <= now) {
-      car.businessStatus = 'needs-repair';
-      car.deliveredAt = 0;
-      addStaffLog(save, 'delivery', 'Логистика доставила ' + car.model + ' в автосалон.', 0, 0);
-      changed = true;
-    }
-  }
-
   // Cars visibly leave the dealership, cross the boulevard and reach the service centre.
   for (const car of save.ownedCars) {
     if (car.staffManaged && car.businessStatus === 'in-transit' && Number(car.deliveredAt) <= now) {
