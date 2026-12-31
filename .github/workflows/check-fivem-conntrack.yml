@@ -1,0 +1,71 @@
+name: Check FiveM UDP conntrack drops
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/check-fivem-conntrack.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-fivem-conntrack
+  cancel-in-progress: false
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      VPS_HOST: "194.147.114.241"
+      VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT || '22' }}
+      VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+    steps:
+      - name: Validate credentials and install SSH client
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test -n "${VPS_ROOT_PASSWORD:-}"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+
+      - name: Verify pinned VDS host fingerprint
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$RUNNER_TEMP/known_hosts"
+          ACTUAL_FP="$(ssh-keygen -lf "$RUNNER_TEMP/known_hosts" -E sha256 | awk '{print $2}' | sort -u)"
+          test "$ACTUAL_FP" = "SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8"
+
+      - name: Read conntrack capacity and invalid packet counters
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e ssh -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            "root@$VPS_HOST" 'bash -s' <<'REMOTE'
+          set +e
+          echo "===== CONNTRACK CAPACITY ====="
+          COUNT="$(cat /proc/sys/net/netfilter/nf_conntrack_count 2>/dev/null || echo unavailable)"
+          MAX="$(cat /proc/sys/net/netfilter/nf_conntrack_max 2>/dev/null || echo unavailable)"
+          echo "CONNTRACK_COUNT=$COUNT"
+          echo "CONNTRACK_MAX=$MAX"
+          if [[ "$COUNT" =~ ^[0-9]+$ && "$MAX" =~ ^[0-9]+$ && "$MAX" -gt 0 ]]; then
+            awk -v c="$COUNT" -v m="$MAX" 'BEGIN {printf "CONNTRACK_USAGE_PERCENT=%.2f\n", 100*c/m}'
+          fi
+          echo "===== CONNTRACK SYSCTL ====="
+          sysctl net.netfilter.nf_conntrack_udp_timeout net.netfilter.nf_conntrack_udp_timeout_stream 2>/dev/null || true
+          echo "===== KERNEL CONNTRACK DROP WARNINGS ====="
+          dmesg --ctime 2>/dev/null | grep -Ei 'nf_conntrack.*(full|drop)|conntrack.*table full' | tail -n 20 || true
+          echo "===== NFT INVALID / UDP RULE COUNTERS ====="
+          nft -a list ruleset 2>/dev/null | grep -E 'ct state invalid|udp dport 30120|udp dport 443|udp dport 3478' || true
+          echo "===== UDP SOCKET SUMMARY ====="
+          ss -s 2>/dev/null || true
+          echo "===== END READ-ONLY CONNTRACK CHECK ====="
+          REMOTE
