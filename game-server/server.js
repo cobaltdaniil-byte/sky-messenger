@@ -111,6 +111,7 @@ function safeUser(user) {
     companyTag: user.companyTag || '',
     dealershipSlot: user.dealershipSlot,
     createdAt: user.createdAt,
+    scrapyardRevision: Number(user.scrapyardRevision) || 0,
     save: user.save
   };
 }
@@ -375,6 +376,7 @@ function settleScrapyardLot(lot) {
       purchasedAt: new Date().toISOString()
     });
     user.save.companyXp = Math.max(0, Number(user.save.companyXp) || 0) + 35;
+    user.scrapyardRevision = (Number(user.scrapyardRevision) || 0) + 1;
     lot.status = 'sold';
     lot.winnerId = user.id;
     lot.winnerName = user.companyName || user.displayName;
@@ -526,16 +528,28 @@ async function handleHttp(req, res) {
     if (!user) return sendJson(res, 401, { error: 'Требуется вход в аккаунт.' });
     let body;
     try { body = await readJson(req); } catch { return sendJson(res, 400, { error: 'Некорректное сохранение.' }); }
-    user.save = normalizeSave(body.save, user.save || initialSave());
+    const previousSave = user.save || initialSave();
+    const nextSave = normalizeSave(body.save, previousSave);
+    const clientScrapyardRevision = Math.max(0, Number(body.save?.scrapyardRevision) || 0);
+    const serverScrapyardRevision = Math.max(0, Number(user.scrapyardRevision) || 0);
+    if (clientScrapyardRevision < serverScrapyardRevision) {
+      // A stale browser tab must never erase a car awarded by the shared scrapyard auction.
+      nextSave.cash = previousSave.cash;
+      nextSave.ownedCars = previousSave.ownedCars;
+      nextSave.companyXp = previousSave.companyXp;
+      nextSave.companyLevel = previousSave.companyLevel;
+      nextSave.dealershipLevel = previousSave.dealershipLevel;
+    }
+    user.save = nextSave;
     persist();
-    return sendJson(res, 200, { ok: true, savedAt: new Date().toISOString() });
+    return sendJson(res, 200, { ok: true, savedAt: new Date().toISOString(), scrapyardRevision: serverScrapyardRevision });
   }
 
   if (req.method === 'GET' && url.pathname === '/scrapyard/current') {
     const user = authUser(req);
     if (!user) return sendJson(res, 401, { error: 'Требуется вход в аккаунт.' });
     const lot = currentScrapyardLot();
-    return sendJson(res, 200, { lot: publicScrapyardLot(lot, user), save: user.save || initialSave() });
+    return sendJson(res, 200, { lot: publicScrapyardLot(lot, user), save: user.save || initialSave(), revision: Number(user.scrapyardRevision) || 0 });
   }
 
   if (req.method === 'POST' && url.pathname === '/scrapyard/bid') {
