@@ -530,7 +530,7 @@ function applyDealershipLevel(level){
     sign(group,'SHOWROOM',0,6.45,3.28,7,.55,'#1b2b30','#d8f09c');
   }
   if(level>=5){
-    for(const side of [-1,1])for(const x of [-8.8,8.8]){
+    for(const x of [-8.8,8.8]){
       const post=cylinder(group,x,.5,front+dir*4.8,.16,1,mat(accent,.32,.5),12);
       const bollard=cylinder(group,x,.12,front+dir*4.8,.25,.24,materials.dark,12);
       post.position.y=.68;
@@ -625,7 +625,7 @@ function createHumanoidRig(variant=0,displayName='',withLabel=false){
   makeHumanMesh(group,new THREE.SphereGeometry(.22,18,14),jacket,0,.91,0,1.18,.78,.82);
   makeHumanMesh(group,new THREE.CapsuleGeometry(.105,.18,4,10),skinTone,0,1.65,0,1,1,.95);
   makeHumanMesh(group,new THREE.SphereGeometry(.225,24,18),skinTone,0,1.91,-.005,1,1.13,.91);
-  makeHumanMesh(group,new THREE.SphereGeometry(.238,20,14),hairMaterial,0,2.045,.025,1.02,.52,1.0);
+  makeHumanMesh(group,new THREE.SphereGeometry(.238,20,14),hairMaterial,0,2.085,.025,1.02,.34,1.0);
   makeHumanMesh(group,new THREE.SphereGeometry(.12,14,10),hairMaterial,0,1.91,.16,1.25,1.08,.8);
   for(const side of [-1,1]){
     makeHumanMesh(group,new THREE.SphereGeometry(.052,12,10),skinTone,side*.22,1.9,0,.82,1.25,.78);
@@ -796,7 +796,7 @@ function buyFirstCar(def,close){
   car.position.set(ownLayout.x+5,.15,ownLayout.spawnZ+(ownLayout.side==='north'?2:-2));
   marketCar=car;state.currentVehicle=car;state.inVehicle=false;
   customer.visible=false;
-  awardCompanyXp(15,false);
+  awardCompanyXp(15,true);
   close();save();updateHud();
   showToast(def.name+' куплен за '+money(def.price)+'. Подойди к машине и нажми E, чтобы сесть.');
 }
