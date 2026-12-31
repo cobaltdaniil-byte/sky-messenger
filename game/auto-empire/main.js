@@ -1996,8 +1996,8 @@ function departmentEfficiency(id){
 }
 function normalizeStaffRoster(){
   const ids=new Set(staffDepartments.map(d=>d.id));
-  const totalCapacity=11+(Number(state.serviceEmployeeSlots)||4);
-  state.staff=(Array.isArray(state.staff)?state.staff:[]).slice(0,totalCapacity).map((e,i)=>({
+  // Do not truncate existing staff when service capacity expands.
+  state.staff=(Array.isArray(state.staff)?state.staff:[]).slice(0,30).map((e,i)=>({
     id:String(e.id||('staff-'+i)),
     name:String(e.name||'Сотрудник'),
     department:ids.has(e.department)?e.department:'sales',
@@ -2050,7 +2050,7 @@ function openPersonnel(){
     const serviceStaff=Number(state.serviceEmployeeSlots)||4;
     const serviceTools=Number(state.serviceToolLevel)||1;
     const serviceLifts=Number(state.serviceLiftCount)||1;
-    const totalStaffCapacity=11+serviceStaff;
+    const totalStaffCapacity=16+serviceStaff;
     const header='<div class="personnel-summary"><div><small>СОТРУДНИКИ</small><strong>'+state.staff.length+' / '+totalStaffCapacity+'</strong></div><div><small>РУКОВОДИТЕЛИ</small><strong>'+leaders+' / 5</strong></div><div><small>ЭФФЕКТИВНОСТЬ</small><strong>'+totalEfficiency.toFixed(1)+' ед.</strong></div></div>';
     const automationPanel='<div class="personnel-section-title"><h3>АВТОНОМНАЯ РАБОТА</h3><span>Сервер выполняет поручения постоянно</span></div><div class="staff-automation-grid">'+staffDepartments.map(dep=>{
       const enabled=state.staffAutomation?.[dep.id]!==false;
@@ -2165,25 +2165,33 @@ function openPersonnel(){
       }
     });
     root.querySelectorAll('[data-train-staff]').forEach(button=>button.onclick=async()=>{
-      await syncStaffOperations();
       const employee=state.staff.find(e=>e.id===button.dataset.trainStaff);
       if(!employee)return;
-      const level=staffLevel(employee.xp),cost=7000+level*3500;
-      if(level>=staffLevelThresholds.length||state.cash<cost)return;
-      state.cash-=cost;employee.xp+=90;
-      const nextLevel=staffLevel(employee.xp);
-      save();updateHud();
-      showToast(employee.name+' прошёл обучение.'+(nextLevel>level?' Новый уровень квалификации: '+nextLevel+'.':''));
-      render();
+      try{
+        const result=await apiRequest('/staff/train',{method:'POST',body:JSON.stringify({employeeId:employee.id})});
+        const remote=result.save||{};
+        state.cash=Number(remote.cash)||state.cash;
+        state.staff=Array.isArray(remote.staff)?remote.staff:state.staff;
+        state.staffLog=Array.isArray(remote.staffLog)?remote.staffLog:state.staffLog;
+        state.staffRevision=Math.max(0,Number(result.revision)||state.staffRevision);
+        normalizeStaffRoster();try{localStorage.setItem(SAVE_KEY,JSON.stringify(savedState()));}catch{}
+        updateHud();render();
+        showToast(employee.name+' прошёл обучение. Изменения сохранены.');
+      }catch(error){showToast('Не удалось обучить сотрудника: '+error.message);}
     });
     root.querySelectorAll('[data-head-staff]').forEach(button=>button.onclick=async()=>{
-      await syncStaffOperations();
       const employee=state.staff.find(e=>e.id===button.dataset.headStaff);
       if(!employee)return;
-      if(employee.isHead){employee.isHead=false;save();render();showToast(employee.name+' больше не руководитель отдела.');return;}
-      if((state.companyLevel||1)<4||staffLevel(employee.xp)<3){showToast('Для назначения руководителем нужен 4-й уровень компании и 3-й уровень специалиста.');return;}
-      for(const colleague of state.staff)if(colleague.department===employee.department)colleague.isHead=false;
-      employee.isHead=true;save();render();showToast(employee.name+' назначен руководителем отдела «'+departmentName(employee.department)+'».');
+      try{
+        const result=await apiRequest('/staff/leader',{method:'POST',body:JSON.stringify({employeeId:employee.id})});
+        const remote=result.save||{};
+        state.staff=Array.isArray(remote.staff)?remote.staff:state.staff;
+        state.staffLog=Array.isArray(remote.staffLog)?remote.staffLog:state.staffLog;
+        state.staffRevision=Math.max(0,Number(result.revision)||state.staffRevision);
+        normalizeStaffRoster();try{localStorage.setItem(SAVE_KEY,JSON.stringify(savedState()));}catch{}
+        const isHead=!!state.staff.find(item=>item.id===employee.id)?.isHead;
+        render();showToast(employee.name+(isHead?' назначен руководителем.':' больше не руководитель.')+' Изменения сохранены.');
+      }catch(error){showToast('Не удалось изменить должность: '+error.message);}
     });
     root.querySelectorAll('[data-dismiss-staff]').forEach(button=>button.onclick=async()=>{
       await syncStaffOperations();
@@ -2204,13 +2212,22 @@ function openPersonnel(){
       }catch(error){showToast('Не удалось уволить сотрудника: '+error.message);}
     });
     root.querySelectorAll('[data-staff-department]').forEach(select=>select.onchange=async()=>{
-      await syncStaffOperations();
       const employee=state.staff.find(e=>e.id===select.dataset.staffDepartment);
       if(!employee)return;
-      const departmentLimit=select.value==='service'?Number(state.serviceEmployeeSlots||4):4;
-      if(state.staff.filter(e=>e.department===select.value).length>=departmentLimit){showToast('В отделе достигнут лимит '+departmentLimit+' сотрудников.');render();return;}
-      employee.department=select.value;employee.isHead=false;
-      save();render();showToast(employee.name+' переведён в отдел «'+departmentName(employee.department)+'».');
+      const previousDepartment=employee.department;
+      if(select.value===previousDepartment)return;
+      select.disabled=true;
+      try{
+        const result=await apiRequest('/staff/department',{
+          method:'POST',body:JSON.stringify({employeeId:employee.id,department:select.value})
+        });
+        const remote=result.save||{};
+        state.staff=Array.isArray(remote.staff)?remote.staff:state.staff;
+        state.staffLog=Array.isArray(remote.staffLog)?remote.staffLog:state.staffLog;
+        state.staffRevision=Math.max(0,Number(result.revision)||state.staffRevision);
+        normalizeStaffRoster();try{localStorage.setItem(SAVE_KEY,JSON.stringify(savedState()));}catch{}
+        render();showToast(employee.name+' переведён в отдел «'+departmentName(select.value)+'». Изменения сохранены.');
+      }catch(error){showToast('Не удалось перевести сотрудника: '+error.message);render();}
     });
   }
   render();
