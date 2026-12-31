@@ -246,6 +246,21 @@ jobs:
             -o ConnectTimeout=10 -o LogLevel=ERROR \
             "root@$VPS_HOST" 'bash -s' <<'REMOTE'
           set -Eeuo pipefail
+          diagnose_backend() {
+            code=$?
+            if [[ "$code" -ne 0 ]]; then
+              echo "===== AUTO EMPIRE BACKEND FAILURE DIAGNOSTICS ====="
+              systemctl --no-pager --full status auto-empire-game-server.service || true
+              journalctl -u auto-empire-game-server.service --since "-8 minutes" --no-pager -o cat | tail -n 120 || true
+              echo "===== LISTENER ====="
+              ss -lntp | grep ':30150' || true
+              echo "===== LOCAL HEALTH ====="
+              curl -v --max-time 4 http://127.0.0.1:30150/health || true
+              echo "===== END BACKEND DIAGNOSTICS ====="
+            fi
+            return "$code"
+          }
+          trap diagnose_backend EXIT
           ARCHIVE=/tmp/auto-empire-server.tar.gz
           TARGET=/opt/auto-empire/server
           STAGE=/opt/auto-empire/.server-stage
@@ -417,7 +432,15 @@ jobs:
           print('NGINX_CONFIG_TEST=ok')
           print('NGINX_RELOAD=ok')
           PY
-          curl --noproxy '*' -kfsSL --max-time 15 --resolve panel.cobaltinc.ru:443:127.0.0.1 https://panel.cobaltinc.ru/game-api/health -o /tmp/auto-empire-public-health.json
+          READY=0
+          for _ in $(seq 1 20); do
+            if curl --noproxy '*' -kfsSL --max-time 4 --resolve panel.cobaltinc.ru:443:127.0.0.1 https://panel.cobaltinc.ru/game-api/health -o /tmp/auto-empire-public-health.json; then
+              READY=1
+              break
+            fi
+            sleep 1
+          done
+          test "$READY" = "1"
           grep -q '"capacity":4' /tmp/auto-empire-public-health.json
           echo "AUTO_EMPIRE_BACKEND_HEALTH=ok"
           echo "AUTO_EMPIRE_SESSION_CAPACITY=4"
