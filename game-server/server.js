@@ -548,6 +548,7 @@ async function handleHttp(req, res) {
   if (req.method === 'GET' && url.pathname === '/scrapyard/current') {
     const user = authUser(req);
     if (!user) return sendJson(res, 401, { error: 'Требуется вход в аккаунт.' });
+    if (!playerIsNearScrapyard(user.id)) return sendJson(res, 403, { error: 'Подойди к Борису на свалке, чтобы участвовать в торгах.' });
     const lot = currentScrapyardLot();
     return sendJson(res, 200, { lot: publicScrapyardLot(lot, user), save: user.save || initialSave(), revision: Number(user.scrapyardRevision) || 0 });
   }
@@ -555,6 +556,7 @@ async function handleHttp(req, res) {
   if (req.method === 'POST' && url.pathname === '/scrapyard/bid') {
     const user = authUser(req);
     if (!user) return sendJson(res, 401, { error: 'Требуется вход в аккаунт.' });
+    if (!playerIsNearScrapyard(user.id)) return sendJson(res, 403, { error: 'Чтобы предложить цену, нужно находиться рядом с приёмщиком Борисом.' });
     let body;
     try { body = await readJson(req); } catch { return sendJson(res, 400, { error: 'Некорректная ставка.' }); }
     const lot = currentScrapyardLot();
@@ -695,6 +697,15 @@ const server = http.createServer((req, res) => {
 
 const online = new Map();
 const sockets = new Map();
+function playerIsNearScrapyard(userId) {
+  const ws = online.get(userId);
+  const player = ws ? sockets.get(ws) : null;
+  if (!player || !player.state) return false;
+  const state = player.state;
+  const x = state.inVehicle ? state.carX : state.x;
+  const z = state.inVehicle ? state.carZ : state.z;
+  return Math.hypot(Number(x) - 4.5, Number(z) - 115) <= 11;
+}
 const wss = new WebSocketServer({ noServer: true, maxPayload: 4096, perMessageDeflate: false });
 
 function send(ws, value) {
@@ -708,12 +719,12 @@ function normalNumber(value, fallback = 0, min = -100, max = 100) {
 
 function normalizePosition(input) {
   return {
-    x: normalNumber(input.x),
-    z: normalNumber(input.z),
+    x: normalNumber(input.x, 0, -400, 400),
+    z: normalNumber(input.z, 0, -400, 400),
     rotation: normalNumber(input.rotation, 0, -Math.PI * 8, Math.PI * 8),
     inVehicle: input.inVehicle === true,
-    carX: normalNumber(input.carX),
-    carZ: normalNumber(input.carZ),
+    carX: normalNumber(input.carX, 0, -400, 400),
+    carZ: normalNumber(input.carZ, 0, -400, 400),
     carRotation: normalNumber(input.carRotation, 0, -Math.PI * 8, Math.PI * 8),
     vehicleModel: ['sedan', 'hatch', 'truck'].includes(input.vehicleModel) ? input.vehicleModel : 'sedan'
   };
