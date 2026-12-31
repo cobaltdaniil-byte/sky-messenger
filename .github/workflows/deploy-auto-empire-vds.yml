@@ -94,11 +94,22 @@ jobs:
               "https://vinish-models.pages.dev/supercars/$asset.glb" \
               -o "game/auto-empire/assets/$asset.glb"
           done
+          # Remaining original Vinish.dev models; exact GLB download links from the catalogue pages.
+          for asset in luxury-limousine retro-city-car electric-fastback mid-engine-supercar; do
+            curl --retry 3 --fail --location --silent --show-error \
+              "https://models.vinish.dev/realistic-cars/$asset.glb" \
+              -o "game/auto-empire/assets/$asset.glb"
+          done
+          for asset in gt-race-supercar electric-super-gt v12-grand-tourer front-engine-track-supercar four-door-super-saloon super-suv; do
+            curl --retry 3 --fail --location --silent --show-error \
+              "https://vinish-models.pages.dev/supercars/$asset.glb" \
+              -o "game/auto-empire/assets/$asset.glb"
+          done
           # Toyota GR Supra A90, CC BY 4.0, pinned source revision.
           curl --retry 3 --fail --location --silent --show-error \
             "https://raw.githubusercontent.com/rup2014/Garage-Log/e2fdb716fb37ccf15b307f76d45b06a076112e43/models/supra-a90.glb" \
             -o game/auto-empire/assets/toyota-supra-a90.glb
-          for asset in dealership.glb workshop.glb market.glb scrapyard.glb bus-stop.glb streetlight.glb tree.glb shrubs.glb sedan.glb hatch.glb truck.glb player-man-flannel.glb audi-r8.glb koenigsegg-jesko.glb ford-mustang-2005.glb bugatti-chiron.glb nissan-gtr-r35.glb nissan-gtr-r34.glb toyota-supra-a90.glb dodge-charger.glb executive-sedan.glb sport-sedan.glb boxy-off-roader.glb luxury-suv.glb rear-engine-sports-coupe.glb grand-tourer.glb muscle-coupe.glb hot-hatchback.glb wedge-supercar.glb electric-hypercar.glb american-v8-supercar.glb; do
+          for asset in dealership.glb workshop.glb market.glb scrapyard.glb bus-stop.glb streetlight.glb tree.glb shrubs.glb sedan.glb hatch.glb truck.glb player-man-flannel.glb audi-r8.glb koenigsegg-jesko.glb ford-mustang-2005.glb bugatti-chiron.glb nissan-gtr-r35.glb nissan-gtr-r34.glb toyota-supra-a90.glb dodge-charger.glb executive-sedan.glb sport-sedan.glb boxy-off-roader.glb luxury-suv.glb rear-engine-sports-coupe.glb grand-tourer.glb muscle-coupe.glb hot-hatchback.glb wedge-supercar.glb electric-hypercar.glb american-v8-supercar.glb luxury-limousine.glb retro-city-car.glb electric-fastback.glb mid-engine-supercar.glb gt-race-supercar.glb electric-super-gt.glb v12-grand-tourer.glb front-engine-track-supercar.glb four-door-super-saloon.glb super-suv.glb; do
             test -s "game/auto-empire/assets/$asset" || {
               echo "::error::Missing decoded game asset: $asset"
               exit 1
