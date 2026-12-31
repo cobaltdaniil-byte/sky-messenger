@@ -1155,6 +1155,9 @@ function updateHud(){
     if(xpEl)xpEl.textContent=(xp-base)+' / '+(next-base)+' XP';
     if(xpBar)xpBar.style.width=(Math.max(0,Math.min(100,(xp-base)/(next-base)*100)))+'%';
   }
+  const milestoneEl=document.getElementById('company-next-milestone');
+  const nextMilestone=companyMilestones.find(item=>item.level>level);
+  if(milestoneEl)milestoneEl.textContent=nextMilestone?'Ур. '+nextMilestone.level+': '+nextMilestone.title:'Все 100 уровней пройдены';
   const garageCount=document.getElementById('garage-count');
   const garageCapacity=Math.max(1,Math.min(100,Number(state.companyLevel)||1));
   if(garageCount)garageCount.textContent=(state.ownedCars||[]).length+'/'+garageCapacity;
