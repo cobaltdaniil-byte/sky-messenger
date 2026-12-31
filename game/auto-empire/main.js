@@ -431,10 +431,55 @@ function addDealershipFacade(building,layout){
   building.userData.front=front;
   building.userData.dir=dir;
 }
+function addDealershipInterior(building,layout){
+  const dir=layout.side==='north'?1:-1;
+  const floor=box(building,0,.12,0,18.6,.2,11.5,materials.concrete,{cast:false});
+  floor.receiveShadow=true;
+  box(building,0,5.62,-dir*5.78,18.8,.3,.28,materials.roof,{cast:true});
+  box(building,0,2.78,-dir*5.72,18.6,5.25,.28,materials.dark,{cast:true});
+  box(building,0,2.72,-dir*5.55,17.9,4.95,.05,materials.concrete,{cast:false});
+  // Panoramic side glazing and slim dark structural mullions.
+  for(const side of [-1,1]){
+    box(building,side*9.24,2.72,0,.14,5.0,10.95,materials.glass,{cast:false});
+    for(const z of [-4.6,-1.55,1.55,4.6]){
+      box(building,side*9.31,2.72,z,.18,5.05,.12,materials.dark,{cast:true});
+    }
+    box(building,side*9.22,.42,0,.32,.16,11.2,materials.dark,{cast:false});
+  }
+  // Clean modern showroom floor details.
+  box(building,-4.2,.235,-dir*.65,7.2,.035,5.4,mat(0x777f7e,.42,.18),{cast:false});
+  for(const x of [-7.8,-5.7,-3.6,-1.5,1.5,3.6,5.7,7.8]){
+    box(building,x,.245,-dir*5.32,.035,.02,.72,materials.white,{cast:false});
+  }
+  // Rear feature wall with illuminated horizontal trim.
+  box(building,0,4.55,-dir*5.36,12,.12,.08,materials.lime,{cast:false});
+  box(building,0,3.5,-dir*5.35,8.4,.08,.08,materials.dark,{cast:false});
+  for(const x of [-6.5,6.5]){
+    box(building,x,2.1,-dir*5.34,2.0,2.35,.07,materials.glass,{cast:false});
+    box(building,x,3.31,-dir*5.3,2.05,.08,.1,materials.white,{cast:false});
+  }
+  // Reception/lounge furniture and ceiling light strips.
+  for(const x of [-6.3,-4.2]){
+    box(building,x,.62,-dir*2.8,1.7,.58,.82,materials.dark,{cast:false});
+    box(building,x,.94,-dir*2.8,1.55,.12,.7,materials.yellow,{cast:false});
+  }
+  box(building,-5.25,.22,-dir*1.55,4.4,.08,.8,materials.wood,{cast:false});
+  const lightMat=new THREE.MeshBasicMaterial({color:0xeaf3d9});
+  for(const x of [-5.8,-1.9,1.9,5.8]){
+    box(building,x,5.39,0,.12,.025,7.6,lightMat,{cast:false});
+  }
+  // Subtle plant accents at the two glazed corners.
+  for(const x of [-8.0,8.0]){
+    cylinder(building,x,.42,-dir*4.4,.38,.72,materials.dark,12);
+    const plant=new THREE.Mesh(new THREE.IcosahedronGeometry(.55,1),mat(0x557252,.9));
+    plant.position.set(x,1.05,-dir*4.4);plant.scale.set(.85,1.25,.85);plant.castShadow=true;building.add(plant);
+  }
+}
 function makeDealership(layout){
-  const building=makeBuilding(layout.x,layout.z,19,12,6.2,0xc0ad8e,0x46534c,'АВТОСАЛОН','dealership.glb',layout.side==='north'?Math.PI:0);
+  const building=new THREE.Group();building.position.set(layout.x,0,layout.z);scene.add(building);
+  addDealershipInterior(building,layout);
   addDealershipFacade(building,layout);
-  building.traverse(node=>{if(node.isMesh){node.castShadow=true;node.receiveShadow=false;}});
+  building.traverse(node=>{if(node.isMesh){node.castShadow=node.castShadow||!node.material?.transparent;node.receiveShadow=false;}});
   building.userData.layout=layout;
   const dir=layout.side==='north'?1:-1;
   const apronZ=layout.z+dir*10.8;
