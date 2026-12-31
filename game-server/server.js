@@ -367,7 +367,10 @@ async function handleHttp(req, res) {
   if (req.method === 'POST' && url.pathname === '/auction/claim') {
     const user = authUser(req);
     if (!user) return sendJson(res, 401, { error: 'Требуется вход в аккаунт.' });
+    let body;
+    try { body = await readJson(req); } catch { return sendJson(res, 400, { error: 'Некорректный запрос на получение лота.' }); }
     const lot = currentAuction();
+    if (body.auctionId !== lot.id) return sendJson(res, 409, { error: 'Этот лот уже сменился.' });
     if (lot.status !== 'open' || lot.endsAt > Date.now()) return sendJson(res, 409, { error: 'Торги ещё идут.' });
     if (lot.leader !== user.id) return sendJson(res, 409, { error: 'Ты не выиграл этот аукцион.' });
     const total = lot.currentBid + lot.fees;
