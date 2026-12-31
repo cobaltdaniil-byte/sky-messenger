@@ -541,7 +541,7 @@ function makeDealership(layout){
   building.traverse(node=>{if(node.isMesh){node.castShadow=node.castShadow||!node.material?.transparent;node.receiveShadow=false;}});
   building.userData.layout=layout;
   const dir=layout.side==='north'?1:-1;
-  const apronZ=layout.z+dir*10.8;
+  const apronZ=layout.z-dir*10.8;
   box(scene,layout.x,.02,apronZ,24,.16,10.6,materials.concrete,{cast:false});
   for(const dx of [-8,-2,4,10]){
     box(scene,layout.x+dx,.12,apronZ,.09,.035,8.0,materials.white,{cast:false});
@@ -558,8 +558,16 @@ for(const layout of dealershipLayouts)makeDealership(layout);
 function addFacilitySign(group,text){
   sign(group,text,0,4.6,6.25,13,1.0,'#1a282b','#c8ed78');
 }
-const workshop=makeBuilding(-153,78,20,13,6.8,0x89958d,0x46545b,'АВТОСЕРВИС','workshop.glb',0);
-addFacilitySign(workshop,'АВТОСЕРВИС');
+const serviceBuildings=[];
+const serviceSites=[];
+for(const layout of dealershipLayouts){
+  // Each company gets a service centre directly opposite its showroom, across the boulevard.
+  const side=layout.side==='north'?1:-1;
+  const site={slot:layout.slot,x:layout.x,z:side*21.2,side,bay:{x:layout.x,z:side*12.4}};
+  const building=makeBuilding(site.x,site.z,17,9,5.4,0x89958d,0x46545b,'АВТОСЕРВИС','workshop.glb',side>0?Math.PI:0);
+  addFacilitySign(building,'АВТОСЕРВИС · '+layout.slot);
+  serviceBuildings.push(building);serviceSites.push(site);
+}
 const auctionBuilding=makeBuilding(153,78,18,13,5.8,0x8795a0,0x36434d,'АУКЦИОН','market.glb',0);
 addFacilitySign(auctionBuilding,'АУКЦИОН');
 const marketHalls=[
@@ -690,7 +698,8 @@ function garageSlotLocal(index,layout,level){
   const {columns}=garageGrid(level);
   const row=Math.floor(index/columns),column=index%columns;
   const dir=layout.side==='north'?1:-1;
-  return {x:(column-(columns-1)/2)*3.55,z:dealershipFront(layout)+dir*(9.6+row*7.1+3.55)};
+  // Customer parking is behind the showroom, away from the boulevard.
+  return {x:(column-(columns-1)/2)*3.55,z:dealershipFront(layout)-dir*(9.6+row*7.1+3.55)};
 }
 function garageSlotWorld(index,layout,level){
   const scale=dealershipGrowth(level);
@@ -719,11 +728,11 @@ function buildDealershipParking(group,layout,level){
   const front=dealershipFront(layout);
   const bayWidth=3.55,bayDepth=7.1;
   const padWidth=columns*bayWidth+2.2,padDepth=rows*bayDepth+1.4;
-  const firstCenter=front+dir*(9.6+bayDepth/2);
-  const padCenter=firstCenter+dir*(rows-1)*bayDepth/2;
+  const firstCenter=front-dir*(9.6+bayDepth/2);
+  const padCenter=firstCenter-dir*(rows-1)*bayDepth/2;
   box(group,0,.025,padCenter,padWidth,.16,padDepth,materials.concrete,{cast:false});
   // Broad driveway connects the showroom doors to the growing parking field.
-  box(group,0,.018,front+dir*7.9,padWidth*.58,.12,4.2,materials.concrete,{cast:false});
+  box(group,0,.018,front-dir*7.9,padWidth*.58,.12,4.2,materials.concrete,{cast:false});
   const vertices=[];
   const addLine=(x1,z1,x2,z2)=>{
     vertices.push(x1,.13,z1,x2,.13,z2);
@@ -747,7 +756,7 @@ function buildDealershipParking(group,layout,level){
   const dummy=new THREE.Object3D();
   for(let i=0;i<level;i++){
     const p=garageSlotLocal(i,layout,level);
-    dummy.position.set(p.x,.17,p.z+dir*2.92);
+    dummy.position.set(p.x,.17,p.z-dir*2.92);
     dummy.updateMatrix();
     stops.setMatrixAt(i,dummy.matrix);
   }
@@ -1209,7 +1218,7 @@ function marker(type,x,z,label,color=0xc8ed78,slot=null,marketCategory=null){
 }
 for(const [index,hall] of marketHalls.entries())marker('market',hall.x,87,'Авторынок '+hall.category.toUpperCase()+' · '+(index+1),0xc8ed78,null,hall.category);
 marker('auction',153,87,'Автомобильный аукцион',0x8bc4e0);
-marker('workshop',-153,87,'Заехать в автосервис',0xf2a76e);
+for(const site of serviceSites)marker('workshop',site.bay.x,site.bay.z,'Автосервис · '+site.slot,0xf2a76e,site.slot);
 marker('junkyard',4.5,115,'Приёмщик Борис · торги за авто',0xf2a76e);
 marker('bus',-23,-6.5,'Автобусная остановка',0x8bc4e0);
 for(const layout of dealershipLayouts){
@@ -1333,6 +1342,18 @@ function renderStaffActivity(){
     const color=item.type==='sale'?'#c8ed78':item.type==='repair'?'#8bc4e0':item.type==='purchase'?'#edb777':'#aab7b0';
     const result=item.type==='sale'?(Number(item.profit)>=0?'Прибыль ':'Убыток ')+money(Math.abs(Number(item.profit)||0)):item.amount?money(item.amount):'';
     return '<div class="staff-log-entry"><time>'+time+'</time><span class="staff-log-dot" style="background:'+color+'"></span><div><strong>'+escapeStaffText(item.text||'Операция завершена')+'</strong>'+(result?'<small>'+result+'</small>':'')+'</div></div>';
+  }).join('');
+}
+function renderActivityFeed(){
+  const root=document.getElementById('activity-feed');
+  if(!root)return;
+  const entries=(Array.isArray(state.staffLog)?state.staffLog:[]).slice(0,4);
+  root.innerHTML=entries.map(item=>{
+    const time=item.at?new Date(item.at).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}):'';
+    const kind=item.type==='sale'?'sale':item.type==='purchase'?'purchase':item.type==='service-departure'?'service-departure':item.type==='repair'?'repair':'info';
+    const label=item.type==='sale'?'ПРОДАЖА':item.type==='purchase'?'ПОКУПКА':item.type==='service-departure'?'АВТОСЕРВИС':item.type==='repair'?'РЕМОНТ':item.type==='return'?'ВОЗВРАТ':'КОМАНДА';
+    const detail=item.type==='sale'?'Продажа: '+money(item.amount||0)+' · '+(Number(item.profit)>=0?'заработали ':'убыток ')+money(Math.abs(Number(item.profit)||0)):item.type==='purchase'?'Купили автомобиль за '+money(item.amount||0):item.type==='repair'?'Ремонт: '+money(item.amount||0):item.type==='service-departure'?'Автомобиль отправился в сервис':'';
+    return '<div class="activity-item '+kind+'"><div><strong>'+label+' · '+escapeStaffText(item.text||'Операция завершена')+'</strong><small>'+time+(detail?' · '+detail:'')+'</small></div></div>';
   }).join('');
 }
 const staffNames=['Александр','Дмитрий','Максим','Артём','Илья','Кирилл','Никита','Роман','Михаил','Сергей','Егор','Павел','Тимур','Владимир','Антон','Виктор','Андрей','Денис'];
@@ -2181,7 +2202,7 @@ let obstacles=[];
 function refreshDealershipObstacles(){
   obstacles=[
     ...dealershipLayouts.flatMap(dealershipWallColliders),
-    {x:-153,z:78,w:20,d:13},{x:153,z:78,w:18,d:13},
+    ...serviceSites.map(site=>({x:site.x,z:site.z,w:17,d:9})),{x:153,z:78,w:18,d:13},
     ...marketHalls.map(h=>({x:h.x,z:h.z,w:23,d:12})),
     {x:0,z:130,w:30,d:25}
   ];
