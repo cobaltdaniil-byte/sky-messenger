@@ -191,14 +191,24 @@ function applyAccountSave(user){
   state.ownedCars=Array.isArray(state.ownedCars)?state.ownedCars:[];
   state.staff=Array.isArray(state.staff)?state.staff:[];
   player.visible=true;
+  const layout=dealershipLayouts.find(item=>item.slot===Number(user.dealershipSlot))||dealershipLayouts[0];
+  player.position.set(layout.spawnX,.1,layout.spawnZ);
+  yaw=layout.yaw;
+  customer.position.set(layout.x+7,.1,layout.spawnZ);
+  const ownLaptop=markers.find(item=>item.type==='laptop'&&item.slot===layout.slot);
+  const ownCustomer=markers.find(item=>item.type==='customer'&&item.slot===layout.slot);
+  if(ownCustomer)ownCustomer.position.set(layout.x+7,0,layout.spawnZ);
   const ownedDef=carCatalogue.find(def=>def.id===state.ownedCarId);
   if(state.carOwned&&ownedDef){
-    cars.forEach(def=>{if(def.id===ownedDef.id)def.vehicle.visible=true;});
+    cars.forEach(def=>{if(def.id!==ownedDef.id)def.vehicle.visible=false;});
     marketCar=ownedDef.vehicle;
-    marketCar.position.set(-23,.15,-17);
+    marketCar.position.set(layout.x+5,.15,layout.spawnZ+(layout.side==='north'?2:-2));
     state.currentVehicle=marketCar;
   }
   customer.visible=!!state.customerReady;
+  refreshCompanyLevel(false);
+  updateDealershipBrand();
+  applyDealershipLevel(state.dealershipLevel||1);
   updateHud();
 }
 function acceptAccount(payload){
@@ -365,7 +375,7 @@ function addDealershipFacade(building,layout){
   box(building,0,3.96,front+dir*1.03,17,.22,2.25,materials.dark);
   box(building,0,4.12,front+dir*1.04,16.3,.09,1.95,materials.lime,{cast:false});
   const brand=sign(building,'АВТОСАЛОН',0,4.72,front+dir*1.05,12.7,1.05,'#172326','#d8f09c');
-  brand.material.depthWrite=false;
+  brand.material.depthWrite=false;brand.userData.companySign=true;
   for(const x of [-9.1,9.1]){
     box(building,x,2.1,front+dir*.58,.35,3.6,.9,materials.roof);
     const lamp=new THREE.Mesh(new THREE.SphereGeometry(.11,12,8),new THREE.MeshBasicMaterial({color:0xe8f5be}));
@@ -495,10 +505,7 @@ function applyDealershipLevel(level){
   const building=dealershipBuildings.find(item=>item.userData.layout.slot===slot);
   if(!building)return;
   const group=building.userData.upgradeGroup;
-  while(group.children.length){
-    const child=group.children.pop();
-    group.remove(child);
-  }
+  while(group.children.length)group.remove(group.children[group.children.length-1]);
   const layout=building.userData.layout;
   const dir=layout.side==='north'?1:-1;
   const front=dealershipFront(layout);
@@ -683,20 +690,22 @@ const skin=humanMaterial(0xc99a7c);
 player.position.set(-54,.1,-18.5);
 
 const markers=[];
-function marker(type,x,z,label,color=0xc8ed78){
+function marker(type,x,z,label,color=0xc8ed78,slot=null){
   const g=new THREE.Group();g.position.set(x,0,z);scene.add(g);
   const tagCanvas=document.createElement('canvas');tagCanvas.width=512;tagCanvas.height=96;const tagCtx=tagCanvas.getContext('2d');tagCtx.fillStyle='rgba(12,21,24,.82)';tagCtx.roundRect(4,4,504,88,22);tagCtx.fill();tagCtx.fillStyle='#f0f4eb';tagCtx.font='700 36px Manrope,Arial';tagCtx.textAlign='center';tagCtx.textBaseline='middle';tagCtx.fillText(label,256,50);const tagTexture=new THREE.CanvasTexture(tagCanvas);tagTexture.colorSpace=THREE.SRGBColorSpace;const tag=new THREE.Sprite(new THREE.SpriteMaterial({map:tagTexture,transparent:true,depthWrite:false}));tag.position.y=3.55;tag.scale.set(6.7,1.25,1);g.add(tag);
   const ring=new THREE.Mesh(new THREE.TorusGeometry(1.55,.055,8,36),new THREE.MeshBasicMaterial({color,transparent:true,opacity:.78}));ring.rotation.x=Math.PI/2;ring.position.y=.12;g.add(ring);
   const beam=new THREE.Mesh(new THREE.CylinderGeometry(.025,.025,2.6,8),new THREE.MeshBasicMaterial({color,transparent:true,opacity:.35}));beam.position.y=1.4;g.add(beam);
-  markers.push({type,position:g.position,label});
+  markers.push({type,position:g.position,label,slot});
 }
-marker('market',28,11,'Авторынки · Эконом и Бизнес');
-marker('auction',54,30,'Автомобильный аукцион',0x8bc4e0);
-marker('workshop',-4,-16,'Заехать в автосервис',0xf2a76e);
-marker('laptop',-28,-16.8,'Ноутбук автосалона');
-marker('junkyard',-34,20,'Поиск на свалке',0xf2a76e);
-marker('bus',39,-5,'Автобус до авторынка',0x8bc4e0);
-marker('customer',-20,-16,'Покупатель',0xf2a76e);
+marker('market',31,43,'Авторынки · Эконом и Бизнес');
+marker('auction',65,51,'Автомобильный аукцион',0x8bc4e0);
+marker('workshop',-39,51,'Заехать в автосервис',0xf2a76e);
+marker('junkyard',0,48,'Поиск на свалке',0xf2a76e);
+marker('bus',-23,-6.5,'Автобусная остановка',0x8bc4e0);
+for(const layout of dealershipLayouts){
+  marker('laptop',layout.x+2,layout.spawnZ,'Ноутбук · салон №'+layout.slot,0xc8ed78,layout.slot);
+  marker('customer',layout.x+7,layout.spawnZ,'Покупатель',0xf2a76e,layout.slot);
+}
 
 const keys={};let yaw=0,pitch=.24,locked=false,nearby=null,toastTimer=0,clock=new THREE.Clock(),walkTime=0;
 function showToast(message){
