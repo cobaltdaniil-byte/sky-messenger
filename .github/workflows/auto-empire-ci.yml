@@ -35,6 +35,9 @@ jobs:
           grep -q 'toyota-supra-a90.glb' game/auto-empire/main.js
           grep -q 'luxury-limousine.glb' game/auto-empire/main.js
           grep -q 'gt-race-supercar.glb' game/auto-empire/main.js
+          grep -q 'skoda-octavia-a5-combi.glb' game/auto-empire/main.js
+          grep -Fq "wheelAxis:['x','y','z']" game/auto-empire/main.js
+          grep -q 'scene.environmentIntensity=0.62' game/auto-empire/main.js
           grep -q 'marketSlots.length' game/auto-empire/main.js
           test -s game/auto-empire/ASSET-CREDITS.md
           grep -q 'service-queue' game-server/server.js
@@ -43,4 +46,6 @@ jobs:
           grep -q 'serviceSlotIndex' game/auto-empire/main.js
           grep -q 'ПРОКАЧКА АВТОСЕРВИСА' game/auto-empire/main.js
           grep -q 'staffServiceQueuePosition' game/auto-empire/main.js
+          grep -q 'skoda-octavia-a5-combi.glb' game-server/server.js
+          grep -Fq "wheelAxis: ['x', 'y', 'z']" game-server/server.js
           echo "AUTO_EMPIRE_STATIC_CHECKS=ok"

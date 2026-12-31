@@ -109,7 +109,26 @@ jobs:
           curl --retry 3 --fail --location --silent --show-error \
             "https://raw.githubusercontent.com/rup2014/Garage-Log/e2fdb716fb37ccf15b307f76d45b06a076112e43/models/supra-a90.glb" \
             -o game/auto-empire/assets/toyota-supra-a90.glb
-          for asset in dealership.glb workshop.glb market.glb scrapyard.glb bus-stop.glb streetlight.glb tree.glb shrubs.glb sedan.glb hatch.glb truck.glb player-man-flannel.glb audi-r8.glb koenigsegg-jesko.glb ford-mustang-2005.glb bugatti-chiron.glb nissan-gtr-r35.glb nissan-gtr-r34.glb toyota-supra-a90.glb dodge-charger.glb executive-sedan.glb sport-sedan.glb boxy-off-roader.glb luxury-suv.glb rear-engine-sports-coupe.glb grand-tourer.glb muscle-coupe.glb hot-hatchback.glb wedge-supercar.glb electric-hypercar.glb american-v8-supercar.glb luxury-limousine.glb retro-city-car.glb electric-fastback.glb mid-engine-supercar.glb gt-race-supercar.glb electric-super-gt.glb v12-grand-tourer.glb front-engine-track-supercar.glb four-door-super-saloon.glb super-suv.glb; do
+          # Vehicle GLBs prepared for games: separate wheel pivots, normalized scale, cleaned badges, Meshopt support.
+          # All nine source assets are CC BY 4.0; see game/auto-empire/ASSET-CREDITS.md.
+          declare -A vehicle_sources=(
+            [skoda-octavia-a5-combi]=estate
+            [volkswagen-beetle]=beetle
+            [subaru-wrx-sti]=boxer
+            [chevrolet-caprice]=bulldog
+            [delorean-dmc-12]=delorean
+            [citroen-2cv]=duck
+            [jaguar-e-type]=etype
+            [mclaren-p1]=mclaren
+            [classic-mini]=mini
+          )
+          for asset in "${!vehicle_sources[@]}"; do
+            source="${vehicle_sources[$asset]}"
+            curl --retry 3 --fail --location --silent --show-error \
+              "https://raw.githubusercontent.com/freaxnx01/game-rhyflitzer/7d1c4c24add2f38537cb4f5c66243bf3520f6318/assets/$source.glb" \
+              -o "game/auto-empire/assets/$asset.glb"
+          done
+          for asset in dealership.glb workshop.glb market.glb scrapyard.glb bus-stop.glb streetlight.glb tree.glb shrubs.glb sedan.glb hatch.glb truck.glb player-man-flannel.glb audi-r8.glb koenigsegg-jesko.glb ford-mustang-2005.glb bugatti-chiron.glb nissan-gtr-r35.glb nissan-gtr-r34.glb toyota-supra-a90.glb dodge-charger.glb executive-sedan.glb sport-sedan.glb boxy-off-roader.glb luxury-suv.glb rear-engine-sports-coupe.glb grand-tourer.glb muscle-coupe.glb hot-hatchback.glb wedge-supercar.glb electric-hypercar.glb american-v8-supercar.glb luxury-limousine.glb retro-city-car.glb electric-fastback.glb mid-engine-supercar.glb gt-race-supercar.glb electric-super-gt.glb v12-grand-tourer.glb front-engine-track-supercar.glb four-door-super-saloon.glb super-suv.glb skoda-octavia-a5-combi.glb volkswagen-beetle.glb subaru-wrx-sti.glb chevrolet-caprice.glb delorean-dmc-12.glb citroen-2cv.glb jaguar-e-type.glb mclaren-p1.glb classic-mini.glb; do
             test -s "game/auto-empire/assets/$asset" || {
               echo "::error::Missing decoded game asset: $asset"
               exit 1
@@ -520,6 +539,7 @@ jobs:
             bmw-m4-g82.part03.glb bmw-m4-g82.part04.glb
             bmw-m4-g82.part05.glb bmw-m4-g82.part06.glb
             bmw-m4-g82.part07.glb
+            skoda-octavia-a5-combi.glb volkswagen-beetle.glb subaru-wrx-sti.glb chevrolet-caprice.glb delorean-dmc-12.glb citroen-2cv.glb jaguar-e-type.glb mclaren-p1.glb classic-mini.glb
           )
           for asset in "${assets[@]}"; do
             curl --noproxy '*' -4 -fsSL --max-time 25 "https://panel.cobaltinc.ru/game/assets/$asset" -o /dev/null

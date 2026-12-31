@@ -235,6 +235,8 @@ function normalizeSave(input, previous) {
       'luxury-limousine.glb','retro-city-car.glb','electric-fastback.glb','mid-engine-supercar.glb',
       'gt-race-supercar.glb','electric-super-gt.glb','v12-grand-tourer.glb',
       'front-engine-track-supercar.glb','four-door-super-saloon.glb','super-suv.glb',
+      'skoda-octavia-a5-combi.glb','volkswagen-beetle.glb','subaru-wrx-sti.glb','chevrolet-caprice.glb',
+      'delorean-dmc-12.glb','citroen-2cv.glb','jaguar-e-type.glb','mclaren-p1.glb','classic-mini.glb',
       'ford-mustang-2005.glb','dodge-charger.glb','sedan.glb','hatch.glb','truck.glb'
     ]);
     const asset = cleanText(raw.asset, 80);
@@ -261,7 +263,7 @@ function normalizeSave(input, previous) {
         rotationY: safeNumber(raw.rotationY, 0, -6.3, 6.3),
         width: safeNumber(raw.width, 1.9, 1, 3.2),
         length: safeNumber(raw.length, 4.6, 3, 7.5),
-        wheelAxis: raw.wheelAxis === 'y' ? 'y' : 'x'
+        wheelAxis: ['x', 'y', 'z'].includes(raw.wheelAxis) ? raw.wheelAxis : 'x'
       };
     }
   }
@@ -312,11 +314,19 @@ function normalizeSave(input, previous) {
 const auctionStock = [
   { id: 'golf-v', name: 'Volkswagen Golf V', category: 'Эконом', market: 480000 },
   { id: 'focus-3', name: 'Ford Focus III', category: 'Эконом', market: 620000 },
-  { id: 'octavia-a7', name: 'Skoda Octavia A7', category: 'Эконом', market: 980000 },
+  { id: 'octavia-a5', name: 'Skoda Octavia A5 Combi', category: 'Эконом', market: 980000 },
   { id: 'passat-b7', name: 'Volkswagen Passat B7', category: 'Бизнес', market: 1450000 },
   { id: 'bmw-e60', name: 'BMW 525i E60', category: 'Бизнес', market: 1250000 },
   { id: 'mercedes-w212', name: 'Mercedes-Benz E-Class W212', category: 'Бизнес', market: 1950000 },
-  { id: 'audi-a6', name: 'Audi A6 C7', category: 'Бизнес', market: 2150000 }
+  { id: 'audi-a6', name: 'Audi A6 C7', category: 'Бизнес', market: 2150000 },
+  { id: 'volkswagen-beetle', name: 'Volkswagen Beetle', category: 'Эконом', market: 88000 },
+  { id: 'subaru-wrx-sti', name: 'Subaru Impreza WRX STI', category: 'Бизнес', market: 930000 },
+  { id: 'chevrolet-caprice', name: 'Chevrolet Caprice Classic', category: 'Бизнес', market: 345000 },
+  { id: 'delorean-dmc-12', name: 'DeLorean DMC-12', category: 'Премиум', market: 4600000 },
+  { id: 'citroen-2cv', name: 'Citroën 2CV', category: 'Эконом', market: 105000 },
+  { id: 'jaguar-e-type', name: 'Jaguar E-Type', category: 'Премиум', market: 3900000 },
+  { id: 'mclaren-p1', name: 'McLaren P1', category: 'Гиперкар', market: 83000000 },
+  { id: 'classic-mini', name: 'Classic Mini', category: 'Эконом', market: 120000 }
 ];
 
 function roundMoney(value) {
@@ -359,7 +369,16 @@ const staffVehicleStock = [
   { id: 'v12-grand-tourer', name: 'V12 Grand Tourer', category: 'Премиум', market: 3300000, buy: 2250000 },
   { id: 'front-engine-track-supercar', name: 'Front-Engine Track Supercar', category: 'Гиперкар', market: 5800000, buy: 3900000 },
   { id: 'four-door-super-saloon', name: 'Four-Door Super Saloon', category: 'Премиум', market: 1950000, buy: 1300000 },
-  { id: 'super-suv', name: 'Super SUV', category: 'Премиум', market: 2500000, buy: 1700000 }
+  { id: 'super-suv', name: 'Super SUV', category: 'Премиум', market: 2500000, buy: 1700000 },
+  { id: 'skoda-octavia-a5-combi', name: 'Skoda Octavia A5 Combi', category: 'Эконом', market: 148000, buy: 98000 },
+  { id: 'volkswagen-beetle', name: 'Volkswagen Beetle', category: 'Эконом', market: 88000, buy: 55000 },
+  { id: 'subaru-wrx-sti', name: 'Subaru Impreza WRX STI', category: 'Бизнес', market: 930000, buy: 640000 },
+  { id: 'chevrolet-caprice', name: 'Chevrolet Caprice Classic', category: 'Бизнес', market: 345000, buy: 220000 },
+  { id: 'delorean-dmc-12', name: 'DeLorean DMC-12', category: 'Премиум', market: 4600000, buy: 3200000 },
+  { id: 'citroen-2cv', name: 'Citroën 2CV', category: 'Эконом', market: 105000, buy: 68000 },
+  { id: 'jaguar-e-type', name: 'Jaguar E-Type', category: 'Премиум', market: 3900000, buy: 2800000 },
+  { id: 'mclaren-p1', name: 'McLaren P1', category: 'Гиперкар', market: 83000000, buy: 60000000 },
+  { id: 'classic-mini', name: 'Classic Mini', category: 'Эконом', market: 120000, buy: 75000 }
 ];
 const staffDepartmentIds = ['procurement', 'service', 'sales', 'logistics', 'finance'];
 const staffExperienceLevel = xp => {
@@ -976,11 +995,19 @@ function publicAuction(lot) {
 const scrapyardStock = [
   { id: 'golf-v', name: 'Volkswagen Golf V', category: 'Эконом', market: 480000 },
   { id: 'focus-3', name: 'Ford Focus III', category: 'Эконом', market: 620000 },
-  { id: 'octavia-a7', name: 'Skoda Octavia A7', category: 'Эконом', market: 980000 },
+  { id: 'octavia-a5', name: 'Skoda Octavia A5 Combi', category: 'Эконом', market: 980000 },
   { id: 'passat-b7', name: 'Volkswagen Passat B7', category: 'Бизнес', market: 1450000 },
   { id: 'bmw-e60', name: 'BMW 525i E60', category: 'Бизнес', market: 1250000 },
   { id: 'mercedes-w212', name: 'Mercedes-Benz E-Class W212', category: 'Бизнес', market: 1950000 },
-  { id: 'audi-a6', name: 'Audi A6 C7', category: 'Бизнес', market: 2150000 }
+  { id: 'audi-a6', name: 'Audi A6 C7', category: 'Бизнес', market: 2150000 },
+  { id: 'volkswagen-beetle', name: 'Volkswagen Beetle', category: 'Эконом', market: 88000 },
+  { id: 'subaru-wrx-sti', name: 'Subaru Impreza WRX STI', category: 'Бизнес', market: 930000 },
+  { id: 'chevrolet-caprice', name: 'Chevrolet Caprice Classic', category: 'Бизнес', market: 345000 },
+  { id: 'delorean-dmc-12', name: 'DeLorean DMC-12', category: 'Премиум', market: 4600000 },
+  { id: 'citroen-2cv', name: 'Citroën 2CV', category: 'Эконом', market: 105000 },
+  { id: 'jaguar-e-type', name: 'Jaguar E-Type', category: 'Премиум', market: 3900000 },
+  { id: 'mclaren-p1', name: 'McLaren P1', category: 'Гиперкар', market: 83000000 },
+  { id: 'classic-mini', name: 'Classic Mini', category: 'Эконом', market: 120000 }
 ];
 
 function newScrapyardLot() {

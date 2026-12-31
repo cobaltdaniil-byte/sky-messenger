@@ -133,3 +133,34 @@
 .staff-guide-steps span{font-size:10px;line-height:1.5;color:#c4d0ca}
 .service-upgrade-panel .personnel-section-title,.staff-operating-guide .personnel-section-title{margin-top:0}
 @media(max-width:700px){.service-upgrade-grid{grid-template-columns:1fr}.staff-guide-steps{grid-template-columns:1fr}.service-upgrade-card{padding:11px}}
+
+
+/* Auto Empire visual pass: premium graphite/cold-metal HUD instead of flat green panels. */
+:root{--bg:#0a1118;--panel:rgba(8,16,23,.92);--line:rgba(180,209,221,.19);--text:#edf4f7;--muted:#9aabb5;--lime:#d7e98a;--orange:#f0b879;--red:#ed7772}
+body{background:#091119;color:#edf4f7}
+.loading{background:radial-gradient(ellipse at 50% 27%,#304b5a 0%,#172732 38%,#080e14 78%)}
+.loading-bar{height:5px;background:#d6e9f01c;box-shadow:0 0 24px #8fc9df18}
+.loading-bar i{background:linear-gradient(90deg,#8ec6dc,#d7e98a);box-shadow:0 0 16px #a4d8e988}
+.hud-top{background:linear-gradient(135deg,rgba(7,15,22,.92),rgba(17,31,42,.86));border:1px solid rgba(183,218,232,.23);border-radius:17px;box-shadow:0 14px 42px #0007,0 1px 0 #ffffff0b inset;backdrop-filter:blur(20px) saturate(135%)}
+.brand-mark{background:linear-gradient(145deg,#e1f19d,#aebf70);box-shadow:0 5px 18px #d7e98a22,inset 0 1px 0 #ffffffaa}
+.cash-block strong{color:#e2f2a4;text-shadow:0 0 20px #d7e98a29}
+.rep-block strong{color:#ecf5f8}
+.objective{background:linear-gradient(145deg,rgba(8,17,25,.89),rgba(18,33,45,.8));border-color:#9fcbd84a;box-shadow:0 14px 38px #0005,0 1px 0 #ffffff0a inset;backdrop-filter:blur(18px) saturate(130%)}
+.objective small,.vehicle-hud small{color:#a9c1cb}
+.vehicle-hud{background:linear-gradient(145deg,rgba(7,16,24,.92),rgba(18,32,43,.86));border-color:#9fcbd83a;box-shadow:0 14px 42px #0007,0 1px 0 #ffffff0a inset;backdrop-filter:blur(18px) saturate(135%)}
+.vehicle-hud strong{color:#f0f7f8;text-shadow:0 1px 14px #9fcbd81e}
+.prompt{background:linear-gradient(145deg,rgba(7,16,24,.96),rgba(18,34,45,.91));border-color:#d7e98a70;box-shadow:0 12px 38px #0008,0 0 28px #d7e98a0a;backdrop-filter:blur(14px)}
+.prompt kbd{background:linear-gradient(145deg,#e4f3a5,#c4d975);box-shadow:0 2px 10px #d7e98a32}
+.controls-hint{background:rgba(7,14,20,.72);border:1px solid #ffffff12;box-shadow:0 8px 26px #0004}
+.toast{background:linear-gradient(145deg,rgba(9,19,27,.97),rgba(20,35,46,.96));border-color:#9fcbd84a;box-shadow:0 16px 40px #0008;backdrop-filter:blur(16px)}
+.modal{background:linear-gradient(145deg,#1c2d38,#101a23 62%,#0d161e);border-color:#b7d5e222;box-shadow:0 32px 100px #000b,0 1px 0 #ffffff10 inset}
+.game-card,.staff-card,.staff-candidate{background:linear-gradient(145deg,#1a2a35,#111d26);border-color:#a9c9d51d;box-shadow:0 8px 22px #0002,inset 0 1px 0 #ffffff08}
+.department-card{background:linear-gradient(145deg,#1b2c37,#101a23);border-color:#a9c9d526;box-shadow:0 12px 30px #0003}
+.btn{background:linear-gradient(145deg,#e3f2a2,#c5d978);box-shadow:0 5px 16px #c8ed781a,inset 0 1px 0 #ffffff99}
+.btn.secondary,.close-btn{background:linear-gradient(145deg,#263b49,#172832);border-color:#abcbd833;color:#edf5f7}
+.field{background:#09141d;border-color:#96b9c722}
+.icon-btn{background:linear-gradient(145deg,#263a47,#172832);border-color:#abcbd82c;box-shadow:inset 0 1px 0 #ffffff0b}
+.sms-panel{background:linear-gradient(145deg,rgba(25,42,54,.98),rgba(8,16,23,.98));border-color:#b3d4e02c;box-shadow:0 26px 78px #000a}
+.activity-item{background:rgba(8,17,25,.86);border-color:#b5d2dd20;box-shadow:0 8px 24px #0005}
+button:focus-visible,input:focus-visible{outline:2px solid #d7e98a;outline-offset:3px}
+*{scrollbar-color:#486170 #101c25;scrollbar-width:thin}

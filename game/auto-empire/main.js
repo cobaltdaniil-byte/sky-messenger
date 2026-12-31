@@ -3,6 +3,8 @@ import { GLTFLoader } from 'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/
 import { DRACOLoader } from 'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/loaders/DRACOLoader.js';
 import { MeshoptDecoder } from 'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/meshopt_decoder.module.js';
 import { clone as cloneSkeleton } from 'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/utils/SkeletonUtils.js';
+import { Sky } from 'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/objects/Sky.js';
+import { RoomEnvironment } from 'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/environments/RoomEnvironment.js';
 
 const root = document.getElementById('game');
 const loading = document.getElementById('loading');
@@ -376,11 +378,12 @@ async function initializeAccount(){
 }
 
 const scene=new THREE.Scene();
-scene.background=new THREE.Color(0x9fc3d0);
-scene.fog=new THREE.Fog(0x9fc3d0,105,245);
+scene.background=new THREE.Color(0x9bbdce);
+scene.fog=new THREE.Fog(0x9bbdce,115,285);
 const camera=new THREE.PerspectiveCamera(62,innerWidth/innerHeight,.1,520);
 const renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'});
-let renderScale=Math.min(devicePixelRatio||1,1.55);
+const renderScaleCap=innerWidth<800?1.3:1.8;
+let renderScale=Math.min(devicePixelRatio||1,renderScaleCap);
 renderer.setPixelRatio(renderScale);
 renderer.setSize(innerWidth,innerHeight);
 renderer.shadowMap.enabled=true;
@@ -392,20 +395,41 @@ function adaptRenderQuality(){
   const now=performance.now();
   if(now-lastFpsSample<3000)return;
   const fps=fpsFrames*1000/(now-lastFpsSample);
-  const target=Math.min(devicePixelRatio||1,1.55);
+  const target=Math.min(devicePixelRatio||1,renderScaleCap);
   if(fps<35&&renderScale>.9){renderScale=Math.max(.9,renderScale-.1);renderer.setPixelRatio(renderScale);}
   else if(fps>56&&renderScale<target){renderScale=Math.min(target,renderScale+.05);renderer.setPixelRatio(renderScale);}
   fpsFrames=0;lastFpsSample=now;
 }
 renderer.outputColorSpace=THREE.SRGBColorSpace;
 renderer.toneMapping=THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure=1.0;
+renderer.toneMappingExposure=1.06;
 root.appendChild(renderer.domElement);
-scene.add(new THREE.HemisphereLight(0xe5f4ff,0x62685d,1.35));
+const sky=new Sky();
+sky.scale.setScalar(450000);
+const skyUniforms=sky.material.uniforms;
+skyUniforms.turbidity.value=7.2;
+skyUniforms.rayleigh.value=1.55;
+skyUniforms.mieCoefficient.value=0.0042;
+skyUniforms.mieDirectionalG.value=0.82;
+skyUniforms.sunPosition.value.set(-0.52,0.80,0.35).normalize();
+scene.add(sky);
+const environmentGenerator=new THREE.PMREMGenerator(renderer);
+const environmentScene=new RoomEnvironment();
+scene.environment=environmentGenerator.fromScene(environmentScene,0.04).texture;
+scene.environmentIntensity=0.62;
+environmentGenerator.dispose();
+environmentScene.traverse(node=>{
+  if(node.geometry)node.geometry.dispose();
+  if(node.material){
+    const materials=Array.isArray(node.material)?node.material:[node.material];
+    materials.forEach(material=>material.dispose());
+  }
+});
+scene.add(new THREE.HemisphereLight(0xe5f4ff,0x58616a,1.42));
 scene.add(new THREE.AmbientLight(0xffffff,0.22));
 const sun=new THREE.DirectionalLight(0xffe2bd,2.55);
 sun.position.set(-45,70,30);sun.castShadow=true;
-sun.shadow.mapSize.set(2048,2048);
+sun.shadow.mapSize.set(3072,3072);
 sun.shadow.camera.left=-175;sun.shadow.camera.right=175;sun.shadow.camera.top=105;sun.shadow.camera.bottom=-105;
 sun.shadow.camera.near=.5;sun.shadow.camera.far=280;
 sun.shadow.radius=2.5;
@@ -1087,13 +1111,22 @@ const carCatalogue = [
   {id:'v12-grand-tourer',category:'Премиум',name:'V12 Grand Tourer',year:'Длиннокапотное купе',body:'Купе · V12',mileage:'21 000 км',price:2250000,resale:3300000,condition:93,engine:96,bodyCondition:92,asset:'v12-grand-tourer.glb',rotationY:Math.PI,width:2.08,length:4.78},
   {id:'front-engine-track-supercar',category:'Гиперкар',name:'Front-Engine Track Supercar',year:'Трековый суперкар',body:'Купе · V8',mileage:'7 200 км',price:3900000,resale:5800000,condition:96,engine:98,bodyCondition:95,asset:'front-engine-track-supercar.glb',rotationY:Math.PI,width:2.08,length:4.81},
   {id:'four-door-super-saloon',category:'Премиум',name:'Four-Door Super Saloon',year:'Спортивный суперседан',body:'Седан · V8',mileage:'26 000 км',price:1300000,resale:1950000,condition:91,engine:94,bodyCondition:90,asset:'four-door-super-saloon.glb',rotationY:Math.PI,width:2.10,length:4.81},
-  {id:'super-suv',category:'Премиум',name:'Super SUV',year:'Высокопроизводительный SUV',body:'SUV · V8 AWD',mileage:'19 000 км',price:1700000,resale:2500000,condition:92,engine:95,bodyCondition:91,asset:'super-suv.glb',rotationY:Math.PI,width:2.35,length:4.96}
+  {id:'super-suv',category:'Премиум',name:'Super SUV',year:'Высокопроизводительный SUV',body:'SUV · V8 AWD',mileage:'19 000 км',price:1700000,resale:2500000,condition:92,engine:95,bodyCondition:91,asset:'super-suv.glb',rotationY:Math.PI,width:2.35,length:4.96},
+  {id:'skoda-octavia-a5-combi',category:'Эконом',name:'Skoda Octavia A5 Combi',year:'2009 · A5',body:'Универсал · 2.0 TDI',mileage:'214 000 км',price:98000,resale:148000,condition:68,engine:70,bodyCondition:65,asset:'skoda-octavia-a5-combi.glb',rotationY:Math.PI/2,width:1.77,length:4.57,wheelAxis:'z',wheelRadius:.322},
+  {id:'volkswagen-beetle',category:'Эконом',name:'Volkswagen Beetle',year:'Классический Beetle',body:'Компакт · 1.6',mileage:'132 000 км',price:55000,resale:88000,condition:66,engine:69,bodyCondition:64,asset:'volkswagen-beetle.glb',rotationY:Math.PI/2,width:1.72,length:4.08,wheelAxis:'z'},
+  {id:'subaru-wrx-sti',category:'Бизнес',name:'Subaru Impreza WRX STI',year:'2006 · GD',body:'Седан · 2.5 Turbo AWD',mileage:'168 000 км',price:640000,resale:930000,condition:76,engine:80,bodyCondition:74,asset:'subaru-wrx-sti.glb',rotationY:Math.PI/2,width:1.74,length:4.39,wheelAxis:'z'},
+  {id:'chevrolet-caprice',category:'Бизнес',name:'Chevrolet Caprice Classic',year:'Классический американский седан',body:'Седан · V8',mileage:'190 000 км',price:220000,resale:345000,condition:69,engine:72,bodyCondition:67,asset:'chevrolet-caprice.glb',rotationY:Math.PI/2,width:2.00,length:5.30,wheelAxis:'z'},
+  {id:'delorean-dmc-12',category:'Премиум',name:'DeLorean DMC-12',year:'1981 · DMC-12',body:'Купе · V6',mileage:'48 000 км',price:3200000,resale:4600000,condition:88,engine:86,bodyCondition:91,asset:'delorean-dmc-12.glb',rotationY:Math.PI/2,width:1.99,length:4.26,wheelAxis:'z'},
+  {id:'citroen-2cv',category:'Эконом',name:'Citroën 2CV',year:'Классический 2CV',body:'Компакт · 0.6',mileage:'96 000 км',price:68000,resale:105000,condition:62,engine:65,bodyCondition:60,asset:'citroen-2cv.glb',rotationY:Math.PI/2,width:1.48,length:3.86,wheelAxis:'z'},
+  {id:'jaguar-e-type',category:'Премиум',name:'Jaguar E-Type',year:'1962 · Series 1',body:'Купе · 4.2',mileage:'58 000 км',price:2800000,resale:3900000,condition:89,engine:91,bodyCondition:87,asset:'jaguar-e-type.glb',rotationY:Math.PI/2,width:1.66,length:4.44,wheelAxis:'z'},
+  {id:'mclaren-p1',category:'Гиперкар',name:'McLaren P1',year:'2014 · P1',body:'Гиперкар · Hybrid V8',mileage:'9 500 км',price:60000000,resale:83000000,condition:98,engine:99,bodyCondition:98,asset:'mclaren-p1.glb',rotationY:Math.PI/2,width:1.95,length:4.60,wheelAxis:'z'},
+  {id:'classic-mini',category:'Эконом',name:'Classic Mini',year:'Классический Mini',body:'Хэтчбек · городской',mileage:'104 000 км',price:75000,resale:120000,condition:66,engine:70,bodyCondition:63,asset:'classic-mini.glb',rotationY:Math.PI/2,width:1.55,length:3.05,wheelAxis:'z'}
 ];
 function makeCar(def){
   const g=new THREE.Group();
   g.userData={
     id:def.id,name:def.name,type:def.body,width:def.width*1.2,length:def.length*1.2,
-    wheels:[],wheelRadius:def.wheelRadius||.36,wheelAxis:def.wheelAxis==='y'?'y':'x',speed:0,asset:def.asset
+    wheels:[],wheelRadius:def.wheelRadius||.36,wheelAxis:['x','y','z'].includes(def.wheelAxis)?def.wheelAxis:'x',speed:0,asset:def.asset
   };
   mountAsset(def.asset,g,{width:def.width*1.2,depth:def.length*1.2,rotationY:def.rotationY,castShadow:true}).then(model=>{
     if(!model)return;
@@ -1137,19 +1170,20 @@ function vehicleRecord(def){
     source:def.source||'market',
     asset:def.asset,rotationY:Number(def.rotationY)||0,
     width:Number(def.width)||1.9,length:Number(def.length)||4.6,
-    wheelAxis:def.wheelAxis==='y'?'y':'x'
+    wheelAxis:['x','y','z'].includes(def.wheelAxis)?def.wheelAxis:'x'
   };
 }
 const auctionVehicleModels={
   'golf-v':{asset:'vw-golf-r-mk6.glb',baseId:'vw-golf-r-mk6',width:2.02,length:4.21,rotationY:Math.PI},
   'passat-b55':{asset:'volkswagen-passat-b55.glb',baseId:'volkswagen-passat-b55',width:1.9,length:4.7,rotationY:Math.PI},
   'bmw-m140i':{asset:'bmw-m140i-f20.glb',baseId:'bmw-m140i-f20',width:1.8,length:4.33,rotationY:Math.PI},
-  'focus-3':{asset:'hatch.glb',baseId:'bmw-m140i-f20',width:1.82,length:4.35,rotationY:Math.PI},
-  'octavia-a7':{asset:'sedan.glb',baseId:'volkswagen-passat-b55',width:1.9,length:4.65,rotationY:Math.PI},
+  'focus-3':{asset:'hot-hatchback.glb',baseId:'hot-hatchback',width:2.10,length:4.22,rotationY:Math.PI,wheelAxis:'x'},
+  'octavia-a5':{asset:'skoda-octavia-a5-combi.glb',baseId:'skoda-octavia-a5-combi',width:1.77,length:4.57,rotationY:Math.PI/2,wheelAxis:'z'},
+  'octavia-a7':{asset:'skoda-octavia-a5-combi.glb',baseId:'skoda-octavia-a5-combi',width:1.77,length:4.57,rotationY:Math.PI/2,wheelAxis:'z'},
   'passat-b7':{asset:'volkswagen-passat-b55.glb',baseId:'volkswagen-passat-b55',width:1.9,length:4.7,rotationY:Math.PI},
   'bmw-e60':{asset:'bmw-525i-e60.glb',baseId:'bmw-525i-e60',width:1.9,length:4.84,rotationY:Math.PI},
   'mercedes-w212':{asset:'mercedes-e-w212.glb',baseId:'mercedes-e-w212',width:1.9,length:4.87,rotationY:-Math.PI/2},
-  'audi-a6':{asset:'sedan.glb',baseId:'volkswagen-passat-b55',width:1.92,length:4.92,rotationY:Math.PI},
+  'audi-a6':{asset:'executive-sedan.glb',baseId:'executive-sedan',width:2.17,length:5.01,rotationY:Math.PI,wheelAxis:'x'},
   'audi-r8':{asset:'audi-r8.glb',baseId:'audi-r8',width:1.94,length:4.43,rotationY:Math.PI},
   'bmw-m4':{asset:'bmw-m4-g82.glb',baseId:'bmw-m4-g82',width:2.0,length:4.79,rotationY:-Math.PI/2},
   'bugatti-chiron':{asset:'bugatti-chiron.glb',baseId:'bugatti-chiron',width:2.04,length:4.99,rotationY:Math.PI},
@@ -1179,7 +1213,16 @@ const auctionVehicleModels={
   'v12-grand-tourer':{asset:'v12-grand-tourer.glb',baseId:'v12-grand-tourer',width:2.08,length:4.78,rotationY:Math.PI},
   'front-engine-track-supercar':{asset:'front-engine-track-supercar.glb',baseId:'front-engine-track-supercar',width:2.08,length:4.81,rotationY:Math.PI},
   'four-door-super-saloon':{asset:'four-door-super-saloon.glb',baseId:'four-door-super-saloon',width:2.10,length:4.81,rotationY:Math.PI},
-  'super-suv':{asset:'super-suv.glb',baseId:'super-suv',width:2.35,length:4.96,rotationY:Math.PI}
+  'super-suv':{asset:'super-suv.glb',baseId:'super-suv',width:2.35,length:4.96,rotationY:Math.PI},
+  'skoda-octavia-a5-combi':{asset:'skoda-octavia-a5-combi.glb',baseId:'skoda-octavia-a5-combi',width:1.77,length:4.57,rotationY:Math.PI/2,wheelAxis:'z'},
+  'volkswagen-beetle':{asset:'volkswagen-beetle.glb',baseId:'volkswagen-beetle',width:1.72,length:4.08,rotationY:Math.PI/2,wheelAxis:'z'},
+  'subaru-wrx-sti':{asset:'subaru-wrx-sti.glb',baseId:'subaru-wrx-sti',width:1.74,length:4.39,rotationY:Math.PI/2,wheelAxis:'z'},
+  'chevrolet-caprice':{asset:'chevrolet-caprice.glb',baseId:'chevrolet-caprice',width:2.00,length:5.30,rotationY:Math.PI/2,wheelAxis:'z'},
+  'delorean-dmc-12':{asset:'delorean-dmc-12.glb',baseId:'delorean-dmc-12',width:1.99,length:4.26,rotationY:Math.PI/2,wheelAxis:'z'},
+  'citroen-2cv':{asset:'citroen-2cv.glb',baseId:'citroen-2cv',width:1.48,length:3.86,rotationY:Math.PI/2,wheelAxis:'z'},
+  'jaguar-e-type':{asset:'jaguar-e-type.glb',baseId:'jaguar-e-type',width:1.66,length:4.44,rotationY:Math.PI/2,wheelAxis:'z'},
+  'mclaren-p1':{asset:'mclaren-p1.glb',baseId:'mclaren-p1',width:1.95,length:4.60,rotationY:Math.PI/2,wheelAxis:'z'},
+  'classic-mini':{asset:'classic-mini.glb',baseId:'classic-mini',width:1.55,length:3.05,rotationY:Math.PI/2,wheelAxis:'z'}
 };
 function auctionCarRecord(car){
   const storedId=String(car.vehicleId||car.id||'');
