@@ -682,19 +682,61 @@ function makeCityBus(color=0x3e7180,route='7'){
   bus.userData.length=12;bus.userData.wheels=bus.userData.wheels||[];
   return bus;
 }
+// The avenue is split into two one-way lanes: negative Z lane travels east,
+// positive Z lane travels west. Bus footprints are checked against moving cars.
+const CITY_LANES=[{z:-3.55,direction:1},{z:3.55,direction:-1}];
 const cityBuses=[
-  {mesh:makeCityBus(0x3d7181,'7'),direction:1,speed:5.2,z:-3.35,x:-150},
-  {mesh:makeCityBus(0x536e8b,'12'),direction:-1,speed:4.7,z:3.35,x:150}
+  {mesh:makeCityBus(0x3d7181,'7'),direction:1,cruiseSpeed:5.2,speed:5.2,z:CITY_LANES[0].z,x:-150,yielding:false},
+  {mesh:makeCityBus(0x536e8b,'12'),direction:-1,cruiseSpeed:4.7,speed:4.7,z:CITY_LANES[1].z,x:150,yielding:false}
 ];
-for(const item of cityBuses){scene.add(item.mesh);item.mesh.position.set(item.x,0,item.z);if(item.direction<0)item.mesh.rotation.y=Math.PI;}
+for(const item of cityBuses){
+  scene.add(item.mesh);
+  item.mesh.position.set(item.x,0,item.z);
+  if(item.direction<0)item.mesh.rotation.y=Math.PI;
+}
+function busPlayerConflict(item,car,lookAhead=4.2){
+  if(!car||!state.inVehicle||car!==state.currentVehicle)return false;
+  const speed=Number(car.userData.speed)||0;
+  if(Math.abs(speed)<.12)return false;
+  const busVx=item.direction*item.speed;
+  const carVx=-Math.sin(car.rotation.y)*speed;
+  const carVz=-Math.cos(car.rotation.y)*speed;
+  const rx=car.position.x-item.x;
+  const rz=car.position.z-item.z;
+  const rvx=carVx-busVx;
+  const rvz=carVz;
+  const denom=rvx*rvx+rvz*rvz;
+  const time=denom>.01?clamp(-(rx*rvx+rz*rvz)/denom,0,lookAhead):0;
+  const dx=rx+rvx*time;
+  const dz=rz+rvz*time;
+  const halfLength=6.2+(Number(car.userData.length)||5.6)*.5+.7;
+  const halfWidth=1.28+(Number(car.userData.width)||2.2)*.5+.55;
+  return Math.abs(dx)<halfLength&&Math.abs(dz)<halfWidth;
+}
 function updateCityTraffic(dt){
   for(const item of cityBuses){
+    const playerCar=state.inVehicle?state.currentVehicle:null;
+    item.yielding=busPlayerConflict(item,playerCar,4.2);
+    const targetSpeed=item.yielding?0:item.cruiseSpeed;
+    const braking=item.yielding?6.8:1.6;
+    item.speed=THREE.MathUtils.damp(item.speed,targetSpeed,braking,dt);
+    if(item.speed<.045)item.speed=0;
     item.x+=item.direction*item.speed*dt;
     if(item.direction>0&&item.x>158)item.x=-158;
     if(item.direction<0&&item.x<-158)item.x=158;
     item.mesh.position.x=item.x;
     item.mesh.userData.wheelPivots.forEach(w=>w.rotateY(-item.speed*dt/(.53)));
   }
+}
+function playerCarHitsCityBus(car,x,z){
+  if(!car)return false;
+  const halfLength=(Number(car.userData.length)||5.6)*.5+6.0;
+  const halfWidth=(Number(car.userData.width)||2.2)*.5+1.25;
+  return cityBuses.some(bus=>{
+    const dx=x-bus.x,dz=z-bus.z;
+    // Bus runs along the X axis, so its long and short collision dimensions differ.
+    return Math.abs(dx)<halfLength&&Math.abs(dz)<halfWidth;
+  });
 }
 function dealershipGrowth(level){
   const n=Math.max(1,Math.min(100,Math.floor(Number(level)||1)));
@@ -908,7 +950,7 @@ const carCatalogue = [
   {id:'volkswagen-passat-b55',category:'Эконом',name:'Volkswagen Passat',year:'2004 · B5.5',body:'Седан · 1.8T',mileage:'244 000 км',price:78000,resale:112000,condition:62,engine:58,bodyCondition:64,asset:'volkswagen-passat-b55.glb',rotationY:Math.PI,width:1.9,length:4.7,x:29,z:49.5},
   {id:'bmw-m140i-f20',category:'Бизнес',name:'BMW M140i',year:'2018 · F20',body:'Хэтчбек · 3.0 Turbo',mileage:'145 000 км',price:185000,resale:260000,condition:70,engine:74,bodyCondition:72,asset:'bmw-m140i-f20.glb',rotationY:Math.PI,width:1.8,length:4.33,x:34,z:49.5},
   {id:'bmw-525i-e60',category:'Бизнес',name:'BMW 525i',year:'2007 · E60',body:'Седан · 2.5 бензин',mileage:'218 000 км',price:145000,resale:218000,condition:59,engine:55,bodyCondition:63,asset:'bmw-525i-e60.glb',rotationY:Math.PI,width:1.9,length:4.84,x:39,z:49.5},
-  {id:'mercedes-e-w212',category:'Бизнес',name:'Mercedes-Benz E-Class',year:'2012 · W212',body:'Седан · E 250',mileage:'196 000 км',price:235000,resale:340000,condition:67,engine:69,bodyCondition:65,asset:'mercedes-e-w212.glb',rotationY:Math.PI/2,width:1.9,length:4.87,x:26,z:56},
+  {id:'mercedes-e-w212',category:'Бизнес',name:'Mercedes-Benz E-Class',year:'2012 · W212',body:'Седан · E 250',mileage:'196 000 км',price:235000,resale:340000,condition:67,engine:69,bodyCondition:65,asset:'mercedes-e-w212.glb',rotationY:-Math.PI/2,width:1.9,length:4.87,x:26,z:56},
   {id:'bmw-m4-g82',category:'Бизнес',name:'BMW M4 CS',year:'2021 · G82',body:'Купе · 3.0 Twin Turbo',mileage:'38 000 км',price:920000,resale:1280000,condition:91,engine:95,bodyCondition:93,asset:'bmw-m4-g82.glb',rotationY:Math.PI/2,width:2.0,length:4.79,x:34,z:56}
 ];
 function makeCar(def){
@@ -967,7 +1009,7 @@ const auctionVehicleModels={
   'octavia-a7':{asset:'sedan.glb',baseId:'volkswagen-passat-b55',width:1.9,length:4.65,rotationY:Math.PI},
   'passat-b7':{asset:'volkswagen-passat-b55.glb',baseId:'volkswagen-passat-b55',width:1.9,length:4.7,rotationY:Math.PI},
   'bmw-e60':{asset:'bmw-525i-e60.glb',baseId:'bmw-525i-e60',width:1.9,length:4.84,rotationY:Math.PI},
-  'mercedes-w212':{asset:'mercedes-e-w212.glb',baseId:'mercedes-e-w212',width:1.9,length:4.87,rotationY:Math.PI/2},
+  'mercedes-w212':{asset:'mercedes-e-w212.glb',baseId:'mercedes-e-w212',width:1.9,length:4.87,rotationY:-Math.PI/2},
   'audi-a6':{asset:'sedan.glb',baseId:'volkswagen-passat-b55',width:1.92,length:4.92,rotationY:Math.PI},
   'bmw-m4':{asset:'bmw-m4-g82.glb',baseId:'bmw-m4-g82',width:2.0,length:4.79,rotationY:Math.PI/2}
 };
@@ -2526,6 +2568,7 @@ function moveCar(dt){
   const nx=car.position.x+vx,nz=car.position.z+vz;
   let blocked=Math.abs(nx)>310||Math.abs(nz)>270;
   for(const o of obstacles){if(nx>o.x-o.w/2-1.2&&nx<o.x+o.w/2+1.2&&nz>o.z-o.d/2-1.2&&nz<o.z+o.d/2+1.2)blocked=true;}
+  if(playerCarHitsCityBus(car,nx,nz)){blocked=true;}
   if(blocked){speed*=-.22;state.carCondition=Math.max(15,state.carCondition-.12);}
   else{car.position.x=nx;car.position.z=nz;}
   car.userData.speed=speed;
