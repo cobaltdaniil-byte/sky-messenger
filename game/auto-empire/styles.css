@@ -64,3 +64,56 @@
 .garage-staff-status{margin:8px 0;padding:8px 10px;border:1px solid #c8ed7830;border-radius:8px;background:#c8ed780c;color:#c8ed78;font-size:9px;line-height:1.4}
 .garage-business-state{font-size:9px;color:#9caea5;margin-top:5px}
 @media(max-width:700px){.staff-automation-grid{grid-template-columns:1fr}.staff-automation-row{padding:10px}}
+
+
+/* Compact management feed stays in the upper-left safe area. */
+.activity-feed{position:fixed;left:20px;top:88px;z-index:5;width:min(290px,32vw);max-height:34vh;display:flex;flex-direction:column;gap:6px;overflow:hidden;pointer-events:none}
+.activity-item{display:grid;grid-template-columns:6px minmax(0,1fr);gap:9px;padding:8px 10px;border:1px solid #ffffff17;border-radius:10px;background:rgba(12,21,24,.76);backdrop-filter:blur(9px);box-shadow:0 6px 20px #0002;animation:activity-in .22s ease-out}
+.activity-item:before{content:"";width:5px;height:100%;min-height:26px;border-radius:9px;background:var(--lime)}
+.activity-item.purchase:before{background:#e5bf72}.activity-item.sale:before{background:#c8ed78}.activity-item.service-departure:before,.activity-item.repair:before{background:#8bc4e0}.activity-item.info:before{background:#aab7b0}
+.activity-item strong{display:block;color:#edf4ed;font-size:10px;line-height:1.42;font-weight:700}
+.activity-item small{display:block;margin-top:3px;color:#aab8b1;font-size:8px;line-height:1.35}
+@keyframes activity-in{from{opacity:0;transform:translateX(-8px)}to{opacity:1;transform:translateX(0)}}
+.sms-launcher{pointer-events:auto;position:relative;display:flex;align-items:center;gap:7px;min-height:36px;border:1px solid #c8ed7850;border-radius:10px;padding:0 11px;background:#c8ed7816;color:#eaf3df;font:800 9px Manrope;cursor:pointer}
+.sms-launcher.has-unread{background:#c8ed7824;border-color:#c8ed78}
+.sms-unread{display:grid;place-items:center;min-width:17px;height:17px;padding:0 4px;border-radius:99px;background:#ed7772;color:#fff;font-size:9px;font-weight:900}
+.sms-panel{position:fixed;top:82px;right:18px;z-index:9;width:min(390px,calc(100vw - 28px));max-height:min(76vh,760px);display:flex;flex-direction:column;overflow:hidden;border:1px solid #ffffff22;border-radius:17px;background:linear-gradient(145deg,rgba(26,39,41,.97),rgba(12,20,23,.97));box-shadow:0 22px 65px #0008;backdrop-filter:blur(18px);pointer-events:auto}
+.sms-panel-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 15px;border-bottom:1px solid #ffffff15}
+.sms-panel-head>div{display:flex;flex-direction:column;gap:3px}
+.sms-panel-head small{font-size:8px;letter-spacing:.14em;color:var(--lime);font-weight:900}
+.sms-panel-head strong{font-size:16px;color:#f0f4ed}
+.sms-panel-head button{width:30px;height:30px;border:1px solid #ffffff20;border-radius:9px;background:#ffffff0b;color:#fff;font-size:20px;cursor:pointer}
+.sms-content{padding:10px;overflow:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:10px}
+.sms-thread{padding:11px;border:1px solid #ffffff19;border-radius:13px;background:#ffffff08}
+.sms-thread-head{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+.sms-thread-head>div{display:flex;flex-direction:column;gap:4px;min-width:0}
+.sms-thread-head small{font-size:8px;color:#a8b7ae;letter-spacing:.1em;font-weight:900}
+.sms-thread-head strong{font-size:11px;color:#f0f4ed;overflow-wrap:anywhere}
+.sms-status{flex:0 0 auto;padding:4px 6px;border-radius:6px;font-size:7px;font-weight:900;letter-spacing:.05em}
+.sms-status.pending{background:#edb77720;color:#f3c58a;border:1px solid #edb77740}
+.sms-status.done{background:#c8ed7816;color:#c8ed78;border:1px solid #c8ed7830}
+.sms-messages{display:flex;flex-direction:column;gap:6px;margin:9px 0}
+.sms-bubble{position:relative;max-width:92%;padding:8px 9px 18px;border-radius:10px;color:#e9f0e9;font-size:10px;line-height:1.45;overflow-wrap:anywhere}
+.sms-bubble.incoming{align-self:flex-start;background:#ffffff10;border-bottom-left-radius:3px}
+.sms-bubble.outgoing{align-self:flex-end;background:#c8ed781c;border:1px solid #c8ed782b;border-bottom-right-radius:3px}
+.sms-bubble time{position:absolute;right:7px;bottom:4px;font-size:7px;color:#9baaa4}
+.sms-deal-meta{display:grid;grid-template-columns:1fr 1fr;gap:5px 8px;padding:8px 0;border-top:1px solid #ffffff12;font-size:8px;color:#9eada6}
+.sms-deal-meta b{color:#e6f0dc;font-size:9px}
+.sms-compose{margin-top:8px;padding-top:8px;border-top:1px solid #ffffff12}
+.sms-compose label{display:flex;flex-direction:column;gap:5px;color:#aab8b1;font-size:9px}
+.sms-compose .field{padding:8px 9px;font-size:11px}
+.sms-actions{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:7px}
+.sms-actions .btn{padding:8px 7px;font-size:9px}
+.sms-actions .btn.secondary{grid-column:1/-1}
+.sms-closed-note{margin-top:8px;padding:7px;border-radius:7px;background:#ffffff08;color:#aab7b1;font-size:8px;text-align:center}
+.sms-empty{display:flex;flex-direction:column;gap:7px;padding:17px 12px;color:#a9b8b0;text-align:center}
+.sms-empty strong{font-size:11px;color:#e8f0e8}
+.sms-empty span{font-size:9px;line-height:1.5}
+@media(max-width:700px){
+ .activity-feed{left:10px;top:75px;width:min(210px,52vw);max-height:28vh;gap:4px}
+ .activity-item{padding:6px 8px;gap:7px}
+ .activity-item strong{font-size:8px}
+ .activity-item small{font-size:7px}
+ .sms-panel{top:72px;right:8px;width:min(350px,calc(100vw - 16px));max-height:74vh}
+ .sms-launcher{padding:0 8px;min-height:32px;font-size:8px}
+}
