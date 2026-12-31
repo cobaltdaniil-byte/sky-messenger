@@ -396,7 +396,7 @@ function completeStaffSale(save, car, salePrice, now) {
 function completeStaffPurchase(save, offer, purchasePrice, now) {
   const amount = roundMoney(purchasePrice);
   const logisticsTeam = staffTeam(save, 'logistics');
-  const deliverySeconds = Math.max(12000, 45000 - logisticsTeam.length * 8000);
+  const deliverySeconds = Math.max(14000, 24000 - logisticsTeam.length * 2500);
   const car = {
     id: offer.vehicleId + '-staff-' + randomUUID().slice(0, 8),
     vehicleId: offer.vehicleId,
