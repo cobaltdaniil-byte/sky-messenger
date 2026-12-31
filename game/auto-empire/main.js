@@ -109,6 +109,7 @@ for(let z=-18;z<=53;z+=12){box(scene,7,.055,z,1.6,.07,.16,materials.white,{cast:
 
 const dealership=makeBuilding(-31,-28,20,13,6.2,0xc0ad8e,0x46534c,'АВТОСАЛОН');
 box(dealership,-31+2,3.5,-21.38,6,.22,.08,materials.lime,{cast:false});
+const showroomDesk=new THREE.Group();showroomDesk.position.set(-28,0,-19.2);scene.add(showroomDesk);box(showroomDesk,0,.92,0,2.4,.16,1.05,materials.wood);for(const dx of [-1,1])for(const dz of [-.38,.38])box(showroomDesk,dx,.45,dz,.12,.9,.12,materials.dark);box(showroomDesk,0,1.12,-.12,1.05,.08,.72,materials.dark);box(showroomDesk,0,1.58,-.38,1.0,.72,.12,materials.dark);box(showroomDesk,0,1.58,-.3,.88,.55,.025,materials.glass,{cast:false});const laptopGlow=new THREE.Mesh(new THREE.BoxGeometry(.78,.02,.4),materials.lime);laptopGlow.position.set(0,1.18,-.12);showroomDesk.add(laptopGlow);
 const workshop=makeBuilding(-4,-28,18,13,6.8,0x89958d,0x46545b,'АВТОСЕРВИС');
 const market=makeBuilding(31,30,17,12,5.2,0xb7a17b,0x5b5144,'АВТОРЫНОК');
 const busStop=new THREE.Group();busStop.position.set(39,0,-5);scene.add(busStop);
@@ -176,7 +177,7 @@ const avatarMat=mat(0xc7d0c8),shirt=mat(0x405d57),pants=mat(0x27343b),skin=mat(0
 const torso=box(player,0,1.15,0,.72,.95,.42,shirt);const head=new THREE.Mesh(new THREE.SphereGeometry(.28,16,12),skin);head.position.y=1.83;head.castShadow=true;player.add(head);
 const legs=[];for(const x of [-.2,.2]){const leg=box(player,x,.44,0,.24,.82,.28,pants);legs.push(leg);}
 const armL=box(player,-.52,1.22,0,.2,.77,.24,avatarMat);const armR=box(player,.52,1.22,0,.2,.77,.24,avatarMat);
-player.position.set(-26,.1,-38);
+player.position.set(-29,.1,-16);
 
 const markers=[];
 function marker(type,x,z,label,color=0xc8ed78){
@@ -187,10 +188,10 @@ function marker(type,x,z,label,color=0xc8ed78){
 }
 marker('market',28,11,'Осмотреть автомобили');
 marker('workshop',-4,-16,'Заехать в автосервис',0xf2a76e);
-marker('laptop',-28,-22,'Ноутбук автосалона');
-marker('junkyard',-34,34,'Поиск на свалке',0xf2a76e);
+marker('laptop',-28,-16.8,'Ноутбук автосалона');
+marker('junkyard',-34,20,'Поиск на свалке',0xf2a76e);
 marker('bus',39,-5,'Автобус до авторынка',0x8bc4e0);
-marker('customer',-22,-34,'Покупатель',0xf2a76e);
+marker('customer',-20,-16,'Покупатель',0xf2a76e);
 
 const keys={};let yaw=0,pitch=.24,locked=false,nearby=null,toastTimer=0,clock=new THREE.Clock(),walkTime=0;
 function showToast(message){
@@ -269,7 +270,7 @@ function openLaptop(){
     button.onclick=()=>{
       const price=Number(m.panel.querySelector('#ask-price').value||0);
       if(state.cash<500||price<50000||price>160000){showToast('Проверь цену или баланс');return;}
-      if(dist2(player.position,{x:-31,z:-28})>25){showToast('Подойди к автосалону, чтобы работать за ноутбуком');return;}
+      if(dist2(player.position,{x:-31,z:-17})>36||dist2(marketCar.position,{x:-31,z:-17})>225){showToast('Припаркуй автомобиль на площадке перед автосалоном и подойди к ноутбуку');return;}
       state.cash-=500;state.carPrice=Math.round(price);state.carListed=true;state.listingFeePaid=true;state.tutorialStep=4;
       state.customerReady=false;save();updateHud();m.close();showToast('Объявление опубликовано! Покупатель скоро подъедет.');
       setTimeout(()=>{if(state.carListed&&!state.carSold){state.customerReady=true;customer.visible=true;save();updateHud();showToast('Покупатель приехал в автосалон.');}},12000);
@@ -287,7 +288,7 @@ function openBus(){
   const b=document.createElement('button');b.className='btn';b.textContent='Поехать на авторынок';m.panel.querySelector('.modal-actions').appendChild(b);
   b.onclick=()=>{if(state.cash<250){showToast('Не хватает на проезд');return;}state.cash-=250;player.position.set(39,.1,2);m.close();save();updateHud();showToast('Ты приехал к авторынку.');};
 }
-const customer=new THREE.Group();scene.add(customer);customer.visible=false;customer.position.set(-22,.1,-34);
+const customer=new THREE.Group();scene.add(customer);customer.visible=!!state.customerReady;customer.position.set(-20,.1,-16);
 const custBody=box(customer,0,1.15,0,.62,.9,.36,mat(0x334c61));const custHead=new THREE.Mesh(new THREE.SphereGeometry(.25,14,10),skin);custHead.position.y=1.78;customer.add(custHead);
 box(customer,0,.45,0,.55,.8,.32,mat(0x263039));
 function openCustomer(){
@@ -358,9 +359,9 @@ function nearestInteraction(){
 }
 function onInteract(){
   if(modalRoot.childElementCount)return;
-  if(state.inVehicle){return;}
   const n=nearby;
   if(!n){showToast('Рядом пока нечего делать');return;}
+  if(state.inVehicle){if(n.type==='workshop'){interact('workshop');}else showToast('Сначала выйди из автомобиля клавишей F');return;}
   if(n.type==='car'){enterVehicle(marketCar);return;}
   interact(n.type);
 }
