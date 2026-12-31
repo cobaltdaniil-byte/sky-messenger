@@ -53,8 +53,8 @@ function applyCobaltAutogradProfile() {
   });
   if (!match) return;
   let changed = false;
-  if (match.displayName !== 'Кобальт') { match.displayName = 'Кобальт'; changed = true; }
-  if (match.companyName !== 'Автоград') { match.companyName = 'Автоград'; changed = true; }
+  if (match.displayName !== 'Cobalt') { match.displayName = 'Cobalt'; changed = true; }
+  if (match.companyName !== 'АураАВТОград') { match.companyName = 'АураАВТОград'; changed = true; }
   if (match.companyTag !== 'DFA') { match.companyTag = 'DFA'; changed = true; }
   if (!match.save || typeof match.save !== 'object') { match.save = initialSave(); changed = true; }
   if (Number(match.save.companyXp || 0) < 3100) { match.save.companyXp = 3100; changed = true; }
