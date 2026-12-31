@@ -25,6 +25,8 @@ jobs:
           grep -q 'staffProcurementBudgetPct' game-server/server.js
           grep -q '/staff/vehicle-arrived' game-server/server.js
           grep -q '/staff/service-upgrade' game-server/server.js
+          grep -q '/staff/hire' game-server/server.js
+          grep -q "apiRequest('/staff/hire'" game/auto-empire/main.js
           grep -q 'service-queue' game-server/server.js
           grep -q 'normalizeServiceAssignments' game-server/server.js
           grep -q 'readServiceSlot' game-server/server.js

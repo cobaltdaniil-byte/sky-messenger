@@ -1198,6 +1198,70 @@ async function handleHttp(req, res) {
     return sendJson(res, 200, { save: user.save || initialSave(), revision: Number(user.staffRevision) || 0 });
   }
 
+  if (req.method === 'POST' && url.pathname === '/staff/hire') {
+    const user = authUser(req);
+    if (!user) return sendJson(res, 401, { error: 'Требуется вход в аккаунт.' });
+    let body;
+    try { body = await readJson(req); }
+    catch { return sendJson(res, 400, { error: 'Некорректные данные кандидата.' }); }
+
+    // Bring server-owned operations current before checking balances and staff capacity.
+    if (processStaffOperationsForUser(user)) persist();
+    const save = user.save || (user.save = initialSave());
+    save.staff = Array.isArray(save.staff) ? save.staff : [];
+    const department = cleanText(body.department, 24);
+    if (!staffDepartmentIds.includes(department)) {
+      return sendJson(res, 400, { error: 'Выбери корректный отдел компании.' });
+    }
+    if ((Number(save.companyLevel) || 1) < 3) {
+      return sendJson(res, 403, { error: 'Найм персонала открывается с 3-го уровня компании.' });
+    }
+
+    const serviceSlots = Math.max(4, Math.min(10, Number(save.serviceEmployeeSlots) || 4));
+    const totalCapacity = 11 + serviceSlots;
+    const departmentCapacity = department === 'service' ? serviceSlots : 4;
+    if (save.staff.length >= totalCapacity) {
+      return sendJson(res, 409, { error: 'Штат компании заполнен (' + totalCapacity + ' человек).' });
+    }
+    const departmentCount = save.staff.filter(employee => employee.department === department).length;
+    if (departmentCount >= departmentCapacity) {
+      return sendJson(res, 409, { error: 'В отделе «' + department + '» достигнут лимит ' + departmentCapacity + ' сотрудников.' });
+    }
+
+    const name = cleanText(body.name, 64);
+    const trait = cleanText(body.trait, 80, 'Универсальный специалист');
+    const skill = Number(body.skill);
+    const cost = Number(body.cost);
+    if (!name || name.length < 3 || !Number.isInteger(skill) || skill < 1 || skill > 3 ||
+        ![8000, 10500, 13000, 15500, 18000].includes(cost)) {
+      return sendJson(res, 400, { error: 'Данные кандидата устарели. Обнови список кандидатов.' });
+    }
+    if ((Number(save.cash) || 0) < cost) {
+      return sendJson(res, 400, { error: 'Не хватает денег на найм.' });
+    }
+
+    const employee = {
+      id: randomUUID(),
+      name,
+      department,
+      xp: 0,
+      skill,
+      isHead: false,
+      trait
+    };
+    save.cash = (Number(save.cash) || 0) - cost;
+    save.staff.push(employee);
+    addStaffLog(save, 'hire', employee.name + ' принят в отдел «' + department + '».', cost, 0);
+    user.staffRevision = (Number(user.staffRevision) || 0) + 1;
+    persist();
+    return sendJson(res, 200, {
+      ok: true,
+      employee,
+      save,
+      revision: user.staffRevision
+    });
+  }
+
   if (req.method === 'POST' && url.pathname === '/staff/automation') {
     const user = authUser(req);
     if (!user) return sendJson(res, 401, { error: 'Требуется вход в аккаунт.' });

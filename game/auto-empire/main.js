@@ -2122,20 +2122,47 @@ function openPersonnel(){
       await purchaseServiceUpgrade(button.dataset.serviceUpgrade);
       render();
     });
+    root.querySelectorAll('[data-candidate-department]').forEach(select=>select.onchange=()=>{
+      const candidate=candidates.find(item=>item.id===select.dataset.candidateDepartment);
+      const button=root.querySelector('[data-hire-staff="'+candidate?.id+'"]');
+      if(!candidate||!button)return;
+      const department=select.value;
+      const limit=department==='service'?Number(state.serviceEmployeeSlots)||4:4;
+      button.disabled=state.staff.length>=totalStaffCapacity||
+        state.staff.filter(employee=>employee.department===department).length>=limit||
+        state.cash<candidate.cost;
+    });
     root.querySelectorAll('[data-hire-staff]').forEach(button=>button.onclick=async()=>{
-      await syncStaffOperations();
       const candidate=candidates.find(item=>item.id===button.dataset.hireStaff);
+      if(!candidate)return;
       const select=root.querySelector('[data-candidate-department="'+candidate.id+'"]');
       const department=select?.value||candidate.department;
-      if((state.companyLevel||1)<3){showToast('Найм откроется с 3-го уровня компании.');return;}
-      const maxStaff=11+(Number(state.serviceEmployeeSlots)||4);
-      if(state.staff.length>=maxStaff){showToast('Штат компании заполнен. Улучши автосервис, чтобы увеличить лимит механиков.');return;}
-      const maxDepartment=department==='service'?Number(state.serviceEmployeeSlots||4):4;
-      if(state.staff.filter(e=>e.department===department).length>=maxDepartment){showToast('В отделе достигнут лимит '+maxDepartment+' сотрудников.');return;}
-      if(state.cash<candidate.cost){showToast('Не хватает денег на найм.');return;}
-      state.cash-=candidate.cost;
-      state.staff.push({id:'employee-'+Date.now()+'-'+Math.floor(Math.random()*100000),name:candidate.name,department,xp:0,skill:candidate.skill,isHead:false,trait:candidate.trait});
-      save();updateHud();showToast(candidate.name+' принят в отдел «'+departmentName(department)+'».');render();
+      button.disabled=true;
+      try{
+        const result=await apiRequest('/staff/hire',{
+          method:'POST',
+          body:JSON.stringify({
+            name:candidate.name,
+            department,
+            skill:candidate.skill,
+            trait:candidate.trait,
+            cost:candidate.cost
+          })
+        });
+        const remote=result.save||{};
+        for(const key of ['cash','staff','staffLog','staffInbox','staffAutomation','staffAutomationNextAt','staffAutoAssignedProcurement','serviceEmployeeSlots','serviceToolLevel','serviceLiftCount','companyXp','companyLevel','dealershipLevel']){
+          if(remote[key]!==undefined)state[key]=remote[key];
+        }
+        state.staffRevision=Math.max(0,Number(result.revision)||state.staffRevision);
+        normalizeStaffRoster();
+        try{localStorage.setItem(SAVE_KEY,JSON.stringify(savedState()));}catch{}
+        updateHud();renderActivityFeed();
+        showToast(candidate.name+' принят в отдел «'+departmentName(department)+'». Изменения сохранены на сервере.');
+        render();
+      }catch(error){
+        showToast('Не удалось нанять сотрудника: '+error.message);
+        button.disabled=false;
+      }
     });
     root.querySelectorAll('[data-train-staff]').forEach(button=>button.onclick=async()=>{
       await syncStaffOperations();
