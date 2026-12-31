@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/loaders/DRACOLoader.js';
 import { MeshoptDecoder } from 'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/meshopt_decoder.module.js';
 import { clone as cloneSkeleton } from 'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/utils/SkeletonUtils.js';
 
@@ -18,6 +19,9 @@ const authScreen = document.getElementById('auth-screen');
 
 const STARTING_CASH = 100000;
 const gltfLoader = new GLTFLoader();
+const dracoLoader = new DRACOLoader();
+dracoLoader.setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/draco/');
+gltfLoader.setDRACOLoader(dracoLoader);
 gltfLoader.setMeshoptDecoder(MeshoptDecoder);
 const assetCache = new Map();
 const pendingAssetLoads = [];
@@ -971,7 +975,13 @@ const carCatalogue = [
   {id:'bmw-m140i-f20',category:'Бизнес',name:'BMW M140i',year:'2018 · F20',body:'Хэтчбек · 3.0 Turbo',mileage:'145 000 км',price:185000,resale:260000,condition:70,engine:74,bodyCondition:72,asset:'bmw-m140i-f20.glb',rotationY:Math.PI,width:1.8,length:4.33,x:34,z:49.5},
   {id:'bmw-525i-e60',category:'Бизнес',name:'BMW 525i',year:'2007 · E60',body:'Седан · 2.5 бензин',mileage:'218 000 км',price:145000,resale:218000,condition:59,engine:55,bodyCondition:63,asset:'bmw-525i-e60.glb',rotationY:Math.PI,width:1.9,length:4.84,x:39,z:49.5},
   {id:'mercedes-e-w212',category:'Бизнес',name:'Mercedes-Benz E-Class',year:'2012 · W212',body:'Седан · E 250',mileage:'196 000 км',price:235000,resale:340000,condition:67,engine:69,bodyCondition:65,asset:'mercedes-e-w212.glb',rotationY:-Math.PI/2,width:1.9,length:4.87,x:26,z:56},
-  {id:'bmw-m4-g82',category:'Бизнес',name:'BMW M4 CS',year:'2021 · G82',body:'Купе · 3.0 Twin Turbo',mileage:'38 000 км',price:920000,resale:1280000,condition:91,engine:95,bodyCondition:93,asset:'bmw-m4-g82.glb',rotationY:-Math.PI/2,width:2.0,length:4.79,x:34,z:56}
+  {id:'bmw-m4-g82',category:'Бизнес',name:'BMW M4 CS',year:'2021 · G82',body:'Купе · 3.0 Twin Turbo',mileage:'38 000 км',price:920000,resale:1280000,condition:91,engine:95,bodyCondition:93,asset:'bmw-m4-g82.glb',rotationY:-Math.PI/2,width:2.0,length:4.79,x:34,z:56},
+  {id:'audi-r8',category:'Бизнес',name:'Audi R8 V10',year:'2018 · Type 4S',body:'Купе · 5.2 V10',mileage:'33 000 км',price:1800000,resale:2450000,condition:91,engine:92,bodyCondition:89,asset:'audi-r8.glb',rotationY:Math.PI,width:1.94,length:4.43,x:45,z:56},
+  {id:'bugatti-chiron',category:'Бизнес',name:'Bugatti Chiron Super Sport 300+',year:'2021',body:'Гиперкар · 8.0 W16',mileage:'8 500 км',price:12000000,resale:16500000,condition:96,engine:98,bodyCondition:96,asset:'bugatti-chiron.glb',rotationY:Math.PI,width:2.04,length:4.99,x:48,z:49.5},
+  {id:'koenigsegg-jesko',category:'Бизнес',name:'Koenigsegg Jesko Attack',year:'2024',body:'Гиперкар · 5.0 V8 Twin Turbo',mileage:'1 200 км',price:25000000,resale:34000000,condition:99,engine:100,bodyCondition:99,asset:'koenigsegg-jesko.glb',rotationY:Math.PI,width:2.03,length:4.61,x:53,z:56},
+  {id:'nissan-gtr-r35',category:'Бизнес',name:'Nissan GT-R R35',year:'2017',body:'Купе · 3.8 V6 Twin Turbo',mileage:'74 000 км',price:850000,resale:1300000,condition:84,engine:88,bodyCondition:83,asset:'nissan-gtr-r35.glb',rotationY:Math.PI,width:1.90,length:4.71,x:58,z:49.5},
+  {id:'ford-mustang-gt',category:'Бизнес',name:'Ford Mustang GT',year:'2005',body:'Купе · 4.6 V8',mileage:'126 000 км',price:420000,resale:640000,condition:76,engine:79,bodyCondition:74,asset:'ford-mustang-2005.glb',rotationY:Math.PI,width:1.88,length:4.77,x:63,z:56},
+  {id:'dodge-charger',category:'Бизнес',name:'Dodge Charger',year:'Классический muscle car',body:'Купе · V8',mileage:'91 000 км',price:520000,resale:790000,condition:80,engine:82,bodyCondition:78,asset:'dodge-charger.glb',rotationY:Math.PI,width:1.95,length:5.02,x:68,z:49.5}
 ];
 function makeCar(def){
   const g=new THREE.Group();
@@ -1031,7 +1041,13 @@ const auctionVehicleModels={
   'bmw-e60':{asset:'bmw-525i-e60.glb',baseId:'bmw-525i-e60',width:1.9,length:4.84,rotationY:Math.PI},
   'mercedes-w212':{asset:'mercedes-e-w212.glb',baseId:'mercedes-e-w212',width:1.9,length:4.87,rotationY:-Math.PI/2},
   'audi-a6':{asset:'sedan.glb',baseId:'volkswagen-passat-b55',width:1.92,length:4.92,rotationY:Math.PI},
-  'bmw-m4':{asset:'bmw-m4-g82.glb',baseId:'bmw-m4-g82',width:2.0,length:4.79,rotationY:-Math.PI/2}
+  'audi-r8':{asset:'audi-r8.glb',baseId:'audi-r8',width:1.94,length:4.43,rotationY:Math.PI},
+  'bmw-m4':{asset:'bmw-m4-g82.glb',baseId:'bmw-m4-g82',width:2.0,length:4.79,rotationY:-Math.PI/2},
+  'bugatti-chiron':{asset:'bugatti-chiron.glb',baseId:'bugatti-chiron',width:2.04,length:4.99,rotationY:Math.PI},
+  'koenigsegg-jesko':{asset:'koenigsegg-jesko.glb',baseId:'koenigsegg-jesko',width:2.03,length:4.61,rotationY:Math.PI},
+  'nissan-gtr-r35':{asset:'nissan-gtr-r35.glb',baseId:'nissan-gtr-r35',width:1.90,length:4.71,rotationY:Math.PI},
+  'ford-mustang-gt':{asset:'ford-mustang-2005.glb',baseId:'ford-mustang-gt',width:1.88,length:4.77,rotationY:Math.PI},
+  'dodge-charger':{asset:'dodge-charger.glb',baseId:'dodge-charger',width:1.95,length:5.02,rotationY:Math.PI}
 };
 function auctionCarRecord(car){
   const storedId=String(car.vehicleId||car.id||'');
@@ -1232,16 +1248,25 @@ function vehicleObbsOverlap(a,b){
   }
   return true;
 }
+function anyVehicleBlocks(candidate,excludeId=null,excludeVehicle=null){
+  const overlaps=other=>{
+    if(!other||other===excludeVehicle||other.visible===false)return false;
+    return vehicleObbsOverlap(candidate,vehicleObb(other));
+  };
+  for(const [otherId,other] of staffFleetVisuals){
+    if(otherId!==excludeId&&overlaps(other))return true;
+  }
+  for(const offer of marketOffers||[]){
+    if(overlaps(offer.vehicle))return true;
+  }
+  if(overlaps(scrapyardDisplayVehicle))return true;
+  const ownCar=state.currentVehicle;
+  if(ownCar&&overlaps(ownCar))return true;
+  return false;
+}
 function staffVehiclePathBlocked(id,vehicle,x,z,yaw){
   const candidate=vehicleObb(vehicle,x,z,yaw);
-  for(const [otherId,other] of staffFleetVisuals){
-    if(otherId===id||!other.visible)continue;
-    if(vehicleObbsOverlap(candidate,vehicleObb(other)))return true;
-  }
-  const ownCar=state.currentVehicle;
-  if(ownCar&&ownCar!==vehicle&&ownCar.visible!==false){
-    if(vehicleObbsOverlap(candidate,vehicleObb(ownCar)))return true;
-  }
+  if(anyVehicleBlocks(candidate,id,vehicle))return true;
   for(const bus of cityBuses||[]){
     if(!bus?.mesh)continue;
     const busBox={
@@ -1500,7 +1525,7 @@ function attachAnimatedCharacter(group,displayName='',withLabel=false){
     model.updateWorldMatrix(true,true);
     const sourceBounds=new THREE.Box3().setFromObject(model,true);
     const sourceSize=sourceBounds.getSize(new THREE.Vector3());
-    const targetHeight=2.15;
+    const targetHeight=1.95;
     const scale=targetHeight/Math.max(.001,sourceSize.y);
     model.scale.setScalar(scale);
     model.updateWorldMatrix(true,true);
@@ -1520,7 +1545,7 @@ function attachAnimatedCharacter(group,displayName='',withLabel=false){
     // Source model faces +Z; this game character faces -Z at yaw=0.
     model.rotation.y=Math.PI;
     model.traverse(node=>{
-      if(node.isMesh){node.castShadow=true;node.receiveShadow=true;}
+      if(node.isMesh){node.castShadow=true;node.receiveShadow=true;node.frustumCulled=false;}
     });
     for(const child of [...group.children])group.remove(child);
     group.add(model);
@@ -1544,7 +1569,7 @@ function attachAnimatedCharacter(group,displayName='',withLabel=false){
     };
     if(withLabel&&displayName){
       const label=new THREE.Sprite(new THREE.SpriteMaterial({map:remoteNameTexture(displayName),transparent:true,depthWrite:false}));
-      label.position.y=2.15;label.scale.set(3.2,.72,1);group.add(label);group.userData.nameplate=label;
+      label.position.y=2.02;label.scale.set(3.2,.72,1);group.add(label);group.userData.nameplate=label;
     }
   }).catch(error=>console.warn('Animated player model could not be loaded:',error));
   pendingAssetLoads.push(task);
@@ -2697,10 +2722,7 @@ function moveCar(dt){
   let blocked=Math.abs(nx)>310||Math.abs(nz)>270;
   for(const o of obstacles){if(nx>o.x-o.w/2-1.2&&nx<o.x+o.w/2+1.2&&nz>o.z-o.d/2-1.2&&nz<o.z+o.d/2+1.2)blocked=true;}
   if(playerCarHitsCityBus(car,nx,nz)){blocked=true;}
-  for(const [staffId,staffVehicle] of staffFleetVisuals){
-    if(staffVehicle===car||!staffVehicle.visible)continue;
-    if(vehicleObbsOverlap(vehicleObb(car,nx,nz,car.rotation.y),vehicleObb(staffVehicle))){blocked=true;break;}
-  }
+  if(anyVehicleBlocks(vehicleObb(car,nx,nz,car.rotation.y),null,car))blocked=true;
   if(blocked){speed*=-.22;state.carCondition=Math.max(15,state.carCondition-.12);}
   else{car.position.x=nx;car.position.z=nz;}
   car.userData.speed=speed;
@@ -2711,7 +2733,7 @@ function moveCar(dt){
   if(state.carOwned&&Math.hypot(car.position.x-ownBay.x,car.position.z-ownBay.z)<28){state.tutorialStep=Math.max(state.tutorialStep,3);}
 }
 function updateCamera(dt){
-  const p=playerPosition();const distance=state.inVehicle?10.8:7.8;
+  const p=playerPosition();const distance=state.inVehicle?10.8:5.8;
   const target=new THREE.Vector3(p.x,p.y+(state.inVehicle?1.6:1.45),p.z);
   const offset=new THREE.Vector3(Math.sin(yaw)*distance*Math.cos(pitch),distance*(.22+pitch),Math.cos(yaw)*distance*Math.cos(pitch));
   const desired=target.clone().add(offset);

@@ -14,3 +14,17 @@
 | BMW M4 CS (G82, 2021) | eldaaar — [BMW M4 CS G82 2021 (Sapphire Black Metallic)](https://sketchfab.com/3d-models/bmw-m4-cs-g82-2021-sapphire-black-metallic-a05107b16891426c98d0ab4b271acf03). Игровая версия взята из ItaStudio. | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | [ItaStudio](https://github.com/simonsmh/ItaStudio) |
 
 CC BY 4.0 requires attribution, a link to the license, and disclosure of modifications. The references above provide the attribution information for the original creators and intermediate model packages.
+
+## Дополнительные модели автомобилей
+
+| Автомобиль | Автор и оригинал | Лицензия | Игровой файл |
+|---|---|---|---|
+| Audi R8 V10 | Randomness — [Audi R8](https://sketchfab.com/3d-models/audi-r8-0e5c6feed3ff489093e33e686dd8f796) | CC BY 4.0 | `audi-r8.glb`, из [luxury-cars-demo](https://github.com/RupeshMaster/luxury-cars-demo), файл закреплён на ревизии |
+| Bugatti Chiron Super Sport 300+ | kevin (ケビン) — [Bugatti Chiron Super Sport 300+](https://sketchfab.com/3d-models/bugatti-chiron-super-sport-300-24c595760e194e63bcfc96508338fd3a) | CC BY 4.0 | `bugatti-chiron.glb`, встроенная информация автора сохранена |
+| Koenigsegg Jesko Attack | HYPR:IMPS 3D — [2024 Koenigsegg Jesko Attack #7378](https://sketchfab.com/3d-models/2024-koenigsegg-jesko-attack-7378-e4e966bcfdf14a8dbc6c837764cb026b) | CC BY 4.0 | `koenigsegg-jesko.glb`, Meshopt/WebP |
+| Nissan GT-R R35 | Ciasny — [Nissan GTR R35](https://sketchfab.com/3d-models/nissan-gtr-r35-51c912a8310c4e00a82ad7673d84228a) | CC BY 4.0 | `nissan-gtr-r35.glb`, Draco/WebP |
+| Ford Mustang GT 2005 | Ricy — [2005 Ford Mustang GT](https://sketchfab.com/3d-models/2005-ford-mustang-gt-26b6b60cf2804370ac3c64424242dc1f) | CC BY 4.0 | `ford-mustang-2005.glb`, из [FormDrive](https://github.com/nesdesignco/FormDrive) |
+| Dodge Charger | David Sirera — [Dodge Charger](https://poly.pizza/m/4b80hRVxqvv) | CC BY 3.0 | `dodge-charger.glb`, из [Apex Turismo](https://github.com/TeleVision05/apex-turismo), классический muscle car |
+| Nissan Skyline GT-R R34 | David Sirera — [Nissan GTR](https://poly.pizza/m/a_HKCtYAv2W) | CC BY 3.0 | `nissan-gtr-r34.glb`, из [Apex Turismo](https://github.com/TeleVision05/apex-turismo) |
+
+Все модели сторонние, игра не связана с производителями автомобилей. Атрибуция сохранена в этом файле. Масштаб и ориентация моделей корректируются в игре.

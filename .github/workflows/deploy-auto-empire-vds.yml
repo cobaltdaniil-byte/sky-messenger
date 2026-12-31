@@ -69,9 +69,23 @@ jobs:
             test "$(head -c 4 "$target")" = "glTF"
             echo "ASSET_READY=$filename ($(stat -c %s "$target") bytes)"
           done
-          for asset in dealership.glb workshop.glb market.glb scrapyard.glb bus-stop.glb streetlight.glb tree.glb shrubs.glb sedan.glb hatch.glb truck.glb; do
+          # Large community car models: pinned public revisions with embedded author/licence metadata.
+          curl --retry 3 --fail --location --silent --show-error \
+            "https://raw.githubusercontent.com/RupeshMaster/luxury-cars-demo/08c5c663c06b9b81e7de6de3aa1fdd65f37e1afd/public/assets/models/audi-r8.glb" \
+            -o game/auto-empire/assets/audi-r8.glb
+          curl --retry 3 --fail --location --silent --show-error \
+            "https://raw.githubusercontent.com/Rishabh327/neon-drive/e77a2e1d9da3956884c5e97c927487b2bee87a38/public/models/jesko.glb" \
+            -o game/auto-empire/assets/koenigsegg-jesko.glb
+          curl --retry 3 --fail --location --silent --show-error \
+            "https://raw.githubusercontent.com/nesdesignco/FormDrive/e2f861630035385adacd1c5fcdeae5258557cce6/public/models/mustang-2005.glb" \
+            -o game/auto-empire/assets/ford-mustang-2005.glb
+          for asset in dealership.glb workshop.glb market.glb scrapyard.glb bus-stop.glb streetlight.glb tree.glb shrubs.glb sedan.glb hatch.glb truck.glb audi-r8.glb koenigsegg-jesko.glb ford-mustang-2005.glb bugatti-chiron.glb nissan-gtr-r35.glb dodge-charger.glb; do
             test -s "game/auto-empire/assets/$asset" || {
               echo "::error::Missing decoded game asset: $asset"
+              exit 1
+            }
+            test "$(head -c 4 "game/auto-empire/assets/$asset")" = "glTF" || {
+              echo "::error::Invalid GLB: $asset"
               exit 1
             }
           done
