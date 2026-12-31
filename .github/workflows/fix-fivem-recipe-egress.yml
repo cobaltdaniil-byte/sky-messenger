@@ -1,0 +1,126 @@
+name: Fix FiveM recipe egress interface safely
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/fix-fivem-recipe-egress.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fix-fivem-recipe-egress
+  cancel-in-progress: false
+
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      VPS_HOST: "194.147.114.241"
+      VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT || '22' }}
+      VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+    steps:
+      - name: Validate credentials and install SSH client
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test -n "${VPS_ROOT_PASSWORD:-}" || {
+            echo "::error::VPS_ROOT_PASSWORD is unavailable."
+            exit 1
+          }
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+
+      - name: Verify pinned VDS host fingerprint
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$RUNNER_TEMP/known_hosts"
+          ACTUAL_FP="$(ssh-keygen -lf "$RUNNER_TEMP/known_hosts" -E sha256 | awk '{print $2}' | sort -u)"
+          test "$ACTUAL_FP" = "SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8" || {
+            echo "::error::VDS SSH fingerprint mismatch. No VDS changes were attempted."
+            exit 1
+          }
+
+      - name: Set txAdmin interface to all interfaces while denying public panel port
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e ssh -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            "root@$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          SERVICE=fivem-test-txadmin.service
+          DROPIN_DIR=/etc/systemd/system/$SERVICE.d
+          DROPIN=$DROPIN_DIR/10-network-interface.conf
+
+          systemctl is-active --quiet "$SERVICE"
+          systemctl is-active --quiet nginx
+          test -s /etc/letsencrypt/live/panel.cobaltinc.ru/fullchain.pem
+          test -s /etc/letsencrypt/live/panel.cobaltinc.ru/privkey.pem
+
+          if ! command -v ufw >/dev/null 2>&1; then
+            echo "UFW is unavailable; refusing to bind txAdmin to all interfaces."
+            exit 61
+          fi
+          UFW_STATUS="$(ufw status)"
+          printf '%s\n' "$UFW_STATUS" | grep -q '^Status: active' || {
+            echo "UFW is not active; refusing to expose the txAdmin listener."
+            exit 62
+          }
+          printf '%s\n' "$UFW_STATUS" | grep -q '^Default: deny (incoming)' || {
+            echo "UFW incoming default policy is not deny; refusing to change binding."
+            exit 63
+          }
+
+          if ! printf '%s\n' "$UFW_STATUS" | grep -Eq '40120/tcp[[:space:]]+DENY IN'; then
+            ufw insert 1 deny 40120/tcp
+          fi
+          ufw status verbose | grep -Eq '40120/tcp[[:space:]]+DENY IN' || {
+            echo "Could not verify an explicit deny for txAdmin's public port."
+            exit 64
+          }
+
+          install -d -m 0755 "$DROPIN_DIR"
+          cat > "$DROPIN" <<'OVERRIDE'
+          [Service]
+          Environment=TXHOST_INTERFACE=0.0.0.0
+          OVERRIDE
+          chmod 0644 "$DROPIN"
+          systemctl daemon-reload
+          systemctl restart "$SERVICE"
+
+          READY=0
+          for _ in $(seq 1 30); do
+            if systemctl is-active --quiet "$SERVICE" && ss -lntH | awk '{print $4}' | grep -Eq '^0\.0\.0\.0:40120$'; then
+              READY=1
+              break
+            fi
+            sleep 2
+          done
+          test "$READY" = 1
+
+          echo "===== OUTBOUND HTTPS AS FIVEM SERVICE USER ====="
+          runuser -u fivemtest -- curl -4 -fsSL --connect-timeout 8 --max-time 20 -o /dev/null -w 'recipe_http_code=%{http_code} remote_ip=%{remote_ip} local_ip=%{local_ip}\n' 'https://raw.githubusercontent.com/Qbox-project/txAdminRecipe/main/qbox-lean.yaml'
+          runuser -u fivemtest -- node -e "require('https').get('https://raw.githubusercontent.com/Qbox-project/txAdminRecipe/main/qbox-lean.yaml',r=>{console.log('node_http_status='+r.statusCode);if(r.statusCode!==200)process.exitCode=2;r.resume()}).on('error',e=>{console.error(e.code+': '+e.message);process.exit(2)})"
+
+          echo "===== NGINX HTTPS PROXY CHECK ====="
+          curl --fail --silent --show-error --max-time 20 --resolve panel.cobaltinc.ru:443:127.0.0.1 https://panel.cobaltinc.ru/ -o /dev/null -w 'panel_http_code=%{http_code}\n'
+
+          echo "===== PANEL PORT FIREWALL CHECK ====="
+          ufw status verbose
+          ss -lntH | grep ':40120'
+          systemctl is-active "$SERVICE"
+          systemctl is-active nginx
+          echo "TXHOST_INTERFACE=0.0.0.0"
+          echo "TXADMIN_PORT_40120=DENY_IN"
+          echo "PANEL_URL=https://panel.cobaltinc.ru"
+          echo "RECIPE_EGRESS_FIX=SUCCESS"
+          REMOTE
