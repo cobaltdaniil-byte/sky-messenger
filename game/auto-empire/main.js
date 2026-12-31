@@ -624,7 +624,7 @@ function updateCityTraffic(dt){
 }
 function dealershipGrowth(level){
   const n=Math.max(1,Math.min(100,Math.floor(Number(level)||1)));
-  return {x:1+(n-1)*.0065,y:1+(n-1)*.004,z:1+(n-1)*.0085};
+  return {x:1+(n-1)*.01,y:1+(n-1)*.0065,z:1+(n-1)*.012};
 }
 function garageGrid(level){
   const n=Math.max(1,Math.min(100,Math.floor(Number(level)||1)));
@@ -778,8 +778,23 @@ function applyDealershipLevel(level){
     sign(upgradeGroup,'DFA · AURA FLAGSHIP',0,11.25,front+dir*10.1,15,.7,'#101d22','#e5f1c8');
   }
   buildDealershipParking(parkingGroup,layout,normalized);
+  const oldLevel=Number(building.userData.level)||1;
   building.userData.level=normalized;
   building.userData.parkingBuilt=normalized;
+  const entry=dealershipEntryWorld(layout,normalized);
+  const desk=dealershipDeskWorld(layout,normalized);
+  const laptopMarker=markers.find(item=>item.type==='laptop'&&item.slot===slot);
+  const customerMarker=markers.find(item=>item.type==='customer'&&item.slot===slot);
+  if(laptopMarker)laptopMarker.position.set(desk.x,0,desk.z);
+  if(customerMarker)customerMarker.position.set(layout.x+7*scale.x,0,entry.z);
+  const oldEntry=dealershipEntryWorld(layout,oldLevel);
+  if(!state.inVehicle&&Math.hypot(player.position.x-oldEntry.x,player.position.z-oldEntry.z)<18){
+    player.position.set(entry.x,.1,entry.z);
+  }
+  if(state.carOwned&&!state.inVehicle&&state.currentVehicle){
+    const firstBay=garageSlotWorld(0,layout,normalized);
+    state.currentVehicle.position.set(firstBay.x,.15,firstBay.z);
+  }
   refreshDealershipObstacles();
 }
 function updateDealershipBrand(){
@@ -1460,10 +1475,13 @@ async function openAuction(){
       const margin=lot.marketPrice-lot.currentBid-lot.fees-lot.repairCost;
       const seconds=Math.max(0,Math.ceil((lot.endsAt-Date.now())/1000));
       const leading=lot.leader===accountProfile?.id;
-      body.innerHTML='<div class="game-card"><div class="eyebrow">'+lot.category+' · ТОРГИ</div><h3>'+lot.name+'</h3><div class="stat-row"><span>Общее состояние</span><strong>'+lot.condition+'%</strong></div><div class="stat-row"><span>Двигатель / кузов</span><strong>'+lot.engineCondition+'% / '+lot.bodyCondition+'%</strong></div><div class="stat-row"><span>Средняя рыночная цена</span><strong>'+money(lot.marketPrice)+'</strong></div><div class="stat-row"><span>Текущая ставка</span><strong>'+money(lot.currentBid)+'</strong></div><div class="stat-row"><span>Аукционные сборы</span><strong>'+money(lot.fees)+'</strong></div><div class="stat-row"><span>Оценка ремонта</span><strong>'+money(lot.repairCost)+'</strong></div><div class="stat-row"><span>Маржа по текущей цене</span><strong style="color:'+(margin>0?'#c8ed78':'#ed7772')+'">'+money(margin)+'</strong></div><div class="stat-row"><span>Лидер торгов</span><strong>'+lot.leaderName+'</strong></div><div class="stat-row"><span>До завершения</span><strong>'+seconds+' сек.</strong></div>'+(leading?'<div class="notice">Ты лидируешь. После окончания торгов нажми «Забрать автомобиль».</div>':'<div class="notice">Боты считают ремонт, сборы и потенциальную прибыль. Они не будут перебивать ставки выше своего лимита.</div>')+'</div>';
+      const garageCapacity=Math.max(1,Math.min(100,Number(state.companyLevel)||1));
+      const garageFull=(state.ownedCars||[]).length>=garageCapacity;
+      body.innerHTML='<div class="game-card"><div class="eyebrow">'+lot.category+' · ТОРГИ</div><h3>'+lot.name+'</h3><div class="stat-row"><span>Общее состояние</span><strong>'+lot.condition+'%</strong></div><div class="stat-row"><span>Двигатель / кузов</span><strong>'+lot.engineCondition+'% / '+lot.bodyCondition+'%</strong></div><div class="stat-row"><span>Средняя рыночная цена</span><strong>'+money(lot.marketPrice)+'</strong></div><div class="stat-row"><span>Текущая ставка</span><strong>'+money(lot.currentBid)+'</strong></div><div class="stat-row"><span>Аукционные сборы</span><strong>'+money(lot.fees)+'</strong></div><div class="stat-row"><span>Оценка ремонта</span><strong>'+money(lot.repairCost)+'</strong></div><div class="stat-row"><span>Маржа по текущей цене</span><strong style="color:'+(margin>0?'#c8ed78':'#ed7772')+'">'+money(margin)+'</strong></div><div class="stat-row"><span>Лидер торгов</span><strong>'+lot.leaderName+'</strong></div><div class="stat-row"><span>До завершения</span><strong>'+seconds+' сек.</strong></div>'+(leading?(garageFull?'<div class="notice">Ты лидируешь, но гараж заполнен ('+(state.ownedCars||[]).length+'/'+garageCapacity+'). Освободи место или повысь уровень автосалона.</div>':'<div class="notice">Ты лидируешь. В гараже '+((state.ownedCars||[]).length)+'/'+garageCapacity+' мест занято.</div>'):'<div class="notice">Боты считают ремонт, сборы и потенциальную прибыль. Они не будут перебивать ставки выше своего лимита. Гараж: '+(state.ownedCars||[]).length+'/'+garageCapacity+'.</div>')+'</div>';
       actions.innerHTML='';
       if(lot.status==='open'&&seconds===0&&leading){
-        const claim=document.createElement('button');claim.className='btn';claim.textContent='Забрать автомобиль · '+money(lot.currentBid+lot.fees);
+        const claim=document.createElement('button');claim.className='btn';claim.textContent=garageFull?'Гараж заполнен · '+garageCapacity+' мест':'Забрать автомобиль · '+money(lot.currentBid+lot.fees);
+        claim.disabled=garageFull;
         claim.onclick=async()=>{
           claim.disabled=true;
           try{
@@ -1837,7 +1855,8 @@ function moveCar(dt){
   const wheelAngularSpeed=speed/(car.userData.wheelRadius||.36);
   car.userData.wheels.forEach(({pivot,axis})=>{pivot.rotation[axis]+=wheelAngularSpeed*dt;});
   const ownLayout=dealershipLayouts.find(item=>item.slot===Number(accountProfile?.dealershipSlot))||dealershipLayouts[0];
-  if(state.carOwned&&Math.hypot(car.position.x-ownLayout.x,car.position.z-ownLayout.spawnZ)<28){state.tutorialStep=Math.max(state.tutorialStep,3);}
+  const ownBay=garageSlotWorld(0,ownLayout,state.companyLevel||1);
+  if(state.carOwned&&Math.hypot(car.position.x-ownBay.x,car.position.z-ownBay.z)<28){state.tutorialStep=Math.max(state.tutorialStep,3);}
 }
 function updateCamera(dt){
   const p=playerPosition();const distance=state.inVehicle?10.8:7.8;
