@@ -200,24 +200,28 @@ function applyAccountSave(user){
   normalizeStaffRoster();
   player.visible=true;
   const layout=dealershipLayouts.find(item=>item.slot===Number(user.dealershipSlot))||dealershipLayouts[0];
-  player.position.set(layout.spawnX,.1,layout.spawnZ);
   yaw=layout.yaw;
-  customer.position.set(layout.x+7,.1,layout.spawnZ);
+  customer.visible=!!state.customerReady;
+  refreshCompanyLevel(false);
+  applyDealershipLevel(state.dealershipLevel||state.companyLevel||1);
+  const level=state.companyLevel||1;
+  const entry=dealershipEntryWorld(layout,level);
+  player.position.set(entry.x,.1,entry.z);
+  customer.position.set(layout.x+7*dealershipGrowth(level).x,.1,entry.z);
   const ownLaptop=markers.find(item=>item.type==='laptop'&&item.slot===layout.slot);
   const ownCustomer=markers.find(item=>item.type==='customer'&&item.slot===layout.slot);
-  if(ownLaptop)ownLaptop.position.set(layout.x+3.2,0,layout.z+(layout.side==='north'?3.75:-3.75));
-  if(ownCustomer)ownCustomer.position.set(layout.x+7,0,layout.spawnZ);
+  const desk=dealershipDeskWorld(layout,level);
+  if(ownLaptop)ownLaptop.position.set(desk.x,0,desk.z);
+  if(ownCustomer)ownCustomer.position.set(layout.x+7*dealershipGrowth(level).x,0,entry.z);
   const savedVehicle=state.activeVehicleData||carCatalogue.find(def=>def.id===state.ownedCarId);
   if(state.carOwned&&savedVehicle){
     marketCar=makeCar({...savedVehicle,id:'active-'+(state.activeInventoryId||savedVehicle.baseId||savedVehicle.id)});
     scene.add(marketCar);
-    marketCar.position.set(layout.x+5,.15,layout.spawnZ+(layout.side==='north'?2:-2));
+    const parking=garageSlotWorld(0,layout,level);
+    marketCar.position.set(parking.x,.15,parking.z);
     state.currentVehicle=marketCar;
   }
-  customer.visible=!!state.customerReady;
-  refreshCompanyLevel(false);
   updateDealershipBrand();
-  applyDealershipLevel(state.dealershipLevel||1);
   updateHud();
 }
 function acceptAccount(payload){
@@ -273,7 +277,7 @@ async function initializeAccount(){
 const scene=new THREE.Scene();
 scene.background=new THREE.Color(0x9fc3d0);
 scene.fog=new THREE.Fog(0x9fc3d0,105,245);
-const camera=new THREE.PerspectiveCamera(62,innerWidth/innerHeight,.1,340);
+const camera=new THREE.PerspectiveCamera(62,innerWidth/innerHeight,.1,520);
 const renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'});
 let renderScale=Math.min(devicePixelRatio||1,1.55);
 renderer.setPixelRatio(renderScale);
@@ -355,7 +359,7 @@ function makeBuilding(x,z,w,d,height,wallColor,roofColor,name,assetFile,rotation
   return g;
 }
 
-const ground=box(scene,0,-.55,0,360,1,320,materials.grass,{cast:false,receive:true});
+const ground=box(scene,0,-.55,0,700,1,600,materials.grass,{cast:false,receive:true});
 const roadMat=materials.road;
 // Удлинённый проспект на 300 метров: две полосы, широкие тротуары и никаких перекрёстков.
 box(scene,0,-.015,0,310,.14,15.2,roadMat,{cast:false});
@@ -490,6 +494,8 @@ function makeDealership(layout){
     box(scene,layout.x+dx+3.1,.12,apronZ,.09,.035,8.0,materials.white,{cast:false});
   }
   const upgrades=new THREE.Group();building.add(upgrades);building.userData.upgradeGroup=upgrades;
+  const parking=new THREE.Group();building.add(parking);building.userData.parkingGroup=parking;
+  building.userData.level=0;building.userData.parkingBuilt=0;
   dealershipBuildings.push(building);
   return building;
 }
@@ -616,58 +622,165 @@ function updateCityTraffic(dt){
     item.mesh.userData.wheels.forEach(w=>{w.rotation.y+=item.speed*dt*1.5;});
   }
 }
+function dealershipGrowth(level){
+  const n=Math.max(1,Math.min(100,Math.floor(Number(level)||1)));
+  return {x:1+(n-1)*.0065,y:1+(n-1)*.004,z:1+(n-1)*.0085};
+}
+function garageGrid(level){
+  const n=Math.max(1,Math.min(100,Math.floor(Number(level)||1)));
+  const columns=Math.min(10,Math.ceil(Math.sqrt(n)));
+  return {columns,rows:Math.ceil(n/columns)};
+}
+function garageSlotLocal(index,layout,level){
+  const {columns}=garageGrid(level);
+  const row=Math.floor(index/columns),column=index%columns;
+  const dir=layout.side==='north'?1:-1;
+  return {x:(column-(columns-1)/2)*3.55,z:dealershipFront(layout)+dir*(9.6+row*7.1+3.55)};
+}
+function garageSlotWorld(index,layout,level){
+  const scale=dealershipGrowth(level);
+  const p=garageSlotLocal(index,layout,level);
+  return {x:layout.x+p.x*scale.x,z:layout.z+p.z*scale.z};
+}
+function dealershipEntryWorld(layout,level){
+  const scale=dealershipGrowth(level),dir=layout.side==='north'?1:-1;
+  return {x:layout.x,z:layout.z+dir*(6.65+4.85)*scale.z};
+}
+function dealershipDeskWorld(layout,level){
+  const scale=dealershipGrowth(level),dir=layout.side==='north'?1:-1;
+  return {x:layout.x+3.2*scale.x,z:layout.z+dir*3.75*scale.z};
+}
+function clearGeneratedGroup(group){
+  while(group.children.length){
+    const child=group.children[group.children.length-1];
+    group.remove(child);
+    child.traverse?.(node=>{if(node.geometry)node.geometry.dispose();});
+    if(child.geometry)child.geometry.dispose();
+  }
+}
+function buildDealershipParking(group,layout,level){
+  const {columns,rows}=garageGrid(level);
+  const dir=layout.side==='north'?1:-1;
+  const front=dealershipFront(layout);
+  const bayWidth=3.55,bayDepth=7.1;
+  const padWidth=columns*bayWidth+2.2,padDepth=rows*bayDepth+1.4;
+  const firstCenter=front+dir*(9.6+bayDepth/2);
+  const padCenter=firstCenter+dir*(rows-1)*bayDepth/2;
+  box(group,0,.025,padCenter,padWidth,.16,padDepth,materials.concrete,{cast:false});
+  // Broad driveway connects the showroom doors to the growing parking field.
+  box(group,0,.018,front+dir*7.9,padWidth*.58,.12,4.2,materials.concrete,{cast:false});
+  const vertices=[];
+  const addLine=(x1,z1,x2,z2)=>{
+    vertices.push(x1,.13,z1,x2,.13,z2);
+  };
+  for(let i=0;i<level;i++){
+    const p=garageSlotLocal(i,layout,level);
+    const half=bayWidth/2-.16;
+    const z1=p.z-dir*3.15,z2=p.z+dir*3.15;
+    addLine(p.x-half,z1,p.x-half,z2);
+    addLine(p.x+half,z1,p.x+half,z2);
+    addLine(p.x-half,z2,p.x+half,z2);
+  }
+  const geometry=new THREE.BufferGeometry();
+  geometry.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
+  const markings=new THREE.LineSegments(geometry,new THREE.LineBasicMaterial({color:0xf0f0dc,transparent:true,opacity:.9}));
+  group.add(markings);
+  // One numbered wheel-stop block for every earned garage bay.
+  const stopGeometry=new THREE.BoxGeometry(2.5,.13,.18);
+  const stopMaterial=materials.dark;
+  const stops=new THREE.InstancedMesh(stopGeometry,stopMaterial,level);
+  const dummy=new THREE.Object3D();
+  for(let i=0;i<level;i++){
+    const p=garageSlotLocal(i,layout,level);
+    dummy.position.set(p.x,.17,p.z+dir*2.92);
+    dummy.updateMatrix();
+    stops.setMatrixAt(i,dummy.matrix);
+  }
+  stops.instanceMatrix.needsUpdate=true;
+  group.add(stops);
+}
 function applyDealershipLevel(level){
+  const normalized=Math.max(1,Math.min(100,Math.floor(Number(level)||1)));
   const slot=Number(accountProfile?.dealershipSlot)||1;
   const building=dealershipBuildings.find(item=>item.userData.layout.slot===slot);
-  if(!building||building.userData.level===level)return;
-  const group=building.userData.upgradeGroup;
-  while(group.children.length)group.remove(group.children[group.children.length-1]);
+  if(!building)return;
+  if(building.userData.level===normalized&&building.userData.parkingBuilt===normalized)return;
   const layout=building.userData.layout;
   const dir=layout.side==='north'?1:-1;
   const front=dealershipFront(layout);
-  const accent=level>=5?0xd9edff:level>=3?0xc8ed78:0xd5a64f;
-  if(level>=2){
-    box(group,0,4.05,front+dir*1.95,18.6,.12,.28,mat(accent,.38,.35));
-    for(const x of [-7.8,7.8]){
-      box(group,x,2.15,front+dir*3.1,.22,3.6,.22,mat(accent,.4,.35));
-      const lamp=new THREE.Mesh(new THREE.SphereGeometry(.16,8,6),new THREE.MeshBasicMaterial({color:accent}));
-      lamp.position.set(x,3.8,front+dir*3.3);group.add(lamp);
+  const scale=dealershipGrowth(normalized);
+  building.scale.set(scale.x,scale.y,scale.z);
+  const upgradeGroup=building.userData.upgradeGroup;
+  const parkingGroup=building.userData.parkingGroup;
+  clearGeneratedGroup(upgradeGroup);
+  clearGeneratedGroup(parkingGroup);
+  const accent=normalized>=50?0xd9edff:normalized>=20?0xc8ed78:0xd5a64f;
+  const accentMat=mat(accent,.38,.42);
+  // Every single level changes the building's scale, facade trim and outdoor grounds.
+  const facadeWidth=18.5+Math.min(99,normalized-1)*.12;
+  box(upgradeGroup,0,3.83,front+dir*.2,facadeWidth,.13,.3,accentMat,{cast:false});
+  for(const x of [-8.7,8.7]){
+    box(upgradeGroup,x,2.1,front+dir*.32,.2,3.2,.22,materials.dark);
+    const light=new THREE.Mesh(new THREE.SphereGeometry(.12,8,6),new THREE.MeshBasicMaterial({color:accent}));
+    light.position.set(x,3.82,front+dir*.48);upgradeGroup.add(light);
+  }
+  // Gradual showroom enlargement: every tenth level adds another glass floor.
+  const extraFloors=Math.floor(normalized/10);
+  for(let floor=0;floor<extraFloors;floor++){
+    const y=6.15+floor*3.15;
+    box(upgradeGroup,0,y,0,19.1,.22,12.0,materials.roof,{cast:true});
+    box(upgradeGroup,0,y+1.48,front+dir*5.96,18.3,2.55,.12,materials.glass,{cast:false});
+    for(const x of [-8.9,-4.45,0,4.45,8.9]){
+      box(upgradeGroup,x,y+1.48,front+dir*6.06,.12,2.65,.18,materials.white,{cast:true});
+    }
+    for(const x of [-8.5,8.5]){
+      box(upgradeGroup,x,y+1.5,-dir*5.55,.18,2.9,.18,materials.dark,{cast:true});
+    }
+    box(upgradeGroup,0,y+2.82,front+dir*6.0,18.8,.14,.26,accentMat,{cast:false});
+  }
+  // Milestone floors 10, 20, ... 100 unlock named architectural features.
+  const milestoneCount=Math.floor(normalized/10);
+  if(milestoneCount>=1){
+    box(upgradeGroup,0,5.42,front+dir*3.85,19.3,.22,4.6,materials.dark);
+    box(upgradeGroup,0,5.57,front+dir*6.12,19,.1,.3,accentMat,{cast:false});
+  }
+  if(milestoneCount>=2){
+    for(const x of [-9.7,9.7]){
+      box(upgradeGroup,x,2.25,front+dir*7.25,.25,4.5,.25,materials.dark);
+      box(upgradeGroup,x,4.65,front+dir*7.3,.45,.12,.45,accentMat,{cast:false});
     }
   }
-  if(level>=3){
-    box(group,0,4.75,front+dir*2.4,14,.34,.42,materials.dark);
-    box(group,0,4.78,front+dir*2.64,12.8,.22,.07,materials.glass,{cast:false});
-    for(const x of [-5,0,5])box(group,x,5.3,front+dir*2.45,.12,1.0,.38,materials.roof);
+  if(milestoneCount>=3){
+    box(upgradeGroup,0,6.0,front+dir*8.3,22,.18,4.2,materials.roof);
+    for(const x of [-10.2,10.2])box(upgradeGroup,x,3.0,front+dir*8.3,.2,6,.2,materials.glass,{cast:false});
   }
-  if(level>=4){
-    box(group,0,5.65,0,11,.16,7,materials.roof);
-    box(group,0,6.25,0,10,1.05,6.4,materials.glass,{cast:false});
-    for(const x of [-4.8,0,4.8])box(group,x,6.25,0,.16,1.2,6.5,materials.white);
-    sign(group,'SHOWROOM',0,6.45,3.28,7,.55,'#1b2b30','#d8f09c');
+  if(milestoneCount>=4){
+    sign(upgradeGroup,'VIP LOUNGE',0,7.0,front+dir*8.5,8,.6,'#172326','#f2e3b2');
   }
-  if(level>=5){
-    for(const x of [-8.8,8.8]){
-      const post=cylinder(group,x,.5,front+dir*4.8,.16,1,mat(accent,.32,.5),12);
-      const bollard=cylinder(group,x,.12,front+dir*4.8,.25,.24,materials.dark,12);
-      post.position.y=.68;
-      const glow=new THREE.Mesh(new THREE.SphereGeometry(.13,8,6),new THREE.MeshBasicMaterial({color:accent}));
-      glow.position.set(x,1.35,front+dir*4.8);group.add(glow);
-    }
-    for(const x of [-8,8]){
-      const flag=box(group,x,5.3,front+dir*2.7,.06,1.7,.08,mat(accent,.4,.2));
-      flag.rotation.z=x<0?-.08:.08;
-    }
+  if(milestoneCount>=5){
+    for(const x of [-11,11])cylinder(upgradeGroup,x,3.1,front+dir*8.8,.25,6.2,accentMat,16);
   }
-  if(level>=6){
-    box(group,0,5.35,front+dir*3.85,18.4,.2,4.5,materials.dark);
-    box(group,0,5.48,front+dir*6.05,18.2,.11,.32,mat(accent,.32,.45));
-    for(const x of [-8.6,8.6]){
-      box(group,x,2.7,front+dir*4.1,.22,4.9,.22,materials.dark);
-      box(group,x,4.9,front+dir*4.15,.42,.12,.42,mat(accent,.28,.5));
-    }
-    sign(group,(accountProfile?.companyTag?accountProfile.companyTag+' · ':'')+(accountProfile?.companyName||'AUTO EMPIRE'),0,6.15,front+dir*5.95,15,.78,'#101d22','#e5f1c8');
+  if(milestoneCount>=6){
+    box(upgradeGroup,0,7.7,front+dir*8.5,23,.18,.32,accentMat,{cast:false});
   }
-  building.userData.level=level;
+  if(milestoneCount>=7){
+    for(const x of [-10,-5,0,5,10])box(upgradeGroup,x,8.0,front+dir*6.2,.12,1.6,.16,materials.white);
+  }
+  if(milestoneCount>=8){
+    box(upgradeGroup,0,9.1,front+dir*8.6,24,.24,.42,materials.dark);
+    sign(upgradeGroup,'AUTOMOTIVE GROUP',0,9.75,front+dir*8.7,12,.58,'#101d22','#d8f09c');
+  }
+  if(milestoneCount>=9){
+    for(const x of [-12,12])cylinder(upgradeGroup,x,4.5,front+dir*9.8,.2,9,accentMat,16);
+  }
+  if(milestoneCount>=10){
+    box(upgradeGroup,0,10.5,front+dir*10.0,28,.26,.5,materials.dark);
+    sign(upgradeGroup,'DFA · AURA FLAGSHIP',0,11.25,front+dir*10.1,15,.7,'#101d22','#e5f1c8');
+  }
+  buildDealershipParking(parkingGroup,layout,normalized);
+  building.userData.level=normalized;
+  building.userData.parkingBuilt=normalized;
+  refreshDealershipObstacles();
 }
 function updateDealershipBrand(){
   const slot=Number(accountProfile?.dealershipSlot)||1;
@@ -755,7 +868,8 @@ function auctionCarRecord(car){
 function spawnActiveVehicle(record,layout){
   const vehicle=makeCar({...record,id:'active-'+(state.activeInventoryId||record.baseId||record.name)});
   scene.add(vehicle);
-  vehicle.position.set(layout.x+5,.15,layout.spawnZ+(layout.side==='north'?2:-2));
+  const parking=garageSlotWorld(0,layout,state.companyLevel||1);
+  vehicle.position.set(parking.x,.15,parking.z);
   marketCar=vehicle;state.currentVehicle=vehicle;
   return vehicle;
 }
@@ -954,8 +1068,38 @@ function showToast(message){
   toastEl.textContent=message;toastEl.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>toastEl.classList.remove('show'),2500);
 }
 function setObjective(text){objectiveEl.textContent=text;}
-const companyLevelThresholds=[0,250,650,1250,2050,3100];
-const companyLevelNames=['Старт','Новая вывеска','Шоурум','Автоцентр','Премиум','Флагман'];
+const companyLevelThresholds=(()=>{
+  // Preserve all existing milestones through level six; continue progression to level 100.
+  const values=[0,250,650,1250,2050,3100];
+  for(let targetLevel=7;targetLevel<=100;targetLevel++){
+    const nextRequirement=1000+(targetLevel-7)*60;
+    values.push(values[values.length-1]+nextRequirement);
+  }
+  return values;
+})();
+const companyLevelNames=(()=>{
+  const legacy=['Старт','Новая вывеска','Шоурум','Автоцентр','Премиум','Флагман'];
+  const eras=['Расширение','Городской дилер','Премиум-дилер','Дилерская сеть','Региональный бренд','Федеральная сеть','Автомобильная группа','Международный холдинг','Мировой бренд','Легенда автобизнеса'];
+  return Array.from({length:100},(_,index)=>{
+    const level=index+1;
+    if(level<=legacy.length)return legacy[index];
+    const era=Math.min(9,Math.floor((level-1)/10));
+    const step=level%10||10;
+    return eras[era]+' · '+step+'/10';
+  });
+})();
+const companyMilestones=[
+  {level:10,title:'Второй этаж и крытая парковка',description:'Новый этаж шоурума и десять парковочных мест.'},
+  {level:20,title:'VIP-крыло',description:'Расширение клиентской зоны и двадцать парковочных мест.'},
+  {level:30,title:'Премиум-галерея',description:'Дополнительная стеклянная галерея и тридцать мест.'},
+  {level:40,title:'VIP Lounge',description:'Выделенная зона VIP-клиентов и сорок мест.'},
+  {level:50,title:'Корпоративная колоннада',description:'Монументальный вход и пятьдесят мест.'},
+  {level:60,title:'Второй выставочный блок',description:'Дополнительный выставочный этаж и шестьдесят мест.'},
+  {level:70,title:'Архитектурная подсветка',description:'Новая верхняя линия фасада и семьдесят мест.'},
+  {level:80,title:'Автомобильная группа',description:'Корпоративный верхний фасад и восемьдесят мест.'},
+  {level:90,title:'Флагманская колоннада',description:'Увеличенная входная группа и девяносто мест.'},
+  {level:100,title:'DFA Aura Flagship',description:'Максимальный размер здания и сто гаражных мест.'}
+];
 function levelFromExperience(xp){
   let level=1;
   for(let i=1;i<companyLevelThresholds.length;i++)if(xp>=companyLevelThresholds[i])level=i+1;
@@ -969,7 +1113,9 @@ function refreshCompanyLevel(announce=true){
   state.dealershipLevel=next;
   applyDealershipLevel(next);
   if(announce&&next>previous){
-    showToast('Новый уровень '+next+' · '+companyLevelNames[next-1]+'. Автосалон обновлён!');
+    const unlocked=companyMilestones.filter(item=>item.level>previous&&item.level<=next);
+    const milestoneText=unlocked.length?' Веха открыта: '+unlocked.map(item=>item.level+' ур. · '+item.title).join(', ')+'.':'';
+    showToast('Новый уровень '+next+' / 100 · '+companyLevelNames[next-1]+'. Открыто гаражных мест: '+next+'.'+milestoneText);
   }
 }
 function awardCompanyXp(amount,announce=true){
@@ -995,7 +1141,8 @@ function updateHud(){
     if(xpBar)xpBar.style.width=(Math.max(0,Math.min(100,(xp-base)/(next-base)*100)))+'%';
   }
   const garageCount=document.getElementById('garage-count');
-  if(garageCount)garageCount.textContent=String((state.ownedCars||[]).length);
+  const garageCapacity=Math.max(1,Math.min(100,Number(state.companyLevel)||1));
+  if(garageCount)garageCount.textContent=(state.ownedCars||[]).length+'/'+garageCapacity;
   const staffCount=document.getElementById('staff-count');
   if(staffCount)staffCount.textContent=String((state.staff||[]).length);
   if(state.inVehicle&&state.currentVehicle){
@@ -1183,8 +1330,10 @@ function buyFirstCar(def,close){
   state.bodyCondition=def.bodyCondition;
   car.visible=true;car.userData.speed=0;
   const ownLayout=dealershipLayouts.find(item=>item.slot===Number(accountProfile?.dealershipSlot))||dealershipLayouts[0];
-  car.position.set(ownLayout.x+5,.15,ownLayout.spawnZ+(ownLayout.side==='north'?2:-2));
-  player.position.set(ownLayout.x+2,.1,ownLayout.spawnZ);
+  const parking=garageSlotWorld(0,ownLayout,state.companyLevel||1);
+  const entry=dealershipEntryWorld(ownLayout,state.companyLevel||1);
+  car.position.set(parking.x,.15,parking.z);
+  player.position.set(entry.x,.1,entry.z);
   marketCar=car;state.currentVehicle=car;state.inVehicle=false;
   const offerIndex=marketOffers.findIndex(item=>item.id===def.id);
   if(offerIndex>=0)marketOffers.splice(offerIndex,1);
@@ -1266,8 +1415,8 @@ function openLaptop(){
       const price=Number(m.panel.querySelector('#ask-price').value||0);
       if(state.cash<listingFee||price<minPrice||price>maxPrice){showToast('Проверь цену или баланс');return;}
       const ownLayout=dealershipLayouts.find(item=>item.slot===Number(accountProfile?.dealershipSlot))||dealershipLayouts[0];
-      const shopPoint={x:ownLayout.x+3.2,z:ownLayout.z+(ownLayout.side==='north'?3.75:-3.75)};
-      const parkingPoint={x:ownLayout.x+5,z:ownLayout.spawnZ+(ownLayout.side==='north'?2:-2)};
+      const shopPoint=dealershipDeskWorld(ownLayout,state.companyLevel||1);
+      const parkingPoint=garageSlotWorld(0,ownLayout,state.companyLevel||1);
       if(dist2(player.position,shopPoint)>5.8||dist2(marketCar.position,parkingPoint)>7.5){showToast('Подойди к ноутбуку внутри салона и припаркуй машину на площадке перед входом');return;}
       state.cash-=listingFee;state.dealCost+=listingFee;state.carPrice=Math.round(price);
       awardStaffDepartmentXp('finance',10);state.carListed=true;state.listingFeePaid=true;state.tutorialStep=4;
@@ -1374,7 +1523,8 @@ function activateOwnedCar(carId,close){
   state.engineCondition=record.engine;
   state.bodyCondition=record.bodyCondition;
   const layout=dealershipLayouts.find(item=>item.slot===Number(accountProfile?.dealershipSlot))||dealershipLayouts[0];
-  player.position.set(layout.x+2,.1,layout.spawnZ);
+  const entry=dealershipEntryWorld(layout,state.companyLevel||1);
+  player.position.set(entry.x,.1,entry.z);
   state.inVehicle=false;
   const vehicle=spawnActiveVehicle(record,layout);
   vehicle.userData.name=record.name;vehicle.userData.type=record.body;
@@ -1385,12 +1535,14 @@ function activateOwnedCar(carId,close){
 }
 function openGarage(){
   const items=Array.isArray(state.ownedCars)?state.ownedCars:[];
-  const body=items.length?'<div class="card-grid" id="garage-cards">'+items.map(car=>{
+  const capacity=Math.max(1,Math.min(100,Number(state.companyLevel)||1));
+  const free=Math.max(0,capacity-items.length);
+  const body='<div class="personnel-summary"><div><small>ГАРАЖНЫЕ МЕСТА</small><strong>'+items.length+' / '+capacity+'</strong></div><div><small>СВОБОДНО</small><strong>'+free+'</strong></div><div><small>УРОВЕНЬ САЛОНА</small><strong>'+capacity+' / 100</strong></div></div><div class="card-grid" id="garage-cards">'+items.map(car=>{
     const active=state.activeInventoryId===car.id;
     const condition=Math.round(Number(car.condition)||0);
     return '<div class="game-card"><div class="eyebrow">АУКЦИОН · '+(car.category||'АВТОМОБИЛЬ')+'</div><h3>'+String(car.model||'Автомобиль')+'</h3><div class="muted">Состояние '+condition+'% · двигатель '+Math.round(car.engineCondition||0)+'% · кузов '+Math.round(car.bodyCondition||0)+'%</div><div class="stat-row"><span>Покупка + сборы</span><strong>'+money((Number(car.purchasePrice)||0)+(Number(car.fees)||0))+'</strong></div><div class="stat-row"><span>Рыночная цена</span><strong>'+money(car.marketPrice||0)+'</strong></div><div class="stat-row"><span>Оценка ремонта</span><strong>'+money(car.estimatedRepair||0)+'</strong></div><div class="muted">'+(active?'Сейчас находится у твоего автосалона':'Хранится в автопарке')+'</div><button class="btn" data-activate-car="'+String(car.id)+'" '+(active||state.carOwned?'disabled':'')+'>'+(active?'Уже на площадке':'Поставить в работу')+'</button></div>';
-  }).join('')+'</div>':'<div class="notice">Пока здесь пусто. Выигранные на аукционе автомобили будут храниться здесь, пока ты не поставишь их на площадку.</div>';
-  const m=modal('Мой автопарк','Все автомобили, выигранные на аукционе, сохраняются здесь. Выбери машину, чтобы привезти её к своему салону и выставить на продажу.',body);
+  }).join('')+Array.from({length:free},(_,i)=>'<div class="game-card garage-empty-slot"><div class="eyebrow">ГАРАЖНОЕ МЕСТО '+(items.length+i+1)+'</div><h3>Свободный слот</h3><div class="muted">Можно занять следующим автомобилем с аукциона.</div></div>').join('')+'</div>';
+  const m=modal('Мой автопарк','На каждом уровне компании открывается одно дополнительное гаражное место. Сейчас доступно '+capacity+' мест.',body);
   m.panel.querySelectorAll('[data-activate-car]').forEach(button=>{
     button.onclick=()=>activateOwnedCar(button.dataset.activateCar,m.close);
   });
@@ -1618,23 +1770,33 @@ document.getElementById('personnel-button').onclick=()=>openPersonnel();
 document.getElementById('sound-toggle').onclick=()=>{state.muted=!state.muted;document.getElementById('sound-toggle').textContent=state.muted?'×':'♫';showToast(state.muted?'Звук выключен':'Звук включён');};
 
 function dealershipWallColliders(layout){
+  const building=dealershipBuildings.find(item=>item.userData.layout.slot===layout.slot);
+  const level=building?.userData.level||1;
+  const scale=dealershipGrowth(level);
   const dir=layout.side==='north'?1:-1;
-  const frontZ=layout.z+dir*6.45;
-  const backZ=layout.z-dir*6.45;
+  const frontZ=layout.z+dir*6.45*scale.z;
+  const backZ=layout.z-dir*6.45*scale.z;
+  const halfWidth=9.45*scale.x,gapHalf=2.25*scale.x;
+  const segmentWidth=halfWidth-gapHalf;
+  const segmentCenter=(halfWidth+gapHalf)/2;
   return [
-    {x:layout.x-9.45,z:layout.z,w:.9,d:13},
-    {x:layout.x+9.45,z:layout.z,w:.9,d:13},
-    {x:layout.x,z:backZ,w:19,d:.9},
-    {x:layout.x-6.25,z:frontZ,w:7.5,d:.9},
-    {x:layout.x+6.25,z:frontZ,w:7.5,d:.9}
+    {x:layout.x-halfWidth,z:layout.z,w:.9*scale.x,d:13*scale.z},
+    {x:layout.x+halfWidth,z:layout.z,w:.9*scale.x,d:13*scale.z},
+    {x:layout.x,z:backZ,w:19*scale.x,d:.9*scale.z},
+    {x:layout.x-segmentCenter,z:frontZ,w:segmentWidth,d:.9*scale.z},
+    {x:layout.x+segmentCenter,z:frontZ,w:segmentWidth,d:.9*scale.z}
   ];
 }
-const obstacles=[
-  ...dealershipLayouts.flatMap(dealershipWallColliders),
-  {x:-153,z:78,w:20,d:13},{x:153,z:78,w:18,d:13},
-  ...marketHalls.map(h=>({x:h.x,z:h.z,w:23,d:12})),
-  {x:0,z:130,w:30,d:25}
-];
+let obstacles=[];
+function refreshDealershipObstacles(){
+  obstacles=[
+    ...dealershipLayouts.flatMap(dealershipWallColliders),
+    {x:-153,z:78,w:20,d:13},{x:153,z:78,w:18,d:13},
+    ...marketHalls.map(h=>({x:h.x,z:h.z,w:23,d:12})),
+    {x:0,z:130,w:30,d:25}
+  ];
+}
+refreshDealershipObstacles();
 function movePlayer(dt){
   const forward=(keys.KeyW||keys.ArrowUp?1:0)-(keys.KeyS||keys.ArrowDown?1:0);
   const side=(keys.KeyD?1:0)-(keys.KeyA?1:0);
@@ -1648,7 +1810,7 @@ function movePlayer(dt){
   const dx=(-Math.sin(angle)*forward+Math.cos(angle)*side)/len;
   const dz=(-Math.cos(angle)*forward-Math.sin(angle)*side)/len;
   const nx=player.position.x+dx*speed*dt,nz=player.position.z+dz*speed*dt;
-  if(Math.abs(nx)<168&&Math.abs(nz)<150){
+  if(Math.abs(nx)<310&&Math.abs(nz)<270){
     let blocked=false;
     for(const o of obstacles){if(nx>o.x-o.w/2-1.0&&nx<o.x+o.w/2+1.0&&nz>o.z-o.d/2-1.0&&nz<o.z+o.d/2+1.0)blocked=true;}
     if(!blocked){player.position.x=nx;player.position.z=nz;}
@@ -1667,7 +1829,7 @@ function moveCar(dt){
   if(Math.abs(speed)>.4)car.rotation.y+=steering*dt*(1.9*Math.min(1,Math.abs(speed)/7))*(speed>=0?1:-1);
   const vx=-Math.sin(car.rotation.y)*speed*dt,vz=-Math.cos(car.rotation.y)*speed*dt;
   const nx=car.position.x+vx,nz=car.position.z+vz;
-  let blocked=Math.abs(nx)>168||Math.abs(nz)>150;
+  let blocked=Math.abs(nx)>310||Math.abs(nz)>270;
   for(const o of obstacles){if(nx>o.x-o.w/2-1.2&&nx<o.x+o.w/2+1.2&&nz>o.z-o.d/2-1.2&&nz<o.z+o.d/2+1.2)blocked=true;}
   if(blocked){speed*=-.22;state.carCondition=Math.max(15,state.carCondition-.12);}
   else{car.position.x=nx;car.position.z=nz;}
