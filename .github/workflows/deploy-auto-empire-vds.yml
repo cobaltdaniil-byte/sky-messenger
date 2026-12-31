@@ -113,7 +113,7 @@ jobs:
           candidates = []
           for root in roots:
               if root.exists():
-                  for p in root.glob('*.conf'):
+                  for p in root.iterdir():
                       try:
                           real = p.resolve(strict=True)
                           if real.is_file() and real not in candidates:
@@ -128,11 +128,11 @@ jobs:
               for i in range(opening, len(text)):
                   ch = text[i]
                   if comment:
-                      if ch == '\\n': comment = False
+                      if ch == '\n': comment = False
                       continue
                   if quote:
                       if escaped: escaped = False
-                      elif ch == '\\\\': escaped = True
+                      elif ch == '\\': escaped = True
                       elif ch == quote: quote = None
                       continue
                   if ch == '#': comment = True
@@ -146,24 +146,24 @@ jobs:
           for file in candidates:
               try: text = file.read_text()
               except (OSError, UnicodeError): continue
-              for m in re.finditer(r'\\bserver\\s*\\{', text):
+              for m in re.finditer(r'\bserver\s*\{', text):
                   close = matching_close(text, m.end()-1)
                   if close < 0: continue
                   block = text[m.end():close]
-                  names = re.findall(r'\\bserver_name\\s+([^;]+);', block)
-                  listens = re.findall(r'\\blisten\\s+([^;]+);', block)
+                  names = re.findall(r'\bserver_name\s+([^;]+);', block)
+                  listens = re.findall(r'\blisten\s+([^;]+);', block)
                   exact = any('panel.cobaltinc.ru' in n.split() for n in names)
-                  tls = any(re.search(r'(^|\\s)(443|\\[::\\]:443)(\\s|$)', v) for v in listens)
+                  tls = any('443' in v for v in listens)
                   if exact and tls: matches.append((file, text, close))
           if len(matches) != 1:
-              sys.stderr.write(f'Expected exactly one TLS server block for panel.cobaltinc.ru; found {len(matches)}. Nginx was not changed.\\n')
+              sys.stderr.write(f'Expected exactly one TLS server block for panel.cobaltinc.ru; found {len(matches)}. Nginx was not changed.\n')
               sys.exit(1)
           file, original, close = matches[0]
           if 'AUTO-EMPIRE-GAME-LOCATION' in original:
-              sys.stdout.write('Game Nginx location already installed; no duplicate added.\\n')
+              sys.stdout.write('Game Nginx location already installed; no duplicate added.\n')
               sys.exit(0)
-          if re.search(r'location\\s+(?:\\^~\\s+)?/game/', original):
-              sys.stderr.write('An existing /game/ Nginx location is present but is not managed by Auto Empire; refusing to replace it.\\n')
+          if re.search(r'location\s+(?:\^~\s+)?/game/', original):
+              sys.stderr.write('An existing /game/ Nginx location is present but is not managed by Auto Empire; refusing to replace it.\n')
               sys.exit(1)
           snippet = '''
               # AUTO-EMPIRE-GAME-LOCATION
@@ -189,13 +189,13 @@ jobs:
           if test.returncode:
               shutil.copy2(backup, file)
               subprocess.run(['nginx','-t'], text=True, capture_output=True)
-              sys.stderr.write('Nginx config test failed; original configuration restored.\\n' + test.stderr[-3000:])
+              sys.stderr.write('Nginx config test failed; original configuration restored.\n' + test.stderr[-3000:])
               sys.exit(1)
           reload_result = subprocess.run(['systemctl','reload','nginx'], text=True, capture_output=True)
           if reload_result.returncode:
               shutil.copy2(backup, file)
               subprocess.run(['nginx','-t'], text=True, capture_output=True)
-              sys.stderr.write('Nginx reload failed; original configuration restored.\\n' + reload_result.stderr[-3000:])
+              sys.stderr.write('Nginx reload failed; original configuration restored.\n' + reload_result.stderr[-3000:])
               sys.exit(1)
           print('AUTO_EMPIRE_NGINX_ROUTE=installed')
           print('NGINX_CONFIG_TEST=ok')
