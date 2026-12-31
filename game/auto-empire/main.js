@@ -17,16 +17,44 @@ const STARTING_CASH = 100000;
 const gltfLoader = new GLTFLoader();
 const assetCache = new Map();
 const pendingAssetLoads = [];
+const chunkedAssets = {
+  'vw-golf-r-mk6.glb': 6,
+  'bmw-525i-e60.glb': 5,
+  'mercedes-e-w212.glb': 10,
+  'bmw-m4-g82.glb': 7
+};
 
-function getAsset(file) {
-  if (!assetCache.has(file)) {
-    const url = new URL('./assets/' + file, import.meta.url).href;
-    assetCache.set(file, gltfLoader.loadAsync(url).then(result => result.scene));
+async function loadAssetScene(file) {
+  const assetBase = new URL('./assets/', import.meta.url).href;
+  const count = chunkedAssets[file];
+  if (!count) {
+    const loaded = await gltfLoader.loadAsync(new URL(file, assetBase).href);
+    return loaded.scene;
   }
+  const stem = file.replace(/\.glb$/i, '');
+  const buffers = await Promise.all(Array.from({length:count}, async (_, index) => {
+    const partName = stem + '.part' + String(index + 1).padStart(2, '0') + '.glb';
+    const response = await fetch(new URL(partName, assetBase), {cache:'force-cache'});
+    if (!response.ok) throw new Error('Missing model data part: ' + partName);
+    return response.arrayBuffer();
+  }));
+  const total = buffers.reduce((sum, buffer) => sum + buffer.byteLength, 0);
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const buffer of buffers) {
+    merged.set(new Uint8Array(buffer), offset);
+    offset += buffer.byteLength;
+  }
+  const parsed = await gltfLoader.parseAsync(merged.buffer, assetBase);
+  return parsed.scene;
+}
+function getAsset(file) {
+  if (!assetCache.has(file)) assetCache.set(file, loadAssetScene(file));
   return assetCache.get(file).then(model => model.clone(true));
 }
 function mountAsset(file, parent, options = {}) {
   const task = getAsset(file).then(model => {
+    model.rotation.y = options.rotationY || 0;
     const bounds = new THREE.Box3().setFromObject(model);
     const size = bounds.getSize(new THREE.Vector3());
     const center = bounds.getCenter(new THREE.Vector3());
@@ -35,7 +63,6 @@ function mountAsset(file, parent, options = {}) {
     const scale = Math.min(targetWidth / Math.max(size.x, 0.001), targetDepth / Math.max(size.z, 0.001));
     model.scale.setScalar(scale);
     model.position.set(-center.x * scale, -bounds.min.y * scale, -center.z * scale);
-    model.rotation.y = options.rotationY || 0;
     model.traverse(node => {
       if (node.isMesh) {
         node.castShadow = true;
@@ -75,7 +102,8 @@ const state = {
   muted: false,
   tutorialStep: 0,
   totalProfit: 0,
-  dealCost: 0
+  dealCost: 0,
+  ownedCarId: 'vw-golf-r-mk6'
 };
 function loadSave(){
   try{
@@ -88,7 +116,7 @@ function loadSave(){
   }catch(e){console.warn('Save could not be loaded',e);}
 }
 function save(){
-  const data={cash:state.cash,reputation:state.reputation,carOwned:state.carOwned,carSold:state.carSold,carListed:state.carListed,carPrice:state.carPrice,carCondition:state.carCondition,engineCondition:state.engineCondition,bodyCondition:state.bodyCondition,listingFeePaid:state.listingFeePaid,customerReady:state.customerReady,customerMood:state.customerMood,sales:state.sales,tutorialStep:state.tutorialStep,totalProfit:state.totalProfit,dealCost:state.dealCost};
+  const data={cash:state.cash,reputation:state.reputation,carOwned:state.carOwned,carSold:state.carSold,carListed:state.carListed,carPrice:state.carPrice,carCondition:state.carCondition,engineCondition:state.engineCondition,bodyCondition:state.bodyCondition,listingFeePaid:state.listingFeePaid,customerReady:state.customerReady,customerMood:state.customerMood,sales:state.sales,tutorialStep:state.tutorialStep,totalProfit:state.totalProfit,dealCost:state.dealCost,ownedCarId:state.ownedCarId};
   try{localStorage.setItem(SAVE_KEY,JSON.stringify(data));}catch(e){console.warn('Save failed',e);}
 }
 loadSave();
@@ -201,23 +229,38 @@ function streetlight(x,z){
 for(let x=-65;x<=65;x+=26){streetlight(x,-16);streetlight(x,24);}
 for(let z=-36;z<=42;z+=26){streetlight(-10,z);streetlight(13,z);}
 
-function makeCar(name,color,type='sedan',assetFile='sedan.glb'){
+const carCatalogue = [
+  {id:'vw-golf-r-mk6',name:'Volkswagen Golf R',year:'2011 · Mk6',body:'Хэтчбек · 4Motion',mileage:'186 000 км',price:60000,resale:92000,condition:66,engine:72,bodyCondition:61,asset:'vw-golf-r-mk6.glb',rotationY:Math.PI,width:2.02,length:4.21,x:22,z:17},
+  {id:'volkswagen-passat-b55',name:'Volkswagen Passat',year:'2004 · B5.5',body:'Седан · 1.8T',mileage:'244 000 км',price:78000,resale:112000,condition:62,engine:58,bodyCondition:64,asset:'volkswagen-passat-b55.glb',rotationY:Math.PI,width:1.9,length:4.7,x:27,z:17},
+  {id:'bmw-m140i-f20',name:'BMW M140i',year:'2018 · F20',body:'Хэтчбек · 3.0 Turbo',mileage:'145 000 км',price:185000,resale:260000,condition:70,engine:74,bodyCondition:72,asset:'bmw-m140i-f20.glb',rotationY:Math.PI,width:1.8,length:4.33,x:32,z:17},
+  {id:'bmw-525i-e60',name:'BMW 525i',year:'2007 · E60',body:'Седан · 2.5 бензин',mileage:'218 000 км',price:145000,resale:218000,condition:59,engine:55,bodyCondition:63,asset:'bmw-525i-e60.glb',rotationY:Math.PI,width:1.9,length:4.84,x:37,z:17},
+  {id:'mercedes-e-w212',name:'Mercedes-Benz E-Class',year:'2012 · W212',body:'Седан · E 250',mileage:'196 000 км',price:235000,resale:340000,condition:67,engine:69,bodyCondition:65,asset:'mercedes-e-w212.glb',rotationY:Math.PI/2,width:1.9,length:4.87,x:25,z:24},
+  {id:'bmw-m4-g82',name:'BMW M4 CS',year:'2021 · G82',body:'Купе · 3.0 Twin Turbo',mileage:'38 000 км',price:920000,resale:1280000,condition:91,engine:95,bodyCondition:93,asset:'bmw-m4-g82.glb',rotationY:Math.PI/2,width:2.0,length:4.79,x:32,z:24}
+];
+function makeCar(def){
   const g=new THREE.Group();
-  const dims=type==='van'?[2.35,4.9,2.2]:type==='hatch'?[2.0,3.8,1.45]:[2.15,4.45,1.55];
-  const [width,length,height]=dims;
-  g.userData={name,type,width,length,wheels:[],color,speed:0};
-  mountAsset(assetFile,g,{width:width*1.22,depth:length*1.08,rotationY:0}).then(model=>{
+  g.userData={id:def.id,name:def.name,type:def.body,width:def.width,length:def.length,wheels:[],speed:0,asset:def.asset};
+  mountAsset(def.asset,g,{width:def.width,depth:def.length,rotationY:def.rotationY}).then(model=>{
     if(!model)return;
     model.traverse(node=>{
-      if(node.isMesh&&/roda|wheel|pneu|tyre|tire/i.test(node.name))g.userData.wheels.push(node);
+      if(node.isMesh&&/roda|wheel|pneu|tyre|tire|rim/i.test(node.name))g.userData.wheels.push(node);
     });
   });
   return g;
 }
-const cars=[];
-const marketCar=makeCar('Седан «Вектор»',0x6e8790,'sedan','sedan.glb');marketCar.position.set(28,.15,18);marketCar.rotation.y=-.25;scene.add(marketCar);cars.push(marketCar);
-const hatch=makeCar('Хэтчбек «Город»',0xb47c55,'hatch','hatch.glb');hatch.position.set(35,.15,20);hatch.rotation.y=.18;scene.add(hatch);cars.push(hatch);
-const van=makeCar('Фургон «Рабочий»',0x7d8d78,'van','truck.glb');van.position.set(25,.15,25);van.rotation.y=.7;scene.add(van);cars.push(van);
+const cars=carCatalogue.map((def,index)=>{
+  def.vehicle=makeCar(def);
+  def.vehicle.position.set(def.x,.15,def.z);
+  scene.add(def.vehicle);
+  return def;
+});
+let marketCar=cars.find(def=>def.id===state.ownedCarId)?.vehicle||cars[0].vehicle;
+if(state.carOwned){
+  const owned=cars.find(def=>def.id===state.ownedCarId)||cars[0];
+  marketCar=owned.vehicle;
+  state.currentVehicle=marketCar;
+  marketCar.position.set(-23,.15,-17);
+}
 
 const player=new THREE.Group();scene.add(player);
 const avatarMat=mat(0xc7d0c8),shirt=mat(0x405d57),pants=mat(0x27343b),skin=mat(0xc99d7d);
