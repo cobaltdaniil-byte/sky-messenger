@@ -804,7 +804,8 @@ function restockMarket(target=12,announce=false){
 }
 function scheduleMarketRestock(){
   clearTimeout(marketRestockTimer);
-  marketRestockTimer=setTimeout(()=>restockMarket(12,true),9000);
+  const logisticsEfficiency=departmentEfficiency('logistics');
+  marketRestockTimer=setTimeout(()=>restockMarket(12,true),Math.max(5000,9000-Math.round(logisticsEfficiency*500)));
 }
 let marketVisibilityClock=0;
 function updateMarketVisibility(dt){
@@ -1031,12 +1032,11 @@ function departmentName(id){return staffDepartments.find(item=>item.id===id)?.na
 function departmentEfficiency(id){
   return Math.min(6,(state.staff||[]).filter(e=>e.department===id).reduce((sum,e)=>{
     const level=staffLevel(e.xp);
-    return sum+.28*level+.22*(Number(e.skill)||1)+(e.isHead?.7:0);
+    return sum+.28*level+.22*(Number(e.skill)||1)+(e.isHead ? .7 : 0);
   },0));
 }
 function normalizeStaffRoster(){
   const ids=new Set(staffDepartments.map(d=>d.id));
-  const names=new Set(staffDepartments.map(d=>d.id));
   state.staff=(Array.isArray(state.staff)?state.staff:[]).slice(0,15).map((e,i)=>({
     id:String(e.id||('staff-'+i)),
     name:String(e.name||'Сотрудник'),
@@ -1165,12 +1165,14 @@ function modal(title,subtitle,body,actions=[]){
   return {close,panel};
 }
 function buyFirstCar(def,close){
-  if(state.carOwned||state.cash<def.price){showToast('Не хватает денег или сначала заверши текущую сделку');return;}
+  const purchaseDiscount=Math.min(.09,departmentEfficiency('procurement')*.015);
+  const purchaseCost=Math.round(def.price*(1-purchaseDiscount));
+  if(state.carOwned||state.cash<purchaseCost){showToast('Не хватает денег или сначала заверши текущую сделку');return;}
   if(def.vehicle)scene.remove(def.vehicle);
   const car=makeCar(def);
   scene.add(car);
-  state.cash-=def.price;
-  state.dealCost=def.price;
+  state.cash-=purchaseCost;
+  state.dealCost=purchaseCost;
   state.carOwned=true;state.carSold=false;state.carListed=false;state.customerReady=false;
   state.ownedCarId=def.baseId||def.id;
   state.activeInventoryId=null;
@@ -1191,8 +1193,10 @@ function buyFirstCar(def,close){
   scheduleMarketRestock();
   customer.visible=false;
   awardCompanyXp(15,true);
+  awardStaffDepartmentXp('procurement',25);
+  awardStaffDepartmentXp('logistics',10);
   close();save();updateHud();
-  showToast(def.name+' куплен за '+money(def.price)+'. Подойди к машине и нажми E, чтобы сесть.');
+  showToast(def.name+' куплен за '+money(purchaseCost)+(purchaseDiscount>0?' · скидка отдела закупок '+Math.round(purchaseDiscount*100)+'%':'')+'. Подойди к машине и нажми E, чтобы сесть.');
 }
 function openMarket(initialCategory='Эконом'){
   if(!marketOffers.length)restockMarket(12,false);
@@ -1226,17 +1230,20 @@ function openMarket(initialCategory='Эконом'){
 }
 function openWorkshop(){
   if(!state.carOwned||state.carSold){modal('Автосервис','Пока нечего ремонтировать. Сначала купи автомобиль на авторынке.','<div class="notice">Механик осмотрит машину, проверит двигатель и кузов. Ремонт оплачивается отдельно.</div>');return;}
-  const canRepair=state.cash>=10000&&state.carCondition<100;
+  const serviceEfficiency=departmentEfficiency('service');
+  const diagnosticCost=Math.max(1500,Math.round(2000*(1-serviceEfficiency*.02)/100)*100);
+  const repairCost=Math.max(8500,Math.round(10000*(1-serviceEfficiency*.02)/100)*100);
+  const canRepair=state.cash>=repairCost&&state.carCondition<100;
   const body='<div class="stat-row"><span>Общее состояние</span><strong>'+Math.round(state.carCondition)+'%</strong></div>'+
     '<div class="stat-row"><span>Двигатель</span><strong>'+Math.round(state.engineCondition)+'%</strong></div>'+
     '<div class="stat-row"><span>Кузов</span><strong>'+Math.round(state.bodyCondition)+'%</strong></div>'+
-    '<div class="stat-row"><span>Диагностика</span><strong>2 000 ₽</strong></div>'+
-    '<div class="stat-row"><span>Комплексный ремонт</span><strong>10 000 ₽</strong></div>'+
+    '<div class="stat-row"><span>Диагностика</span><strong>'+money(diagnosticCost)+'</strong></div>'+
+    '<div class="stat-row"><span>Комплексный ремонт</span><strong>'+money(repairCost)+'</strong></div>'+
     '<div class="notice">После ремонта автомобиль станет привлекательнее для покупателей. Не вкладывай больше, чем сможешь вернуть при продаже.</div>';
   const m=modal('Автосервис «Гараж №1»','Механик посмотрит машину и предложит восстановление.',body,[
-    {label:'Диагностика · 2 000 ₽',kind:'secondary',disabled:state.cash<2000,onClick:close=>{state.cash-=2000;state.dealCost+=2000;state.reputation+=0;save();updateHud();close();showToast('Диагностика завершена. Механик выявил износ двигателя и кузова.');}},
-    {label:'Комплексный ремонт · 10 000 ₽',disabled:!canRepair,onClick:close=>{
-      state.cash-=10000;state.dealCost+=10000;state.engineCondition=98;state.bodyCondition=94;state.carCondition=96;state.carPrice+=20000;save();updateHud();close();showToast('Готово! Машина восстановлена.');}}
+    {label:'Диагностика · '+money(diagnosticCost),kind:'secondary',disabled:state.cash<diagnosticCost,onClick:close=>{state.cash-=diagnosticCost;state.dealCost+=diagnosticCost;awardStaffDepartmentXp('service',12);save();updateHud();close();showToast('Диагностика завершена. Механик выявил износ двигателя и кузова.');}},
+    {label:'Комплексный ремонт · '+money(repairCost),disabled:!canRepair,onClick:close=>{
+      state.cash-=repairCost;state.dealCost+=repairCost;state.engineCondition=98;state.bodyCondition=94;state.carCondition=96;state.carPrice+=20000;awardStaffDepartmentXp('service',35);awardStaffDepartmentXp('finance',8);save();updateHud();close();showToast('Готово! Машина восстановлена. Экономия благодаря отделу сервиса: '+money(10000-repairCost)+'.');}}
   ]);
 }
 function openLaptop(){
@@ -1245,21 +1252,23 @@ function openLaptop(){
   const carName=def.name+' · '+def.year;
   const minPrice=Math.round(def.price*.65);
   const maxPrice=Math.round(def.price*2.7);
+  const listingFee=Math.max(250,500-Math.round(departmentEfficiency('finance')*50));
   const listed=state.carListed;
   const body=listed?
     '<div class="game-card"><div class="eyebrow">ОБЪЯВЛЕНИЕ АКТИВНО</div><h3>'+carName+'</h3><div class="muted">Твоё объявление опубликовано. Покупатель готов к осмотру.</div><div class="price">'+money(state.carPrice)+'</div><div class="stat-row"><span>Состояние</span><strong>'+state.carCondition+'%</strong></div></div>':
-    '<div class="game-card"><div class="eyebrow">НОВОЕ ОБЪЯВЛЕНИЕ</div><h3>'+carName+'</h3><div class="muted">Проверь цену. Размещение стоит 500 ₽. Машина должна быть у автосалона.</div><div style="margin-top:12px"><label class="muted" for="ask-price">Цена продажи, ₽</label><input id="ask-price" class="field" type="number" min="'+minPrice+'" max="'+maxPrice+'" value="'+Math.max(minPrice,state.carPrice)+'"></div><div class="stat-row"><span>Цена размещения</span><strong>500 ₽</strong></div><div class="stat-row"><span>Твоё состояние машины</span><strong>'+Math.round(state.carCondition)+'%</strong></div></div>';
+    '<div class="game-card"><div class="eyebrow">НОВОЕ ОБЪЯВЛЕНИЕ</div><h3>'+carName+'</h3><div class="muted">Проверь цену. Размещение стоит '+money(listingFee)+'. Машина должна быть у автосалона.</div><div style="margin-top:12px"><label class="muted" for="ask-price">Цена продажи, ₽</label><input id="ask-price" class="field" type="number" min="'+minPrice+'" max="'+maxPrice+'" value="'+Math.max(minPrice,state.carPrice)+'"></div><div class="stat-row"><span>Цена размещения</span><strong>'+money(listingFee)+'</strong></div><div class="stat-row"><span>Твоё состояние машины</span><strong>'+Math.round(state.carCondition)+'%</strong></div></div>';
   const m=modal('Ноутбук · AutoMarket','Здесь ты публикуешь объявления и управляешь продажами.',body);
   if(!listed){
-    const button=document.createElement('button');button.className='btn';button.textContent='Опубликовать объявление · 500 ₽';m.panel.querySelector('.modal-actions').appendChild(button);
+    const button=document.createElement('button');button.className='btn';button.textContent='Опубликовать объявление · '+money(listingFee);m.panel.querySelector('.modal-actions').appendChild(button);
     button.onclick=()=>{
       const price=Number(m.panel.querySelector('#ask-price').value||0);
-      if(state.cash<500||price<minPrice||price>maxPrice){showToast('Проверь цену или баланс');return;}
+      if(state.cash<listingFee||price<minPrice||price>maxPrice){showToast('Проверь цену или баланс');return;}
       const ownLayout=dealershipLayouts.find(item=>item.slot===Number(accountProfile?.dealershipSlot))||dealershipLayouts[0];
       const shopPoint={x:ownLayout.x+3.2,z:ownLayout.z+(ownLayout.side==='north'?3.75:-3.75)};
       const parkingPoint={x:ownLayout.x+5,z:ownLayout.spawnZ+(ownLayout.side==='north'?2:-2)};
       if(dist2(player.position,shopPoint)>5.8||dist2(marketCar.position,parkingPoint)>7.5){showToast('Подойди к ноутбуку внутри салона и припаркуй машину на площадке перед входом');return;}
-      state.cash-=500;state.dealCost+=500;state.carPrice=Math.round(price);state.carListed=true;state.listingFeePaid=true;state.tutorialStep=4;
+      state.cash-=listingFee;state.dealCost+=listingFee;state.carPrice=Math.round(price);
+      awardStaffDepartmentXp('finance',10);state.carListed=true;state.listingFeePaid=true;state.tutorialStep=4;
       state.customerReady=false;save();updateHud();m.close();showToast('Объявление опубликовано! Покупатель скоро подъедет.');
       activeBuyer=null;scheduleNextBuyer(12000);
     };
@@ -1313,6 +1322,8 @@ async function openAuction(){
             state.ownedCars=Array.isArray(claimed.save.ownedCars)?claimed.save.ownedCars:[];
             state.companyXp=(Number(claimed.save.companyXp)||0)+70;
             refreshCompanyLevel(true);
+            awardStaffDepartmentXp('procurement',25);
+            awardStaffDepartmentXp('logistics',10);
             save();updateHud();
             showToast('Автомобиль добавлен в автопарк. Здесь можно поставить его на площадку салона.');
             m.close();
@@ -1422,8 +1433,9 @@ function makeBuyerProfile(){
   ];
   const profile=profiles[Math.floor(Math.random()*profiles.length)];
   const quality=clamp((state.carCondition*.42+state.engineCondition*.36+state.bodyCondition*.22)/100,0,1);
-  const ceilingFactor=clamp(profile.ceiling+(quality-.65)*.09+(Math.random()-.5)*.045,.76,1.08);
-  const openingFactor=clamp(profile.start+(quality-.65)*.055+(Math.random()-.5)*.055,.68,ceilingFactor-.025);
+  const salesBonus=Math.min(.045,departmentEfficiency('sales')*.0075);
+  const ceilingFactor=clamp(profile.ceiling+(quality-.65)*.09+(Math.random()-.5)*.045+salesBonus,.76,1.12);
+  const openingFactor=clamp(profile.start+(quality-.65)*.055+(Math.random()-.5)*.055+salesBonus*.45,.68,ceilingFactor-.025);
   const maxPrice=Math.max(1000,Math.floor(state.carPrice*ceilingFactor/1000)*1000);
   const offer=Math.max(1000,Math.min(maxPrice-1000,Math.floor(state.carPrice*openingFactor/1000)*1000));
   let concern='Сначала хочу проверить документы и прокатиться.';
@@ -1531,7 +1543,9 @@ function completeSale(amount,close){
   if(state.activeInventoryId)state.ownedCars=(state.ownedCars||[]).filter(item=>item.id!==state.activeInventoryId);
   state.activeInventoryId=null;state.activeVehicleData=null;
   activeBuyer=null;clearTimeout(buyerArrivalTimer);
-  state.cash+=amount;state.totalProfit+=dealProfit;state.sales++;state.reputation+=2;state.carSold=true;state.carOwned=false;state.carListed=false;state.customerReady=false;state.ownedCarId=null;
+  state.cash+=amount;state.totalProfit+=dealProfit;state.sales++;state.reputation+=2;
+  awardStaffDepartmentXp('sales',40);awardStaffDepartmentXp('finance',18);awardStaffDepartmentXp('logistics',8);
+  state.carSold=true;state.carOwned=false;state.carListed=false;state.customerReady=false;state.ownedCarId=null;
   awardCompanyXp(180+Math.max(0,Math.round(dealProfit/1800)),true);
   const soldCar=state.currentVehicle||marketCar;
   if(soldCar)soldCar.visible=false;
@@ -1598,6 +1612,7 @@ renderer.domElement.addEventListener('click',()=>{if(!locked&&!modalRoot.childEl
 document.addEventListener('pointerlockchange',()=>{locked=document.pointerLockElement===renderer.domElement;});
 document.addEventListener('mousemove',e=>{if(!locked||modalRoot.childElementCount)return;yaw-=e.movementX*.0022;pitch=clamp(pitch+e.movementY*.0015,-.05,.75);});
 document.getElementById('garage-button').onclick=()=>openGarage();
+document.getElementById('personnel-button').onclick=()=>openPersonnel();
 document.getElementById('sound-toggle').onclick=()=>{state.muted=!state.muted;document.getElementById('sound-toggle').textContent=state.muted?'×':'♫';showToast(state.muted?'Звук выключен':'Звук включён');};
 
 function dealershipWallColliders(layout){
