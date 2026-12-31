@@ -322,25 +322,38 @@ function modal(title,subtitle,body,actions=[]){
   actions.forEach(a=>{const b=document.createElement('button');b.className='btn '+(a.kind||'');b.textContent=a.label;b.disabled=!!a.disabled;b.onclick=()=>a.onClick(close);actionRoot.appendChild(b);});
   return {close,panel};
 }
-function buyFirstCar(close){
-  const purchasePrice=state.sales>0?78000:60000;
-  if(state.carOwned||state.cash<purchasePrice){showToast('Не хватает денег или автомобиль уже куплен');return;}
-  state.cash-=purchasePrice;state.dealCost=purchasePrice;state.carOwned=true;state.carSold=false;state.carListed=false;state.customerReady=false;state.carPrice=state.sales>0?120000:92000;
-  state.carCondition=state.sales>0?58:66;state.engineCondition=state.sales>0?55:72;state.bodyCondition=state.sales>0?60:61;
-  marketCar.position.set(28,.15,18);marketCar.rotation.y=-.25;marketCar.visible=true;customer.visible=false;state.currentVehicle=marketCar;
-  close();save();updateHud();showToast('Автомобиль куплен за '+money(purchasePrice)+'. Теперь отвези его в сервис.');
+function buyFirstCar(def,close){
+  if(state.carOwned||state.cash<def.price){showToast('Не хватает денег или сначала заверши текущую сделку');return;}
+  const car=def.vehicle;
+  state.cash-=def.price;
+  state.dealCost=def.price;
+  state.carOwned=true;state.carSold=false;state.carListed=false;state.customerReady=false;
+  state.ownedCarId=def.id;
+  state.carPrice=def.resale;
+  state.carCondition=def.condition;
+  state.engineCondition=def.engine;
+  state.bodyCondition=def.bodyCondition;
+  car.visible=true;car.userData.speed=0;
+  marketCar=car;state.currentVehicle=car;state.inVehicle=false;
+  customer.visible=false;
+  close();save();updateHud();
+  showToast(def.name+' куплен за '+money(def.price)+'. Подойди к машине и нажми E, чтобы сесть.');
 }
 function openMarket(){
   const available=!state.carOwned;
-  const price=state.sales>0?78000:60000;
-  const heading=state.sales>0?'ПОВТОРНОЕ ПРЕДЛОЖЕНИЕ':'ПЕРВАЯ НАХОДКА';
-  const description=state.sales>0?'Пробег 211 000 км · двигатель требует внимания · есть следы ремонта':'Пробег 184 000 км · двигатель шумит · кузов с царапинами';
-  const body='<div class="card-grid">'+
-    '<div class="game-card"><div class="eyebrow">'+heading+'</div><h3>Седан «Вектор» · 2012</h3><div class="muted">'+description+'</div><div class="price">'+money(price)+'</div><button id="buy-vector" class="btn" '+(available&&state.cash>=price?'':'disabled')+'>Купить автомобиль</button></div>'+
-    '<div class="game-card"><div class="eyebrow">ДРУГОЙ ПРОДАВЕЦ</div><h3>Хэтчбек «Город» · 2015</h3><div class="muted">Пробег 126 000 км · среднее состояние · документы в порядке</div><div class="price">118 000 ₽</div><button class="btn secondary" disabled>Скоро в продаже</button></div>'+
-  '</div><div class="notice">Перед покупкой проверяй состояние. Дешёвый автомобиль может потребовать серьёзных вложений — прибыль считается после всех расходов.</div>';
-  const m=modal('Авторынок','Продавцы привозят сюда машины с разной историей. Торгуйся и оценивай будущие расходы.',body);
-  const button=m.panel.querySelector('#buy-vector');if(button)button.onclick=()=>buyFirstCar(m.close);
+  const cards=carCatalogue.map(def=>{
+    const disabled=!available||state.cash<def.price;
+    const status=!available?'Сначала заверши текущую сделку':state.cash<def.price?'Не хватает денег':'Доступен к покупке';
+    return '<div class="game-card"><div class="eyebrow">'+def.year+' · '+def.body+'</div><h3>'+def.name+'</h3><div class="muted">'+def.mileage+' · состояние '+def.condition+'%</div><div class="price">'+money(def.price)+'</div><div class="muted">'+status+'</div><button class="btn" data-buy-car="'+def.id+'" '+(disabled?'disabled':'')+'>Купить автомобиль</button></div>';
+  }).join('');
+  const body='<div class="card-grid">'+cards+'</div><div class="notice">На площадке стоят реальные модели автомобилей. У каждой — своя цена, пробег и состояние. Одновременно можно держать одну машину в работе.</div>';
+  const m=modal('Авторынок','Выбери машину для первой или следующей сделки. Чем дороже модель, тем больше потенциальная прибыль и расходы.',body);
+  m.panel.querySelectorAll('[data-buy-car]').forEach(button=>{
+    button.onclick=()=>{
+      const def=carCatalogue.find(item=>item.id===button.dataset.buyCar);
+      if(def)buyFirstCar(def,m.close);
+    };
+  });
 }
 function openWorkshop(){
   if(!state.carOwned||state.carSold){modal('Автосервис','Пока нечего ремонтировать. Сначала купи автомобиль на авторынке.','<div class="notice">Механик осмотрит машину, проверит двигатель и кузов. Ремонт оплачивается отдельно.</div>');return;}
