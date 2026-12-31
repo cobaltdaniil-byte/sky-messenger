@@ -19,5 +19,9 @@ jobs:
           test -s game/auto-empire/styles.css
           test -s game/auto-empire/main.js
           node --check game/auto-empire/main.js
+          node --check game-server/server.js
           grep -q 'Перекуп: Автоимперия' game/auto-empire/index.html
+          grep -q 'player-man-flannel.glb' game/auto-empire/main.js
+          grep -q 'staffProcurementBudgetPct' game-server/server.js
+          grep -q '/staff/vehicle-arrived' game-server/server.js
           echo "AUTO_EMPIRE_STATIC_CHECKS=ok"

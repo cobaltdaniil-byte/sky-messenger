@@ -79,7 +79,11 @@ jobs:
           curl --retry 3 --fail --location --silent --show-error \
             "https://raw.githubusercontent.com/nesdesignco/FormDrive/e2f861630035385adacd1c5fcdeae5258557cce6/public/models/mustang-2005.glb" \
             -o game/auto-empire/assets/ford-mustang-2005.glb
-          for asset in dealership.glb workshop.glb market.glb scrapyard.glb bus-stop.glb streetlight.glb tree.glb shrubs.glb sedan.glb hatch.glb truck.glb audi-r8.glb koenigsegg-jesko.glb ford-mustang-2005.glb bugatti-chiron.glb nissan-gtr-r35.glb dodge-charger.glb; do
+          # Rigged and animated player character (Idle / Walk / Run), CC BY 4.0.
+          curl --retry 3 --fail --location --silent --show-error \
+            "https://vinish-models.pages.dev/casual-people/man-in-flannel-shirt.glb" \
+            -o game/auto-empire/assets/player-man-flannel.glb
+          for asset in dealership.glb workshop.glb market.glb scrapyard.glb bus-stop.glb streetlight.glb tree.glb shrubs.glb sedan.glb hatch.glb truck.glb player-man-flannel.glb audi-r8.glb koenigsegg-jesko.glb ford-mustang-2005.glb bugatti-chiron.glb nissan-gtr-r35.glb dodge-charger.glb; do
             test -s "game/auto-empire/assets/$asset" || {
               echo "::error::Missing decoded game asset: $asset"
               exit 1
@@ -473,7 +477,7 @@ jobs:
           assets=(
             dealership.glb workshop.glb market.glb scrapyard.glb
             bus-stop.glb streetlight.glb tree.glb shrubs.glb
-            sedan.glb hatch.glb truck.glb
+            sedan.glb hatch.glb truck.glb player-man-flannel.glb
             volkswagen-passat-b55.glb bmw-m140i-f20.glb
             vw-golf-r-mk6.part01.glb vw-golf-r-mk6.part02.glb
             vw-golf-r-mk6.part03.glb vw-golf-r-mk6.part04.glb

@@ -118,6 +118,8 @@ const state = {
   dealershipLevel: 1,
   ownedCars: [],
   staff: [],
+  staffProcurementBudgetPct: 70,
+  staffTargetMarginPct: 30,
   staffAutomation: {procurement:true,service:true,sales:true,logistics:true,finance:true},
   staffAutomationNextAt: {},
   staffLog: [],
@@ -160,6 +162,8 @@ function savedState(){
     totalProfit:state.totalProfit,dealCost:state.dealCost,ownedCarId:state.ownedCarId,
     companyXp:state.companyXp,companyLevel:state.companyLevel,dealershipLevel:state.dealershipLevel,
     ownedCars:state.ownedCars,staff:state.staff,
+    staffProcurementBudgetPct:state.staffProcurementBudgetPct,
+    staffTargetMarginPct:state.staffTargetMarginPct,
     staffAutomation:state.staffAutomation,staffAutomationNextAt:state.staffAutomationNextAt,
     staffLog:state.staffLog,staffInbox:state.staffInbox||[],staffRevision:state.staffRevision||0,
     scrapyardRevision:state.scrapyardRevision||0,
@@ -204,7 +208,7 @@ async function syncStaffOperations(){
     if(revision<=Number(state.staffRevision||0))return false;
     const remote=response.save||{};
     state.staffRevision=revision;
-    for(const key of ['cash','ownedCars','totalProfit','sales','companyXp','companyLevel','dealershipLevel','staff','staffLog','staffInbox','staffAutomation','staffAutomationNextAt']){
+    for(const key of ['cash','ownedCars','totalProfit','sales','companyXp','companyLevel','dealershipLevel','staff','staffLog','staffInbox','staffAutomation','staffAutomationNextAt','staffProcurementBudgetPct','staffTargetMarginPct']){
       if(remote[key]!==undefined)state[key]=remote[key];
     }
     refreshCompanyLevel(false);
@@ -230,6 +234,21 @@ async function setStaffAutomation(department,enabled){
     showToast(departmentName(department)+': '+(enabled?'самостоятельная работа включена':'самостоятельная работа выключена'));
   }catch(error){showToast('Не удалось изменить режим: '+error.message);}
 }
+async function setStaffPolicy(budgetPct,marginPct){
+  try{
+    const result=await apiRequest('/staff/policy',{method:'POST',body:JSON.stringify({
+      staffProcurementBudgetPct:budgetPct,
+      staffTargetMarginPct:marginPct
+    })});
+    state.staffProcurementBudgetPct=Number(result.policy?.staffProcurementBudgetPct)||70;
+    state.staffTargetMarginPct=Number(result.policy?.staffTargetMarginPct)||30;
+    state.staffRevision=Math.max(0,Number(result.revision)||state.staffRevision);
+    try{localStorage.setItem(SAVE_KEY,JSON.stringify(savedState()));}catch{}
+    showToast('Правила закупок и минимальная маржа сохранены.');
+  }catch(error){
+    showToast('Не удалось сохранить правила персонала: '+error.message);
+  }
+}
 
 function setAuthMode(mode){
   document.getElementById('auth-login-form').classList.toggle('hidden',mode!=='login');
@@ -246,6 +265,8 @@ function applyAccountSave(user){
   state.scrapyardRevision=Math.max(0,Number(user.scrapyardRevision)||0);
   state.staffRevision=Math.max(0,Number(user.staffRevision)||0);
   Object.assign(state,user.save||{});
+  state.staffProcurementBudgetPct=clamp(Number(state.staffProcurementBudgetPct)||70,5,100);
+  state.staffTargetMarginPct=clamp(Number(state.staffTargetMarginPct)||30,5,150);
   if(!state.staffAutomation)state.staffAutomation={procurement:true,service:true,sales:true,logistics:true,finance:true};
   if(!state.staffAutomationNextAt)state.staffAutomationNextAt={};
   if(!Array.isArray(state.staffLog))state.staffLog=[];
@@ -1160,17 +1181,18 @@ function staffParkingDriveway(layout){
   const scale=dealershipGrowth(state.companyLevel||1);
   return {x:layout.x,z:layout.z+(-front-dir*7.9)*scale.z};
 }
-function startStaffVehicleRoute(id,vehicle,points,arrivalAt=0){
+function startStaffVehicleRoute(id,vehicle,points,arrivalAt=0,expectedStatus=''){
   const routePoints=points.map(point=>({x:Number(point.x),z:Number(point.z)}));
   if(routePoints.length<2)return;
   let length=0;
   for(let i=1;i<routePoints.length;i++)length+=Math.hypot(routePoints[i].x-routePoints[i-1].x,routePoints[i].z-routePoints[i-1].z);
   if(length<.1)return;
-  const remaining=arrivalAt>0?arrivalAt-Date.now():0;
-  const durationMs=clamp(remaining>0?remaining:15000,6500,22000);
   const startsImmediately=!activeStaffRouteId||!staffVehicleRoutes.has(activeStaffRouteId);
   if(startsImmediately)vehicle.position.set(routePoints[0].x,.16,routePoints[0].z);
-  staffVehicleRoutes.set(id,{vehicle,points:routePoints,segment:1,length,speed:length/(durationMs/1000),distance:0,waiting:false,started:startsImmediately});
+  staffVehicleRoutes.set(id,{
+    vehicle,points:routePoints,segment:1,length,speed:0,distance:0,waiting:false,
+    started:startsImmediately,arrivalAt:Number(arrivalAt)||0,expectedStatus
+  });
   if(startsImmediately)activeStaffRouteId=id;
 }
 function startStaffInboundRoute(id,vehicle,car,layout){
@@ -1186,7 +1208,7 @@ function startStaffInboundRoute(id,vehicle,car,layout){
     {x:bypassX,z:driveway.z},
     {x:target.x,z:driveway.z},
     target
-  ],Number(car.deliveredAt)||0);
+  ],Number(car.deliveredAt)||0,'in-transit');
 }
 function startStaffServiceRoute(id,vehicle,car,layout){
   const from={x:vehicle.position.x,z:vehicle.position.z};
@@ -1203,7 +1225,7 @@ function startStaffServiceRoute(id,vehicle,car,layout){
     {x:bypassX,z:approach.z},
     approach,
     target
-  ],Number(car.serviceArrivalAt)||0);
+  ],Number(car.serviceArrivalAt)||0,'to-service');
 }
 function startStaffReturnRoute(id,vehicle,car,layout){
   const target=staffVehicleParking(car,layout);
@@ -1218,7 +1240,7 @@ function startStaffReturnRoute(id,vehicle,car,layout){
     {x:bypassX,z:driveway.z},
     {x:target.x,z:driveway.z},
     target
-  ],Number(car.returnAt)||0);
+  ],Number(car.returnAt)||0,'returning-to-showroom');
 }
 function positionStaffVehicleAtService(vehicle,layout){
   const bay=staffServiceSite(layout).bay;
@@ -1253,13 +1275,11 @@ function anyVehicleBlocks(candidate,excludeId=null,excludeVehicle=null){
     if(!other||other===excludeVehicle||other.visible===false)return false;
     return vehicleObbsOverlap(candidate,vehicleObb(other));
   };
+  // Company vehicles remain physical obstacles, while stationary market display
+  // cars are not traffic and must not permanently trap a delivery route.
   for(const [otherId,other] of staffFleetVisuals){
     if(otherId!==excludeId&&overlaps(other))return true;
   }
-  for(const offer of marketOffers||[]){
-    if(overlaps(offer.vehicle))return true;
-  }
-  if(overlaps(scrapyardDisplayVehicle))return true;
   const ownCar=state.currentVehicle;
   if(ownCar&&overlaps(ownCar))return true;
   return false;
@@ -1295,10 +1315,15 @@ function updateStaffVehicleAnimations(dt){
   if(!route){activeStaffRouteId=null;return;}
   const vehicle=route.vehicle;
   if(!route.started){
-    // Queued vehicles stay in their own bay/service slot and only enter the
-    // shared roadway once the previous vehicle has cleared it.
+    // Queued vehicles enter the driveway one at a time, after the previous
+    // company vehicle has cleared the shared lane.
     vehicle.position.set(route.points[0].x,.16,route.points[0].z);
     route.started=true;
+  }
+  if(!route.speed){
+    const remaining=route.arrivalAt>0?route.arrivalAt-Date.now():0;
+    const durationMs=clamp(remaining>0?remaining:18000,9000,45000);
+    route.speed=route.length/(durationMs/1000);
   }
   let distanceToMove=route.speed*dt;
   while(distanceToMove>0&&route.segment<route.points.length){
@@ -1331,6 +1356,28 @@ function updateStaffVehicleAnimations(dt){
     vehicle.userData.speed=0;
     staffVehicleRoutes.delete(id);
     activeStaffRouteId=null;
+    void notifyStaffVehicleRouteArrived(id,route.expectedStatus);
+  }
+}
+async function notifyStaffVehicleRouteArrived(carId,expectedStatus){
+  if(!accountProfile||!authToken||!expectedStatus)return;
+  try{
+    const result=await apiRequest('/staff/vehicle-arrived',{
+      method:'POST',body:JSON.stringify({carId,expectedStatus})
+    });
+    const remote=result.save||{};
+    for(const key of ['cash','ownedCars','totalProfit','sales','companyXp','companyLevel','dealershipLevel','staff','staffLog','staffInbox','staffAutomation','staffAutomationNextAt','staffProcurementBudgetPct','staffTargetMarginPct']){
+      if(remote[key]!==undefined)state[key]=remote[key];
+    }
+    state.staffRevision=Math.max(0,Number(result.revision)||state.staffRevision);
+    refreshCompanyLevel(false);
+    refreshStaffFleetDisplay();
+    updateHud();
+    renderSmsPanel();
+    renderActivityFeed();
+    try{localStorage.setItem(SAVE_KEY,JSON.stringify(savedState()));}catch{}
+  }catch(error){
+    console.warn('Staff vehicle arrival could not be confirmed:',error.message);
   }
 }
 function staffCarStatusText(status){
@@ -1510,7 +1557,7 @@ let characterGltfPromise=null;
 function getCharacterGltf(){
   if(!characterGltfPromise){
     const assetBase=new URL('./assets/',import.meta.url).href;
-    characterGltfPromise=gltfLoader.loadAsync(new URL('player-casual-man.glb',assetBase).href);
+    characterGltfPromise=gltfLoader.loadAsync(new URL('player-man-flannel.glb',assetBase).href);
   }
   return characterGltfPromise;
 }
@@ -1525,7 +1572,7 @@ function attachAnimatedCharacter(group,displayName='',withLabel=false){
     model.updateWorldMatrix(true,true);
     const sourceBounds=new THREE.Box3().setFromObject(model,true);
     const sourceSize=sourceBounds.getSize(new THREE.Vector3());
-    const targetHeight=1.95;
+    const targetHeight=1.82;
     const scale=targetHeight/Math.max(.001,sourceSize.y);
     model.scale.setScalar(scale);
     model.updateWorldMatrix(true,true);
@@ -1552,9 +1599,9 @@ function attachAnimatedCharacter(group,displayName='',withLabel=false){
     const mixer=new THREE.AnimationMixer(model);
     const clipFor=(pattern)=>gltf.animations.find(clip=>pattern.test(clip.name));
     const clips={
-      idle:clipFor(/man[_| ]idle/i),
-      walk:clipFor(/man[_| ]walk/i),
-      run:clipFor(/man[_| ]run/i)
+      idle:clipFor(/^idle$/i),
+      walk:clipFor(/^walk$/i),
+      run:clipFor(/^run$/i)
     };
     const actions={};
     for(const [name,clip] of Object.entries(clips)){
@@ -1897,6 +1944,13 @@ function openPersonnel(){
       return '<div class="staff-automation-row"><div><strong>'+dep.name+'</strong><small>'+(count?count+' сотрудн. · '+(enabled?'работают автоматически':'приостановлено'):'Нужен сотрудник в отделе')+'</small></div><button class="staff-auto-toggle '+(enabled?'active':'')+'" data-toggle-staff="'+dep.id+'" '+(!count?'disabled':'')+'>'+(enabled?'ВКЛ':'ВЫКЛ')+'</button></div>';
     }).join('')+'</div>';
     const activityPanel='<div class="personnel-section-title"><h3>ПОСЛЕДНИЕ ДЕЙСТВИЯ КОМАНДЫ</h3><span>Покупки, ремонт и продажи</span></div><div id="staff-activity-log" class="staff-activity-log">'+renderStaffActivity()+'</div>';
+    const budgetPct=clamp(Number(state.staffProcurementBudgetPct)||70,5,100);
+    const marginPct=clamp(Number(state.staffTargetMarginPct)||30,5,150);
+    const policyPanel='<section class="personnel-policy"><div class="personnel-section-title"><h3>ПРАВИЛА ЗАКУПОК И ПРИБЫЛИ</h3><span>Лимиты компании устанавливаешь ты</span></div><div class="staff-policy-grid">'+
+      '<label>Лимит закупок от общего банка, %<input class="field" type="number" min="5" max="100" step="1" value="'+budgetPct+'" data-staff-budget></label>'+
+      '<label>Минимальная маржа для автоматической сделки, %<input class="field" type="number" min="5" max="150" step="0.5" value="'+marginPct+'" data-staff-margin></label></div>'+
+      '<div class="staff-policy-note">Сейчас в банке '+money(state.cash)+' · лимит закупок около '+money(Number(state.cash||0)*budgetPct/100)+'. Сотрудники сохраняют резерв компании; сделки ниже минимальной маржи отправляются тебе в SMS на согласование.</div>'+
+      '<button class="btn" type="button" data-save-staff-policy>СОХРАНИТЬ ПРАВИЛА</button></section>';
     const departments=staffDepartments.map(dep=>{
       const team=state.staff.filter(e=>e.department===dep.id);
       const head=team.find(e=>e.isHead);
@@ -1916,13 +1970,25 @@ function openPersonnel(){
       return '<article class="staff-candidate"><div><div class="eyebrow">КАНДИДАТ · НАВЫК '+candidate.skill+'/3</div><h4>'+escapeStaffText(candidate.name)+'</h4><div class="muted">'+candidate.trait+'</div></div><label>Назначить в отдел<select class="field" data-candidate-department="'+candidate.id+'">'+staffOptions(candidate.department)+'</select></label><div class="candidate-footer"><strong>'+money(candidate.cost)+'</strong><button class="btn" data-hire-staff="'+candidate.id+'" '+(disabled?'disabled':'')+'>Нанять</button></div></article>';
     }).join('');
     const requirement=(state.companyLevel||1)<3?'<div class="notice">Найм персонала открывается с 3-го уровня компании. Текущий уровень: '+(state.companyLevel||1)+'.</div>':'';
-    root.innerHTML=header+requirement+automationPanel+activityPanel+'<div class="personnel-section-title"><h3>ОТДЕЛЫ КОМПАНИИ</h3><span>Назначай по одному руководителю на отдел</span></div>'+departments+'<div class="personnel-section-title"><h3>КАНДИДАТЫ НА НАЙМ</h3><span>Стоимость указана за найм</span></div><div class="staff-candidates">'+candidateCards+'</div><div class="notice">Закупки самостоятельно приобретают машины из бюджета компании. Логистика доставляет их, механики ремонтируют, отдел продаж реализует и зачисляет прибыль. Если отдел пустой или автономия выключена, эта часть работы остановится.</div>';
+    root.innerHTML=header+requirement+automationPanel+activityPanel+policyPanel+'<div class="personnel-section-title"><h3>ОТДЕЛЫ КОМПАНИИ</h3><span>Назначай по одному руководителю на отдел</span></div>'+departments+'<div class="personnel-section-title"><h3>КАНДИДАТЫ НА НАЙМ</h3><span>Стоимость указана за найм</span></div><div class="staff-candidates">'+candidateCards+'</div><div class="notice">Закупки самостоятельно приобретают машины из бюджета компании. Логистика доставляет их, механики ремонтируют, отдел продаж реализует и зачисляет прибыль. Если отдел пустой или автономия выключена, эта часть работы остановится.</div>';
     root.querySelectorAll('[data-toggle-staff]').forEach(button=>button.onclick=async()=>{
       const department=button.dataset.toggleStaff;
       const next=state.staffAutomation?.[department]===false;
       await setStaffAutomation(department,next);
       render();
     });
+    root.querySelector('[data-save-staff-policy]').onclick=async()=>{
+      const budget=Number(root.querySelector('[data-staff-budget]').value);
+      const margin=Number(root.querySelector('[data-staff-margin]').value);
+      if(!Number.isFinite(budget)||budget<5||budget>100){
+        showToast('Лимит закупок должен быть от 5 до 100%.');return;
+      }
+      if(!Number.isFinite(margin)||margin<5||margin>150){
+        showToast('Минимальная маржа должна быть от 5 до 150%.');return;
+      }
+      await setStaffPolicy(budget,margin);
+      render();
+    };
     root.querySelectorAll('[data-hire-staff]').forEach(button=>button.onclick=async()=>{
       await syncStaffOperations();
       const candidate=candidates.find(item=>item.id===button.dataset.hireStaff);
@@ -2037,7 +2103,7 @@ async function respondToStaffDeal(dealId,action,amount){
     if(Number.isFinite(Number(amount)))payload.amount=Number(amount);
     const result=await apiRequest('/staff/deal/respond',{method:'POST',body:JSON.stringify(payload)});
     const remote=result.save||{};
-    for(const key of ['cash','ownedCars','totalProfit','sales','companyXp','companyLevel','dealershipLevel','staff','staffLog','staffInbox','staffAutomation','staffAutomationNextAt']){
+    for(const key of ['cash','ownedCars','totalProfit','sales','companyXp','companyLevel','dealershipLevel','staff','staffLog','staffInbox','staffAutomation','staffAutomationNextAt','staffProcurementBudgetPct','staffTargetMarginPct']){
       if(remote[key]!==undefined)state[key]=remote[key];
     }
     state.staffRevision=Math.max(0,Number(result.revision)||state.staffRevision);
@@ -2089,7 +2155,7 @@ function renderSmsPanel(forceOpen=false){
       :'<div class="sms-closed-note">'+(thread.status==='completed'?'Сделка закрыта':'Предложение отклонено')+'</div>';
     markup+='<article class="sms-thread"><div class="sms-thread-head"><div><small>'+(isPurchase?'ЗАКУПКИ':'ПРОДАЖИ')+' · '+escapeStaffText(thread.model||'Автомобиль')+'</small><strong>'+escapeStaffText(thread.contactName||'Отдел')+'</strong></div><span class="sms-status '+(pending?'pending':'done')+'">'+(pending?'ЖДЁТ ОТВЕТА':thread.status==='completed'?'ЗАВЕРШЕНО':'ЗАКРЫТО')+'</span></div><div class="sms-messages">'+bubbles+'</div>'+details+actions+'</article>';
   }
-  root.innerHTML=markup||'<div class="sms-empty"><strong>Пока нет сообщений</strong><span>Переговоры с покупателями и согласование сделок сотрудников появятся здесь. Маржа ниже 30% требует твоего решения.</span></div>';
+  root.innerHTML=markup||'<div class="sms-empty"><strong>Пока нет сообщений</strong><span>Переговоры с покупателями и согласование сделок сотрудников появятся здесь. Маржа ниже установленного порога '+(Number(state.staffTargetMarginPct)||30)+'% требует твоего решения.</span></div>';
   panel.classList.toggle('hidden',!smsPanelOpen);
   root.querySelectorAll('[data-staff-approve]').forEach(button=>button.onclick=()=>respondToStaffDeal(button.dataset.staffApprove,'approve'));
   root.querySelectorAll('[data-staff-reject]').forEach(button=>button.onclick=()=>respondToStaffDeal(button.dataset.staffReject,'reject'));

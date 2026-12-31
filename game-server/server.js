@@ -159,6 +159,8 @@ function initialSave() {
     dealershipLevel: 1,
     ownedCars: [],
     staff: [],
+    staffProcurementBudgetPct: 70,
+    staffTargetMarginPct: 30,
     staffAutomation: { procurement: true, service: true, sales: true, logistics: true, finance: true },
     staffAutomationNextAt: {},
     staffAutoAssignedProcurement: false,
@@ -183,6 +185,10 @@ function initialSave() {
 function normalizeSave(input, previous) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return previous;
   const next = { ...previous };
+  const budgetPctInput = Number(input.staffProcurementBudgetPct ?? previous.staffProcurementBudgetPct ?? 70);
+  const marginPctInput = Number(input.staffTargetMarginPct ?? previous.staffTargetMarginPct ?? 30);
+  next.staffProcurementBudgetPct = Number.isFinite(budgetPctInput) ? Math.round(Math.max(5, Math.min(100, budgetPctInput)) * 10) / 10 : 70;
+  next.staffTargetMarginPct = Number.isFinite(marginPctInput) ? Math.round(Math.max(5, Math.min(150, marginPctInput)) * 10) / 10 : 30;
   const numeric = [
     'cash', 'reputation', 'sales', 'totalProfit', 'dealCost', 'companyXp',
     'companyLevel', 'dealershipLevel', 'carPrice', 'carCondition',
@@ -393,10 +399,40 @@ function completeStaffSale(save, car, salePrice, now) {
   addStaffLog(save, 'sale', 'Продажи реализовали ' + car.model + ' за ' + amount + ' ₽. ' + (profit >= 0 ? 'Прибыль: ' : 'Убыток: ') + Math.abs(profit) + ' ₽.', amount, profit);
   return { amount, profit, totalCost, at: now };
 }
+function staffRouteArrivalAt(save, now) {
+  const routeStatuses = new Set(['in-transit', 'to-service', 'returning-to-showroom']);
+  const queued = (Array.isArray(save.ownedCars) ? save.ownedCars : []).filter(car =>
+    car.staffManaged && routeStatuses.has(car.businessStatus)
+  ).length;
+  return now + 18000 * (queued + 1);
+}
+function initializeStaffRouteFallbacks(save, now) {
+  let queued = 0;
+  let changed = false;
+  const routeStatuses = new Set(['in-transit', 'to-service', 'returning-to-showroom']);
+  for (const car of (Array.isArray(save.ownedCars) ? save.ownedCars : [])) {
+    if (!car.staffManaged || !routeStatuses.has(car.businessStatus)) continue;
+    queued += 1;
+    const predictedArrival = now + 18000 * queued;
+    if (car.businessStatus === 'in-transit' && !Number(car.deliveryFallbackAt)) {
+      car.deliveredAt = predictedArrival;
+      car.deliveryFallbackAt = predictedArrival + 120000;
+      changed = true;
+    } else if (car.businessStatus === 'to-service' && !Number(car.serviceFallbackAt)) {
+      car.serviceArrivalAt = predictedArrival;
+      car.serviceFallbackAt = predictedArrival + 120000;
+      changed = true;
+    } else if (car.businessStatus === 'returning-to-showroom' && !Number(car.returnFallbackAt)) {
+      car.returnAt = predictedArrival;
+      car.returnFallbackAt = predictedArrival + 120000;
+      changed = true;
+    }
+  }
+  return changed;
+}
 function completeStaffPurchase(save, offer, purchasePrice, now) {
   const amount = roundMoney(purchasePrice);
-  const logisticsTeam = staffTeam(save, 'logistics');
-  const deliverySeconds = Math.max(14000, 24000 - logisticsTeam.length * 2500);
+  const routeArrivalAt = staffRouteArrivalAt(save, now);
   const car = {
     id: offer.vehicleId + '-staff-' + randomUUID().slice(0, 8),
     vehicleId: offer.vehicleId,
@@ -413,7 +449,8 @@ function completeStaffPurchase(save, offer, purchasePrice, now) {
     source: 'staff-purchase',
     staffManaged: true,
     businessStatus: 'in-transit',
-    deliveredAt: now + deliverySeconds,
+    deliveredAt: routeArrivalAt,
+    deliveryFallbackAt: routeArrivalAt + 120000,
     repairSpent: 0,
     purchasedAt: new Date(now).toISOString()
   };
@@ -436,6 +473,7 @@ function processStaffOperationsForUser(user) {
   ensureStaffInbox(save);
   const now = Date.now();
   let changed = false;
+  if (initializeStaffRouteFallbacks(save, now)) changed = true;
   const teamCounts = Object.fromEntries(staffDepartmentIds.map(id => [id, staffTeam(save, id).length]));
   if (!save.staffAutoAssignedProcurement && staff.length) {
     save.staffAutoAssignedProcurement = true;
@@ -448,6 +486,15 @@ function processStaffOperationsForUser(user) {
     changed = true;
   }
   const enabled = id => save.staffAutomation[id] !== false && teamCounts[id] > 0;
+  const procurementBudgetPct = Number.isFinite(Number(save.staffProcurementBudgetPct))
+    ? Math.max(5, Math.min(100, Number(save.staffProcurementBudgetPct))) : 70;
+  const targetMarginPct = Number.isFinite(Number(save.staffTargetMarginPct))
+    ? Math.max(5, Math.min(150, Number(save.staffTargetMarginPct))) : 30;
+  const cashBalance = Math.max(0, Number(save.cash) || 0);
+  const procurementBudget = Math.max(0, Math.min(
+    cashBalance * procurementBudgetPct / 100,
+    cashBalance - Math.max(5000, cashBalance * .06)
+  ));
   const capacity = Math.max(1, Math.min(100, Number(save.companyLevel) || 1));
   const activeAlreadyStored = () => !!save.activeInventoryId && save.ownedCars.some(car => car.id === save.activeInventoryId);
   const garageUsed = () => save.ownedCars.length + (save.carOwned && !save.carSold && !activeAlreadyStored() ? 1 : 0);
@@ -478,7 +525,7 @@ function processStaffOperationsForUser(user) {
         const profitPotential = expectedSalePrice - totalCost;
         const marginPct = staffMarginPercent(expectedSalePrice, totalCost);
         return { vehicle, condition, engine, body, purchasePrice, estimatedRepair, expectedSalePrice, profitPotential, marginPct };
-      }).filter(item => item.profitPotential > 0 && item.purchasePrice <= Number(save.cash || 0) - Math.max(5000, Number(save.cash || 0) * .06))
+      }).filter(item => item.profitPotential > 0 && item.purchasePrice <= procurementBudget)
         .sort((a, b) => b.marginPct - a.marginPct || (b.profitPotential / b.purchasePrice) - (a.profitPotential / a.purchasePrice));
       if (candidates.length) {
         const chosen = candidates[0];
@@ -497,7 +544,7 @@ function processStaffOperationsForUser(user) {
           bodyCondition: chosen.body,
           marginPct: chosen.marginPct
         };
-        if (chosen.marginPct < 30) {
+        if (chosen.marginPct < targetMarginPct) {
           const contactName = ['Алексей · поставщик', 'Денис · оптовик', 'Роман · выкуп'][Math.floor(Math.random() * 3)];
           const thread = createStaffSmsDeal(save, {
             kind: 'purchase',
@@ -507,7 +554,7 @@ function processStaffOperationsForUser(user) {
             amount: chosen.purchasePrice,
             marginPct: chosen.marginPct,
             offer,
-            firstMessage: 'Нашёл ' + vehicle.name + '. Продавец просит ' + chosen.purchasePrice + ' ₽, ремонт ориентировочно ' + chosen.estimatedRepair + ' ₽. Ожидаемая цена перепродажи ' + chosen.expectedSalePrice + ' ₽, маржа около ' + chosen.marginPct.toFixed(1) + '%. Ниже твоего лимита 30%. Разрешишь сделку или поторгуемся?'
+            firstMessage: 'Нашёл ' + vehicle.name + '. Продавец просит ' + chosen.purchasePrice + ' ₽, ремонт ориентировочно ' + chosen.estimatedRepair + ' ₽. Ожидаемая цена перепродажи ' + chosen.expectedSalePrice + ' ₽, маржа около ' + chosen.marginPct.toFixed(1) + '%. Ниже установленной тобой минимальной маржи '+targetMarginPct.toFixed(1)+'%. Разрешишь сделку или поторгуемся?'
           });
           thread.counterparty = contactName;
           addStaffLog(save, 'info', 'Закупки отправили владельцу предложение по ' + vehicle.name + ': маржа ' + chosen.marginPct.toFixed(1) + '%. Ожидают решения.', chosen.purchasePrice, 0);
@@ -526,22 +573,25 @@ function processStaffOperationsForUser(user) {
 
   // Cars visibly leave the dealership, cross the boulevard and reach the service centre.
   for (const car of save.ownedCars) {
-    if (car.staffManaged && car.businessStatus === 'in-transit' && Number(car.deliveredAt) <= now) {
+    if (car.staffManaged && car.businessStatus === 'in-transit' && Number(car.deliveryFallbackAt || car.deliveredAt) <= now) {
       car.businessStatus = 'needs-repair';
       car.deliveredAt = 0;
+      car.deliveryFallbackAt = 0;
       addStaffLog(save, 'delivery', 'Логистика доставила ' + car.model + ' в автосалон. Автомобиль ожидает механиков.', 0, 0);
       changed = true;
     }
-    if (car.staffManaged && car.businessStatus === 'to-service' && Number(car.serviceArrivalAt) <= now) {
+    if (car.staffManaged && car.businessStatus === 'to-service' && Number(car.serviceFallbackAt || car.serviceArrivalAt) <= now) {
       car.businessStatus = 'in-service';
       car.serviceArrivalAt = 0;
+      car.serviceFallbackAt = 0;
       car.serviceCompleteAt = now + 18000;
       addStaffLog(save, 'service-arrival', car.model + ' прибыл в автосервис. Механики начали диагностику.', 0, 0);
       changed = true;
     }
-    if (car.staffManaged && car.businessStatus === 'returning-to-showroom' && Number(car.returnAt) <= now) {
+    if (car.staffManaged && car.businessStatus === 'returning-to-showroom' && Number(car.returnFallbackAt || car.returnAt) <= now) {
       car.businessStatus = 'ready-for-sale';
       car.returnAt = 0;
+      car.returnFallbackAt = 0;
       car.readyAt = now;
       addStaffLog(save, 'return', car.model + ' вернулся из автосервиса и выставлен на площадку для продажи.', 0, 0);
       changed = true;
@@ -554,7 +604,8 @@ function processStaffOperationsForUser(user) {
     if (target) {
       target.businessStatus = 'to-service';
       target.serviceSlot = Number(user.dealershipSlot) || 1;
-      target.serviceArrivalAt = now + 18000;
+      target.serviceArrivalAt = staffRouteArrivalAt(save, now);
+      target.serviceFallbackAt = target.serviceArrivalAt + 120000;
       target.serviceCompleteAt = 0;
       addStaffLog(save, 'service-departure', target.model + ' выехал из автосалона в автосервис на ремонт.', 0, 0);
       grantStaffXp(save, 'service', 8);
@@ -580,7 +631,8 @@ function processStaffOperationsForUser(user) {
       repairTarget.bodyCondition = 92;
       repairTarget.businessStatus = 'returning-to-showroom';
       repairTarget.serviceCompleteAt = 0;
-      repairTarget.returnAt = now + 18000;
+      repairTarget.returnAt = staffRouteArrivalAt(save, now);
+      repairTarget.returnFallbackAt = repairTarget.returnAt + 120000;
       repairTarget.repairedAt = new Date(now).toISOString();
       grantStaffXp(save, 'service', 24);
       grantStaffXp(save, 'finance', 10);
@@ -607,7 +659,7 @@ function processStaffOperationsForUser(user) {
       const totalCost = Number(target.purchasePrice || 0) + Number(target.repairSpent || 0);
       const profit = salePrice - totalCost;
       const marginPct = staffMarginPercent(salePrice, totalCost);
-      if (marginPct < 30) {
+      if (marginPct < targetMarginPct) {
         const buyerMaxPrice = roundMoney(Number(target.marketPrice) * Math.min(.995, offerFactor + .06));
         const contactName = ['Илья · покупатель', 'Максим · клиент', 'Андрей · покупатель'][Math.floor(Math.random() * 3)];
         const thread = createStaffSmsDeal(save, {
@@ -934,7 +986,7 @@ async function handleHttp(req, res) {
     }
     if (clientStaffRevision < serverStaffRevision) {
       // Background staff jobs are server-owned; an older tab must not undo their purchases, repairs or sales.
-      for (const key of ['cash', 'ownedCars', 'totalProfit', 'sales', 'companyXp', 'companyLevel', 'dealershipLevel', 'staff', 'staffLog', 'staffInbox', 'staffAutomation', 'staffAutomationNextAt', 'staffAutoAssignedProcurement']) {
+      for (const key of ['cash', 'ownedCars', 'totalProfit', 'sales', 'companyXp', 'companyLevel', 'dealershipLevel', 'staff', 'staffLog', 'staffInbox', 'staffAutomation', 'staffAutomationNextAt', 'staffAutoAssignedProcurement', 'staffProcurementBudgetPct', 'staffTargetMarginPct']) {
         nextSave[key] = previousSave[key];
       }
     }
@@ -963,6 +1015,78 @@ async function handleHttp(req, res) {
     user.staffRevision = (Number(user.staffRevision) || 0) + 1;
     persist();
     return sendJson(res, 200, { ok: true, automation: user.save.staffAutomation, revision: user.staffRevision });
+  }
+
+  if (req.method === 'POST' && url.pathname === '/staff/policy') {
+    const user = authUser(req);
+    if (!user) return sendJson(res, 401, { error: 'Требуется вход в аккаунт.' });
+    let body;
+    try { body = await readJson(req); } catch { return sendJson(res, 400, { error: 'Некорректные правила закупок.' }); }
+    const budgetPct = Number(body.staffProcurementBudgetPct);
+    const marginPct = Number(body.staffTargetMarginPct);
+    if (!Number.isFinite(budgetPct) || !Number.isFinite(marginPct)) {
+      return sendJson(res, 400, { error: 'Укажи числовой лимит закупок и минимальную маржу.' });
+    }
+    user.save = user.save || initialSave();
+    user.save.staffProcurementBudgetPct = Math.round(Math.max(5, Math.min(100, budgetPct)) * 10) / 10;
+    user.save.staffTargetMarginPct = Math.round(Math.max(5, Math.min(150, marginPct)) * 10) / 10;
+    user.staffRevision = (Number(user.staffRevision) || 0) + 1;
+    persist();
+    return sendJson(res, 200, {
+      ok: true,
+      policy: {
+        staffProcurementBudgetPct: user.save.staffProcurementBudgetPct,
+        staffTargetMarginPct: user.save.staffTargetMarginPct
+      },
+      revision: user.staffRevision
+    });
+  }
+
+  if (req.method === 'POST' && url.pathname === '/staff/vehicle-arrived') {
+    const user = authUser(req);
+    if (!user) return sendJson(res, 401, { error: 'Требуется вход в аккаунт.' });
+    let body;
+    try { body = await readJson(req); } catch { return sendJson(res, 400, { error: 'Некорректное подтверждение маршрута.' }); }
+    const carId = cleanText(body.carId, 96);
+    const expectedStatus = cleanText(body.expectedStatus, 40);
+    if (!carId || !['in-transit', 'to-service', 'returning-to-showroom'].includes(expectedStatus)) {
+      return sendJson(res, 400, { error: 'Не удалось определить автомобиль или этап маршрута.' });
+    }
+    user.save = user.save || initialSave();
+    const car = (Array.isArray(user.save.ownedCars) ? user.save.ownedCars : []).find(item =>
+      item.id === carId && item.staffManaged === true
+    );
+    if (!car) return sendJson(res, 404, { error: 'Автомобиль компании не найден.' });
+    if (car.businessStatus !== expectedStatus) {
+      return sendJson(res, 409, { error: 'Этап маршрута уже изменился.', businessStatus: car.businessStatus });
+    }
+    const now = Date.now();
+    if (expectedStatus === 'in-transit') {
+      car.businessStatus = 'needs-repair';
+      car.deliveredAt = 0;
+      car.deliveryFallbackAt = 0;
+      addStaffLog(user.save, 'delivery', 'Логистика физически доставила ' + car.model + ' на площадку автосалона. Автомобиль ожидает механиков.', 0, 0);
+    } else if (expectedStatus === 'to-service') {
+      car.businessStatus = 'in-service';
+      car.serviceArrivalAt = 0;
+      car.serviceFallbackAt = 0;
+      car.serviceCompleteAt = now + 18000;
+      addStaffLog(user.save, 'service-arrival', car.model + ' физически прибыл в автосервис. Механики начали диагностику.', 0, 0);
+    } else {
+      car.businessStatus = 'ready-for-sale';
+      car.returnAt = 0;
+      car.returnFallbackAt = 0;
+      car.readyAt = now;
+      addStaffLog(user.save, 'return', car.model + ' вернулся из автосервиса и выставлен на площадку для продажи.', 0, 0);
+    }
+    user.staffRevision = (Number(user.staffRevision) || 0) + 1;
+    persist();
+    return sendJson(res, 200, {
+      ok: true,
+      businessStatus: car.businessStatus,
+      revision: user.staffRevision,
+      save: user.save
+    });
   }
 
   if (req.method === 'POST' && url.pathname === '/staff/dismiss') {

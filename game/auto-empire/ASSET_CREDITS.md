@@ -15,6 +15,14 @@
 
 CC BY 4.0 requires attribution, a link to the license, and disclosure of modifications. The references above provide the attribution information for the original creators and intermediate model packages.
 
+## 3D-персонаж игрока
+
+| Модель | Автор | Лицензия | Игровой файл |
+|---|---|---|---|
+| Man in Flannel Shirt (rigged, Idle / Walk / Run) | [vinish.dev — Casual People](https://vinish.dev/free-3d-models/casual-people) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | `player-man-flannel.glb`; масштаб и ориентация адаптированы под игру |
+
+Атрибуция в интерфейсе: “Man in Flannel Shirt” by vinish.dev, CC BY 4.0.
+
 ## Дополнительные модели автомобилей
 
 | Автомобиль | Автор и оригинал | Лицензия | Игровой файл |
