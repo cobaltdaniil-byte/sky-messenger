@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#111a1d">
+  <title>Перекуп: Автоимперия</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="game"></div>
+  <div id="loading" class="loading">
+    <div class="loading-brand">АВТО<span>ИМПЕРИЯ</span></div>
+    <div class="loading-bar"><i id="loading-progress"></i></div>
+    <p>Подготавливаем город и автомобили…</p>
+  </div>
+  <div id="hud" class="hud hidden">
+    <div class="hud-top">
+      <div class="brand-mark">А<span>И</span></div>
+      <div class="cash-block"><small>НАЛИЧНЫЕ</small><strong id="cash">100 000 ₽</strong></div>
+      <div class="rep-block"><small>РЕПУТАЦИЯ</small><strong id="reputation">Новичок</strong></div>
+      <button id="sound-toggle" class="icon-btn" title="Звук">♫</button>
+    </div>
+    <div class="objective"><small>ТВОЯ ЦЕЛЬ</small><strong id="objective">Найди первый автомобиль на авторынке</strong></div>
+    <div id="vehicle-hud" class="vehicle-hud hidden">
+      <div><small>СКОРОСТЬ</small><strong><span id="speed">0</span><em> км/ч</em></strong></div>
+      <div><small>СОСТОЯНИЕ</small><strong id="condition">100%</strong></div>
+      <div><small>ПЕРЕДАЧА</small><strong id="gear">N</strong></div>
+    </div>
+    <div id="prompt" class="prompt hidden"><kbd>E</kbd><span id="prompt-text">Взаимодействовать</span></div>
+    <div class="controls-hint"><b>W A S D</b> движение <i>·</i> <b>SHIFT</b> бег <i>·</i> <b>E</b> действие <i>·</i> <b>F</b> выйти из авто <i>·</i> <b>МЫШЬ</b> обзор</div>
+    <div id="toast" class="toast"></div>
+  </div>
+  <div id="modal-root"></div>
+  <script type="module" src="./main.js"></script>
+</body>
+</html>
