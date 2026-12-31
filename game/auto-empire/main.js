@@ -197,6 +197,7 @@ function applyAccountSave(user){
   state.inVehicle=false;
   state.ownedCars=Array.isArray(state.ownedCars)?state.ownedCars:[];
   state.staff=Array.isArray(state.staff)?state.staff:[];
+  normalizeStaffRoster();
   player.visible=true;
   const layout=dealershipLayouts.find(item=>item.slot===Number(user.dealershipSlot))||dealershipLayouts[0];
   player.position.set(layout.spawnX,.1,layout.spawnZ);
@@ -994,6 +995,8 @@ function updateHud(){
   }
   const garageCount=document.getElementById('garage-count');
   if(garageCount)garageCount.textContent=String((state.ownedCars||[]).length);
+  const staffCount=document.getElementById('staff-count');
+  if(staffCount)staffCount.textContent=String((state.staff||[]).length);
   if(state.inVehicle&&state.currentVehicle){
     vehicleHud.classList.remove('hidden');
     const speed=Math.round(Math.abs(state.currentVehicle.userData.speed||0)*3.6);
@@ -1008,6 +1011,145 @@ function updateHud(){
   else if(state.customerReady)setObjective('Поговори с покупателем у входа в салон');
   else if(state.carSold)setObjective('Первая сделка закрыта! Ищи следующую выгодную машину');
 }
+const staffDepartments=[
+  {id:'procurement',name:'Закупки',desc:'Ищут выгодные автомобили и улучшают условия закупки.'},
+  {id:'sales',name:'Продажи',desc:'Ведут переговоры с покупателями и повышают итоговую цену сделки.'},
+  {id:'service',name:'Автосервис',desc:'Снижают стоимость ремонта и повышают качество восстановления.'},
+  {id:'finance',name:'Финансы',desc:'Оптимизируют расходы компании и стоимость размещения объявлений.'},
+  {id:'logistics',name:'Логистика',desc:'Ускоряют доставку автомобилей и обновление авторынков.'}
+];
+const staffLevelThresholds=[0,100,260,480,760,1100];
+const staffNames=['Александр','Дмитрий','Максим','Артём','Илья','Кирилл','Никита','Роман','Михаил','Сергей','Егор','Павел','Тимур','Владимир','Антон','Виктор','Андрей','Денис'];
+const staffSurnames=['Орлов','Соколов','Волков','Морозов','Крылов','Белов','Фомин','Громов','Лебедев','Зайцев','Медведев','Комаров','Ершов','Никитин'];
+const staffTraits=['Сильный переговорщик','Внимательный аналитик','Опытный механик','Организатор процессов','Эксперт по рынку','Быстро обучается'];
+function staffLevel(xp){
+  let level=1;
+  for(let i=1;i<staffLevelThresholds.length;i++)if(Number(xp||0)>=staffLevelThresholds[i])level=i+1;
+  return level;
+}
+function departmentName(id){return staffDepartments.find(item=>item.id===id)?.name||'Не назначен';}
+function departmentEfficiency(id){
+  return Math.min(6,(state.staff||[]).filter(e=>e.department===id).reduce((sum,e)=>{
+    const level=staffLevel(e.xp);
+    return sum+.28*level+.22*(Number(e.skill)||1)+(e.isHead?.7:0);
+  },0));
+}
+function normalizeStaffRoster(){
+  const ids=new Set(staffDepartments.map(d=>d.id));
+  const names=new Set(staffDepartments.map(d=>d.id));
+  state.staff=(Array.isArray(state.staff)?state.staff:[]).slice(0,15).map((e,i)=>({
+    id:String(e.id||('staff-'+i)),
+    name:String(e.name||'Сотрудник'),
+    department:ids.has(e.department)?e.department:'sales',
+    xp:Math.max(0,Math.min(100000,Number(e.xp)||0)),
+    skill:Math.max(1,Math.min(3,Number(e.skill)||1)),
+    isHead:!!e.isHead,
+    trait:String(e.trait||'Универсальный специалист')
+  }));
+  // A department can have only one manager.
+  for(const dep of ids){
+    let seen=false;
+    for(const employee of state.staff.filter(e=>e.department===dep)){
+      if(employee.isHead){if(seen)employee.isHead=false;else seen=true;}
+    }
+  }
+}
+function awardStaffDepartmentXp(department,amount){
+  const team=(state.staff||[]).filter(e=>e.department===department);
+  if(!team.length)return;
+  for(const employee of team){
+    const oldLevel=staffLevel(employee.xp);
+    employee.xp+=Math.round(amount*(employee.isHead?1.2:1));
+    const newLevel=staffLevel(employee.xp);
+    if(newLevel>oldLevel)showToast(employee.name+' повысил квалификацию до '+newLevel-го уровня.');
+  }
+  save();
+}
+function escapeStaffText(value){
+  return String(value??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+}
+function staffOptions(selected){
+  return staffDepartments.map(dep=>'<option value="'+dep.id+'" '+(dep.id===selected?'selected':'')+'>'+dep.name+'</option>').join('');
+}
+function openPersonnel(){
+  normalizeStaffRoster();
+  const candidates=Array.from({length:5},(_,i)=>({
+    id:'candidate-'+i,
+    name:staffNames[Math.floor(Math.random()*staffNames.length)]+' '+staffSurnames[Math.floor(Math.random()*staffSurnames.length)],
+    skill:1+Math.floor(Math.random()*3),
+    trait:staffTraits[Math.floor(Math.random()*staffTraits.length)],
+    department:staffDepartments[Math.floor(Math.random()*staffDepartments.length)].id,
+    cost:8000+Math.floor(Math.random()*5)*2500
+  }));
+  const body='<div id="personnel-content"></div>';
+  const m=modal('Управление персоналом','Нанимай специалистов, назначай руководителей отделов и обучай команду. Сотрудники получают опыт за реальные действия компании.',body);
+  const root=m.panel.querySelector('#personnel-content');
+  function render(){
+    const leaders=state.staff.filter(e=>e.isHead).length;
+    const totalEfficiency=staffDepartments.reduce((sum,dep)=>sum+departmentEfficiency(dep.id),0);
+    const header='<div class="personnel-summary"><div><small>СОТРУДНИКИ</small><strong>'+state.staff.length+' / 15</strong></div><div><small>РУКОВОДИТЕЛИ</small><strong>'+leaders+' / 5</strong></div><div><small>ЭФФЕКТИВНОСТЬ</small><strong>'+totalEfficiency.toFixed(1)+' ед.</strong></div></div>';
+    const departments=staffDepartments.map(dep=>{
+      const team=state.staff.filter(e=>e.department===dep.id);
+      const head=team.find(e=>e.isHead);
+      const efficiency=departmentEfficiency(dep.id);
+      const employees=team.length?team.map(employee=>{
+        const level=staffLevel(employee.xp);
+        const base=staffLevelThresholds[level-1],next=staffLevelThresholds[level]||base;
+        const progress=level>=staffLevelThresholds.length?100:Math.max(0,Math.min(100,(employee.xp-base)/(next-base)*100));
+        const trainingCost=7000+level*3500;
+        const canPromote=level>=3&&(state.companyLevel||1)>=4;
+        return '<article class="staff-card"><div class="staff-card-head"><div><div class="eyebrow">'+(employee.isHead?'РУКОВОДИТЕЛЬ ОТДЕЛА':'СПЕЦИАЛИСТ')+' · НАВЫК '+employee.skill+'/3</div><h4>'+escapeStaffText(employee.name)+'</h4><div class="muted">'+escapeStaffText(employee.trait)+'</div></div><strong class="staff-level">УР. '+level+'</strong></div><div class="level-track"><i style="width:'+progress+'%"></i></div><div class="staff-xp">'+(level>=staffLevelThresholds.length?'МАКСИМАЛЬНЫЙ УРОВЕНЬ':employee.xp+' / '+next+' XP')+'</div><label class="staff-select-label">Отдел<select class="field" data-staff-department="'+employee.id+'">'+staffOptions(employee.department)+'</select></label><div class="staff-actions"><button class="btn secondary" data-train-staff="'+employee.id+'" '+(state.cash<trainingCost||level>=staffLevelThresholds.length?'disabled':'')+'>Обучить · '+money(trainingCost)+'</button><button class="btn '+(employee.isHead?'secondary':'')+'" data-head-staff="'+employee.id+'" '+(!employee.isHead&&!canPromote?'disabled':'')+'>'+(employee.isHead?'Снять с должности':'Назначить руководителем')+'</button></div>'+(employee.isHead?'<div class="staff-bonus">Руководитель получает на 20% больше опыта.</div>':'')+'</article>';
+      }).join(''):'<div class="staff-empty">В отделе пока нет сотрудников. Найми специалиста ниже.</div>';
+      return '<section class="department-card"><div class="department-head"><div><div class="eyebrow">ОТДЕЛ</div><h3>'+dep.name+'</h3><p>'+dep.desc+'</p></div><div class="department-efficiency">'+efficiency.toFixed(1)+'<small>эффект</small></div></div>'+(head?'<div class="department-manager">Руководитель: <strong>'+escapeStaffText(head.name)+'</strong></div>':'<div class="department-manager muted">Руководитель пока не назначен</div>')+employees+'</section>';
+    }).join('');
+    const candidateCards=candidates.map(candidate=>{
+      const disabled=state.staff.length>=15||state.cash<candidate.cost;
+      return '<article class="staff-candidate"><div><div class="eyebrow">КАНДИДАТ · НАВЫК '+candidate.skill+'/3</div><h4>'+escapeStaffText(candidate.name)+'</h4><div class="muted">'+candidate.trait+'</div></div><label>Назначить в отдел<select class="field" data-candidate-department="'+candidate.id+'">'+staffOptions(candidate.department)+'</select></label><div class="candidate-footer"><strong>'+money(candidate.cost)+'</strong><button class="btn" data-hire-staff="'+candidate.id+'" '+(disabled?'disabled':'')+'>Нанять</button></div></article>';
+    }).join('');
+    const requirement=(state.companyLevel||1)<3?'<div class="notice">Найм персонала открывается с 3-го уровня компании. Текущий уровень: '+(state.companyLevel||1)+'.</div>':'';
+    root.innerHTML=header+requirement+'<div class="personnel-section-title"><h3>ОТДЕЛЫ КОМПАНИИ</h3><span>Назначай по одному руководителю на отдел</span></div>'+departments+'<div class="personnel-section-title"><h3>КАНДИДАТЫ НА НАЙМ</h3><span>Стоимость указана за найм</span></div><div class="staff-candidates">'+candidateCards+'</div><div class="notice">Обучение повышает уровень специалиста. Команда получает опыт автоматически за покупки, ремонт, аукционы и продажи. Руководитель быстрее развивается и усиливает бонус отдела.</div>';
+    root.querySelectorAll('[data-hire-staff]').forEach(button=>button.onclick=()=>{
+      const candidate=candidates.find(item=>item.id===button.dataset.hireStaff);
+      const select=root.querySelector('[data-candidate-department="'+candidate.id+'"]');
+      const department=select?.value||candidate.department;
+      if((state.companyLevel||1)<3){showToast('Найм откроется с 3-го уровня компании.');return;}
+      if(state.staff.length>=15){showToast('Штат компании заполнен. Максимум 15 сотрудников.');return;}
+      if(state.staff.filter(e=>e.department===department).length>=4){showToast('В этом отделе уже четыре сотрудника.');return;}
+      if(state.cash<candidate.cost){showToast('Не хватает денег на найм.');return;}
+      state.cash-=candidate.cost;
+      state.staff.push({id:'employee-'+Date.now()+'-'+Math.floor(Math.random()*100000),name:candidate.name,department,xp:0,skill:candidate.skill,isHead:false,trait:candidate.trait});
+      save();updateHud();showToast(candidate.name+' принят в отдел «'+departmentName(department)+'».');render();
+    });
+    root.querySelectorAll('[data-train-staff]').forEach(button=>button.onclick=()=>{
+      const employee=state.staff.find(e=>e.id===button.dataset.trainStaff);
+      if(!employee)return;
+      const level=staffLevel(employee.xp),cost=7000+level*3500;
+      if(level>=staffLevelThresholds.length||state.cash<cost)return;
+      state.cash-=cost;employee.xp+=90;
+      const nextLevel=staffLevel(employee.xp);
+      save();updateHud();
+      showToast(employee.name+' прошёл обучение.'+(nextLevel>level?' Новый уровень квалификации: '+nextLevel+'.':''));
+      render();
+    });
+    root.querySelectorAll('[data-head-staff]').forEach(button=>button.onclick=()=>{
+      const employee=state.staff.find(e=>e.id===button.dataset.headStaff);
+      if(!employee)return;
+      if(employee.isHead){employee.isHead=false;save();render();showToast(employee.name+' больше не руководитель отдела.');return;}
+      if((state.companyLevel||1)<4||staffLevel(employee.xp)<3){showToast('Для назначения руководителем нужен 4-й уровень компании и 3-й уровень специалиста.');return;}
+      for(const colleague of state.staff)if(colleague.department===employee.department)colleague.isHead=false;
+      employee.isHead=true;save();render();showToast(employee.name+' назначен руководителем отдела «'+departmentName(employee.department)+'».');
+    });
+    root.querySelectorAll('[data-staff-department]').forEach(select=>select.onchange=()=>{
+      const employee=state.staff.find(e=>e.id===select.dataset.staffDepartment);
+      if(!employee)return;
+      if(state.staff.filter(e=>e.department===select.value).length>=4){showToast('В отделе максимум четыре сотрудника.');render();return;}
+      employee.department=select.value;employee.isHead=false;
+      save();render();showToast(employee.name+' переведён в отдел «'+departmentName(employee.department)+'».');
+    });
+  }
+  render();
+}
+
 function modal(title,subtitle,body,actions=[]){
   if(document.pointerLockElement&&document.exitPointerLock)document.exitPointerLock();
   modalRoot.innerHTML='';
