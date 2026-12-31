@@ -799,25 +799,37 @@ function applyDealershipLevel(level){
     const light=new THREE.Mesh(new THREE.SphereGeometry(.12,8,6),new THREE.MeshBasicMaterial({color:accent}));
     light.position.set(x,3.82,front+dir*.48);upgradeGroup.add(light);
   }
-  // Gradual showroom enlargement: every tenth level adds another glass floor.
+  // Every tenth level adds a complete enclosed showroom floor, not a floating slab.
   const extraFloors=Math.floor(normalized/10);
   for(let floor=0;floor<extraFloors;floor++){
-    const y=6.15+floor*3.15;
-    box(upgradeGroup,0,y,0,19.1,.22,12.0,materials.roof,{cast:true});
-    box(upgradeGroup,0,y+1.48,front+dir*5.96,18.3,2.55,.12,materials.glass,{cast:false});
-    for(const x of [-8.9,-4.45,0,4.45,8.9]){
-      box(upgradeGroup,x,y+1.48,front+dir*6.06,.12,2.65,.18,materials.white,{cast:true});
+    const y=6.08+floor*3.35;
+    const floorHeight=2.78;
+    const frontGlassZ=front+dir*6.02;
+    const rearWallZ=-dir*5.72;
+    box(upgradeGroup,0,y,0,19.1,.2,12.0,materials.roof,{cast:true});
+    box(upgradeGroup,0,y+floorHeight/2,rearWallZ,18.55,floorHeight,.22,materials.dark,{cast:true});
+    box(upgradeGroup,0,y+floorHeight/2,rearWallZ+dir*.14,17.9,floorHeight-.16,.045,materials.glass,{cast:false});
+    box(upgradeGroup,0,y+floorHeight/2,frontGlassZ,18.25,floorHeight,.13,materials.glass,{cast:false});
+    for(const x of [-9.0,-4.5,0,4.5,9.0]){
+      box(upgradeGroup,x,y+floorHeight/2,frontGlassZ+dir*.08,.13,floorHeight+.1,.18,materials.white,{cast:true});
     }
-    for(const x of [-8.5,8.5]){
-      box(upgradeGroup,x,y+1.5,-dir*5.55,.18,2.9,.18,materials.dark,{cast:true});
+    for(const side of [-1,1]){
+      box(upgradeGroup,side*9.34,y+floorHeight/2,0,.13,floorHeight,11.55,materials.glass,{cast:false});
+      for(const z of [-4.6,-1.55,1.55,4.6]){
+        box(upgradeGroup,side*9.42,y+floorHeight/2,z,.17,floorHeight+.06,.12,materials.dark,{cast:true});
+      }
     }
-    box(upgradeGroup,0,y+2.82,front+dir*6.0,18.8,.14,.26,accentMat,{cast:false});
+    // A real roof/canopy closes each completed storey.
+    box(upgradeGroup,0,y+floorHeight+.12,0,19.35,.2,12.2,materials.roof,{cast:true});
+    box(upgradeGroup,0,y+floorHeight+.26,frontGlassZ,18.8,.12,.28,accentMat,{cast:false});
+    for(const x of [-7.2,7.2]){
+      box(upgradeGroup,x,y+floorHeight+.22,frontGlassZ+dir*.16,.18,.12,.26,materials.dark,{cast:false});
+    }
   }
-  // Milestone floors 10, 20, ... 100 unlock named architectural features.
+  // Milestone floors 10, 20, ... 100 add architectural accents without a duplicate floating deck.
   const milestoneCount=Math.floor(normalized/10);
   if(milestoneCount>=1){
-    box(upgradeGroup,0,5.42,front+dir*3.85,19.3,.22,4.6,materials.dark);
-    box(upgradeGroup,0,5.57,front+dir*6.12,19,.1,.3,accentMat,{cast:false});
+    box(upgradeGroup,0,3.98,front+dir*.52,18.9,.1,.22,accentMat,{cast:false});
   }
   if(milestoneCount>=2){
     for(const x of [-9.7,9.7]){
