@@ -112,6 +112,7 @@ function safeUser(user) {
     dealershipSlot: user.dealershipSlot,
     createdAt: user.createdAt,
     scrapyardRevision: Number(user.scrapyardRevision) || 0,
+    staffRevision: Number(user.staffRevision) || 0,
     save: user.save
   };
 }
@@ -158,6 +159,9 @@ function initialSave() {
     dealershipLevel: 1,
     ownedCars: [],
     staff: [],
+    staffAutomation: { procurement: true, service: true, sales: true, logistics: true, finance: true },
+    staffAutomationNextAt: {},
+    staffLog: [],
     activeInventoryId: null,
     activeVehicleData: null,
     carOwned: false,
@@ -235,7 +239,36 @@ function normalizeSave(input, previous) {
     }
   }
   if (Array.isArray(input.ownedCars)) next.ownedCars = input.ownedCars.slice(0, 100);
-  if (Array.isArray(input.staff)) next.staff = input.staff.slice(0, 30);
+  if (Array.isArray(input.staff)) next.staff = input.staff.slice(0, 30).map((employee, index) => ({
+    id: cleanText(employee?.id, 96, 'staff-' + index),
+    name: cleanText(employee?.name, 64, 'Сотрудник'),
+    department: ['procurement', 'service', 'sales', 'logistics', 'finance'].includes(employee?.department) ? employee.department : 'sales',
+    xp: Math.max(0, Math.min(100000, Number(employee?.xp) || 0)),
+    skill: Math.max(1, Math.min(3, Number(employee?.skill) || 1)),
+    isHead: employee?.isHead === true,
+    trait: cleanText(employee?.trait, 80, 'Универсальный специалист')
+  }));
+  const automation = input.staffAutomation && typeof input.staffAutomation === 'object' ? input.staffAutomation : {};
+  next.staffAutomation = {
+    procurement: automation.procurement !== false,
+    service: automation.service !== false,
+    sales: automation.sales !== false,
+    logistics: automation.logistics !== false,
+    finance: automation.finance !== false
+  };
+  if (Array.isArray(input.staffLog)) next.staffLog = input.staffLog.slice(0, 50).map(item => ({
+    id: cleanText(item?.id, 64),
+    at: Number(item?.at) || Date.now(),
+    type: cleanText(item?.type, 24),
+    text: cleanText(item?.text, 180),
+    amount: Math.max(0, Number(item?.amount) || 0),
+    profit: Number(item?.profit) || 0
+  }));
+  const nextAt = input.staffAutomationNextAt && typeof input.staffAutomationNextAt === 'object' ? input.staffAutomationNextAt : {};
+  next.staffAutomationNextAt = {};
+  for (const key of ['procurement', 'service', 'sales', 'logistics', 'finance']) {
+    next.staffAutomationNextAt[key] = Math.max(0, Number(nextAt[key]) || 0);
+  }
   return next;
 }
 
@@ -252,6 +285,193 @@ const auctionStock = [
 function roundMoney(value) {
   return Math.max(1000, Math.round(value / 1000) * 1000);
 }
+
+
+const staffVehicleStock = [
+  { id: 'golf-v', name: 'Volkswagen Golf V', category: 'Эконом', market: 92000, buy: 60000 },
+  { id: 'focus-3', name: 'Ford Focus III', category: 'Эконом', market: 125000, buy: 78000 },
+  { id: 'octavia-a7', name: 'Skoda Octavia A7', category: 'Эконом', market: 155000, buy: 98000 },
+  { id: 'passat-b7', name: 'Volkswagen Passat B7', category: 'Бизнес', market: 175000, buy: 112000 },
+  { id: 'bmw-e60', name: 'BMW 525i E60', category: 'Бизнес', market: 218000, buy: 145000 },
+  { id: 'mercedes-w212', name: 'Mercedes-Benz E-Class W212', category: 'Бизнес', market: 340000, buy: 235000 },
+  { id: 'bmw-m4', name: 'BMW M4 CS G82', category: 'Премиум', market: 1280000, buy: 920000 }
+];
+const staffDepartmentIds = ['procurement', 'service', 'sales', 'logistics', 'finance'];
+const staffExperienceLevel = xp => {
+  const thresholds = [0, 100, 260, 480, 760, 1100];
+  let level = 1;
+  for (let i = 1; i < thresholds.length; i++) if (Number(xp) >= thresholds[i]) level = i + 1;
+  return level;
+};
+function staffTeam(save, department) {
+  return (Array.isArray(save.staff) ? save.staff : []).filter(employee => employee.department === department);
+}
+function staffPower(team) {
+  if (!team.length) return 0;
+  return team.reduce((sum, employee) =>
+    sum + staffExperienceLevel(employee.xp) * 0.7 + Number(employee.skill || 1) * 0.45 + (employee.isHead ? 0.8 : 0), 0);
+}
+function addStaffLog(save, type, text, amount = 0, profit = 0) {
+  save.staffLog = Array.isArray(save.staffLog) ? save.staffLog : [];
+  save.staffLog.unshift({ id: randomUUID(), at: Date.now(), type, text, amount: Math.round(amount), profit: Math.round(profit) });
+  save.staffLog = save.staffLog.slice(0, 50);
+}
+function grantStaffXp(save, department, amount) {
+  for (const employee of staffTeam(save, department)) {
+    employee.xp = Math.min(100000, (Number(employee.xp) || 0) + Math.round(amount * (employee.isHead ? 1.2 : 1)));
+  }
+}
+function applyCompanyExperience(save, amount) {
+  save.companyXp = Math.max(0, Number(save.companyXp) || 0) + amount;
+  const thresholds = [0, 250, 650, 1250, 2050, 3100];
+  for (let level = 7; level <= 100; level++) thresholds.push(thresholds[thresholds.length - 1] + 1000 + (level - 7) * 60);
+  let level = 1;
+  for (let i = 1; i < thresholds.length; i++) if (save.companyXp >= thresholds[i]) level = i + 1;
+  save.companyLevel = level;
+  save.dealershipLevel = level;
+}
+function processStaffOperationsForUser(user) {
+  const save = user.save || (user.save = initialSave());
+  const staff = Array.isArray(save.staff) ? save.staff : [];
+  if (!staff.length) return false;
+  save.staffAutomation = save.staffAutomation || { procurement: true, service: true, sales: true, logistics: true, finance: true };
+  save.staffAutomationNextAt = save.staffAutomationNextAt || {};
+  save.staffLog = Array.isArray(save.staffLog) ? save.staffLog : [];
+  save.ownedCars = Array.isArray(save.ownedCars) ? save.ownedCars : [];
+  const now = Date.now();
+  let changed = false;
+  const teamCounts = Object.fromEntries(staffDepartmentIds.map(id => [id, staffTeam(save, id).length]));
+  const enabled = id => save.staffAutomation[id] !== false && teamCounts[id] > 0;
+  const capacity = Math.max(1, Math.min(100, Number(save.companyLevel) || 1));
+  const garageUsed = () => save.ownedCars.length + (save.carOwned && !save.carSold ? 1 : 0);
+  const due = (department, delay) => {
+    const next = Number(save.staffAutomationNextAt[department]) || 0;
+    if (now < next) return false;
+    save.staffAutomationNextAt[department] = now + delay;
+    changed = true;
+    return true;
+  };
+
+  // Procurement department scans the local wholesale network and buys vehicles with a repair margin.
+  if (enabled('procurement') && due('procurement', Math.max(45000, 115000 - teamCounts.procurement * 16000 - (staffTeam(save, 'procurement').some(e => e.isHead) ? 12000 : 0)))) {
+    if (garageUsed() < capacity) {
+      const team = staffTeam(save, 'procurement');
+      const power = staffPower(team);
+      const candidates = staffVehicleStock.map(vehicle => {
+        const condition = Math.round(54 + Math.min(20, power * 2.2) + Math.random() * 12);
+        const engine = Math.max(42, Math.min(90, condition - 3 + Math.round((Math.random() - .5) * 12)));
+        const body = Math.max(42, Math.min(92, condition + Math.round((Math.random() - .5) * 14)));
+        const discount = Math.min(.13, .04 + power * .012);
+        const purchasePrice = roundMoney(vehicle.buy * (1 - discount));
+        const estimatedRepair = roundMoney((100 - engine) * 400 + (100 - body) * 260);
+        const profitPotential = vehicle.market * .9 - purchasePrice - estimatedRepair;
+        return { vehicle, condition, engine, body, purchasePrice, estimatedRepair, profitPotential };
+      }).filter(item => item.purchasePrice + item.estimatedRepair <= Number(save.cash || 0) - Math.max(5000, Number(save.cash || 0) * .06))
+        .sort((a, b) => b.profitPotential / a.purchasePrice - a.profitPotential / b.purchasePrice);
+      if (candidates.length) {
+        const chosen = candidates[0];
+        const vehicle = chosen.vehicle;
+        const logisticsTeam = staffTeam(save, 'logistics');
+        const deliverySeconds = Math.max(12000, 45000 - logisticsTeam.length * 8000);
+        const car = {
+          id: vehicle.id + '-staff-' + randomUUID().slice(0, 8),
+          vehicleId: vehicle.id,
+          model: vehicle.name,
+          category: vehicle.category,
+          purchasePrice: chosen.purchasePrice,
+          fees: 0,
+          marketPrice: vehicle.market,
+          condition: chosen.condition,
+          engineCondition: chosen.engine,
+          bodyCondition: chosen.body,
+          estimatedRepair: chosen.estimatedRepair,
+          repairRequired: true,
+          source: 'staff-purchase',
+          staffManaged: true,
+          businessStatus: 'in-transit',
+          deliveredAt: now + deliverySeconds,
+          repairSpent: 0,
+          purchasedAt: new Date(now).toISOString()
+        };
+        save.cash -= chosen.purchasePrice;
+        save.ownedCars.push(car);
+        grantStaffXp(save, 'procurement', 18);
+        grantStaffXp(save, 'logistics', 8);
+        applyCompanyExperience(save, 12);
+        addStaffLog(save, 'purchase', 'Закупки приобрели ' + vehicle.name + ' за ' + roundMoney(chosen.purchasePrice) + ' ₽. Машина едет на площадку.', chosen.purchasePrice, 0);
+      } else if (garageUsed() >= capacity) {
+        addStaffLog(save, 'info', 'Закупки приостановлены: в автопарке нет свободного места.', 0, 0);
+      } else if (Number(save.cash || 0) < 50000) {
+        addStaffLog(save, 'info', 'Закупки ждут бюджет: на счёте недостаточно средств для выгодной машины.', 0, 0);
+      }
+    }
+  }
+
+  // Logistics receives the car at the player's dealership; mechanics then perform the mandatory work.
+  for (const car of save.ownedCars) {
+    if (car.staffManaged && car.businessStatus === 'in-transit' && Number(car.deliveredAt) <= now) {
+      car.businessStatus = 'needs-repair';
+      car.deliveredAt = 0;
+      addStaffLog(save, 'delivery', 'Логистика доставила ' + car.model + ' в автосалон.', 0, 0);
+      changed = true;
+    }
+  }
+
+  if (enabled('service') && due('service', Math.max(30000, 65000 - teamCounts.service * 10000))) {
+    const target = save.ownedCars.find(car => car.staffManaged && car.businessStatus === 'needs-repair');
+    if (target) {
+      const power = staffPower(staffTeam(save, 'service'));
+      const financeDiscount = enabled('finance') ? Math.min(.16, staffPower(staffTeam(save, 'finance')) * .018) : 0;
+      const repairCost = roundMoney((Number(target.estimatedRepair) || 12000) * (1 - Math.min(.28, power * .022) - financeDiscount));
+      if (Number(save.cash || 0) >= repairCost) {
+        save.cash -= repairCost;
+        target.repairSpent = repairCost;
+        target.estimatedRepair = 0;
+        target.repairRequired = false;
+        target.condition = 94;
+        target.engineCondition = 96;
+        target.bodyCondition = 92;
+        target.businessStatus = 'ready-for-sale';
+        target.repairedAt = new Date(now).toISOString();
+        target.readyAt = now;
+        grantStaffXp(save, 'service', 24);
+        grantStaffXp(save, 'finance', 10);
+        applyCompanyExperience(save, 10);
+        addStaffLog(save, 'repair', 'Механики восстановили ' + target.model + '. Ремонт обошёлся в ' + repairCost + ' ₽.', repairCost, 0);
+        changed = true;
+      } else {
+        addStaffLog(save, 'info', 'Механики ждут бюджет на ремонт ' + target.model + ': нужно ' + repairCost + ' ₽.', 0, 0);
+        changed = true;
+      }
+    }
+  }
+
+  if (enabled('sales') && due('sales', Math.max(45000, 80000 - teamCounts.sales * 10000))) {
+    const target = save.ownedCars.find(car => car.staffManaged && car.businessStatus === 'ready-for-sale' && now - (Number(car.readyAt) || now) >= 30000);
+    if (target) {
+      const power = staffPower(staffTeam(save, 'sales'));
+      const offerFactor = Math.min(.98, .88 + power * .015 + (enabled('finance') ? .015 : 0));
+      const salePrice = roundMoney(Number(target.marketPrice) * offerFactor);
+      const totalCost = Number(target.purchasePrice || 0) + Number(target.repairSpent || 0);
+      const profit = salePrice - totalCost;
+      save.cash += salePrice;
+      save.totalProfit = (Number(save.totalProfit) || 0) + profit;
+      save.sales = (Number(save.sales) || 0) + 1;
+      save.ownedCars = save.ownedCars.filter(car => car.id !== target.id);
+      grantStaffXp(save, 'sales', 28);
+      grantStaffXp(save, 'finance', 12);
+      applyCompanyExperience(save, 30);
+      addStaffLog(save, 'sale', 'Продажи реализовали ' + target.model + ' за ' + salePrice + ' ₽. ' + (profit >= 0 ? 'Прибыль: ' : 'Убыток: ') + Math.abs(profit) + ' ₽.', salePrice, profit);
+      changed = true;
+    }
+  }
+
+  if (changed) {
+    user.staffRevision = (Number(user.staffRevision) || 0) + 1;
+  }
+  return changed;
+}
+
 
 function newAuctionLot() {
   const vehicle = auctionStock[Math.floor(Math.random() * auctionStock.length)];
@@ -532,17 +752,44 @@ async function handleHttp(req, res) {
     const nextSave = normalizeSave(body.save, previousSave);
     const clientScrapyardRevision = Math.max(0, Number(body.save?.scrapyardRevision) || 0);
     const serverScrapyardRevision = Math.max(0, Number(user.scrapyardRevision) || 0);
+    const clientStaffRevision = Math.max(0, Number(body.save?.staffRevision) || 0);
+    const serverStaffRevision = Math.max(0, Number(user.staffRevision) || 0);
     if (clientScrapyardRevision < serverScrapyardRevision) {
-      // A stale browser tab must never erase a car awarded by the shared scrapyard auction.
       nextSave.cash = previousSave.cash;
       nextSave.ownedCars = previousSave.ownedCars;
       nextSave.companyXp = previousSave.companyXp;
       nextSave.companyLevel = previousSave.companyLevel;
       nextSave.dealershipLevel = previousSave.dealershipLevel;
     }
+    if (clientStaffRevision < serverStaffRevision) {
+      // Background staff jobs are server-owned; an older tab must not undo their purchases, repairs or sales.
+      for (const key of ['cash', 'ownedCars', 'totalProfit', 'sales', 'companyXp', 'companyLevel', 'dealershipLevel', 'staff', 'staffLog', 'staffAutomation', 'staffAutomationNextAt']) {
+        nextSave[key] = previousSave[key];
+      }
+    }
     user.save = nextSave;
     persist();
-    return sendJson(res, 200, { ok: true, savedAt: new Date().toISOString(), scrapyardRevision: serverScrapyardRevision });
+    return sendJson(res, 200, { ok: true, savedAt: new Date().toISOString(), scrapyardRevision: serverScrapyardRevision, staffRevision: serverStaffRevision });
+  }
+
+  if (req.method === 'GET' && url.pathname === '/staff/status') {
+    const user = authUser(req);
+    if (!user) return sendJson(res, 401, { error: 'Требуется вход в аккаунт.' });
+    if (processStaffOperationsForUser(user)) persist();
+    return sendJson(res, 200, { save: user.save || initialSave(), revision: Number(user.staffRevision) || 0 });
+  }
+
+  if (req.method === 'POST' && url.pathname === '/staff/automation') {
+    const user = authUser(req);
+    if (!user) return sendJson(res, 401, { error: 'Требуется вход в аккаунт.' });
+    let body;
+    try { body = await readJson(req); } catch { return sendJson(res, 400, { error: 'Некорректные настройки персонала.' }); }
+    user.save = user.save || initialSave();
+    const automation = body.automation && typeof body.automation === 'object' ? body.automation : {};
+    user.save.staffAutomation = Object.fromEntries(staffDepartmentIds.map(id => [id, automation[id] !== false]));
+    user.staffRevision = (Number(user.staffRevision) || 0) + 1;
+    persist();
+    return sendJson(res, 200, { ok: true, automation: user.save.staffAutomation, revision: user.staffRevision });
   }
 
   if (req.method === 'GET' && url.pathname === '/scrapyard/current') {
@@ -835,6 +1082,14 @@ const heartbeat = setInterval(() => {
   }
 }, 20000);
 
+const staffOperationsLoop = setInterval(() => {
+  let changed = false;
+  for (const user of store.users) {
+    if (processStaffOperationsForUser(user)) changed = true;
+  }
+  if (changed) persist();
+}, 10000);
+
 const scrapyardLoop = setInterval(() => {
   const lot = store.scrapyard;
   if (lot && lot.status === 'open' && lot.endsAt <= Date.now()) currentScrapyardLot();
@@ -862,6 +1117,7 @@ function shutdown() {
   clearInterval(heartbeat);
   clearInterval(auctionBotLoop);
   clearInterval(scrapyardLoop);
+  clearInterval(staffOperationsLoop);
   for (const ws of wss.clients) ws.close(1001, 'Server restarting');
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(1), 5000).unref();
