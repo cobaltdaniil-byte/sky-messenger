@@ -201,6 +201,7 @@ async function syncStaffOperations(){
       if(remote[key]!==undefined)state[key]=remote[key];
     }
     refreshCompanyLevel(false);
+    refreshStaffFleetDisplay();
     updateHud();
     try{localStorage.setItem(SAVE_KEY,JSON.stringify(savedState()));}catch{}
     return true;
@@ -269,6 +270,7 @@ function applyAccountSave(user){
     state.currentVehicle=marketCar;
   }
   updateDealershipBrand();
+  refreshStaffFleetDisplay();
   updateHud();
 }
 function acceptAccount(payload){
@@ -995,6 +997,31 @@ function spawnActiveVehicle(record,layout){
   marketCar=vehicle;state.currentVehicle=vehicle;
   return vehicle;
 }
+const staffFleetVisuals=new Map();
+function refreshStaffFleetDisplay(){
+  if(!accountProfile)return;
+  const layout=dealershipLayouts.find(item=>item.slot===Number(accountProfile?.dealershipSlot))||dealershipLayouts[0];
+  const roster=(state.ownedCars||[]).filter(car=>car.staffManaged&&car.businessStatus!=='in-transit').slice(0,12);
+  const visibleIds=new Set(roster.map(car=>car.id));
+  for(const [id,vehicle] of staffFleetVisuals){
+    if(!visibleIds.has(id)){
+      scene.remove(vehicle);
+      staffFleetVisuals.delete(id);
+    }
+  }
+  roster.forEach((car,index)=>{
+    let vehicle=staffFleetVisuals.get(car.id);
+    if(!vehicle){
+      const record=auctionCarRecord(car);
+      vehicle=makeCar({...record,id:'staff-stock-'+car.id});
+      scene.add(vehicle);
+      staffFleetVisuals.set(car.id,vehicle);
+    }
+    const parking=garageSlotWorld(index+1,layout,state.companyLevel||1);
+    vehicle.position.set(parking.x,.15,parking.z);
+    vehicle.visible=true;
+  });
+}
 const marketSlots=[
   {x:-115,z:99},{x:-108,z:99},{x:-101,z:99},
   {x:-43,z:99},{x:-36,z:99},{x:-29,z:99},
@@ -1403,7 +1430,8 @@ function openPersonnel(){
       await setStaffAutomation(department,next);
       render();
     });
-    root.querySelectorAll('[data-hire-staff]').forEach(button=>button.onclick=()=>{
+    root.querySelectorAll('[data-hire-staff]').forEach(button=>button.onclick=async()=>{
+      await syncStaffOperations();
       const candidate=candidates.find(item=>item.id===button.dataset.hireStaff);
       const select=root.querySelector('[data-candidate-department="'+candidate.id+'"]');
       const department=select?.value||candidate.department;
@@ -1415,7 +1443,8 @@ function openPersonnel(){
       state.staff.push({id:'employee-'+Date.now()+'-'+Math.floor(Math.random()*100000),name:candidate.name,department,xp:0,skill:candidate.skill,isHead:false,trait:candidate.trait});
       save();updateHud();showToast(candidate.name+' принят в отдел «'+departmentName(department)+'».');render();
     });
-    root.querySelectorAll('[data-train-staff]').forEach(button=>button.onclick=()=>{
+    root.querySelectorAll('[data-train-staff]').forEach(button=>button.onclick=async()=>{
+      await syncStaffOperations();
       const employee=state.staff.find(e=>e.id===button.dataset.trainStaff);
       if(!employee)return;
       const level=staffLevel(employee.xp),cost=7000+level*3500;
@@ -1426,7 +1455,8 @@ function openPersonnel(){
       showToast(employee.name+' прошёл обучение.'+(nextLevel>level?' Новый уровень квалификации: '+nextLevel+'.':''));
       render();
     });
-    root.querySelectorAll('[data-head-staff]').forEach(button=>button.onclick=()=>{
+    root.querySelectorAll('[data-head-staff]').forEach(button=>button.onclick=async()=>{
+      await syncStaffOperations();
       const employee=state.staff.find(e=>e.id===button.dataset.headStaff);
       if(!employee)return;
       if(employee.isHead){employee.isHead=false;save();render();showToast(employee.name+' больше не руководитель отдела.');return;}
@@ -1434,7 +1464,8 @@ function openPersonnel(){
       for(const colleague of state.staff)if(colleague.department===employee.department)colleague.isHead=false;
       employee.isHead=true;save();render();showToast(employee.name+' назначен руководителем отдела «'+departmentName(employee.department)+'».');
     });
-    root.querySelectorAll('[data-staff-department]').forEach(select=>select.onchange=()=>{
+    root.querySelectorAll('[data-staff-department]').forEach(select=>select.onchange=async()=>{
+      await syncStaffOperations();
       const employee=state.staff.find(e=>e.id===select.dataset.staffDepartment);
       if(!employee)return;
       if(state.staff.filter(e=>e.department===select.value).length>=4){showToast('В отделе максимум четыре сотрудника.');render();return;}
@@ -1760,7 +1791,7 @@ function activateOwnedCar(carId,close){
   if(state.carOwned&&!state.carSold){showToast('Сначала заверши сделку с текущим автомобилем.');return;}
   const owned=state.ownedCars.find(item=>item.id===carId);
   if(!owned){showToast('Автомобиль не найден в автопарке.');return;}
-  if(owned.staffManaged){owned.staffManaged=false;owned.businessStatus='player-managed';}
+  if(owned.staffManaged){owned.staffManaged=false;owned.businessStatus='player-managed';refreshStaffFleetDisplay();}
   const record=auctionCarRecord(owned);
   state.activeInventoryId=owned.id;
   state.activeVehicleData=record;
