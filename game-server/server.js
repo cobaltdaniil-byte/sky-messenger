@@ -359,7 +359,8 @@ function processStaffOperationsForUser(user) {
   }
   const enabled = id => save.staffAutomation[id] !== false && teamCounts[id] > 0;
   const capacity = Math.max(1, Math.min(100, Number(save.companyLevel) || 1));
-  const garageUsed = () => save.ownedCars.length + (save.carOwned && !save.carSold ? 1 : 0);
+  const activeAlreadyStored = () => !!save.activeInventoryId && save.ownedCars.some(car => car.id === save.activeInventoryId);
+  const garageUsed = () => save.ownedCars.length + (save.carOwned && !save.carSold && !activeAlreadyStored() ? 1 : 0);
   const due = (department, delay) => {
     const next = Number(save.staffAutomationNextAt[department]) || 0;
     if (now < next) return false;
@@ -382,7 +383,7 @@ function processStaffOperationsForUser(user) {
         const estimatedRepair = roundMoney((100 - engine) * 400 + (100 - body) * 260);
         const profitPotential = vehicle.market * .9 - purchasePrice - estimatedRepair;
         return { vehicle, condition, engine, body, purchasePrice, estimatedRepair, profitPotential };
-      }).filter(item => item.purchasePrice + item.estimatedRepair <= Number(save.cash || 0) - Math.max(5000, Number(save.cash || 0) * .06))
+      }).filter(item => item.purchasePrice <= Number(save.cash || 0) - Math.max(5000, Number(save.cash || 0) * .06))
         .sort((a, b) => b.profitPotential / a.purchasePrice - a.profitPotential / b.purchasePrice);
       if (candidates.length) {
         const chosen = candidates[0];
@@ -417,8 +418,8 @@ function processStaffOperationsForUser(user) {
         addStaffLog(save, 'purchase', 'Закупки приобрели ' + vehicle.name + ' за ' + roundMoney(chosen.purchasePrice) + ' ₽. Машина едет на площадку.', chosen.purchasePrice, 0);
       } else if (garageUsed() >= capacity) {
         addStaffLog(save, 'info', 'Закупки приостановлены: в автопарке нет свободного места.', 0, 0);
-      } else if (Number(save.cash || 0) < 50000) {
-        addStaffLog(save, 'info', 'Закупки ждут бюджет: на счёте недостаточно средств для выгодной машины.', 0, 0);
+      } else {
+        addStaffLog(save, 'info', 'Закупки пока не нашли подходящую машину в доступном бюджете. Проверим рынок ещё раз позже.', 0, 0);
       }
     }
   }
