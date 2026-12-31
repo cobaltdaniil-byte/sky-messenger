@@ -48,8 +48,7 @@ function applyCobaltAutogradProfile() {
   const match = store.users.find(user => {
     const username = String(user.username || '').trim().toLowerCase();
     const display = String(user.displayName || '').trim().toLocaleLowerCase('ru-RU');
-    const company = String(user.companyName || '').trim().toLocaleLowerCase('ru-RU');
-    return username === 'cobalt' || display === 'кобальт' || display === 'cobalt' || company === 'dfa' || company === 'dfa автосалон';
+    return username === 'cobalt' || display === 'кобальт' || display === 'cobalt';
   });
   if (!match) return;
   let changed = false;
