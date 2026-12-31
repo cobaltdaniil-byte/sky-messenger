@@ -1344,7 +1344,7 @@ function attachAnimatedCharacter(group,displayName='',withLabel=false){
     const bounds=new THREE.Box3().setFromObject(model);
     const size=bounds.getSize(new THREE.Vector3());
     const centre=bounds.getCenter(new THREE.Vector3());
-    const scale=1.78/Math.max(.1,size.y);
+    const scale=2.2/Math.max(.1,size.y); // Full-size game character, matched against real vehicle dimensions.
     model.scale.setScalar(scale);
     model.position.set(-centre.x*scale,-bounds.min.y*scale,-centre.z*scale);
     // Source model faces +Z; this game character faces -Z at yaw=0.
