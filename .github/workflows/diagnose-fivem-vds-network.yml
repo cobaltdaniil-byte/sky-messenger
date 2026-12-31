@@ -1,0 +1,85 @@
+name: Diagnose FiveM VDS network path
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/diagnose-fivem-vds-network.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: diagnose-fivem-vds-network
+  cancel-in-progress: false
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      VPS_HOST: "194.147.114.241"
+      VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT || '22' }}
+      VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+    steps:
+      - name: Validate credentials and install SSH client
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test -n "${VPS_ROOT_PASSWORD:-}" || {
+            echo "::error::VPS_ROOT_PASSWORD is not available."
+            exit 1
+          }
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+
+      - name: Verify pinned VDS host fingerprint
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$RUNNER_TEMP/known_hosts"
+          ACTUAL_FP="$(ssh-keygen -lf "$RUNNER_TEMP/known_hosts" -E sha256 | awk '{print $2}' | sort -u)"
+          test "$ACTUAL_FP" = "SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8"
+
+      - name: Inspect address assignment, route, and firewall without changes
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e ssh -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            "root@$VPS_HOST" 'bash -s' <<'REMOTE'
+          set +e
+          echo "===== ADDRESS ASSIGNMENT ====="
+          ip -br -4 addr show
+          echo "===== DEFAULT ROUTE ====="
+          ip -4 route
+          ip -4 route get 1.1.1.1
+          echo "===== PUBLIC EGRESS ADDRESS CHECK ====="
+          PUBLIC_IP="$(curl -4fsS --max-time 6 https://api.ipify.org 2>/dev/null || echo UNKNOWN)"
+          if [ "$PUBLIC_IP" = "194.147.114.241" ]; then
+            echo "PUBLIC_EGRESS_IP_MATCH=YES"
+          else
+            echo "PUBLIC_EGRESS_IP_MATCH=NO"
+            echo "PUBLIC_EGRESS_IP_VALUE=$PUBLIC_IP"
+          fi
+          echo "===== GAME SOCKET AND SERVICE ====="
+          systemctl is-active fivem-test-txadmin.service || true
+          ss -lntup 2>/dev/null | grep -E ':30120([[:space:]]|$)' | sed -E 's/users:\(\(.*$/users:([redacted])/' || true
+          echo "IPV6_BINDV6ONLY=$(cat /proc/sys/net/ipv6/bindv6only 2>/dev/null)"
+          echo "===== UFW ====="
+          ufw status numbered 2>/dev/null || true
+          echo "===== IPV4 INPUT CHAIN ====="
+          iptables -vnL INPUT --line-numbers 2>/dev/null | head -n 70 || true
+          echo "===== UFW USER INPUT CHAIN ====="
+          iptables -vnL ufw-user-input --line-numbers 2>/dev/null | head -n 50 || true
+          echo "===== NFTABLES INPUT RULES ====="
+          nft -a list ruleset 2>/dev/null | grep -B 3 -A 4 -Ei 'hook input|30120|drop|reject' | head -n 140 || true
+          echo "===== LOCAL GAME HTTP ENDPOINT ====="
+          curl -sS --max-time 4 -o /dev/null -w 'LOCAL_INFO_JSON_STATUS=%{http_code}\n' http://127.0.0.1:30120/info.json || true
+          echo "===== END READ-ONLY NETWORK CHECK ====="
+          REMOTE
