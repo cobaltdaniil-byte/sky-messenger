@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/meshopt_decoder.module.js';
+import { clone as cloneSkeleton } from 'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/utils/SkeletonUtils.js';
 
 const root = document.getElementById('game');
 const loading = document.getElementById('loading');
@@ -240,7 +241,6 @@ function applyAccountSave(user){
   accountProfile=user;
   state.scrapyardRevision=Math.max(0,Number(user.scrapyardRevision)||0);
   state.staffRevision=Math.max(0,Number(user.staffRevision)||0);
-  setPlayerNameplate(user.displayName||user.username||'Cobalt');
   Object.assign(state,user.save||{});
   if(!state.staffAutomation)state.staffAutomation={procurement:true,service:true,sales:true,logistics:true,finance:true};
   if(!state.staffAutomationNextAt)state.staffAutomationNextAt={};
@@ -655,13 +655,24 @@ function makeCityBus(color=0x3e7180,route='7'){
   box(bus,6.065,2.95,0,.08,.32,1.35,materials.dark);
   box(bus,6.12,2.96,0,.05,.18,1.08,labelTexture('МАРШРУТ '+route,'#152126','#f0d47a'),{cast:false});
   box(bus,-6.02,1.75,0,.06,1.9,2.12,windowMat,{cast:false});
+  const wheelPivots=[];
   for(const x of [-4.6,-1.65,3.9]){
     for(const side of [-1,1]){
-      const wheel=cylinder(bus,x,.55,side*1.19,.53,.28,rubber,20);wheel.rotation.z=Math.PI/2;
-      const hub=cylinder(bus,x,.55,side*1.35,.27,.3,rim,16);hub.rotation.z=Math.PI/2;
-      bus.userData.wheels=(bus.userData.wheels||[]).concat(wheel,hub);
+      const pivot=new THREE.Group();
+      pivot.position.set(x,.55,side*1.19);
+      // The axle runs across the bus width (Z). Rotate the tyre's local Y axle onto Z.
+      pivot.rotation.x=Math.PI/2;
+      bus.add(pivot);
+      const wheel=new THREE.Mesh(new THREE.CylinderGeometry(.53,.53,.28,28),rubber);
+      wheel.castShadow=true;pivot.add(wheel);
+      const hub=new THREE.Mesh(new THREE.CylinderGeometry(.27,.27,.305,24),rim);
+      hub.position.y=side*.16;hub.castShadow=true;pivot.add(hub);
+      const cap=new THREE.Mesh(new THREE.CylinderGeometry(.11,.11,.32,16),materials.dark);
+      cap.position.y=side*.17;pivot.add(cap);
+      wheelPivots.push(pivot);
     }
   }
+  bus.userData.wheelPivots=wheelPivots;
   for(const side of [-1,1]){
     const mirror=box(bus,5.35,2.85,side*1.48,.48,.12,.12,materials.dark);
     mirror.rotation.y=side*.16;
@@ -682,7 +693,7 @@ function updateCityTraffic(dt){
     if(item.direction>0&&item.x>158)item.x=-158;
     if(item.direction<0&&item.x<-158)item.x=158;
     item.mesh.position.x=item.x;
-    item.mesh.userData.wheels.forEach(w=>{w.rotation.y+=item.speed*dt*1.5;});
+    item.mesh.userData.wheelPivots.forEach(w=>w.rotateY(-item.speed*dt/(.53)));
   }
 }
 function dealershipGrowth(level){
@@ -896,6 +907,22 @@ function makeCar(def){
   };
   mountAsset(def.asset,g,{width:def.width*1.2,depth:def.length*1.2,rotationY:def.rotationY,castShadow:true}).then(model=>{
     if(!model)return;
+    // Repaint only the Golf body and roof materials; retain glass, chrome, lamps and interior.
+    if(String(def.baseId||def.id||'').includes('vw-golf-r-mk6')){
+      model.traverse(node=>{
+        if(!node.isMesh)return;
+        const list=Array.isArray(node.material)?node.material:[node.material];
+        const recoloured=list.map(material=>{
+          const materialName=String(material?.name||'').trim().toLowerCase();
+          if(materialName!=='paint'&&materialName!=='paint_roof')return material;
+          const clone=material.clone();
+          clone.color.setHex(materialName==='paint_roof'?0x202c36:0x35566f);
+          clone.metalness=.56;clone.roughness=.3;clone.needsUpdate=true;
+          return clone;
+        });
+        node.material=Array.isArray(node.material)?recoloured:recoloured[0];
+      });
+    }
     // Rotate complete wheel pivot groups, never individual rim/tyre meshes.
     // On the Golf GLB these are WHEEL_LF/RF/LR/RR with their axle on local X.
     const pivotPattern=/^wheel[_-]*(?:lf|rf|lr|rr|fl|fr|rl|front[_-]?left|front[_-]?right|rear[_-]?left|rear[_-]?right)$/i;
@@ -1122,6 +1149,58 @@ function makeHumanMesh(parent,geometry,material,x,y,z,sx=1,sy=1,sz=1){
   const mesh=new THREE.Mesh(geometry,material);
   mesh.position.set(x,y,z);mesh.scale.set(sx,sy,sz);mesh.castShadow=true;mesh.receiveShadow=true;parent.add(mesh);return mesh;
 }
+
+let characterGltfPromise=null;
+function getCharacterGltf(){
+  if(!characterGltfPromise){
+    const assetBase=new URL('./assets/',import.meta.url).href;
+    characterGltfPromise=gltfLoader.loadAsync(new URL('player-casual-man.glb',assetBase).href);
+  }
+  return characterGltfPromise;
+}
+function attachAnimatedCharacter(group,displayName='',withLabel=false){
+  const task=getCharacterGltf().then(gltf=>{
+    if(!group)return;
+    const model=cloneSkeleton(gltf.scene);
+    const bounds=new THREE.Box3().setFromObject(model);
+    const size=bounds.getSize(new THREE.Vector3());
+    const centre=bounds.getCenter(new THREE.Vector3());
+    const scale=1.78/Math.max(.1,size.y);
+    model.scale.setScalar(scale);
+    model.position.set(-centre.x*scale,-bounds.min.y*scale,-centre.z*scale);
+    // Source model faces +Z; this game character faces -Z at yaw=0.
+    model.rotation.y=Math.PI;
+    model.traverse(node=>{
+      if(node.isMesh){node.castShadow=true;node.receiveShadow=true;}
+    });
+    for(const child of [...group.children])group.remove(child);
+    group.add(model);
+    const mixer=new THREE.AnimationMixer(model);
+    const clipFor=(pattern)=>gltf.animations.find(clip=>pattern.test(clip.name));
+    const clips={
+      idle:clipFor(/man[_| ]idle/i),
+      walk:clipFor(/man[_| ]walk/i),
+      run:clipFor(/man[_| ]run/i)
+    };
+    const actions={};
+    for(const [name,clip] of Object.entries(clips)){
+      if(clip)actions[name]=mixer.clipAction(clip);
+    }
+    const start=actions.idle||actions.walk||actions.run;
+    if(start)start.play();
+    group.userData={
+      ...(group.userData||{}),
+      legs:[],arms:[],mixer,actions,currentAction:start===actions.walk?'walk':start===actions.run?'run':'idle',
+      modelReady:true,model
+    };
+    if(withLabel&&displayName){
+      const label=new THREE.Sprite(new THREE.SpriteMaterial({map:remoteNameTexture(displayName),transparent:true,depthWrite:false}));
+      label.position.y=2.15;label.scale.set(3.2,.72,1);group.add(label);group.userData.nameplate=label;
+    }
+  }).catch(error=>console.warn('Animated player model could not be loaded:',error));
+  pendingAssetLoads.push(task);
+}
+
 function createHumanoidRig(variant=0,displayName='',withLabel=false){
   const palette=humanPalettes[Math.abs(variant)%humanPalettes.length];
   const jacket=humanMaterial(palette.jacket),shirtMaterial=humanMaterial(palette.shirt),trousers=humanMaterial(palette.pants);
@@ -1178,11 +1257,25 @@ function createHumanoidRig(variant=0,displayName='',withLabel=false){
     label.position.y=2.75;label.scale.set(4.6,1,1);group.add(label);
   }
   group.userData={legs,arms,walkPhase:Math.random()*Math.PI*2,moving:false};
+  attachAnimatedCharacter(group,displayName,withLabel);
   return group;
 }
-function animateHumanoid(group,dt,moving){
-  if(!group?.userData?.legs)return;
+function animateHumanoid(group,dt,moving,running=false){
+  if(!group?.userData)return;
   const data=group.userData;
+  if(data.mixer&&data.modelReady){
+    const desired=moving?(running?'run':'walk'):'idle';
+    const next=data.actions?.[desired]||data.actions?.[moving?'walk':'idle']||data.actions?.run;
+    const current=data.actions?.[data.currentAction];
+    if(next&&next!==current){
+      next.reset().fadeIn(.2).play();
+      if(current)current.fadeOut(.2);
+      data.currentAction=desired;
+    }
+    data.mixer.update(dt);
+    return;
+  }
+  if(!data.legs?.length||!data.arms?.length)return;
   data.walkPhase+=dt*(moving?9:5);
   const swing=moving?Math.sin(data.walkPhase)*.48:0;
   data.legs[0].rotation.x=THREE.MathUtils.damp(data.legs[0].rotation.x,swing,10,dt);
@@ -2227,7 +2320,7 @@ function movePlayer(dt){
     if(!blocked){player.position.x=nx;player.position.z=nz;}
   }
   player.rotation.y=Math.atan2(-dx,-dz);
-  animateHumanoid(player,dt,true);
+  animateHumanoid(player,dt,true,!!(keys.ShiftLeft||keys.ShiftRight));
 }
 function moveCar(dt){
   const car=state.currentVehicle;if(!car)return;
