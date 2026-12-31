@@ -197,6 +197,7 @@ function applyAccountSave(user){
   customer.position.set(layout.x+7,.1,layout.spawnZ);
   const ownLaptop=markers.find(item=>item.type==='laptop'&&item.slot===layout.slot);
   const ownCustomer=markers.find(item=>item.type==='customer'&&item.slot===layout.slot);
+  if(ownLaptop)ownLaptop.position.set(layout.x+3.2,0,layout.z+(layout.side==='north'?3.75:-3.75));
   if(ownCustomer)ownCustomer.position.set(layout.x+7,0,layout.spawnZ);
   const ownedDef=carCatalogue.find(def=>def.id===state.ownedCarId);
   if(state.carOwned&&ownedDef){
@@ -805,6 +806,7 @@ function buyFirstCar(def,close){
   car.visible=true;car.userData.speed=0;
   const ownLayout=dealershipLayouts.find(item=>item.slot===Number(accountProfile?.dealershipSlot))||dealershipLayouts[0];
   car.position.set(ownLayout.x+5,.15,ownLayout.spawnZ+(ownLayout.side==='north'?2:-2));
+  player.position.set(ownLayout.x+2,.1,ownLayout.spawnZ);
   marketCar=car;state.currentVehicle=car;state.inVehicle=false;
   customer.visible=false;
   awardCompanyXp(15,true);
