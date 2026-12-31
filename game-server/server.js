@@ -161,6 +161,10 @@ function initialSave() {
     staff: [],
     staffProcurementBudgetPct: 70,
     staffTargetMarginPct: 30,
+    staffProcurementRecentModels: [],
+    serviceEmployeeSlots: 4,
+    serviceToolLevel: 1,
+    serviceLiftCount: 1,
     staffAutomation: { procurement: true, service: true, sales: true, logistics: true, finance: true },
     staffAutomationNextAt: {},
     staffAutoAssignedProcurement: false,
@@ -189,6 +193,12 @@ function normalizeSave(input, previous) {
   const marginPctInput = Number(input.staffTargetMarginPct ?? previous.staffTargetMarginPct ?? 30);
   next.staffProcurementBudgetPct = Number.isFinite(budgetPctInput) ? Math.round(Math.max(5, Math.min(100, budgetPctInput)) * 10) / 10 : 70;
   next.staffTargetMarginPct = Number.isFinite(marginPctInput) ? Math.round(Math.max(5, Math.min(150, marginPctInput)) * 10) / 10 : 30;
+  const serviceEmployeeSlots = Number(input.serviceEmployeeSlots ?? previous.serviceEmployeeSlots ?? 4);
+  const serviceToolLevel = Number(input.serviceToolLevel ?? previous.serviceToolLevel ?? 1);
+  const serviceLiftCount = Number(input.serviceLiftCount ?? previous.serviceLiftCount ?? 1);
+  next.serviceEmployeeSlots = Number.isFinite(serviceEmployeeSlots) ? Math.round(Math.max(4, Math.min(10, serviceEmployeeSlots)) / 2) * 2 : 4;
+  next.serviceToolLevel = Number.isFinite(serviceToolLevel) ? Math.round(Math.max(1, Math.min(5, serviceToolLevel))) : 1;
+  next.serviceLiftCount = Number.isFinite(serviceLiftCount) ? Math.round(Math.max(1, Math.min(4, serviceLiftCount))) : 1;
   const numeric = [
     'cash', 'reputation', 'sales', 'totalProfit', 'dealCost', 'companyXp',
     'companyLevel', 'dealershipLevel', 'carPrice', 'carCondition',
@@ -217,7 +227,8 @@ function normalizeSave(input, previous) {
     const allowedAssets = new Set([
       'vw-golf-r-mk6.glb', 'volkswagen-passat-b55.glb', 'bmw-m140i-f20.glb',
       'bmw-525i-e60.glb', 'mercedes-e-w212.glb', 'bmw-m4-g82.glb',
-      'sedan.glb', 'hatch.glb', 'truck.glb'
+      'audi-r8.glb','bugatti-chiron.glb','koenigsegg-jesko.glb','nissan-gtr-r35.glb',
+      'ford-mustang-2005.glb','dodge-charger.glb','sedan.glb','hatch.glb','truck.glb'
     ]);
     const asset = cleanText(raw.asset, 80);
     if (allowedAssets.has(asset)) {
@@ -247,6 +258,9 @@ function normalizeSave(input, previous) {
     }
   }
   if (Array.isArray(input.ownedCars)) next.ownedCars = input.ownedCars.slice(0, 100);
+  next.staffProcurementRecentModels = Array.isArray(input.staffProcurementRecentModels)
+    ? input.staffProcurementRecentModels.filter(id => typeof id === 'string').slice(-5)
+    : (Array.isArray(previous.staffProcurementRecentModels) ? previous.staffProcurementRecentModels.slice(-5) : []);
   if (Array.isArray(input.staff)) next.staff = input.staff.slice(0, 30).map((employee, index) => ({
     id: cleanText(employee?.id, 96, 'staff-' + index),
     name: cleanText(employee?.name, 64, 'Сотрудник'),
@@ -303,13 +317,18 @@ function roundMoney(value) {
 
 
 const staffVehicleStock = [
-  { id: 'golf-v', name: 'Volkswagen Golf V', category: 'Эконом', market: 92000, buy: 60000 },
-  { id: 'focus-3', name: 'Ford Focus III', category: 'Эконом', market: 125000, buy: 78000 },
-  { id: 'octavia-a7', name: 'Skoda Octavia A7', category: 'Эконом', market: 155000, buy: 98000 },
-  { id: 'passat-b7', name: 'Volkswagen Passat B7', category: 'Бизнес', market: 175000, buy: 112000 },
+  { id: 'golf-v', name: 'Volkswagen Golf R Mk6', category: 'Эконом', market: 92000, buy: 60000 },
+  { id: 'passat-b55', name: 'Volkswagen Passat B5.5', category: 'Эконом', market: 125000, buy: 78000 },
+  { id: 'bmw-m140i', name: 'BMW M140i F20', category: 'Бизнес', market: 260000, buy: 185000 },
   { id: 'bmw-e60', name: 'BMW 525i E60', category: 'Бизнес', market: 218000, buy: 145000 },
   { id: 'mercedes-w212', name: 'Mercedes-Benz E-Class W212', category: 'Бизнес', market: 340000, buy: 235000 },
-  { id: 'bmw-m4', name: 'BMW M4 CS G82', category: 'Премиум', market: 1280000, buy: 920000 }
+  { id: 'bmw-m4', name: 'BMW M4 CS G82', category: 'Премиум', market: 1280000, buy: 920000 },
+  { id: 'audi-r8', name: 'Audi R8 V10', category: 'Премиум', market: 2450000, buy: 1800000 },
+  { id: 'nissan-gtr-r35', name: 'Nissan GT-R R35', category: 'Премиум', market: 1300000, buy: 850000 },
+  { id: 'ford-mustang-gt', name: 'Ford Mustang GT', category: 'Бизнес', market: 640000, buy: 420000 },
+  { id: 'dodge-charger', name: 'Dodge Charger V8', category: 'Бизнес', market: 790000, buy: 520000 },
+  { id: 'bugatti-chiron', name: 'Bugatti Chiron Super Sport 300+', category: 'Гиперкар', market: 16500000, buy: 12000000 },
+  { id: 'koenigsegg-jesko', name: 'Koenigsegg Jesko Attack', category: 'Гиперкар', market: 34000000, buy: 25000000 }
 ];
 const staffDepartmentIds = ['procurement', 'service', 'sales', 'logistics', 'finance'];
 const staffExperienceLevel = xp => {
@@ -400,11 +419,74 @@ function completeStaffSale(save, car, salePrice, now) {
   return { amount, profit, totalCost, at: now };
 }
 function staffRouteArrivalAt(save, now) {
-  const routeStatuses = new Set(['in-transit', 'to-service', 'returning-to-showroom']);
+  const routeStatuses = new Set(['in-transit','to-service','moving-to-lift','returning-to-showroom']);
   const queued = (Array.isArray(save.ownedCars) ? save.ownedCars : []).filter(car =>
     car.staffManaged && routeStatuses.has(car.businessStatus)
   ).length;
   return now + 18000 * (queued + 1);
+}
+function ensureStaffParkingSlots(save) {
+  const cars = Array.isArray(save.ownedCars) ? save.ownedCars : [];
+  const occupied = new Set(save.carOwned && !save.carSold ? [0] : []);
+  let changed = false;
+  for (const car of cars) {
+    if (!car.staffManaged || !Number.isInteger(Number(car.parkingSlot)) || Number(car.parkingSlot) < 0) continue;
+    const slot = Number(car.parkingSlot);
+    if (!occupied.has(slot)) occupied.add(slot);
+    else { delete car.parkingSlot; changed = true; }
+  }
+  for (const car of cars) {
+    if (!car.staffManaged || (Number.isInteger(Number(car.parkingSlot)) && Number(car.parkingSlot) >= 0)) continue;
+    let slot = 0;
+    while (occupied.has(slot)) slot++;
+    car.parkingSlot = slot;
+    occupied.add(slot);
+    changed = true;
+  }
+  return changed;
+}
+function nextStaffParkingSlot(save) {
+  ensureStaffParkingSlots(save);
+  const occupied = new Set(save.carOwned && !save.carSold ? [0] : []);
+  for (const car of (Array.isArray(save.ownedCars) ? save.ownedCars : [])) {
+    if (car.staffManaged && Number.isInteger(Number(car.parkingSlot)) && Number(car.parkingSlot) >= 0) occupied.add(Number(car.parkingSlot));
+  }
+  let slot = 0;
+  while (occupied.has(slot)) slot++;
+  return slot;
+}
+function nextServiceQueueSlot(save) {
+  const used = new Set((Array.isArray(save.ownedCars) ? save.ownedCars : [])
+    .filter(car => car.staffManaged && ['to-service','service-queue'].includes(car.businessStatus))
+    .map(car => Number(car.serviceQueueSlot)).filter(Number.isInteger));
+  for (let slot = 0; slot < 8; slot++) if (!used.has(slot)) return slot;
+  return null;
+}
+function nextFreeServiceLift(save) {
+  const count = Math.max(1,Math.min(4,Number(save.serviceLiftCount)||1));
+  const used = new Set((Array.isArray(save.ownedCars) ? save.ownedCars : [])
+    .filter(car => car.staffManaged && ['to-service','moving-to-lift','in-service'].includes(car.businessStatus) && Number.isInteger(Number(car.serviceBaySlot)))
+    .map(car => Number(car.serviceBaySlot)));
+  for (let slot=0;slot<count;slot++) if (!used.has(slot)) return slot;
+  return null;
+}
+function promoteServiceQueue(save,now) {
+  let changed=false;
+  for (;;) {
+    const freeLift=nextFreeServiceLift(save);
+    if(freeLift===null)break;
+    const queued=(Array.isArray(save.ownedCars)?save.ownedCars:[])
+      .filter(car=>car.staffManaged&&car.businessStatus==='service-queue')
+      .sort((a,b)=>(Number(a.serviceQueueEnteredAt)||0)-(Number(b.serviceQueueEnteredAt)||0))[0];
+    if(!queued)break;
+    queued.businessStatus='moving-to-lift';
+    queued.serviceBaySlot=freeLift;
+    delete queued.serviceQueueSlot;
+    queued.serviceArrivalAt=now+18000;
+    addStaffLog(save,'service-queue',queued.model+' дождался свободного подъёмника. Выезжает из очереди к подъёмнику №'+(freeLift+1)+'.',0,0);
+    changed=true;
+  }
+  return changed;
 }
 function initializeStaffRouteFallbacks(save, now) {
   let queued = 0;
@@ -433,6 +515,7 @@ function initializeStaffRouteFallbacks(save, now) {
 function completeStaffPurchase(save, offer, purchasePrice, now) {
   const amount = roundMoney(purchasePrice);
   const routeArrivalAt = staffRouteArrivalAt(save, now);
+  const parkingSlot = nextStaffParkingSlot(save);
   const car = {
     id: offer.vehicleId + '-staff-' + randomUUID().slice(0, 8),
     vehicleId: offer.vehicleId,
@@ -448,6 +531,7 @@ function completeStaffPurchase(save, offer, purchasePrice, now) {
     repairRequired: true,
     source: 'staff-purchase',
     staffManaged: true,
+    parkingSlot,
     businessStatus: 'in-transit',
     deliveredAt: routeArrivalAt,
     deliveryFallbackAt: routeArrivalAt + 120000,
@@ -456,7 +540,9 @@ function completeStaffPurchase(save, offer, purchasePrice, now) {
   };
   save.cash -= amount;
   save.ownedCars.push(car);
-  grantStaffXp(save, 'procurement', 18);
+  const recent=Array.isArray(save.staffProcurementRecentModels)?save.staffProcurementRecentModels:[];
+  save.staffProcurementRecentModels=[...recent.filter(id=>id!==offer.vehicleId),offer.vehicleId].slice(-5);
+  grantStaffXp(save,'procurement',18);
   grantStaffXp(save, 'logistics', 8);
   applyCompanyExperience(save, 12);
   addStaffLog(save, 'purchase', 'Закупки приобрели ' + offer.model + ' за ' + amount + ' ₽. Машина едет на площадку.', amount, 0);
@@ -472,8 +558,7 @@ function processStaffOperationsForUser(user) {
   save.ownedCars = Array.isArray(save.ownedCars) ? save.ownedCars : [];
   ensureStaffInbox(save);
   const now = Date.now();
-  let changed = false;
-  if (initializeStaffRouteFallbacks(save, now)) changed = true;
+  let changed = ensureStaffParkingSlots(save);
   const teamCounts = Object.fromEntries(staffDepartmentIds.map(id => [id, staffTeam(save, id).length]));
   if (!save.staffAutoAssignedProcurement && staff.length) {
     save.staffAutoAssignedProcurement = true;
@@ -513,22 +598,26 @@ function processStaffOperationsForUser(user) {
     if (!pendingPurchase && garageUsed() < capacity) {
       const team = staffTeam(save, 'procurement');
       const power = staffPower(team);
-      const candidates = staffVehicleStock.map(vehicle => {
-        const condition = Math.round(54 + Math.min(20, power * 2.2) + Math.random() * 12);
-        const engine = Math.max(42, Math.min(90, condition - 3 + Math.round((Math.random() - .5) * 12)));
-        const body = Math.max(42, Math.min(92, condition + Math.round((Math.random() - .5) * 14)));
-        const discount = Math.min(.13, .04 + power * .012);
-        const purchasePrice = roundMoney(vehicle.buy * (1 - discount));
-        const estimatedRepair = roundMoney((100 - engine) * 400 + (100 - body) * 260);
-        const expectedSalePrice = roundMoney(vehicle.market * .9);
-        const totalCost = purchasePrice + estimatedRepair;
-        const profitPotential = expectedSalePrice - totalCost;
-        const marginPct = staffMarginPercent(expectedSalePrice, totalCost);
-        return { vehicle, condition, engine, body, purchasePrice, estimatedRepair, expectedSalePrice, profitPotential, marginPct };
-      }).filter(item => item.profitPotential > 0 && item.purchasePrice <= procurementBudget)
-        .sort((a, b) => b.marginPct - a.marginPct || (b.profitPotential / b.purchasePrice) - (a.profitPotential / a.purchasePrice));
-      if (candidates.length) {
-        const chosen = candidates[0];
+      const ownedModels=new Set(save.ownedCars.filter(car=>car.staffManaged&&car.vehicleId).map(car=>car.vehicleId));
+      const candidates=staffVehicleStock.map(vehicle=>{
+        const condition=Math.round(54+Math.min(20,power*2.2)+Math.random()*12);
+        const engine=Math.max(42,Math.min(90,condition-3+Math.round((Math.random()-.5)*12)));
+        const body=Math.max(42,Math.min(92,condition+Math.round((Math.random()-.5)*14)));
+        const discount=Math.min(.13,.04+power*.012);
+        const purchasePrice=roundMoney(vehicle.buy*(1-discount));
+        const estimatedRepair=roundMoney((100-engine)*400+(100-body)*260);
+        const expectedSalePrice=roundMoney(vehicle.market*.9);
+        const totalCost=purchasePrice+estimatedRepair;
+        const profitPotential=expectedSalePrice-totalCost;
+        const marginPct=staffMarginPercent(expectedSalePrice,totalCost);
+        return {vehicle,condition,engine,body,purchasePrice,estimatedRepair,expectedSalePrice,profitPotential,marginPct};
+      }).filter(item=>item.profitPotential>0&&item.purchasePrice<=procurementBudget&&!ownedModels.has(item.vehicle.id))
+        .sort((a,b)=>b.marginPct-a.marginPct||(b.profitPotential/b.purchasePrice)-(a.profitPotential/a.purchasePrice));
+      const recentModels=new Set((save.staffProcurementRecentModels||[]).slice(-5));
+      const freshCandidates=candidates.filter(item=>!recentModels.has(item.vehicle.id));
+      const rotationPool=(freshCandidates.length?freshCandidates:candidates).slice(0,Math.min(4,freshCandidates.length||candidates.length));
+      if(rotationPool.length){
+        const chosen=rotationPool[Math.floor(Math.random()*rotationPool.length)];
         const vehicle = chosen.vehicle;
         const offer = {
           vehicleId: vehicle.id,
@@ -571,83 +660,79 @@ function processStaffOperationsForUser(user) {
     }
   }
 
-  // Cars visibly leave the dealership, cross the boulevard and reach the service centre.
-  for (const car of save.ownedCars) {
-    if (car.staffManaged && car.businessStatus === 'in-transit' && Number(car.deliveryFallbackAt || car.deliveredAt) <= now) {
-      car.businessStatus = 'needs-repair';
-      car.deliveredAt = 0;
-      car.deliveryFallbackAt = 0;
-      addStaffLog(save, 'delivery', 'Логистика доставила ' + car.model + ' в автосалон. Автомобиль ожидает механиков.', 0, 0);
-      changed = true;
-    }
-    if (car.staffManaged && car.businessStatus === 'to-service' && Number(car.serviceFallbackAt || car.serviceArrivalAt) <= now) {
-      car.businessStatus = 'in-service';
-      car.serviceArrivalAt = 0;
-      car.serviceFallbackAt = 0;
-      car.serviceCompleteAt = now + 18000;
-      addStaffLog(save, 'service-arrival', car.model + ' прибыл в автосервис. Механики начали диагностику.', 0, 0);
-      changed = true;
-    }
-    if (car.staffManaged && car.businessStatus === 'returning-to-showroom' && Number(car.returnFallbackAt || car.returnAt) <= now) {
-      car.businessStatus = 'ready-for-sale';
-      car.returnAt = 0;
-      car.returnFallbackAt = 0;
-      car.readyAt = now;
-      addStaffLog(save, 'return', car.model + ' вернулся из автосервиса и выставлен на площадку для продажи.', 0, 0);
-      changed = true;
-    }
-  }
+  // Timed route completion used to teleport cars. Each route now changes
+  // state only after the client physically reaches its destination.
+  if(enabled('service')&&promoteServiceQueue(save,now))changed=true;
 
-  // Mechanics dispatch a car to the repair centre; the client animates the full trip.
-  if (enabled('service') && due('service', Math.max(20000, 45000 - teamCounts.service * 8000))) {
-    const target = save.ownedCars.find(car => car.staffManaged && car.businessStatus === 'needs-repair');
-    if (target) {
-      target.businessStatus = 'to-service';
-      target.serviceSlot = Number(user.dealershipSlot) || 1;
-      target.serviceArrivalAt = staffRouteArrivalAt(save, now);
-      target.serviceFallbackAt = target.serviceArrivalAt + 120000;
-      target.serviceCompleteAt = 0;
-      addStaffLog(save, 'service-departure', target.model + ' выехал из автосалона в автосервис на ремонт.', 0, 0);
-      grantStaffXp(save, 'service', 8);
-      changed = true;
-    }
-  }
-
-  // Repair is charged only after the car reaches the workshop.
-  const repairTarget = enabled('service')
-    ? save.ownedCars.find(car => car.staffManaged && car.businessStatus === 'in-service' && Number(car.serviceCompleteAt) <= now)
-    : null;
-  if (repairTarget) {
-    const power = staffPower(staffTeam(save, 'service'));
-    const financeDiscount = enabled('finance') ? Math.min(.16, staffPower(staffTeam(save, 'finance')) * .018) : 0;
-    const repairCost = roundMoney((Number(repairTarget.estimatedRepair) || 12000) * (1 - Math.min(.28, power * .022) - financeDiscount));
-    if (Number(save.cash || 0) >= repairCost) {
-      save.cash -= repairCost;
-      repairTarget.repairSpent = repairCost;
-      repairTarget.estimatedRepair = 0;
-      repairTarget.repairRequired = false;
-      repairTarget.condition = 94;
-      repairTarget.engineCondition = 96;
-      repairTarget.bodyCondition = 92;
-      repairTarget.businessStatus = 'returning-to-showroom';
-      repairTarget.serviceCompleteAt = 0;
-      repairTarget.returnAt = staffRouteArrivalAt(save, now);
-      repairTarget.returnFallbackAt = repairTarget.returnAt + 120000;
-      repairTarget.repairedAt = new Date(now).toISOString();
-      grantStaffXp(save, 'service', 24);
-      grantStaffXp(save, 'finance', 10);
-      applyCompanyExperience(save, 10);
-      addStaffLog(save, 'repair', 'Механики завершили ремонт ' + repairTarget.model + ' за ' + repairCost + ' ₽. Машина едет обратно в автосалон.', repairCost, 0);
-      changed = true;
-    } else {
-      repairTarget.serviceCompleteAt = now + 60000;
-      if (!repairTarget.repairBudgetWarningAt || now - Number(repairTarget.repairBudgetWarningAt) > 300000) {
-        repairTarget.repairBudgetWarningAt = now;
-        addStaffLog(save, 'info', 'Автомобиль в сервисе ожидает бюджет на ремонт ' + repairTarget.model + ': нужно ' + repairCost + ' ₽.', 0, 0);
+  // Assign a service lift if one is free; otherwise send the car to a
+  // numbered physical waiting bay. A full queue leaves it at the dealership.
+  if(enabled('service')&&due('service',Math.max(12000,35000-teamCounts.service*5500))){
+    const target=save.ownedCars.find(car=>car.staffManaged&&car.businessStatus==='needs-repair');
+    if(target){
+      const freeLift=nextFreeServiceLift(save);
+      const queueSlot=freeLift===null?nextServiceQueueSlot(save):null;
+      if(freeLift!==null||queueSlot!==null){
+        target.businessStatus='to-service';
+        target.serviceSlot=Number(user.dealershipSlot)||1;
+        if(freeLift!==null){target.serviceBaySlot=freeLift;delete target.serviceQueueSlot;}
+        else{delete target.serviceBaySlot;target.serviceQueueSlot=queueSlot;}
+        target.serviceArrivalAt=staffRouteArrivalAt(save,now);
+        target.serviceFallbackAt=target.serviceArrivalAt+480000;
+        target.serviceCompleteAt=0;
+        const tools=Number(save.serviceToolLevel)||1;
+        target.serviceWorkDuration=Math.max(7000,20000-(tools-1)*2200-teamCounts.service*800);
+        addStaffLog(save,'service-departure',target.model+(freeLift!==null
+          ?' выехал к свободному подъёмнику №'+(freeLift+1)+'.'
+          :' выехал в автосервис и занимает место №'+(queueSlot+1)+' в очереди.'),0,0);
+        grantStaffXp(save,'service',8);
+        changed=true;
       }
-      changed = true;
     }
   }
+
+  // Repair every car whose reserved lift has completed its work.
+  const servicePower=staffPower(staffTeam(save,'service'));
+  const tools=Number(save.serviceToolLevel)||1;
+  const lifts=Math.max(1,Math.min(4,Number(save.serviceLiftCount)||1));
+  const financeDiscount=enabled('finance')?Math.min(.16,staffPower(staffTeam(save,'finance'))*.018):0;
+  const repairTargets=enabled('service')
+    ?save.ownedCars.filter(car=>car.staffManaged&&car.businessStatus==='in-service'&&Number(car.serviceCompleteAt)<=now).slice(0,lifts)
+    :[];
+  for(const repairTarget of repairTargets){
+    const toolDiscount=Math.min(.24,Math.max(0,tools-1)*.06);
+    const teamDiscount=Math.min(.18,servicePower*.012);
+    const repairCost=roundMoney((Number(repairTarget.estimatedRepair)||12000)*(1-Math.min(.58,toolDiscount+teamDiscount+financeDiscount)));
+    if(Number(save.cash||0)>=repairCost){
+      save.cash-=repairCost;
+      repairTarget.repairSpent=repairCost;
+      repairTarget.estimatedRepair=0;
+      repairTarget.repairRequired=false;
+      const quality=Math.min(99,92+tools+Math.floor(servicePower/2));
+      repairTarget.condition=quality;
+      repairTarget.engineCondition=Math.min(100,quality+2);
+      repairTarget.bodyCondition=Math.max(90,quality-1);
+      repairTarget.businessStatus='returning-to-showroom';
+      repairTarget.serviceCompleteAt=0;
+      repairTarget.returnAt=staffRouteArrivalAt(save,now);
+      repairTarget.returnFallbackAt=repairTarget.returnAt+480000;
+      delete repairTarget.serviceBaySlot;
+      delete repairTarget.serviceQueueSlot;
+      repairTarget.repairedAt=new Date(now).toISOString();
+      grantStaffXp(save,'service',24);
+      grantStaffXp(save,'finance',10);
+      applyCompanyExperience(save,10);
+      addStaffLog(save,'repair','Механики завершили ремонт '+repairTarget.model+' за '+repairCost+' ₽. Машина возвращается в автосалон.',repairCost,0);
+      changed=true;
+    }else{
+      repairTarget.serviceCompleteAt=now+60000;
+      if(!repairTarget.repairBudgetWarningAt||now-Number(repairTarget.repairBudgetWarningAt)>300000){
+        repairTarget.repairBudgetWarningAt=now;
+        addStaffLog(save,'info','Автомобиль в сервисе ожидает бюджет на ремонт '+repairTarget.model+': нужно '+repairCost+' ₽.',0,0);
+      }
+      changed=true;
+    }
+  }
+  if(enabled('service')&&promoteServiceQueue(save,now))changed=true;
 
   if (enabled('sales') && due('sales', Math.max(30000, 55000 - teamCounts.sales * 9000))) {
     const pendingSaleCars = new Set(save.staffInbox.filter(thread => thread.kind === 'sale' && thread.status === 'pending').map(thread => thread.offer?.carId));
@@ -986,7 +1071,7 @@ async function handleHttp(req, res) {
     }
     if (clientStaffRevision < serverStaffRevision) {
       // Background staff jobs are server-owned; an older tab must not undo their purchases, repairs or sales.
-      for (const key of ['cash', 'ownedCars', 'totalProfit', 'sales', 'companyXp', 'companyLevel', 'dealershipLevel', 'staff', 'staffLog', 'staffInbox', 'staffAutomation', 'staffAutomationNextAt', 'staffAutoAssignedProcurement', 'staffProcurementBudgetPct', 'staffTargetMarginPct']) {
+      for (const key of ['cash', 'ownedCars', 'totalProfit', 'sales', 'companyXp', 'companyLevel', 'dealershipLevel', 'staff', 'staffLog', 'staffInbox', 'staffAutomation', 'staffAutomationNextAt', 'staffAutoAssignedProcurement', 'staffProcurementBudgetPct', 'staffTargetMarginPct', 'staffProcurementRecentModels', 'serviceEmployeeSlots', 'serviceToolLevel', 'serviceLiftCount']) {
         nextSave[key] = previousSave[key];
       }
     }
@@ -1042,6 +1127,34 @@ async function handleHttp(req, res) {
     });
   }
 
+  if (req.method === 'POST' && url.pathname === '/staff/service-upgrade') {
+    const user=authUser(req);
+    if(!user)return sendJson(res,401,{error:'Требуется вход в аккаунт.'});
+    let body;
+    try{body=await readJson(req);}catch{return sendJson(res,400,{error:'Некорректное улучшение автосервиса.'});}
+    user.save=user.save||initialSave();
+    const save=user.save,type=cleanText(body.type,24);
+    const upgrades={
+      staff:{key:'serviceEmployeeSlots',start:4,max:10,step:2,baseCost:85000,title:'Места для механиков'},
+      tools:{key:'serviceToolLevel',start:1,max:5,step:1,baseCost:65000,title:'Профессиональный инструмент'},
+      lifts:{key:'serviceLiftCount',start:1,max:4,step:1,baseCost:125000,title:'Автоподъёмники'}
+    };
+    const upgrade=upgrades[type];
+    if(!upgrade)return sendJson(res,400,{error:'Неизвестный тип улучшения.'});
+    const current=Number(save[upgrade.key])||upgrade.start;
+    if(current>=upgrade.max)return sendJson(res,409,{error:'Достигнут максимальный уровень.'});
+    const cost=roundMoney(upgrade.baseCost*(1+(current-upgrade.start)/upgrade.step));
+    if(Number(save.cash||0)<cost)return sendJson(res,400,{error:'Не хватает денег. Нужно '+cost+' ₽.'});
+    save.cash-=cost;
+    save[upgrade.key]=Math.min(upgrade.max,current+upgrade.step);
+    addStaffLog(save,'service-upgrade',upgrade.title+': теперь '+save[upgrade.key]+'. Потрачено '+cost+' ₽.',cost,0);
+    user.staffRevision=(Number(user.staffRevision)||0)+1;
+    persist();
+    return sendJson(res,200,{ok:true,cost,cash:save.cash,
+      service:{serviceEmployeeSlots:save.serviceEmployeeSlots||4,serviceToolLevel:save.serviceToolLevel||1,serviceLiftCount:save.serviceLiftCount||1},
+      save,revision:user.staffRevision});
+  }
+
   if (req.method === 'POST' && url.pathname === '/staff/vehicle-arrived') {
     const user = authUser(req);
     if (!user) return sendJson(res, 401, { error: 'Требуется вход в аккаунт.' });
@@ -1049,7 +1162,7 @@ async function handleHttp(req, res) {
     try { body = await readJson(req); } catch { return sendJson(res, 400, { error: 'Некорректное подтверждение маршрута.' }); }
     const carId = cleanText(body.carId, 96);
     const expectedStatus = cleanText(body.expectedStatus, 40);
-    if (!carId || !['in-transit', 'to-service', 'returning-to-showroom'].includes(expectedStatus)) {
+    if (!carId || !['in-transit', 'to-service', 'moving-to-lift', 'returning-to-showroom'].includes(expectedStatus)) {
       return sendJson(res, 400, { error: 'Не удалось определить автомобиль или этап маршрута.' });
     }
     user.save = user.save || initialSave();
@@ -1067,13 +1180,29 @@ async function handleHttp(req, res) {
       car.deliveryFallbackAt = 0;
       addStaffLog(user.save, 'delivery', 'Логистика физически доставила ' + car.model + ' на площадку автосалона. Автомобиль ожидает механиков.', 0, 0);
     } else if (expectedStatus === 'to-service') {
-      car.businessStatus = 'in-service';
-      car.serviceArrivalAt = 0;
-      car.serviceFallbackAt = 0;
-      car.serviceCompleteAt = now + 18000;
-      addStaffLog(user.save, 'service-arrival', car.model + ' физически прибыл в автосервис. Механики начали диагностику.', 0, 0);
+      car.serviceArrivalAt=0;
+      car.serviceFallbackAt=0;
+      if(Number.isInteger(Number(car.serviceBaySlot))){
+        car.businessStatus='in-service';
+        car.serviceCompleteAt=now+Math.max(7000,Number(car.serviceWorkDuration)||18000);
+        addStaffLog(user.save,'service-arrival',car.model+' заехал на подъёмник №'+(Number(car.serviceBaySlot)+1)+'. Ремонт начался.',0,0);
+      }else{
+        car.businessStatus='service-queue';
+        car.serviceQueueEnteredAt=now;
+        car.serviceCompleteAt=0;
+        addStaffLog(user.save,'service-queue',car.model+' прибыл в автосервис и встал в очередь на свободный подъёмник.',0,0);
+      }
+    } else if(expectedStatus==='moving-to-lift'){
+      car.businessStatus='in-service';
+      car.serviceArrivalAt=0;
+      car.serviceFallbackAt=0;
+      car.serviceCompleteAt=now+Math.max(7000,Number(car.serviceWorkDuration)||18000);
+      delete car.serviceQueueSlot;
+      addStaffLog(user.save,'service-arrival',car.model+' заехал на подъёмник №'+(Number(car.serviceBaySlot)+1)+'. Ремонт начался.',0,0);
     } else {
       car.businessStatus = 'ready-for-sale';
+      delete car.serviceBaySlot;
+      delete car.serviceQueueSlot;
       car.returnAt = 0;
       car.returnFallbackAt = 0;
       car.readyAt = now;
