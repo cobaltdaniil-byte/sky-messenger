@@ -229,4 +229,29 @@ jobs:
           curl --noproxy '*' -4 -fsSL --max-time 25 https://panel.cobaltinc.ru/game/ -o "$RUNNER_TEMP/auto-empire-public.html"
           grep -q 'Перекуп: Автоимперия' "$RUNNER_TEMP/auto-empire-public.html"
           curl --noproxy '*' -4 -fsSL --max-time 25 https://panel.cobaltinc.ru/game/main.js -o /dev/null
+          assets=(
+            dealership.glb workshop.glb market.glb scrapyard.glb
+            bus-stop.glb streetlight.glb tree.glb shrubs.glb
+            sedan.glb hatch.glb truck.glb
+            volkswagen-passat-b55.glb bmw-m140i-f20.glb
+            vw-golf-r-mk6.part01.glb vw-golf-r-mk6.part02.glb
+            vw-golf-r-mk6.part03.glb vw-golf-r-mk6.part04.glb
+            vw-golf-r-mk6.part05.glb vw-golf-r-mk6.part06.glb
+            bmw-525i-e60.part01.glb bmw-525i-e60.part02.glb
+            bmw-525i-e60.part03.glb bmw-525i-e60.part04.glb
+            bmw-525i-e60.part05.glb
+            mercedes-e-w212.part01.glb mercedes-e-w212.part02.glb
+            mercedes-e-w212.part03.glb mercedes-e-w212.part04.glb
+            mercedes-e-w212.part05.glb mercedes-e-w212.part06.glb
+            mercedes-e-w212.part07.glb mercedes-e-w212.part08.glb
+            mercedes-e-w212.part09.glb mercedes-e-w212.part10.glb
+            bmw-m4-g82.part01.glb bmw-m4-g82.part02.glb
+            bmw-m4-g82.part03.glb bmw-m4-g82.part04.glb
+            bmw-m4-g82.part05.glb bmw-m4-g82.part06.glb
+            bmw-m4-g82.part07.glb
+          )
+          for asset in "${assets[@]}"; do
+            curl --noproxy '*' -4 -fsSL --max-time 25 "https://panel.cobaltinc.ru/game/assets/$asset" -o /dev/null
+            echo "AUTO_EMPIRE_PUBLIC_ASSET_OK=$asset"
+          done
           echo "AUTO_EMPIRE_PUBLIC_HTTPS_CHECK=ok"
