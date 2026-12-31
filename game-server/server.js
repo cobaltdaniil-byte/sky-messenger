@@ -57,8 +57,8 @@ function applyCobaltAutogradProfile() {
   if (match.companyTag !== 'DFA') { match.companyTag = 'DFA'; changed = true; }
   if (!match.save || typeof match.save !== 'object') { match.save = initialSave(); changed = true; }
   if (Number(match.save.companyXp || 0) < 3100) { match.save.companyXp = 3100; changed = true; }
-  if (Number(match.save.companyLevel || 0) !== 6) { match.save.companyLevel = 6; changed = true; }
-  if (Number(match.save.dealershipLevel || 0) !== 6) { match.save.dealershipLevel = 6; changed = true; }
+  if (Number(match.save.companyLevel || 0) < 6) { match.save.companyLevel = 6; changed = true; }
+  if (Number(match.save.dealershipLevel || 0) < 6) { match.save.dealershipLevel = 6; changed = true; }
   if (changed) {
     persist();
     process.stdout.write('AUTO_EMPIRE_COBALT_PROFILE=updated\n');
