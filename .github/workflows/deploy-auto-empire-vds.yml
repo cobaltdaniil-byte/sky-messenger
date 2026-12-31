@@ -4,6 +4,7 @@ on:
     branches: [game/auto-empire]
     paths:
       - "game/auto-empire/**"
+      - "game-assets/auto-empire/**"
       - ".github/workflows/deploy-auto-empire-vds.yml"
 permissions:
   contents: read
@@ -52,10 +53,25 @@ jobs:
             exit 1
           fi
           echo "Pinned VDS host fingerprint verified."
-      - name: Package the browser game
+      - name: Decode bundled GLB models and package the browser game
         shell: bash
         run: |
           set -Eeuo pipefail
+          mkdir -p game/auto-empire/assets
+          for source in game-assets/auto-empire/*.glb.b64; do
+            test -s "$source"
+            filename="$(basename "$source" .b64)"
+            target="game/auto-empire/assets/$filename"
+            base64 --decode "$source" > "$target"
+            test "$(head -c 4 "$target")" = "glTF"
+            echo "ASSET_READY=$filename ($(stat -c %s "$target") bytes)"
+          done
+          for asset in dealership.glb workshop.glb market.glb scrapyard.glb bus-stop.glb streetlight.glb tree.glb shrubs.glb sedan.glb hatch.glb truck.glb; do
+            test -s "game/auto-empire/assets/$asset" || {
+              echo "::error::Missing decoded game asset: $asset"
+              exit 1
+            }
+          done
           tar -C game/auto-empire -czf "$RUNNER_TEMP/auto-empire-game.tar.gz" .
       - name: Upload the isolated game archive
         shell: bash
