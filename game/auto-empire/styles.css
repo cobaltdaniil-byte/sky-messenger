@@ -30,3 +30,7 @@
 .level-block{display:flex;flex-direction:column;gap:4px;width:144px;min-width:120px}.level-block>small{font-size:8px;letter-spacing:.1em;color:#9eafaa;font-weight:800}.level-block>strong{font-size:10px;line-height:1.35;color:#eaf1e9;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.level-track{height:4px;border-radius:20px;overflow:hidden;background:#ffffff20}.level-track i{display:block;width:0;height:100%;background:var(--lime);transition:width .35s ease}.level-block>small:last-child{font-size:8px;letter-spacing:.04em}
 @media(max-width:900px){.level-block{width:112px;min-width:98px}.level-block>strong{font-size:9px}}
 @media(max-width:700px){.level-block{width:100px;min-width:92px}.level-block>small{font-size:7px}.level-block>strong{font-size:8px}.hud-top{gap:7px}}
+
+.garage-button{pointer-events:auto;display:flex;align-items:center;gap:7px;white-space:nowrap;border:1px solid #c8ed7860;border-radius:10px;padding:9px 11px;background:#c8ed7814;color:#eaf2e6;font:800 9px Manrope;letter-spacing:.08em;cursor:pointer;transition:background .18s,border-color .18s}.garage-button:hover{background:#c8ed7828;border-color:#c8ed78}.garage-button span{display:grid;place-items:center;min-width:19px;height:19px;padding:0 4px;border-radius:6px;background:var(--lime);color:#18221a;font-size:10px;letter-spacing:0}
+@media(max-width:900px){.garage-button{padding:7px 8px;font-size:8px;gap:5px}}
+@media(max-width:700px){.garage-button{padding:7px 6px;font-size:7px}.garage-button span{min-width:16px;height:16px}.level-block{width:93px;min-width:88px}}
