@@ -70,7 +70,7 @@ jobs:
             echo "UFW is unavailable; refusing to bind txAdmin to all interfaces."
             exit 61
           fi
-          UFW_STATUS="$(ufw status)"
+          UFW_STATUS="$(ufw status verbose)"
           printf '%s\n' "$UFW_STATUS" | grep -q '^Status: active' || {
             echo "UFW is not active; refusing to expose the txAdmin listener."
             exit 62
