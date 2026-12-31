@@ -1077,7 +1077,17 @@ const carCatalogue = [
   {id:'hot-hatchback',category:'Бизнес',name:'Hot Hatchback',year:'Спортивный хэтчбек',body:'Хэтчбек · Turbo',mileage:'63 000 км',price:190000,resale:295000,condition:79,engine:82,bodyCondition:78,asset:'hot-hatchback.glb',rotationY:Math.PI,width:2.10,length:4.22,wheelAxis:'x'},
   {id:'wedge-supercar',category:'Гиперкар',name:'Wedge Supercar',year:'Среднемоторный суперкар',body:'Купе · V8',mileage:'8 200 км',price:4800000,resale:7000000,condition:96,engine:98,bodyCondition:95,asset:'wedge-supercar.glb',rotationY:Math.PI,width:2.15,length:4.46,wheelAxis:'x'},
   {id:'electric-hypercar',category:'Гиперкар',name:'Electric Hypercar',year:'Электрический гиперкар',body:'Купе · Electric AWD',mileage:'4 800 км',price:8500000,resale:12000000,condition:98,engine:99,bodyCondition:98,asset:'electric-hypercar.glb',rotationY:Math.PI,width:2.15,length:4.44,wheelAxis:'x'},
-  {id:'american-v8-supercar',category:'Гиперкар',name:'American V8 Supercar',year:'Трековый суперкар',body:'Купе · V8',mileage:'12 000 км',price:4000000,resale:6000000,condition:95,engine:97,bodyCondition:94,asset:'american-v8-supercar.glb',rotationY:Math.PI,width:2.11,length:4.87,wheelAxis:'x'}
+  {id:'american-v8-supercar',category:'Гиперкар',name:'American V8 Supercar',year:'Трековый суперкар',body:'Купе · V8',mileage:'12 000 км',price:4000000,resale:6000000,condition:95,engine:97,bodyCondition:94,asset:'american-v8-supercar.glb',rotationY:Math.PI,width:2.11,length:4.87,wheelAxis:'x'},
+  {id:'luxury-limousine',category:'Премиум',name:'Luxury Limousine',year:'Coach-door limousine',body:'Лимузин · V8',mileage:'44 000 км',price:1650000,resale:2400000,condition:91,engine:94,bodyCondition:89,asset:'luxury-limousine.glb',rotationY:Math.PI,width:2.30,length:5.49},
+  {id:'retro-city-car',category:'Эконом',name:'Retro City Car',year:'Компактный ретро-хэтчбек',body:'Хэтчбек · городской',mileage:'118 000 км',price:52000,resale:85000,condition:65,engine:69,bodyCondition:62,asset:'retro-city-car.glb',rotationY:Math.PI,width:1.93,length:3.59},
+  {id:'electric-fastback',category:'Бизнес',name:'Electric Fastback',year:'Электрический фастбек',body:'Седан · Electric',mileage:'31 000 км',price:490000,resale:720000,condition:87,engine:91,bodyCondition:85,asset:'electric-fastback.glb',rotationY:Math.PI,width:2.10,length:4.60},
+  {id:'mid-engine-supercar',category:'Гиперкар',name:'Mid-Engine Supercar',year:'Среднемоторный суперкар',body:'Купе · V8',mileage:'9 500 км',price:4400000,resale:6500000,condition:96,engine:98,bodyCondition:95,asset:'mid-engine-supercar.glb',rotationY:Math.PI,width:2.15,length:4.46},
+  {id:'gt-race-supercar',category:'Гиперкар',name:'GT Race Supercar',year:'Гоночный GT',body:'Купе · Track',mileage:'5 700 км',price:4900000,resale:7200000,condition:97,engine:98,bodyCondition:96,asset:'gt-race-supercar.glb',rotationY:Math.PI,width:2.15,length:4.61},
+  {id:'electric-super-gt',category:'Премиум',name:'Electric Super GT',year:'Электрический GT',body:'Фастбек · Electric AWD',mileage:'14 000 км',price:1900000,resale:2800000,condition:94,engine:97,bodyCondition:93,asset:'electric-super-gt.glb',rotationY:Math.PI,width:2.10,length:4.65},
+  {id:'v12-grand-tourer',category:'Премиум',name:'V12 Grand Tourer',year:'Длиннокапотное купе',body:'Купе · V12',mileage:'21 000 км',price:2250000,resale:3300000,condition:93,engine:96,bodyCondition:92,asset:'v12-grand-tourer.glb',rotationY:Math.PI,width:2.08,length:4.78},
+  {id:'front-engine-track-supercar',category:'Гиперкар',name:'Front-Engine Track Supercar',year:'Трековый суперкар',body:'Купе · V8',mileage:'7 200 км',price:3900000,resale:5800000,condition:96,engine:98,bodyCondition:95,asset:'front-engine-track-supercar.glb',rotationY:Math.PI,width:2.08,length:4.81},
+  {id:'four-door-super-saloon',category:'Премиум',name:'Four-Door Super Saloon',year:'Спортивный суперседан',body:'Седан · V8',mileage:'26 000 км',price:1300000,resale:1950000,condition:91,engine:94,bodyCondition:90,asset:'four-door-super-saloon.glb',rotationY:Math.PI,width:2.10,length:4.81},
+  {id:'super-suv',category:'Премиум',name:'Super SUV',year:'Высокопроизводительный SUV',body:'SUV · V8 AWD',mileage:'19 000 км',price:1700000,resale:2500000,condition:92,engine:95,bodyCondition:91,asset:'super-suv.glb',rotationY:Math.PI,width:2.35,length:4.96}
 ];
 function makeCar(def){
   const g=new THREE.Group();
@@ -1159,7 +1169,17 @@ const auctionVehicleModels={
   'hot-hatchback':{asset:'hot-hatchback.glb',baseId:'hot-hatchback',width:2.10,length:4.22,rotationY:Math.PI,wheelAxis:'x'},
   'wedge-supercar':{asset:'wedge-supercar.glb',baseId:'wedge-supercar',width:2.15,length:4.46,rotationY:Math.PI,wheelAxis:'x'},
   'electric-hypercar':{asset:'electric-hypercar.glb',baseId:'electric-hypercar',width:2.15,length:4.44,rotationY:Math.PI,wheelAxis:'x'},
-  'american-v8-supercar':{asset:'american-v8-supercar.glb',baseId:'american-v8-supercar',width:2.11,length:4.87,rotationY:Math.PI,wheelAxis:'x'}
+  'american-v8-supercar':{asset:'american-v8-supercar.glb',baseId:'american-v8-supercar',width:2.11,length:4.87,rotationY:Math.PI,wheelAxis:'x'},
+  'luxury-limousine':{asset:'luxury-limousine.glb',baseId:'luxury-limousine',width:2.30,length:5.49,rotationY:Math.PI},
+  'retro-city-car':{asset:'retro-city-car.glb',baseId:'retro-city-car',width:1.93,length:3.59,rotationY:Math.PI},
+  'electric-fastback':{asset:'electric-fastback.glb',baseId:'electric-fastback',width:2.10,length:4.60,rotationY:Math.PI},
+  'mid-engine-supercar':{asset:'mid-engine-supercar.glb',baseId:'mid-engine-supercar',width:2.15,length:4.46,rotationY:Math.PI},
+  'gt-race-supercar':{asset:'gt-race-supercar.glb',baseId:'gt-race-supercar',width:2.15,length:4.61,rotationY:Math.PI},
+  'electric-super-gt':{asset:'electric-super-gt.glb',baseId:'electric-super-gt',width:2.10,length:4.65,rotationY:Math.PI},
+  'v12-grand-tourer':{asset:'v12-grand-tourer.glb',baseId:'v12-grand-tourer',width:2.08,length:4.78,rotationY:Math.PI},
+  'front-engine-track-supercar':{asset:'front-engine-track-supercar.glb',baseId:'front-engine-track-supercar',width:2.08,length:4.81,rotationY:Math.PI},
+  'four-door-super-saloon':{asset:'four-door-super-saloon.glb',baseId:'four-door-super-saloon',width:2.10,length:4.81,rotationY:Math.PI},
+  'super-suv':{asset:'super-suv.glb',baseId:'super-suv',width:2.35,length:4.96,rotationY:Math.PI}
 };
 function auctionCarRecord(car){
   const storedId=String(car.vehicleId||car.id||'');
