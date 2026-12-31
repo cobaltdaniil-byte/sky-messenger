@@ -1,0 +1,155 @@
+name: Prepare private FiveM Qbox migration snapshot
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/prepare-fivem-qbox-migration.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prepare-fivem-qbox-migration
+  cancel-in-progress: false
+
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      VPS_HOST: "194.147.114.241"
+      VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT || '22' }}
+      VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+    steps:
+      - name: Validate credentials and install SSH client
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test -n "${VPS_ROOT_PASSWORD:-}" || {
+            echo "::error::VPS_ROOT_PASSWORD is not available."
+            exit 1
+          }
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+
+      - name: Verify pinned VDS host fingerprint
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$RUNNER_TEMP/known_hosts"
+          ACTUAL_FP="$(ssh-keygen -lf "$RUNNER_TEMP/known_hosts" -E sha256 | awk '{print $2}' | sort -u)"
+          test "$ACTUAL_FP" = "SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8"
+
+      - name: Create local root-only snapshot without stopping FiveM
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e ssh -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            "root@$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          SERVICE="fivem-test-txadmin.service"
+          BASE="/opt/fivem-test/txData/QboxLeanPack_361C5C.base"
+          CRED_FILE="/etc/fivem-test/qbox-db.env"
+          STAGE="/opt/fivem-test/migration-stage"
+          BUILD="$(mktemp -d /opt/fivem-test/.qbox-migration.XXXXXX)"
+          cleanup() { rm -rf "$BUILD"; }
+          trap cleanup EXIT
+
+          systemctl is-active --quiet "$SERVICE"
+          systemctl is-active --quiet mariadb
+          test -d "$BASE/resources"
+          test -f "$BASE/server.cfg"
+          test -s "$CRED_FILE"
+
+          FREE_KB="$(df -Pk /opt/fivem-test | awk 'NR==2 {print $4}')"
+          if [ "$FREE_KB" -lt 4194304 ]; then
+            echo "ABORTED: less than 4 GiB free; no snapshot created."
+            exit 1
+          fi
+
+          PLAYER_COUNT="$(curl -fsS --max-time 4 http://127.0.0.1:30120/players.json | python3 -c 'import json,sys; v=json.load(sys.stdin); print(len(v) if isinstance(v,list) else 999)')"
+          if [ "$PLAYER_COUNT" -ne 0 ]; then
+            echo "ABORTED: server reports active players; no snapshot created."
+            exit 1
+          fi
+
+          mkdir -p "$BUILD/payload/fxserver" "$BUILD/payload/qbox"
+          cp -a /opt/fivem-test/server/. "$BUILD/payload/fxserver/"
+          tar -C "$BASE" --exclude='cache' --exclude='server-cache' --exclude='server-cache-priv' -cf - resources | tar -C "$BUILD/payload/qbox" -xf -
+
+          python3 - "$BASE/server.cfg" "$BUILD/payload/qbox/server.cfg" <<'PY'
+          import pathlib, re, sys
+          source, destination = map(pathlib.Path, sys.argv[1:])
+          text = source.read_text(errors="replace")
+          patterns = [
+              r"(?im)^\s*sv_licenseKey\b.*$",
+              r"(?im)^\s*(?:set\s+)?mysql_connection_string\b.*$",
+              r"(?im)^\s*(?:setr?\s+)?(?:rcon_password|\S*(?:token|secret|password|webhook)\S*)\b.*$",
+          ]
+          for pattern in patterns:
+              text = re.sub(pattern, "# REDACTED FOR MIGRATION — configure a fresh secret on the new host", text)
+          destination.write_text(text)
+          destination.chmod(0o600)
+          PY
+
+          DB_HOST="$(sed -n 's/^DB_HOST=//p' "$CRED_FILE")"
+          DB_PORT="$(sed -n 's/^DB_PORT=//p' "$CRED_FILE")"
+          DB_NAME="$(sed -n 's/^DB_NAME=//p' "$CRED_FILE")"
+          DB_USER="$(sed -n 's/^DB_USER=//p' "$CRED_FILE")"
+          DB_PASSWORD="$(sed -n 's/^DB_PASSWORD=//p' "$CRED_FILE")"
+          test "$DB_HOST" = "127.0.0.1"
+          test "$DB_PORT" = "3306"
+          test "$DB_NAME" = "kt5rp_qbox"
+          test "$DB_USER" = "kt5rp_qbox"
+          test "${#DB_PASSWORD}" -eq 64
+
+          export MYSQL_PWD="$DB_PASSWORD"
+          mariadb-dump --protocol=TCP -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" \
+            --single-transaction --quick --routines --triggers "$DB_NAME" \
+            > "$BUILD/payload/qbox/kt5rp_qbox.sql"
+          unset MYSQL_PWD DB_PASSWORD
+
+          cat > "$BUILD/payload/MIGRATION-README.txt" <<'EOF'
+          FiveM Qbox migration snapshot.
+          FXServer artifact directory is included from /opt/fivem-test/server.
+          Qbox resource directory and a logical MariaDB dump are included.
+          server.cfg is sanitized: set a fresh Cfx.re server license key and a new database connection string on the destination.
+          txAdmin accounts, admins.json, internal communication tokens, and database credentials are intentionally not copied.
+          Create a fresh txAdmin account on the destination and import the database into a new local MariaDB instance.
+          EOF
+
+          {
+            echo "SNAPSHOT_UTC=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "FXSERVER_ARTIFACT=38435"
+            echo "QBOX_PACK=QboxLeanPack_361C5C.base"
+            echo "QBOX_DATABASE=kt5rp_qbox"
+            echo "ACTIVE_PLAYERS_AT_SNAPSHOT=$PLAYER_COUNT"
+            echo "SOURCE_SERVICE=$SERVICE"
+            echo "SECRETS_EXPORTED=NO"
+            echo "TXADMIN_ACCOUNTS_EXPORTED=NO"
+          } > "$BUILD/payload/MANIFEST.txt"
+
+          install -d -o root -g root -m 0700 "$STAGE"
+          tar -C "$BUILD" -czf "$BUILD/qbox-migration.tar.gz" payload
+          chmod 0600 "$BUILD/qbox-migration.tar.gz"
+          sha256sum "$BUILD/qbox-migration.tar.gz" > "$BUILD/qbox-migration.sha256"
+          chmod 0600 "$BUILD/qbox-migration.sha256"
+          install -o root -g root -m 0600 "$BUILD/qbox-migration.tar.gz" "$STAGE/qbox-migration.tar.gz.tmp"
+          install -o root -g root -m 0600 "$BUILD/qbox-migration.sha256" "$STAGE/qbox-migration.sha256.tmp"
+          mv -f "$STAGE/qbox-migration.tar.gz.tmp" "$STAGE/qbox-migration.tar.gz"
+          mv -f "$STAGE/qbox-migration.sha256.tmp" "$STAGE/qbox-migration.sha256"
+
+          echo "QBOX_MIGRATION_SNAPSHOT=READY"
+          echo "SNAPSHOT_PATH=$STAGE/qbox-migration.tar.gz"
+          echo "SNAPSHOT_SHA256=$(cut -d' ' -f1 "$STAGE/qbox-migration.sha256")"
+          echo "SNAPSHOT_SIZE_BYTES=$(stat -c '%s' "$STAGE/qbox-migration.tar.gz")"
+          echo "SOURCE_FREE_GB_AFTER=$(df -BG /opt/fivem-test | awk 'NR==2 {print $4}')"
+          echo "NO_SERVICES_STOPPED=YES"
+          REMOTE
