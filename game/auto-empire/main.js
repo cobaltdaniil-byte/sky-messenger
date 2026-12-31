@@ -276,7 +276,7 @@ function applyAccountSave(user){
   }
   updateDealershipBrand();
   refreshStaffFleetDisplay();
-  updateHud();
+  updateHud();renderSmsPanel();renderActivityFeed();
 }
 function acceptAccount(payload){
   authToken=payload.token;
@@ -1524,6 +1524,104 @@ function modal(title,subtitle,body,actions=[]){
   actions.forEach(a=>{const b=document.createElement('button');b.className='btn '+(a.kind||'');b.textContent=a.label;b.disabled=!!a.disabled;b.onclick=()=>a.onClick(close);actionRoot.appendChild(b);});
   return {close,panel};
 }
+
+let smsPanelOpen=false;
+const archivedBuyerSms=[];
+function buyerSmsMessage(from,text){
+  if(!activeBuyer)return;
+  activeBuyer.messages=Array.isArray(activeBuyer.messages)?activeBuyer.messages:[];
+  activeBuyer.messages.push({from,text:String(text||''),at:Date.now()});
+  activeBuyer.messages=activeBuyer.messages.slice(-30);
+  renderSmsPanel();
+}
+function archiveBuyerSms(){
+  if(!activeBuyer||!Array.isArray(activeBuyer.messages)||!activeBuyer.messages.length)return;
+  archivedBuyerSms.unshift({buyerName:activeBuyer.buyerName||'Покупатель',type:activeBuyer.type||'Клиент',messages:activeBuyer.messages.slice(-20)});
+  archivedBuyerSms.splice(4);
+}
+function openSmsPanel(force=false){
+  if(force)smsPanelOpen=true;
+  renderSmsPanel();
+}
+async function respondToStaffDeal(dealId,action,amount){
+  try{
+    const payload={dealId,action};
+    if(Number.isFinite(Number(amount)))payload.amount=Number(amount);
+    const result=await apiRequest('/staff/deal/respond',{method:'POST',body:JSON.stringify(payload)});
+    const remote=result.save||{};
+    for(const key of ['cash','ownedCars','totalProfit','sales','companyXp','companyLevel','dealershipLevel','staff','staffLog','staffInbox','staffAutomation','staffAutomationNextAt']){
+      if(remote[key]!==undefined)state[key]=remote[key];
+    }
+    state.staffRevision=Math.max(0,Number(result.revision)||state.staffRevision);
+    refreshCompanyLevel(false);refreshStaffFleetDisplay();updateHud();
+    renderActivityFeed();renderSmsPanel();
+    try{localStorage.setItem(SAVE_KEY,JSON.stringify(savedState()));}catch{}
+    showToast(action==='approve'?'Решение принято. Команда получила ответ.':action==='reject'?'Отказ отправлен. Команда продолжит работу.':'Встречное предложение отправлено.');
+  }catch(error){showToast('Не удалось отправить SMS: '+error.message);}
+}
+function renderSmsPanel(forceOpen=false){
+  if(forceOpen)smsPanelOpen=true;
+  const panel=document.getElementById('sms-panel');
+  const launcher=document.getElementById('sms-launcher');
+  const root=document.getElementById('sms-content');
+  if(!panel||!launcher||!root)return;
+  const staffThreads=(Array.isArray(state.staffInbox)?state.staffInbox:[]).slice().sort((a,b)=>(Number(b.updatedAt)||0)-(Number(a.updatedAt)||0)).slice(0,8);
+  const unread=staffThreads.filter(thread=>thread.status==='pending').length+(activeBuyer&&state.customerReady?1:0);
+  const badge=document.getElementById('sms-unread-count');
+  if(badge){badge.textContent=String(unread);badge.classList.toggle('hidden',unread===0);}
+  launcher.classList.toggle('has-unread',unread>0);
+  const buyerCard=(buyer,active)=>{
+    const messages=(Array.isArray(buyer.messages)?buyer.messages:[]).slice(-8);
+    const bubbles=messages.map(message=>{
+      const outgoing=message.from==='owner'||message.from==='you';
+      const time=message.at?new Date(message.at).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}):'';
+      return '<div class="sms-bubble '+(outgoing?'outgoing':'incoming')+'">'+escapeStaffText(message.text||'')+'<time>'+time+'</time></div>';
+    }).join('');
+    const margin=state.dealCost>0?((Number(buyer.offer||0)-state.dealCost)/state.dealCost*100):0;
+    const actions=active?'<div class="sms-compose"><label>Твоя цена, ₽<input class="field" id="sms-buyer-counter" type="number" step="1000" min="'+Math.max(1000,Number(buyer.offer||0)+1000)+'" max="'+Math.round(state.carPrice*1.3)+'" value="'+Math.max(Number(buyer.offer||0)+1000,Math.round((Number(state.carPrice)||0)*.98/1000)*1000)+'"></label><div class="sms-actions"><button class="btn" data-buyer-accept>Принять '+money(buyer.offer||0)+'</button><button class="btn orange" data-buyer-counter>Торговаться</button><button class="btn secondary" data-buyer-refuse>Отказать</button></div></div>':'<div class="sms-closed-note">Переписка завершена</div>';
+    return '<article class="sms-thread"><div class="sms-thread-head"><div><small>ПРОДАЖА · '+escapeStaffText(buyer.type||'КЛИЕНТ')+'</small><strong>'+escapeStaffText(buyer.buyerName||'Покупатель')+'</strong></div><span class="sms-status '+(active?'pending':'done')+'">'+(active?'НА СВЯЗИ':'ЗАВЕРШЕНО')+'</span></div><div class="sms-messages">'+bubbles+'</div><div class="sms-deal-meta"><span>Предложение: <b>'+money(buyer.offer||0)+'</b></span><span>Маржа сделки: <b>'+margin.toFixed(1)+'%</b></span></div>'+actions+'</article>';
+  };
+  let markup='';
+  if(activeBuyer&&Array.isArray(activeBuyer.messages)&&activeBuyer.messages.length)markup+=buyerCard(activeBuyer,!!(state.customerReady&&!activeBuyer.closed));
+  for(const old of archivedBuyerSms.slice(0,2))markup+=buyerCard(old,false);
+  for(const thread of staffThreads){
+    const messages=(Array.isArray(thread.messages)?thread.messages:[]).slice(-7);
+    const bubbles=messages.map(message=>{
+      const outgoing=message.from==='owner'||message.from==='you';
+      const time=message.at?new Date(message.at).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}):'';
+      return '<div class="sms-bubble '+(outgoing?'outgoing':'incoming')+'">'+escapeStaffText(message.text||'')+'<time>'+time+'</time></div>';
+    }).join('');
+    const offer=thread.offer||{},pending=thread.status==='pending',isPurchase=thread.kind==='purchase';
+    const margin=Number(thread.marginPct)||0,amount=Number(thread.amount)||0;
+    const details=isPurchase
+      ?'<div class="sms-deal-meta"><span>Покупка: <b>'+money(amount)+'</b></span><span>Ремонт: <b>'+money(offer.estimatedRepair||0)+'</b></span><span>Перепродажа: <b>'+money(offer.expectedSalePrice||0)+'</b></span><span>Маржа: <b>'+margin.toFixed(1)+'%</b></span></div>'
+      :'<div class="sms-deal-meta"><span>Предложение: <b>'+money(amount)+'</b></span><span>Себестоимость: <b>'+money(offer.totalCost||0)+'</b></span><span>Макс. покупателя: <b>'+money(offer.buyerMaxPrice||amount)+'</b></span><span>Маржа: <b>'+margin.toFixed(1)+'%</b></span></div>';
+    const actions=pending
+      ?'<div class="sms-compose"><label>'+(isPurchase?'Твоя цена продавцу':'Твоя цена покупателю')+', ₽<input class="field" data-staff-counter-input="'+thread.id+'" type="number" min="1000" step="1000" value="'+(isPurchase?Math.max(1000,Math.round(amount*.97/1000)*1000):Math.round((amount+10000)/1000)*1000)+'"></label><div class="sms-actions"><button class="btn" data-staff-approve="'+thread.id+'">'+(isPurchase?'Разрешить покупку':'Принять продажу')+'</button><button class="btn orange" data-staff-counter="'+thread.id+'">Торговаться</button><button class="btn secondary" data-staff-reject="'+thread.id+'">Отказать</button></div></div>'
+      :'<div class="sms-closed-note">'+(thread.status==='completed'?'Сделка закрыта':'Предложение отклонено')+'</div>';
+    markup+='<article class="sms-thread"><div class="sms-thread-head"><div><small>'+(isPurchase?'ЗАКУПКИ':'ПРОДАЖИ')+' · '+escapeStaffText(thread.model||'Автомобиль')+'</small><strong>'+escapeStaffText(thread.contactName||'Отдел')+'</strong></div><span class="sms-status '+(pending?'pending':'done')+'">'+(pending?'ЖДЁТ ОТВЕТА':thread.status==='completed'?'ЗАВЕРШЕНО':'ЗАКРЫТО')+'</span></div><div class="sms-messages">'+bubbles+'</div>'+details+actions+'</article>';
+  }
+  root.innerHTML=markup||'<div class="sms-empty"><strong>Пока нет сообщений</strong><span>Переговоры с покупателями и согласование сделок сотрудников появятся здесь. Маржа ниже 30% требует твоего решения.</span></div>';
+  panel.classList.toggle('hidden',!smsPanelOpen);
+  root.querySelectorAll('[data-staff-approve]').forEach(button=>button.onclick=()=>respondToStaffDeal(button.dataset.staffApprove,'approve'));
+  root.querySelectorAll('[data-staff-reject]').forEach(button=>button.onclick=()=>respondToStaffDeal(button.dataset.staffReject,'reject'));
+  root.querySelectorAll('[data-staff-counter]').forEach(button=>button.onclick=()=>{
+    const input=root.querySelector('[data-staff-counter-input="'+button.dataset.staffCounter+'"]');
+    respondToStaffDeal(button.dataset.staffCounter,'counter',Number(input?.value));
+  });
+  const accept=root.querySelector('[data-buyer-accept]');
+  if(accept)accept.onclick=()=>{
+    if(!activeBuyer||!state.customerReady)return;
+    buyerSmsMessage('owner','Принимаю предложение за '+money(activeBuyer.offer)+'.');
+    buyerSmsMessage('contact','Отлично, договорились. Спасибо за покупку!');
+    completeSale(activeBuyer.offer,()=>{});
+  };
+  const counter=root.querySelector('[data-buyer-counter]');
+  if(counter)counter.onclick=()=>negotiateWithBuyer(Number(root.querySelector('#sms-buyer-counter')?.value),()=>{});
+  const refuse=root.querySelector('[data-buyer-refuse]');
+  if(refuse)refuse.onclick=()=>{buyerSmsMessage('owner','Не готов принять предложение.');buyerLeaves('Ты отказался от покупателя.');};
+}
+
 function buyFirstCar(def,close){
   const purchaseDiscount=Math.min(.09,departmentEfficiency('procurement')*.015);
   const purchaseCost=Math.round(def.price*(1-purchaseDiscount));
@@ -1933,10 +2031,11 @@ function scheduleNextBuyer(delay=14000){
   },delay);
 }
 function buyerLeaves(message){
+  if(activeBuyer){buyerSmsMessage('contact',message);activeBuyer.closed=true;archiveBuyerSms();}
   activeBuyer=null;
   state.customerReady=false;state.customerMood=0;
   customer.visible=false;
-  save();updateHud();
+  save();updateHud();renderSmsPanel();
   showToast(message+' Объявление осталось активно, скоро приедет другой покупатель.');
   scheduleNextBuyer(16000+Math.floor(Math.random()*8000));
 }
@@ -1945,67 +2044,43 @@ function openCustomer(){
   if(!activeBuyer)activeBuyer=makeBuyerProfile();
   const buyer=activeBuyer;
   const carName=state.currentVehicle?.userData?.name||state.activeVehicleData?.name||'Автомобиль';
-  const m=modal('Осмотр и торг','Покупатель внимательно осмотрел автомобиль. У него есть собственный бюджет и предел торга.',
-    '<div class="game-card"><div class="eyebrow">'+buyer.type.toUpperCase()+' · '+buyer.buyerName+'</div><h3>«'+carName+' мне подходит, но давайте обсудим цену»</h3><div class="muted">'+buyer.reason+'</div><div class="notice">'+buyer.concern+'</div><div class="stat-row"><span>Предложение покупателя</span><strong>'+money(buyer.offer)+'</strong></div><div class="stat-row"><span>Цена в объявлении</span><strong>'+money(state.carPrice)+'</strong></div><div class="stat-row"><span>Твоя себестоимость</span><strong>'+money(state.dealCost)+'</strong></div><div class="stat-row"><span>Раунд переговоров</span><strong>'+(buyer.round+1)+' · терпение '+buyer.patience+'</strong></div><label class="muted" for="buyer-counter" style="display:block;margin-top:12px">Твоя встречная цена, ₽</label><input id="buyer-counter" class="field" type="number" min="'+(buyer.offer+1000)+'" max="'+Math.round(state.carPrice*1.3)+'" step="1000" value="'+Math.max(buyer.offer+1000,Math.round(state.carPrice*.98/1000)*1000)+'"></div>');
-  const actions=m.panel.querySelector('.modal-actions');
-  const accept=document.createElement('button');accept.className='btn';accept.textContent='Принять · '+money(buyer.offer);
-  accept.onclick=()=>completeSale(buyer.offer,m.close);
-  actions.appendChild(accept);
-  const counter=document.createElement('button');counter.className='btn orange';counter.textContent='Назвать встречную цену';
-  counter.onclick=()=>negotiateWithBuyer(Number(m.panel.querySelector('#buyer-counter').value),m.close);
-  actions.appendChild(counter);
-  const leave=document.createElement('button');leave.className='btn secondary';leave.textContent='Отказаться от покупателя';
-  leave.onclick=()=>{m.close();buyerLeaves('Ты отказался от сделки.');};
-  actions.appendChild(leave);
+  if(!Array.isArray(buyer.messages)||!buyer.messages.length){
+    buyer.messages=[
+      {from:'contact',text:'Здравствуйте! Интересует ваш '+carName+'. '+(buyer.reason||'Хотел бы обсудить покупку.'),at:Date.now()},
+      {from:'contact',text:(buyer.concern||'Есть несколько вопросов по состоянию автомобиля.')+' Могу предложить '+money(buyer.offer)+'.',at:Date.now()+1}
+    ];
+  }
+  openSmsPanel(true);
 }
 function negotiateWithBuyer(askingPrice,close){
   const buyer=activeBuyer;
   if(!buyer||!state.customerReady||!state.carListed)return;
   const ask=Math.round(Number(askingPrice)/1000)*1000;
   if(!Number.isFinite(ask)||ask<=buyer.offer||ask>Math.round(state.carPrice*1.3)){
-    showToast('Встречная цена должна быть выше предложения покупателя и не превышать 130% цены объявления.');
-    return;
+    showToast('Встречная цена должна быть выше предложения покупателя и не превышать 130% цены объявления.');return;
   }
-  buyer.round++;
+  buyer.round++;buyerSmsMessage('owner','Могу продать за '+money(ask)+'.');
   const gapRatio=(buyer.maxPrice-ask)/Math.max(1,buyer.maxPrice);
   const acceptanceChance=clamp(.42+gapRatio*1.8+buyer.patience*.055-buyer.round*.055,.08,.94);
   if(ask<=buyer.maxPrice&&Math.random()<acceptanceChance){
-    completeSale(ask,close);
-    showToast(buyer.buyerName+' согласился на '+money(ask)+'. Сделка закрыта.');
-    return;
+    buyerSmsMessage('contact','Согласен на '+money(ask)+'. Договорились!');
+    completeSale(ask,()=>{});showToast(buyer.buyerName+' согласился на '+money(ask)+'. Сделка закрыта.');return;
   }
   buyer.patience--;
-  if(buyer.patience<=0){
-    close();
-    buyerLeaves(buyer.buyerName+' не принял твою цену и уехал.');
-    return;
-  }
+  if(buyer.patience<=0){buyerSmsMessage('contact','Извините, не получилось договориться. Я уезжаю.');buyerLeaves(buyer.buyerName+' не принял твою цену и уехал.');return;}
   const increment=Math.max(1000,Math.round((buyer.maxPrice-buyer.offer)*(ask>buyer.maxPrice?.56:.38)/1000)*1000);
   buyer.offer=Math.min(buyer.maxPrice,buyer.offer+increment);
-  close();
-  showToast(buyer.buyerName+' предлагает '+money(buyer.offer)+'. Он ещё готов торговаться.');
-  setTimeout(()=>{
-    if(state.customerReady&&state.carListed&&activeBuyer===buyer)openCustomerCounter();
-  },1800);
+  buyerSmsMessage('contact','Это выше моего бюджета. Могу подняться до '+money(buyer.offer)+'. Что скажешь?');
+  renderSmsPanel(true);if(typeof close==='function')close();
 }
 function openCustomerCounter(){
   const buyer=activeBuyer;
   if(!buyer||!state.customerReady||!state.carListed)return;
-  const carName=state.currentVehicle?.userData?.name||state.activeVehicleData?.name||'Автомобиль';
-  const m=modal('Покупатель отвечает','Переговоры продолжаются. Покупатель повысил ставку, но не обещает принять любую цену.',
-    '<div class="game-card"><div class="eyebrow">'+buyer.type.toUpperCase()+' · '+buyer.buyerName+'</div><h3>«Выше '+money(buyer.offer)+' я сейчас не готов предложить. Может, сойдёмся?»</h3><div class="muted">'+buyer.concern+'</div><div class="stat-row"><span>Новое предложение</span><strong>'+money(buyer.offer)+'</strong></div><div class="stat-row"><span>Твоя цена</span><strong>'+money(state.carPrice)+'</strong></div><div class="stat-row"><span>Осталось терпения</span><strong>'+buyer.patience+'</strong></div><label class="muted" for="buyer-counter" style="display:block;margin-top:12px">Твоя встречная цена, ₽</label><input id="buyer-counter" class="field" type="number" min="'+(buyer.offer+1000)+'" max="'+Math.round(state.carPrice*1.3)+'" step="1000" value="'+Math.max(buyer.offer+1000,Math.round((buyer.offer+state.carPrice)/2/1000)*1000)+'"></div>');
-  const actions=m.panel.querySelector('.modal-actions');
-  const accept=document.createElement('button');accept.className='btn';accept.textContent='Принять · '+money(buyer.offer);
-  accept.onclick=()=>completeSale(buyer.offer,m.close);
-  actions.appendChild(accept);
-  const counter=document.createElement('button');counter.className='btn orange';counter.textContent='Продолжить торг';
-  counter.onclick=()=>negotiateWithBuyer(Number(m.panel.querySelector('#buyer-counter').value),m.close);
-  actions.appendChild(counter);
-  const leave=document.createElement('button');leave.className='btn secondary';leave.textContent='Завершить переговоры';
-  leave.onclick=()=>{m.close();buyerLeaves(buyer.buyerName+' не удалось договориться.');};
-  actions.appendChild(leave);
+  buyerSmsMessage('contact','Я пересмотрел бюджет. Теперь могу предложить '+money(buyer.offer)+'. Готовы договориться?');
+  openSmsPanel(true);
 }
 function completeSale(amount,close){
+  if(activeBuyer){buyerSmsMessage('contact','Сделка подтверждена. Спасибо!');archiveBuyerSms();}
   const dealProfit=amount-state.dealCost;
   if(state.activeInventoryId)state.ownedCars=(state.ownedCars||[]).filter(item=>item.id!==state.activeInventoryId);
   state.activeInventoryId=null;state.activeVehicleData=null;
@@ -2017,7 +2092,7 @@ function completeSale(amount,close){
   const soldCar=state.currentVehicle||marketCar;
   if(soldCar)soldCar.visible=false;
   state.currentVehicle=null;state.inVehicle=false;
-  customer.visible=false;close();save();updateHud();showToast('Сделка закрыта! На счет поступило '+money(amount)+'.');
+  customer.visible=false;if(typeof close==='function')close();save();updateHud();renderSmsPanel();renderActivityFeed();showToast('Сделка закрыта! На счет поступило '+money(amount)+'.');
 }
 function interact(type,markerData=null){
   if(type==='market')openMarket(markerData?.marketCategory||'Эконом');
@@ -2080,6 +2155,8 @@ document.addEventListener('pointerlockchange',()=>{locked=document.pointerLockEl
 document.addEventListener('mousemove',e=>{if(!locked||modalRoot.childElementCount)return;yaw-=e.movementX*.0022;pitch=clamp(pitch+e.movementY*.0015,-.05,.75);});
 document.getElementById('garage-button').onclick=()=>openGarage();
 document.getElementById('personnel-button').onclick=()=>openPersonnel();
+document.getElementById('sms-launcher').onclick=()=>{smsPanelOpen=!smsPanelOpen;renderSmsPanel();};
+document.getElementById('sms-close').onclick=()=>{smsPanelOpen=false;renderSmsPanel();};
 document.getElementById('sound-toggle').onclick=()=>{state.muted=!state.muted;document.getElementById('sound-toggle').textContent=state.muted?'×':'♫';showToast(state.muted?'Звук выключен':'Звук включён');};
 
 function dealershipWallColliders(layout){
