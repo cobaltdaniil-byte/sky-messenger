@@ -321,26 +321,102 @@ function makeBuilding(x,z,w,d,height,wallColor,roofColor,name,assetFile,rotation
 
 const ground=box(scene,0,-.55,0,190,1,190,materials.grass,{cast:false});
 const roadMat=materials.road;
-box(scene,0,-.01,-8,156,.12,13,roadMat,{cast:false});
-box(scene,0,.0,17,13,.12,76,roadMat,{cast:false});
-for(let x=-74;x<=74;x+=8){box(scene,x,.07,-8,.22,.025,4.6,materials.line,{cast:false});}
-for(let z=-17;z<=52;z+=8){box(scene,.0,.07,z,4.6,.025,.22,materials.line,{cast:false});}
-for(let x=-76;x<=76;x+=12){box(scene,x,.055,-15,.16,.07,1.6,materials.white,{cast:false});}
-for(let z=-18;z<=53;z+=12){box(scene,7,.055,z,1.6,.07,.16,materials.white,{cast:false});}
-box(scene,0,.025,-16.0,156,.18,2.1,materials.concrete,{cast:false});
-box(scene,0,.025,.0,2.1,.18,76,materials.concrete,{cast:false});
-box(scene,-7.7,.025,17,2.1,.18,76,materials.concrete,{cast:false});
-box(scene,7.7,.025,17,2.1,.18,76,materials.concrete,{cast:false});
+// Один длинный городской проспект без центрального перекрёстка.
+box(scene,0,-.015,0,174,.14,15.2,roadMat,{cast:false});
+box(scene,0,.045,-9.6,174,.12,4.1,materials.concrete,{cast:false});
+box(scene,0,.045,9.6,174,.12,4.1,materials.concrete,{cast:false});
+box(scene,0,.12,-7.55,174,.24,.34,materials.white,{cast:false});
+box(scene,0,.12,7.55,174,.24,.34,materials.white,{cast:false});
+for(let x=-81;x<=81;x+=10){
+  box(scene,x,.075,0,4.7,.025,.17,materials.line,{cast:false});
+  box(scene,x,.13,-11.72,.16,.12,.16,materials.white,{cast:false});
+  box(scene,x,.13,11.72,.16,.12,.16,materials.white,{cast:false});
+}
+for(let x=-82;x<=82;x+=4){
+  box(scene,x,.115,-9.55,.055,.025,3.8,materials.white,{cast:false});
+  box(scene,x,.115,9.55,.055,.025,3.8,materials.white,{cast:false});
+}
+const dealershipLayouts=[
+  {slot:1,x:-51,z:-29,side:'north',spawnX:-54,spawnZ:-18.5,yaw:0},
+  {slot:2,x:-15,z:-29,side:'north',spawnX:-18,spawnZ:-18.5,yaw:0},
+  {slot:3,x:21,z:29,side:'south',spawnX:18,spawnZ:18.5,yaw:Math.PI},
+  {slot:4,x:57,z:29,side:'south',spawnX:54,spawnZ:18.5,yaw:Math.PI}
+];
+const dealershipBuildings=[];
+function dealershipFront(layout){return layout.side==='north'?6.65:-6.65;}
+function addDealershipFacade(building,layout){
+  const dir=layout.side==='north'?1:-1;
+  const front=dealershipFront(layout);
+  box(building,0,.36,front,19.5,.72,.42,materials.dark);
+  box(building,0,3.66,front,19.5,.28,.48,materials.roof);
+  for(const x of [-8.7,-4.35,4.35,8.7]){
+    box(building,x,2.03,front+dir*.17,.18,2.65,.2,materials.white);
+    box(building,x,2.03,front+dir*.3,.095,2.42,.06,materials.dark);
+  }
+  for(const x of [-6.5,-2.2,2.2,6.5]){
+    box(building,x,2.05,front+dir*.12,3.75,2.45,.10,materials.glass,{cast:false});
+    box(building,x,3.32,front+dir*.2,3.86,.13,.18,materials.white);
+    box(building,x,.8,front+dir*.2,3.86,.13,.18,materials.white);
+  }
+  box(building,0,1.86,front+dir*.32,1.7,2.95,.18,materials.dark);
+  box(building,0,1.91,front+dir*.44,1.35,2.58,.08,materials.glass,{cast:false});
+  box(building,.62,1.9,front+dir*.49,.035,2.48,.045,materials.white,{cast:false});
+  box(building,0,3.58,front+dir*.44,20,.16,.72,materials.roof);
+  box(building,0,3.96,front+dir*1.03,17,.22,2.25,materials.dark);
+  box(building,0,4.12,front+dir*1.04,16.3,.09,1.95,materials.lime,{cast:false});
+  const brand=sign(building,'АВТОСАЛОН',0,4.72,front+dir*1.05,12.7,1.05,'#172326','#d8f09c');
+  brand.material.depthWrite=false;
+  for(const x of [-9.1,9.1]){
+    box(building,x,2.1,front+dir*.58,.35,3.6,.9,materials.roof);
+    const lamp=new THREE.Mesh(new THREE.SphereGeometry(.11,12,8),new THREE.MeshBasicMaterial({color:0xe8f5be}));
+    lamp.position.set(x,3.95,front+dir*1.2);building.add(lamp);
+  }
+  box(building,0,3.2,front+dir*1.5,20,.16,2.8,materials.roof);
+  const canopyPosts=[-8.8,8.8];
+  for(const x of canopyPosts)box(building,x,1.75,front+dir*2.7,.22,3.5,.22,materials.dark);
+  const desk=new THREE.Group();
+  desk.position.set(3.2,0,front-dir*2.9);
+  box(desk,0,.9,0,2.3,.16,1.05,materials.wood);
+  for(const dx of [-1,1])for(const dz of [-.38,.38])box(desk,dx,.45,dz,.12,.9,.12,materials.dark);
+  box(desk,0,1.11,-.12,1.02,.08,.72,materials.dark);
+  box(desk,0,1.49,-.43,.97,.68,.13,materials.dark);
+  box(desk,0,1.5,-.35,.85,.53,.025,materials.glass,{cast:false});
+  box(desk,0,1.17,-.12,.77,.025,.39,materials.lime,{cast:false});
+  building.add(desk);
+  building.userData.desk=desk;
+  building.userData.front=front;
+  building.userData.dir=dir;
+}
+function makeDealership(layout){
+  const building=makeBuilding(layout.x,layout.z,19,12,6.2,0xc0ad8e,0x46534c,'АВТОСАЛОН','dealership.glb',layout.side==='north'?Math.PI:0);
+  addDealershipFacade(building,layout);
+  building.userData.layout=layout;
+  const dir=layout.side==='north'?1:-1;
+  const apronZ=layout.z+dir*10.8;
+  box(scene,layout.x,.02,apronZ,24,.16,10.6,materials.concrete,{cast:false});
+  for(const dx of [-8,-2,4,10]){
+    box(scene,layout.x+dx,.12,apronZ, .09,.035,8.0,materials.white,{cast:false});
+    box(scene,layout.x+dx+3.1,.12,apronZ, .09,.035,8.0,materials.white,{cast:false});
+  }
+  const upgrades=new THREE.Group();building.add(upgrades);building.userData.upgradeGroup=upgrades;
+  dealershipBuildings.push(building);
+  return building;
+}
+for(const layout of dealershipLayouts)makeDealership(layout);
 
-const dealership=makeBuilding(-31,-28,20,13,6.2,0xc0ad8e,0x46534c,'АВТОСАЛОН','dealership.glb',Math.PI);
-box(dealership,-31+2,3.5,-21.38,6,.22,.08,materials.lime,{cast:false});
-const showroomDesk=new THREE.Group();showroomDesk.position.set(-28,0,-19.2);scene.add(showroomDesk);box(showroomDesk,0,.92,0,2.4,.16,1.05,materials.wood);for(const dx of [-1,1])for(const dz of [-.38,.38])box(showroomDesk,dx,.45,dz,.12,.9,.12,materials.dark);box(showroomDesk,0,1.12,-.12,1.05,.08,.72,materials.dark);box(showroomDesk,0,1.58,-.38,1.0,.72,.12,materials.dark);box(showroomDesk,0,1.58,-.3,.88,.55,.025,materials.glass,{cast:false});const laptopGlow=new THREE.Mesh(new THREE.BoxGeometry(.78,.02,.4),materials.lime);laptopGlow.position.set(0,1.18,-.12);showroomDesk.add(laptopGlow);
-const workshop=makeBuilding(-4,-28,18,13,6.8,0x89958d,0x46545b,'АВТОСЕРВИС','workshop.glb',Math.PI);
-const market=makeBuilding(31,30,17,12,5.2,0xb7a17b,0x5b5144,'АВТОРЫНОК','market.glb',0);
-const busStop=new THREE.Group();busStop.position.set(39,0,-5);scene.add(busStop);
-mountAsset('bus-stop.glb',busStop,{width:5.2,depth:4.4,rotationY:0});
-const junk=new THREE.Group();junk.position.set(-34,0,34);scene.add(junk);
-mountAsset('scrapyard.glb',junk,{width:28,depth:23,rotationY:0});
+function addFacilitySign(group,text){
+  sign(group,text,0,4.6,6.25,10,1.0,'#1a282b','#c8ed78');
+}
+const workshop=makeBuilding(-39,65,18,13,6.8,0x89958d,0x46545b,'АВТОСЕРВИС','workshop.glb',0);
+addFacilitySign(workshop,'АВТОСЕРВИС');
+const market=makeBuilding(31,65,19,13,6.0,0xb7a17b,0x5b5144,'АВТОРЫНОК','market.glb',Math.PI);
+addFacilitySign(market,'АВТОРЫНОК');
+const auctionBuilding=makeBuilding(65,65,16,12,5.6,0x8795a0,0x36434d,'АУКЦИОН','market.glb',Math.PI);
+addFacilitySign(auctionBuilding,'АУКЦИОН');
+const busStop=new THREE.Group();busStop.position.set(-23,0,-10.7);scene.add(busStop);
+mountAsset('bus-stop.glb',busStop,{width:6.4,depth:3.3,rotationY:Math.PI/2});
+const junk=new THREE.Group();junk.position.set(0,0,66);scene.add(junk);
+mountAsset('scrapyard.glb',junk,{width:26,depth:21,rotationY:0});
 
 function tree(x,z,s=1){
   const g=new THREE.Group();g.position.set(x,0,z);scene.add(g);
@@ -350,22 +426,145 @@ function shrub(x,z,s=1){
   const g=new THREE.Group();g.position.set(x,0,z);scene.add(g);
   mountAsset('shrubs.glb',g,{width:3.2*s,depth:2.3*s,rotationY:Math.random()*Math.PI*2});
 }
-for(const [x,z] of [[-52,-34],[-53,-21],[-15,-42],[8,-42],[50,-22],[54,2],[47,43],[10,49],[-55,28],[-56,44],[-14,42],[-41,-9],[-18,9],[52,17]])tree(x,z,.8+Math.random()*.4);
-for(const [x,z] of [[-46,-30],[-38,-20],[-17,-36],[13,-34],[48,-14],[50,32],[-50,33],[-16,48],[18,45]])shrub(x,z,.85+Math.random()*.35);
+for(const [x,z] of [[-80,-42],[-68,-48],[-30,-45],[2,-46],[39,-46],[77,-45],[-78,46],[-49,49],[-15,47],[18,47],[51,48],[80,46],[-80,78],[-58,83],[13,84],[43,83],[79,78]])tree(x,z,.8+Math.random()*.4);
+for(const [x,z] of [[-74,-23],[-36,-23],[0,-23],[37,-23],[74,-23],[-74,23],[-36,23],[0,23],[37,23],[74,23],[-23,48],[3,48],[26,48],[53,48]])shrub(x,z,.85+Math.random()*.35);
 function streetlight(x,z){
   const g=new THREE.Group();g.position.set(x,0,z);scene.add(g);
-  mountAsset('streetlight.glb',g,{width:1.6,depth:1.6,rotationY:Math.PI});
+  mountAsset('streetlight.glb',g,{width:1.75,depth:1.75,rotationY:z<0?Math.PI:0});
+  const lamp=new THREE.PointLight(0xffe6bc,.45,13,2);lamp.position.set(0,5.6,0);g.add(lamp);
 }
-for(let x=-65;x<=65;x+=26){streetlight(x,-16);streetlight(x,24);}
-for(let z=-36;z<=42;z+=26){streetlight(-10,z);streetlight(13,z);}
+for(let x=-72;x<=72;x+=24){streetlight(x,-12.1);streetlight(x,12.1);}
 
+function makeCityBus(color=0x3e7180,route='7'){
+  const bus=new THREE.Group();
+  const bodyMat=mat(color,.48,.12),lowerMat=mat(0x26343b,.72,.28),rubber=mat(0x171b1e,1),rim=mat(0x9ca8a7,.36,.72);
+  const windowMat=new THREE.MeshPhysicalMaterial({color:0x172b33,roughness:.16,metalness:.18,transparent:true,opacity:.94});
+  box(bus,0,1.88,0,12,2.95,2.5,bodyMat);
+  box(bus,0,.57,0,11.6,.48,2.42,lowerMat);
+  box(bus,0,3.36,0,11.45,.18,2.34,materials.dark);
+  for(const side of [-1,1]){
+    box(bus,0,2.42,side*1.263,10.75,1.23,.055,windowMat,{cast:false});
+    for(let x=-4.65;x<=4.2;x+=1.55){
+      box(bus,x,2.42,side*1.31,.075,1.28,.08,materials.white,{cast:false});
+    }
+    for(const x of [-2.7,1.05]){
+      box(bus,x,1.8,side*1.32,1.0,2.15,.09,materials.roof);
+      box(bus,x,2.38,side*1.385,.78,1.03,.055,windowMat,{cast:false});
+      box(bus,x,1.32,side*1.385,.78,.62,.055,windowMat,{cast:false});
+    }
+    box(bus,0,.92,side*1.27,11.3,.12,.08,materials.white,{cast:false});
+  }
+  box(bus,6.015,2.42,0,.06,1.36,2.08,windowMat,{cast:false});
+  box(bus,6.06,.94,-.83,.07,.35,.52,materials.white,{cast:false});
+  box(bus,6.06,.94,.83,.07,.35,.52,materials.white,{cast:false});
+  box(bus,6.065,2.95,0,.08,.32,1.35,materials.dark);
+  box(bus,6.12,2.96,0,.05,.18,1.08,labelTexture('МАРШРУТ '+route,'#152126','#f0d47a'),{cast:false});
+  box(bus,-6.02,1.75,0,.06,1.9,2.12,windowMat,{cast:false});
+  for(const x of [-4.6,-1.65,3.9]){
+    for(const side of [-1,1]){
+      const wheel=cylinder(bus,x,.55,side*1.19,.53,.28,rubber,20);wheel.rotation.z=Math.PI/2;
+      const hub=cylinder(bus,x,.55,side*1.35,.27,.3,rim,16);hub.rotation.z=Math.PI/2;
+      bus.userData.wheels=(bus.userData.wheels||[]).concat(wheel,hub);
+    }
+  }
+  for(const side of [-1,1]){
+    const mirror=box(bus,5.35,2.85,side*1.48,.48,.12,.12,materials.dark);
+    mirror.rotation.y=side*.16;
+    box(bus,5.23,2.62,side*1.34,.08,.46,.08,materials.dark);
+  }
+  for(const x of [-3.5,0,3.3])box(bus,x,3.52,0,1.1,.16,.72,materials.roof);
+  bus.userData.length=12;bus.userData.wheels=bus.userData.wheels||[];
+  return bus;
+}
+const cityBuses=[
+  {mesh:makeCityBus(0x3d7181,'7'),direction:1,speed:5.2,z:-3.35,x:-73},
+  {mesh:makeCityBus(0x536e8b,'12'),direction:-1,speed:4.7,z:3.35,x:73}
+];
+for(const item of cityBuses){scene.add(item.mesh);item.mesh.position.set(item.x,0,item.z);if(item.direction<0)item.mesh.rotation.y=Math.PI;}
+function updateCityTraffic(dt){
+  for(const item of cityBuses){
+    item.x+=item.direction*item.speed*dt;
+    if(item.direction>0&&item.x>84)item.x=-84;
+    if(item.direction<0&&item.x<-84)item.x=84;
+    item.mesh.position.x=item.x;
+    item.mesh.userData.wheels.forEach(w=>{w.rotation.y+=item.speed*dt*1.5;});
+  }
+}
+function applyDealershipLevel(level){
+  const slot=Number(accountProfile?.dealershipSlot)||1;
+  const building=dealershipBuildings.find(item=>item.userData.layout.slot===slot);
+  if(!building)return;
+  const group=building.userData.upgradeGroup;
+  while(group.children.length){
+    const child=group.children.pop();
+    group.remove(child);
+  }
+  const layout=building.userData.layout;
+  const dir=layout.side==='north'?1:-1;
+  const front=dealershipFront(layout);
+  const accent=level>=5?0xd9edff:level>=3?0xc8ed78:0xd5a64f;
+  if(level>=2){
+    box(group,0,4.05,front+dir*1.95,18.6,.12,.28,mat(accent,.38,.35));
+    for(const x of [-7.8,7.8]){
+      box(group,x,2.15,front+dir*3.1,.22,3.6,.22,mat(accent,.4,.35));
+      const lamp=new THREE.PointLight(accent,level>=4?.9:.35,8,2);
+      lamp.position.set(x,3.8,front+dir*3.3);group.add(lamp);
+    }
+  }
+  if(level>=3){
+    box(group,0,4.75,front+dir*2.4,14,.34,.42,materials.dark);
+    box(group,0,4.78,front+dir*2.64,12.8,.22,.07,materials.glass,{cast:false});
+    for(const x of [-5,0,5])box(group,x,5.3,front+dir*2.45,.12,1.0,.38,materials.roof);
+  }
+  if(level>=4){
+    box(group,0,5.65,0,11,.16,7,materials.roof);
+    box(group,0,6.25,0,10,1.05,6.4,materials.glass,{cast:false});
+    for(const x of [-4.8,0,4.8])box(group,x,6.25,0,.16,1.2,6.5,materials.white);
+    sign(group,'SHOWROOM',0,6.45,3.28,7,.55,'#1b2b30','#d8f09c');
+  }
+  if(level>=5){
+    for(const side of [-1,1])for(const x of [-8.8,8.8]){
+      const post=cylinder(group,x,.5,front+dir*4.8,.16,1,mat(accent,.32,.5),12);
+      const bollard=cylinder(group,x,.12,front+dir*4.8,.25,.24,materials.dark,12);
+      post.position.y=.68;
+      const glow=new THREE.PointLight(accent,.7,5,2);glow.position.set(x,1.35,front+dir*4.8);group.add(glow);
+    }
+    for(const x of [-8,8]){
+      const flag=box(group,x,5.3,front+dir*2.7,.06,1.7,.08,mat(accent,.4,.2));
+      flag.rotation.z=x<0?-.08:.08;
+    }
+  }
+  if(level>=6){
+    box(group,0,7.02,0,13,.22,8,materials.dark);
+    box(group,0,7.52,0,12.5,.78,7.5,materials.glass,{cast:false});
+    for(const x of [-6,0,6])box(group,x,7.52,0,.12,.9,7.6,mat(accent,.35,.4));
+    sign(group,'AUTO EMPIRE',0,8.0,3.82,10,.72,'#101d22','#e5f1c8');
+  }
+  building.userData.level=level;
+}
+function updateDealershipBrand(){
+  const slot=Number(accountProfile?.dealershipSlot)||1;
+  const building=dealershipBuildings.find(item=>item.userData.layout.slot===slot);
+  if(!building)return;
+  const canvas=document.createElement('canvas');canvas.width=768;canvas.height=128;
+  const ctx=canvas.getContext('2d');ctx.fillStyle='#172326';ctx.fillRect(0,0,768,128);
+  ctx.fillStyle='#d8f09c';ctx.font='800 52px Manrope,Arial';ctx.textAlign='center';ctx.textBaseline='middle';
+  ctx.fillText(String(accountProfile?.companyName||'АВТОСАЛОН').slice(0,22),384,66);
+  const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;
+  const panel=building.children.find(child=>child.userData&&child.userData.companySign);
+  if(panel){panel.material.map.dispose();panel.material.map=texture;panel.material.needsUpdate=true;}
+  else{
+    const signMesh=sign(building,String(accountProfile?.companyName||'АВТОСАЛОН').slice(0,22),0,4.72,building.userData.front+(building.userData.dir*1.05),13.5,1.05,'#172326','#d8f09c');
+    signMesh.userData.companySign=true;
+  }
+}
 const carCatalogue = [
-  {id:'vw-golf-r-mk6',category:'Эконом',name:'Volkswagen Golf R',year:'2011 · Mk6',body:'Хэтчбек · 4Motion',mileage:'186 000 км',price:60000,resale:92000,condition:66,engine:72,bodyCondition:61,asset:'vw-golf-r-mk6.glb',rotationY:Math.PI,width:2.02,length:4.21,x:24,z:14.5},
-  {id:'volkswagen-passat-b55',category:'Эконом',name:'Volkswagen Passat',year:'2004 · B5.5',body:'Седан · 1.8T',mileage:'244 000 км',price:78000,resale:112000,condition:62,engine:58,bodyCondition:64,asset:'volkswagen-passat-b55.glb',rotationY:Math.PI,width:1.9,length:4.7,x:29,z:14.5},
-  {id:'bmw-m140i-f20',category:'Бизнес',name:'BMW M140i',year:'2018 · F20',body:'Хэтчбек · 3.0 Turbo',mileage:'145 000 км',price:185000,resale:260000,condition:70,engine:74,bodyCondition:72,asset:'bmw-m140i-f20.glb',rotationY:Math.PI,width:1.8,length:4.33,x:34,z:14.5},
-  {id:'bmw-525i-e60',category:'Бизнес',name:'BMW 525i',year:'2007 · E60',body:'Седан · 2.5 бензин',mileage:'218 000 км',price:145000,resale:218000,condition:59,engine:55,bodyCondition:63,asset:'bmw-525i-e60.glb',rotationY:Math.PI,width:1.9,length:4.84,x:39,z:14.5},
-  {id:'mercedes-e-w212',category:'Бизнес',name:'Mercedes-Benz E-Class',year:'2012 · W212',body:'Седан · E 250',mileage:'196 000 км',price:235000,resale:340000,condition:67,engine:69,bodyCondition:65,asset:'mercedes-e-w212.glb',rotationY:Math.PI/2,width:1.9,length:4.87,x:26,z:21},
-  {id:'bmw-m4-g82',category:'Бизнес',name:'BMW M4 CS',year:'2021 · G82',body:'Купе · 3.0 Twin Turbo',mileage:'38 000 км',price:920000,resale:1280000,condition:91,engine:95,bodyCondition:93,asset:'bmw-m4-g82.glb',rotationY:Math.PI/2,width:2.0,length:4.79,x:34,z:21}
+  {id:'vw-golf-r-mk6',category:'Эконом',name:'Volkswagen Golf R',year:'2011 · Mk6',body:'Хэтчбек · 4Motion',mileage:'186 000 км',price:60000,resale:92000,condition:66,engine:72,bodyCondition:61,asset:'vw-golf-r-mk6.glb',rotationY:Math.PI,width:2.02,length:4.21,x:24,z:49.5},
+  {id:'volkswagen-passat-b55',category:'Эконом',name:'Volkswagen Passat',year:'2004 · B5.5',body:'Седан · 1.8T',mileage:'244 000 км',price:78000,resale:112000,condition:62,engine:58,bodyCondition:64,asset:'volkswagen-passat-b55.glb',rotationY:Math.PI,width:1.9,length:4.7,x:29,z:49.5},
+  {id:'bmw-m140i-f20',category:'Бизнес',name:'BMW M140i',year:'2018 · F20',body:'Хэтчбек · 3.0 Turbo',mileage:'145 000 км',price:185000,resale:260000,condition:70,engine:74,bodyCondition:72,asset:'bmw-m140i-f20.glb',rotationY:Math.PI,width:1.8,length:4.33,x:34,z:49.5},
+  {id:'bmw-525i-e60',category:'Бизнес',name:'BMW 525i',year:'2007 · E60',body:'Седан · 2.5 бензин',mileage:'218 000 км',price:145000,resale:218000,condition:59,engine:55,bodyCondition:63,asset:'bmw-525i-e60.glb',rotationY:Math.PI,width:1.9,length:4.84,x:39,z:49.5},
+  {id:'mercedes-e-w212',category:'Бизнес',name:'Mercedes-Benz E-Class',year:'2012 · W212',body:'Седан · E 250',mileage:'196 000 км',price:235000,resale:340000,condition:67,engine:69,bodyCondition:65,asset:'mercedes-e-w212.glb',rotationY:Math.PI/2,width:1.9,length:4.87,x:26,z:56},
+  {id:'bmw-m4-g82',category:'Бизнес',name:'BMW M4 CS',year:'2021 · G82',body:'Купе · 3.0 Twin Turbo',mileage:'38 000 км',price:920000,resale:1280000,condition:91,engine:95,bodyCondition:93,asset:'bmw-m4-g82.glb',rotationY:Math.PI/2,width:2.0,length:4.79,x:34,z:56}
 ];
 function makeCar(def){
   const g=new THREE.Group();
