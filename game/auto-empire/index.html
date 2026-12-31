@@ -21,6 +21,33 @@
     <div class="loading-bar"><i id="loading-progress"></i></div>
     <p>Подготавливаем город и автомобили…</p>
   </div>
+  <div id="auth-screen" class="auth-screen">
+    <section class="auth-card">
+      <div class="auth-brand">АВТО<span>ИМПЕРИЯ</span></div>
+      <div class="auth-eyebrow">ОБЩИЙ ГОРОД · 4 АВТОСАЛОНА</div>
+      <h1>Войди в свою компанию</h1>
+      <p class="auth-description">Создай компанию или продолжи игру. Твой капитал, автомобили и развитие сохраняются на сервере.</p>
+      <div class="auth-tabs">
+        <button id="auth-login-tab" class="auth-tab active" type="button">Вход</button>
+        <button id="auth-register-tab" class="auth-tab" type="button">Регистрация</button>
+      </div>
+      <form id="auth-login-form" class="auth-form">
+        <label>Логин<input name="username" autocomplete="username" minlength="3" maxlength="20" required placeholder="Например, cobalt77"></label>
+        <label>Пароль<input name="password" type="password" autocomplete="current-password" minlength="8" maxlength="128" required placeholder="Не менее 8 символов"></label>
+        <button class="auth-submit" type="submit">Войти в игру</button>
+      </form>
+      <form id="auth-register-form" class="auth-form hidden">
+        <label>Игровое имя<input name="displayName" autocomplete="nickname" minlength="2" maxlength="28" required placeholder="Как тебя зовут в городе"></label>
+        <label>Название автосалона<input name="companyName" minlength="2" maxlength="36" required placeholder="Например, Cobalt Motors"></label>
+        <label>Логин<input name="username" autocomplete="username" minlength="3" maxlength="20" pattern="[A-Za-z0-9._-]{3,20}" required placeholder="Латиница, цифры, . _ -"></label>
+        <label>Пароль<input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required placeholder="Не менее 8 символов"></label>
+        <button class="auth-submit" type="submit">Создать компанию</button>
+        <p class="auth-small">В первой сессии доступно четыре компании. Свободный автосалон назначается автоматически.</p>
+      </form>
+      <div id="auth-error" class="auth-error" role="status" aria-live="polite"></div>
+      <div class="auth-foot"><span class="auth-dot"></span> Прогресс хранится на игровом сервере</div>
+    </section>
+  </div>
   <div id="hud" class="hud hidden">
     <div class="hud-top">
       <div class="brand-mark">А<span>И</span></div>
