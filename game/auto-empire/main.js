@@ -755,8 +755,11 @@ function buyFirstCar(def,close){
   state.engineCondition=def.engine;
   state.bodyCondition=def.bodyCondition;
   car.visible=true;car.userData.speed=0;
+  const ownLayout=dealershipLayouts.find(item=>item.slot===Number(accountProfile?.dealershipSlot))||dealershipLayouts[0];
+  car.position.set(ownLayout.x+5,.15,ownLayout.spawnZ+(ownLayout.side==='north'?2:-2));
   marketCar=car;state.currentVehicle=car;state.inVehicle=false;
   customer.visible=false;
+  awardCompanyXp(15,false);
   close();save();updateHud();
   showToast(def.name+' куплен за '+money(def.price)+'. Подойди к машине и нажми E, чтобы сесть.');
 }
@@ -820,7 +823,9 @@ function openLaptop(){
     button.onclick=()=>{
       const price=Number(m.panel.querySelector('#ask-price').value||0);
       if(state.cash<500||price<minPrice||price>maxPrice){showToast('Проверь цену или баланс');return;}
-      if(dist2(player.position,{x:-31,z:-17})>36||dist2(marketCar.position,{x:-31,z:-17})>225){showToast('Припаркуй автомобиль на площадке перед автосалоном и подойди к ноутбуку');return;}
+      const ownLayout=dealershipLayouts.find(item=>item.slot===Number(accountProfile?.dealershipSlot))||dealershipLayouts[0];
+      const shopPoint={x:ownLayout.x,z:ownLayout.spawnZ};
+      if(dist2(player.position,shopPoint)>64||dist2(marketCar.position,shopPoint)>225){showToast('Припаркуй автомобиль на площадке своего автосалона и подойди к ноутбуку');return;}
       state.cash-=500;state.dealCost+=500;state.carPrice=Math.round(price);state.carListed=true;state.listingFeePaid=true;state.tutorialStep=4;
       state.customerReady=false;save();updateHud();m.close();showToast('Объявление опубликовано! Покупатель скоро подъедет.');
       setTimeout(()=>{if(state.carListed&&!state.carSold){state.customerReady=true;customer.visible=true;save();updateHud();showToast('Покупатель приехал в автосалон.');}},12000);
@@ -873,7 +878,8 @@ async function openAuction(){
             state.cash=claimed.save.cash;
             state.dealCost=claimed.save.dealCost;
             state.ownedCars=claimed.save.ownedCars;
-            state.companyXp=claimed.save.companyXp;
+            state.companyXp=(Number(claimed.save.companyXp)||0)+70;
+            refreshCompanyLevel(true);
             save();updateHud();
             showToast('Аукционный автомобиль добавлен в твой автопарк.');
             await refresh();
@@ -907,9 +913,9 @@ async function openAuction(){
   refreshTimer=setInterval(refresh,3500);
 }
 function openBus(){
-  const m=modal('Автобусная остановка','Выбери маршрут. Автобус отвезёт тебя к авторынку.', '<div class="game-card"><h3>Маршрут № 7 · Центр — Авторынок</h3><div class="muted">Время в пути: 18 минут · Стоимость проезда: 250 ₽</div><div class="price">250 ₽</div></div>');
-  const b=document.createElement('button');b.className='btn';b.textContent='Поехать на авторынок';m.panel.querySelector('.modal-actions').appendChild(b);
-  b.onclick=()=>{if(state.cash<250){showToast('Не хватает на проезд');return;}state.cash-=250;player.position.set(39,.1,2);m.close();save();updateHud();showToast('Ты приехал к авторынку.');};
+  const m=modal('Автобусная остановка','Городской маршрут № 7 идёт по главному проспекту до авторынка. Автобусы курсируют по улице постоянно.', '<div class="game-card"><h3>Маршрут № 7 · Проспект — Авторынок</h3><div class="muted">Стоимость проезда: 250 ₽ · Автобусы движутся по выделенным полосам в обе стороны.</div><div class="price">250 ₽</div></div>');
+  const b=document.createElement('button');b.className='btn';b.textContent='Доехать до авторынка';m.panel.querySelector('.modal-actions').appendChild(b);
+  b.onclick=()=>{if(state.cash<250){showToast('Не хватает на проезд');return;}state.cash-=250;player.position.set(31,.1,43);m.close();save();updateHud();showToast('Ты приехал к авторынку.');};
 }
 const customer=createHumanoidRig(4);scene.add(customer);customer.visible=!!state.customerReady;
 customer.position.set(dealershipLayouts[0].x+7,.1,dealershipLayouts[0].spawnZ);
@@ -960,7 +966,9 @@ function openCustomerCounter(counter){
   ]);
 }
 function completeSale(amount,close){
-  state.cash+=amount;state.totalProfit+=amount-state.dealCost;state.sales++;state.reputation+=2;state.carSold=true;state.carOwned=false;state.carListed=false;state.customerReady=false;state.ownedCarId=null;
+  const dealProfit=amount-state.dealCost;
+  state.cash+=amount;state.totalProfit+=dealProfit;state.sales++;state.reputation+=2;state.carSold=true;state.carOwned=false;state.carListed=false;state.customerReady=false;state.ownedCarId=null;
+  awardCompanyXp(180+Math.max(0,Math.round(dealProfit/1800)),true);
   const soldCar=state.currentVehicle||marketCar;
   if(soldCar)soldCar.visible=false;
   state.currentVehicle=null;state.inVehicle=false;
@@ -993,6 +1001,7 @@ function playerPosition(){return state.inVehicle&&state.currentVehicle?state.cur
 function nearestInteraction(){
   const p=playerPosition();let best=null,bestD=4.8;
   for(const m of markers){
+    if((m.type==='customer'||m.type==='laptop')&&m.slot!==Number(accountProfile?.dealershipSlot))continue;
     if(m.type==='customer'&&!state.customerReady)continue;
     if(m.type==='laptop'&&!state.carOwned)continue;
     const d=Math.hypot(p.x-m.position.x,p.z-m.position.z);
@@ -1027,18 +1036,15 @@ document.addEventListener('mousemove',e=>{if(!locked||modalRoot.childElementCoun
 document.getElementById('sound-toggle').onclick=()=>{state.muted=!state.muted;document.getElementById('sound-toggle').textContent=state.muted?'×':'♫';showToast(state.muted?'Звук выключен':'Звук включён');};
 
 const obstacles=[
-  {x:-31,z:-28,w:20,d:13},{x:-4,z:-28,w:18,d:13},{x:31,z:30,w:17,d:12},
-  {x:39,z:-5,w:4,d:2},{x:-34,z:34,w:29,d:24}
+  ...dealershipLayouts.map(item=>({x:item.x,z:item.z,w:19,d:13})),
+  {x:-39,z:65,w:18,d:13},{x:31,z:65,w:19,d:13},{x:65,z:65,w:16,d:12},{x:0,z:66,w:26,d:21}
 ];
 function movePlayer(dt){
   const forward=(keys.KeyW||keys.ArrowUp?1:0)-(keys.KeyS||keys.ArrowDown?1:0);
   const side=(keys.KeyD?1:0)-(keys.KeyA?1:0);
   const len=Math.hypot(forward,side)||1;
   if(!forward&&!side){
-    legs[0].rotation.x=THREE.MathUtils.damp(legs[0].rotation.x,0,10,dt);
-    legs[1].rotation.x=THREE.MathUtils.damp(legs[1].rotation.x,0,10,dt);
-    armL.rotation.x=THREE.MathUtils.damp(armL.rotation.x,0,10,dt);
-    armR.rotation.x=THREE.MathUtils.damp(armR.rotation.x,0,10,dt);
+    animateHumanoid(player,dt,false);
     return;
   }
   const speed=keys.ShiftLeft||keys.ShiftRight?9.5:5.8;
@@ -1051,8 +1057,8 @@ function movePlayer(dt){
     for(const o of obstacles){if(nx>o.x-o.w/2-1.0&&nx<o.x+o.w/2+1.0&&nz>o.z-o.d/2-1.0&&nz<o.z+o.d/2+1.0)blocked=true;}
     if(!blocked){player.position.x=nx;player.position.z=nz;}
   }
-  player.rotation.y=Math.atan2(-dx,-dz);walkTime+=dt*12;
-  legs[0].rotation.x=Math.sin(walkTime)*.42;legs[1].rotation.x=-Math.sin(walkTime)*.42;armL.rotation.x=-Math.sin(walkTime)*.3;armR.rotation.x=Math.sin(walkTime)*.3;
+  player.rotation.y=Math.atan2(-dx,-dz);
+  animateHumanoid(player,dt,true);
 }
 function moveCar(dt){
   const car=state.currentVehicle;if(!car)return;
