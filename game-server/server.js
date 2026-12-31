@@ -358,7 +358,8 @@ function settleScrapyardLot(lot) {
 
     user.save.cash -= bid.amount;
     user.save.ownedCars.push({
-      id: lot.vehicleId + '-scrap-' + randomUUID().slice(0, 8),
+      id: lot.vehicleId + '-scrap-' + lot.id.slice(0, 8),
+      scrapyardLotId: lot.id,
       vehicleId: lot.vehicleId,
       model: lot.name,
       category: lot.category,
@@ -429,7 +430,9 @@ function publicScrapyardLot(lot, user) {
     bidsCount: bids.length,
     bids: bids.map(item => ({ userId: item.userId, companyName: item.companyName, amount: item.amount, placedAt: item.placedAt })),
     ownBid: lot.bids?.[user.id]?.amount || 0,
-    minNextBid: leading ? leading.amount + Math.max(5000, Math.round(leading.amount * 0.025)) : lot.openingPrice,
+    minNextBid: leading
+      ? (leading.userId === user.id ? leading.amount + 1000 : leading.amount + Math.max(5000, Math.round(leading.amount * 0.025)))
+      : lot.openingPrice,
     status: lot.status,
     createdAt: lot.createdAt,
     endsAt: lot.endsAt,
