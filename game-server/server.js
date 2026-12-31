@@ -163,6 +163,7 @@ function initialSave() {
     staffAutomationNextAt: {},
     staffAutoAssignedProcurement: false,
     staffLog: [],
+    staffInbox: [],
     activeInventoryId: null,
     activeVehicleData: null,
     carOwned: false,
@@ -260,6 +261,8 @@ function normalizeSave(input, previous) {
     finance: automation.finance !== false
   };
   next.staffAutoAssignedProcurement = input.staffAutoAssignedProcurement === true || previous.staffAutoAssignedProcurement === true;
+  // Negotiation inbox is server-owned; ordinary saves must never erase pending offers.
+  next.staffInbox = Array.isArray(previous.staffInbox) ? previous.staffInbox : [];
   if (Array.isArray(input.staffLog)) next.staffLog = input.staffLog.slice(0, 50).map(item => ({
     id: cleanText(item?.id, 64),
     at: Number(item?.at) || Date.now(),
@@ -336,6 +339,92 @@ function applyCompanyExperience(save, amount) {
   save.companyLevel = level;
   save.dealershipLevel = level;
 }
+function ensureStaffInbox(save) {
+  save.staffInbox = Array.isArray(save.staffInbox) ? save.staffInbox : [];
+  return save.staffInbox;
+}
+function addStaffSms(thread, from, text) {
+  thread.messages = Array.isArray(thread.messages) ? thread.messages : [];
+  thread.messages.push({
+    id: randomUUID(),
+    at: Date.now(),
+    from,
+    text: cleanText(String(text || ''), 260)
+  });
+  thread.messages = thread.messages.slice(-30);
+  thread.updatedAt = Date.now();
+}
+function createStaffSmsDeal(save, data) {
+  const inbox = ensureStaffInbox(save);
+  const thread = {
+    id: randomUUID(),
+    kind: data.kind,
+    status: 'pending',
+    contactName: cleanText(data.contactName, 64, 'Сотрудник'),
+    subject: cleanText(data.subject, 100, 'Согласование сделки'),
+    model: cleanText(data.model, 80, 'Автомобиль'),
+    amount: roundMoney(data.amount),
+    marginPct: Math.round(Number(data.marginPct) * 10) / 10,
+    offer: data.offer,
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+    messages: []
+  };
+  inbox.unshift(thread);
+  save.staffInbox = inbox.slice(0, 30);
+  addStaffSms(thread, 'contact', data.firstMessage);
+  return thread;
+}
+function staffMarginPercent(revenue, cost) {
+  const base = Math.max(0, Number(cost) || 0);
+  return base > 0 ? ((Number(revenue) - base) / base) * 100 : 100;
+}
+function completeStaffSale(save, car, salePrice, now) {
+  const amount = roundMoney(salePrice);
+  const totalCost = Number(car.purchasePrice || 0) + Number(car.repairSpent || 0);
+  const profit = amount - totalCost;
+  save.cash = (Number(save.cash) || 0) + amount;
+  save.totalProfit = (Number(save.totalProfit) || 0) + profit;
+  save.sales = (Number(save.sales) || 0) + 1;
+  save.ownedCars = save.ownedCars.filter(item => item.id !== car.id);
+  grantStaffXp(save, 'sales', 28);
+  grantStaffXp(save, 'finance', 12);
+  applyCompanyExperience(save, 30);
+  addStaffLog(save, 'sale', 'Продажи реализовали ' + car.model + ' за ' + amount + ' ₽. ' + (profit >= 0 ? 'Прибыль: ' : 'Убыток: ') + Math.abs(profit) + ' ₽.', amount, profit);
+  return { amount, profit, totalCost, at: now };
+}
+function completeStaffPurchase(save, offer, purchasePrice, now) {
+  const amount = roundMoney(purchasePrice);
+  const logisticsTeam = staffTeam(save, 'logistics');
+  const deliverySeconds = Math.max(12000, 45000 - logisticsTeam.length * 8000);
+  const car = {
+    id: offer.vehicleId + '-staff-' + randomUUID().slice(0, 8),
+    vehicleId: offer.vehicleId,
+    model: offer.model,
+    category: offer.category,
+    purchasePrice: amount,
+    fees: 0,
+    marketPrice: offer.marketPrice,
+    condition: offer.condition,
+    engineCondition: offer.engineCondition,
+    bodyCondition: offer.bodyCondition,
+    estimatedRepair: offer.estimatedRepair,
+    repairRequired: true,
+    source: 'staff-purchase',
+    staffManaged: true,
+    businessStatus: 'in-transit',
+    deliveredAt: now + deliverySeconds,
+    repairSpent: 0,
+    purchasedAt: new Date(now).toISOString()
+  };
+  save.cash -= amount;
+  save.ownedCars.push(car);
+  grantStaffXp(save, 'procurement', 18);
+  grantStaffXp(save, 'logistics', 8);
+  applyCompanyExperience(save, 12);
+  addStaffLog(save, 'purchase', 'Закупки приобрели ' + offer.model + ' за ' + amount + ' ₽. Машина едет на площадку.', amount, 0);
+  return car;
+}
 function processStaffOperationsForUser(user) {
   const save = user.save || (user.save = initialSave());
   const staff = Array.isArray(save.staff) ? save.staff : [];
@@ -344,6 +433,7 @@ function processStaffOperationsForUser(user) {
   save.staffAutomationNextAt = save.staffAutomationNextAt || {};
   save.staffLog = Array.isArray(save.staffLog) ? save.staffLog : [];
   save.ownedCars = Array.isArray(save.ownedCars) ? save.ownedCars : [];
+  ensureStaffInbox(save);
   const now = Date.now();
   let changed = false;
   const teamCounts = Object.fromEntries(staffDepartmentIds.map(id => [id, staffTeam(save, id).length]));
@@ -369,9 +459,11 @@ function processStaffOperationsForUser(user) {
     return true;
   };
 
-  // Procurement department scans the local wholesale network and buys vehicles with a repair margin.
+  // Procurement: deals above 30% projected margin are completed automatically.
+  // Lower-margin opportunities are sent to the owner as an SMS for approval.
   if (enabled('procurement') && due('procurement', Math.max(35000, 85000 - teamCounts.procurement * 14000 - (staffTeam(save, 'procurement').some(e => e.isHead) ? 10000 : 0)))) {
-    if (garageUsed() < capacity) {
+    const pendingPurchase = save.staffInbox.some(thread => thread.kind === 'purchase' && thread.status === 'pending');
+    if (!pendingPurchase && garageUsed() < capacity) {
       const team = staffTeam(save, 'procurement');
       const power = staffPower(team);
       const candidates = staffVehicleStock.map(vehicle => {
@@ -381,41 +473,49 @@ function processStaffOperationsForUser(user) {
         const discount = Math.min(.13, .04 + power * .012);
         const purchasePrice = roundMoney(vehicle.buy * (1 - discount));
         const estimatedRepair = roundMoney((100 - engine) * 400 + (100 - body) * 260);
-        const profitPotential = vehicle.market * .9 - purchasePrice - estimatedRepair;
-        return { vehicle, condition, engine, body, purchasePrice, estimatedRepair, profitPotential };
+        const expectedSalePrice = roundMoney(vehicle.market * .9);
+        const totalCost = purchasePrice + estimatedRepair;
+        const profitPotential = expectedSalePrice - totalCost;
+        const marginPct = staffMarginPercent(expectedSalePrice, totalCost);
+        return { vehicle, condition, engine, body, purchasePrice, estimatedRepair, expectedSalePrice, profitPotential, marginPct };
       }).filter(item => item.profitPotential > 0 && item.purchasePrice <= Number(save.cash || 0) - Math.max(5000, Number(save.cash || 0) * .06))
-        .sort((a, b) => (b.profitPotential / b.purchasePrice) - (a.profitPotential / a.purchasePrice));
+        .sort((a, b) => b.marginPct - a.marginPct || (b.profitPotential / b.purchasePrice) - (a.profitPotential / a.purchasePrice));
       if (candidates.length) {
         const chosen = candidates[0];
         const vehicle = chosen.vehicle;
-        const logisticsTeam = enabled('logistics') ? staffTeam(save, 'logistics') : [];
-        const deliverySeconds = Math.max(12000, 45000 - logisticsTeam.length * 8000);
-        const car = {
-          id: vehicle.id + '-staff-' + randomUUID().slice(0, 8),
+        const offer = {
           vehicleId: vehicle.id,
           model: vehicle.name,
           category: vehicle.category,
           purchasePrice: chosen.purchasePrice,
-          fees: 0,
+          sellerFloor: roundMoney(chosen.purchasePrice * .94),
           marketPrice: vehicle.market,
+          expectedSalePrice: chosen.expectedSalePrice,
+          estimatedRepair: chosen.estimatedRepair,
           condition: chosen.condition,
           engineCondition: chosen.engine,
           bodyCondition: chosen.body,
-          estimatedRepair: chosen.estimatedRepair,
-          repairRequired: true,
-          source: 'staff-purchase',
-          staffManaged: true,
-          businessStatus: 'in-transit',
-          deliveredAt: now + deliverySeconds,
-          repairSpent: 0,
-          purchasedAt: new Date(now).toISOString()
+          marginPct: chosen.marginPct
         };
-        save.cash -= chosen.purchasePrice;
-        save.ownedCars.push(car);
-        grantStaffXp(save, 'procurement', 18);
-        grantStaffXp(save, 'logistics', 8);
-        applyCompanyExperience(save, 12);
-        addStaffLog(save, 'purchase', 'Закупки приобрели ' + vehicle.name + ' за ' + roundMoney(chosen.purchasePrice) + ' ₽. Машина едет на площадку.', chosen.purchasePrice, 0);
+        if (chosen.marginPct < 30) {
+          const contactName = ['Алексей · поставщик', 'Денис · оптовик', 'Роман · выкуп'][Math.floor(Math.random() * 3)];
+          const thread = createStaffSmsDeal(save, {
+            kind: 'purchase',
+            contactName: staffTeam(save, 'procurement')[0]?.name || 'Отдел закупок',
+            subject: 'Нужно согласовать покупку',
+            model: vehicle.name,
+            amount: chosen.purchasePrice,
+            marginPct: chosen.marginPct,
+            offer,
+            firstMessage: 'Нашёл ' + vehicle.name + '. Продавец просит ' + chosen.purchasePrice + ' ₽, ремонт ориентировочно ' + chosen.estimatedRepair + ' ₽. Ожидаемая цена перепродажи ' + chosen.expectedSalePrice + ' ₽, маржа около ' + chosen.marginPct.toFixed(1) + '%. Ниже твоего лимита 30%. Разрешишь сделку или поторгуемся?'
+          });
+          thread.counterparty = contactName;
+          addStaffLog(save, 'info', 'Закупки отправили владельцу предложение по ' + vehicle.name + ': маржа ' + chosen.marginPct.toFixed(1) + '%. Ожидают решения.', chosen.purchasePrice, 0);
+        } else {
+          if (Number(save.cash || 0) >= chosen.purchasePrice) {
+            completeStaffPurchase(save, offer, chosen.purchasePrice, now);
+          }
+        }
       } else if (garageUsed() >= capacity) {
         addStaffLog(save, 'info', 'Закупки приостановлены: в автопарке нет свободного места.', 0, 0);
       } else {
@@ -424,7 +524,7 @@ function processStaffOperationsForUser(user) {
     }
   }
 
-  // Logistics receives the car at the player's dealership; mechanics then perform the mandatory work.
+  // Delivery and mandatory restoration.
   for (const car of save.ownedCars) {
     if (car.staffManaged && car.businessStatus === 'in-transit' && Number(car.deliveredAt) <= now) {
       car.businessStatus = 'needs-repair';
@@ -451,6 +551,7 @@ function processStaffOperationsForUser(user) {
         target.businessStatus = 'ready-for-sale';
         target.repairedAt = new Date(now).toISOString();
         target.readyAt = now;
+        target.staffNextSaleAt = now + 30000;
         grantStaffXp(save, 'service', 24);
         grantStaffXp(save, 'finance', 10);
         applyCompanyExperience(save, 10);
@@ -464,21 +565,42 @@ function processStaffOperationsForUser(user) {
   }
 
   if (enabled('sales') && due('sales', Math.max(30000, 55000 - teamCounts.sales * 9000))) {
-    const target = save.ownedCars.find(car => car.staffManaged && car.businessStatus === 'ready-for-sale' && now - (Number(car.readyAt) || now) >= 30000);
+    const pendingSaleCars = new Set(save.staffInbox.filter(thread => thread.kind === 'sale' && thread.status === 'pending').map(thread => thread.offer?.carId));
+    const target = save.ownedCars.find(car => car.staffManaged && car.businessStatus === 'ready-for-sale' && now >= (Number(car.staffNextSaleAt) || 0) && !pendingSaleCars.has(car.id));
     if (target) {
       const power = staffPower(staffTeam(save, 'sales'));
       const offerFactor = Math.min(.98, .88 + power * .015 + (enabled('finance') ? .015 : 0));
       const salePrice = roundMoney(Number(target.marketPrice) * offerFactor);
       const totalCost = Number(target.purchasePrice || 0) + Number(target.repairSpent || 0);
       const profit = salePrice - totalCost;
-      save.cash += salePrice;
-      save.totalProfit = (Number(save.totalProfit) || 0) + profit;
-      save.sales = (Number(save.sales) || 0) + 1;
-      save.ownedCars = save.ownedCars.filter(car => car.id !== target.id);
-      grantStaffXp(save, 'sales', 28);
-      grantStaffXp(save, 'finance', 12);
-      applyCompanyExperience(save, 30);
-      addStaffLog(save, 'sale', 'Продажи реализовали ' + target.model + ' за ' + salePrice + ' ₽. ' + (profit >= 0 ? 'Прибыль: ' : 'Убыток: ') + Math.abs(profit) + ' ₽.', salePrice, profit);
+      const marginPct = staffMarginPercent(salePrice, totalCost);
+      if (marginPct < 30) {
+        const buyerMaxPrice = roundMoney(Number(target.marketPrice) * Math.min(.995, offerFactor + .06));
+        const contactName = ['Илья · покупатель', 'Максим · клиент', 'Андрей · покупатель'][Math.floor(Math.random() * 3)];
+        const thread = createStaffSmsDeal(save, {
+          kind: 'sale',
+          contactName: staffTeam(save, 'sales')[0]?.name || 'Отдел продаж',
+          subject: 'Покупатель торгуется',
+          model: target.model,
+          amount: salePrice,
+          marginPct,
+          offer: {
+            carId: target.id,
+            salePrice,
+            totalCost,
+            profit,
+            buyerMaxPrice,
+            marketPrice: Number(target.marketPrice) || 0,
+            marginPct
+          },
+          firstMessage: 'Есть покупатель на ' + target.model + '. Он предлагает ' + salePrice + ' ₽ при себестоимости ' + totalCost + ' ₽. Прибыль будет ' + profit + ' ₽, маржа ' + marginPct.toFixed(1) + '%. Покупатель может подняться максимум до ' + buyerMaxPrice + ' ₽. Нужна твоя команда: принимать или торговаться?'
+        });
+        thread.counterparty = contactName;
+        target.staffNextSaleAt = now + 120000;
+        addStaffLog(save, 'info', 'Продажи запросили согласование предложения по ' + target.model + ': маржа ' + marginPct.toFixed(1) + '%.', salePrice, profit);
+      } else {
+        completeStaffSale(save, target, salePrice, now);
+      }
       changed = true;
     }
   }
@@ -488,7 +610,6 @@ function processStaffOperationsForUser(user) {
   }
   return changed;
 }
-
 
 function newAuctionLot() {
   const vehicle = auctionStock[Math.floor(Math.random() * auctionStock.length)];
@@ -780,7 +901,7 @@ async function handleHttp(req, res) {
     }
     if (clientStaffRevision < serverStaffRevision) {
       // Background staff jobs are server-owned; an older tab must not undo their purchases, repairs or sales.
-      for (const key of ['cash', 'ownedCars', 'totalProfit', 'sales', 'companyXp', 'companyLevel', 'dealershipLevel', 'staff', 'staffLog', 'staffAutomation', 'staffAutomationNextAt', 'staffAutoAssignedProcurement']) {
+      for (const key of ['cash', 'ownedCars', 'totalProfit', 'sales', 'companyXp', 'companyLevel', 'dealershipLevel', 'staff', 'staffLog', 'staffInbox', 'staffAutomation', 'staffAutomationNextAt', 'staffAutoAssignedProcurement']) {
         nextSave[key] = previousSave[key];
       }
     }
@@ -809,6 +930,125 @@ async function handleHttp(req, res) {
     user.staffRevision = (Number(user.staffRevision) || 0) + 1;
     persist();
     return sendJson(res, 200, { ok: true, automation: user.save.staffAutomation, revision: user.staffRevision });
+  }
+
+  if (req.method === 'POST' && url.pathname === '/staff/dismiss') {
+    const user = authUser(req);
+    if (!user) return sendJson(res, 401, { error: 'Требуется вход в аккаунт.' });
+    let body;
+    try { body = await readJson(req); } catch { return sendJson(res, 400, { error: 'Некорректный запрос на увольнение.' }); }
+    user.save = user.save || initialSave();
+    const employeeId = cleanText(body.employeeId, 96);
+    const index = Array.isArray(user.save.staff) ? user.save.staff.findIndex(item => item.id === employeeId) : -1;
+    if (index < 0) return sendJson(res, 404, { error: 'Сотрудник уже отсутствует в штате.' });
+    const [employee] = user.save.staff.splice(index, 1);
+    addStaffLog(user.save, 'info', employee.name + ' уволен из компании. Освободилось место в штате.', 0, 0);
+    user.staffRevision = (Number(user.staffRevision) || 0) + 1;
+    persist();
+    return sendJson(res, 200, { ok: true, save: user.save, revision: user.staffRevision });
+  }
+
+  if (req.method === 'POST' && url.pathname === '/staff/deal/respond') {
+    const user = authUser(req);
+    if (!user) return sendJson(res, 401, { error: 'Требуется вход в аккаунт.' });
+    let body;
+    try { body = await readJson(req); } catch { return sendJson(res, 400, { error: 'Некорректный ответ на предложение.' }); }
+    user.save = user.save || initialSave();
+    const save = user.save;
+    ensureStaffInbox(save);
+    const thread = save.staffInbox.find(item => item.id === cleanText(body.dealId, 96));
+    if (!thread) return sendJson(res, 404, { error: 'Сообщение или предложение не найдено.' });
+    if (thread.status !== 'pending') return sendJson(res, 409, { error: 'По этой сделке решение уже принято.', save, revision: Number(user.staffRevision) || 0 });
+    const action = cleanText(body.action, 20);
+    const now = Date.now();
+    const offer = thread.offer || {};
+
+    if (action === 'reject') {
+      thread.status = 'declined';
+      addStaffSms(thread, 'owner', 'Спасибо, сделку не согласовываю.');
+      addStaffSms(thread, 'contact', thread.kind === 'purchase' ? 'Понял. Откажусь от этого автомобиля и продолжу искать другие варианты.' : 'Понял. Откажу покупателю и попробуем найти предложение выгоднее.');
+      if (thread.kind === 'sale') {
+        const car = save.ownedCars.find(item => item.id === offer.carId);
+        if (car) car.staffNextSaleAt = now + 45000;
+      }
+      addStaffLog(save, 'info', 'Владелец отклонил предложение по ' + thread.model + '.', 0, 0);
+    } else if (action === 'counter') {
+      const counterPrice = roundMoney(Number(body.amount));
+      if (!Number.isFinite(counterPrice) || counterPrice < 1000) return sendJson(res, 400, { error: 'Укажи корректную сумму предложения.' });
+      if (thread.kind === 'purchase') {
+        const currentPrice = Number(offer.purchasePrice) || Number(thread.amount) || 0;
+        const sellerFloor = Number(offer.sellerFloor) || roundMoney(currentPrice * .94);
+        if (counterPrice >= currentPrice) return sendJson(res, 400, { error: 'Встречная цена должна быть ниже предложения продавца.' });
+        addStaffSms(thread, 'owner', 'Предлагаю ' + counterPrice + ' ₽ за ' + thread.model + '.');
+        const acceptedPrice = counterPrice >= sellerFloor ? counterPrice : sellerFloor;
+        offer.purchasePrice = acceptedPrice;
+        offer.marginPct = staffMarginPercent(Number(offer.expectedSalePrice) || Number(offer.marketPrice) * .9, acceptedPrice + (Number(offer.estimatedRepair) || 0));
+        thread.amount = acceptedPrice;
+        thread.marginPct = Math.round(offer.marginPct * 10) / 10;
+        thread.updatedAt = now;
+        if (counterPrice >= sellerFloor) {
+          addStaffSms(thread, 'contact', 'Продавец согласился на ' + acceptedPrice + ' ₽. Теперь нужна твоя команда на покупку.');
+        } else {
+          addStaffSms(thread, 'contact', 'Продавец ниже не опускается. Последняя цена — ' + sellerFloor + ' ₽. Согласовать покупку?');
+        }
+      } else if (thread.kind === 'sale') {
+        const currentPrice = Number(offer.salePrice) || Number(thread.amount) || 0;
+        const buyerMax = Number(offer.buyerMaxPrice) || currentPrice;
+        if (counterPrice <= currentPrice) return sendJson(res, 400, { error: 'Встречная цена должна быть выше предложения покупателя.' });
+        addStaffSms(thread, 'owner', 'Предлагаю покупателю ' + counterPrice + ' ₽.');
+        if (counterPrice <= buyerMax) {
+          const car = save.ownedCars.find(item => item.id === offer.carId);
+          if (!car || car.businessStatus !== 'ready-for-sale') return sendJson(res, 409, { error: 'Автомобиль уже недоступен для продажи.' });
+          const result = completeStaffSale(save, car, counterPrice, now);
+          thread.status = 'completed';
+          thread.amount = result.amount;
+          thread.marginPct = Math.round(staffMarginPercent(result.amount, result.totalCost) * 10) / 10;
+          addStaffSms(thread, 'contact', 'Покупатель согласился на ' + result.amount + ' ₽. Сделка завершена, прибыль ' + result.profit + ' ₽.');
+        } else {
+          offer.salePrice = buyerMax;
+          offer.profit = buyerMax - Number(offer.totalCost || 0);
+          offer.marginPct = staffMarginPercent(buyerMax, Number(offer.totalCost) || 0);
+          thread.amount = buyerMax;
+          thread.marginPct = Math.round(offer.marginPct * 10) / 10;
+          addStaffSms(thread, 'contact', 'Покупатель не может подняться до этой суммы. Его окончательное предложение — ' + buyerMax + ' ₽. Решать тебе.');
+        }
+      } else {
+        return sendJson(res, 400, { error: 'Неизвестный тип сделки.' });
+      }
+    } else if (action === 'approve') {
+      if (thread.kind === 'purchase') {
+        const purchasePrice = roundMoney(Number(offer.purchasePrice) || Number(thread.amount));
+        const capacity = Math.max(1, Math.min(100, Number(save.companyLevel) || 1));
+        const activeAlreadyStored = !!save.activeInventoryId && save.ownedCars.some(car => car.id === save.activeInventoryId);
+        const used = save.ownedCars.length + (save.carOwned && !save.carSold && !activeAlreadyStored ? 1 : 0);
+        if (used >= capacity) return sendJson(res, 409, { error: 'Нет свободного гаражного места для этой покупки.' });
+        if (Number(save.cash || 0) < purchasePrice) return sendJson(res, 409, { error: 'Не хватает денег на покупку.' });
+        completeStaffPurchase(save, offer, purchasePrice, now);
+        thread.status = 'completed';
+        thread.amount = purchasePrice;
+        thread.marginPct = Math.round(Number(offer.marginPct || thread.marginPct) * 10) / 10;
+        addStaffSms(thread, 'owner', 'Одобряю покупку ' + thread.model + ' за ' + purchasePrice + ' ₽.');
+        addStaffSms(thread, 'contact', 'Отлично, договорились. Оформляю покупку и отправляю автомобиль к тебе в автосалон.');
+      } else if (thread.kind === 'sale') {
+        const car = save.ownedCars.find(item => item.id === offer.carId);
+        if (!car || car.businessStatus !== 'ready-for-sale') return sendJson(res, 409, { error: 'Автомобиль уже недоступен для продажи.' });
+        const result = completeStaffSale(save, car, Number(offer.salePrice) || Number(thread.amount), now);
+        thread.status = 'completed';
+        thread.amount = result.amount;
+        thread.marginPct = Math.round(staffMarginPercent(result.amount, result.totalCost) * 10) / 10;
+        addStaffSms(thread, 'owner', 'Принимаю предложение покупателя за ' + result.amount + ' ₽.');
+        addStaffSms(thread, 'contact', 'Покупатель подтвердил сделку. Деньги зачислены компании, автомобиль продан.');
+      } else {
+        return sendJson(res, 400, { error: 'Неизвестный тип сделки.' });
+      }
+    } else {
+      return sendJson(res, 400, { error: 'Выбери действие: approve, reject или counter.' });
+    }
+
+    thread.updatedAt = now;
+    user.staffRevision = (Number(user.staffRevision) || 0) + 1;
+    persist();
+    return sendJson(res, 200, { ok: true, save, revision: user.staffRevision });
   }
 
   if (req.method === 'GET' && url.pathname === '/scrapyard/current') {
