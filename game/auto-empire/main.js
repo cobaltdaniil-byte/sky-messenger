@@ -840,6 +840,8 @@ function updateHud(){
     if(xpEl)xpEl.textContent=(xp-base)+' / '+(next-base)+' XP';
     if(xpBar)xpBar.style.width=(Math.max(0,Math.min(100,(xp-base)/(next-base)*100)))+'%';
   }
+  const garageCount=document.getElementById('garage-count');
+  if(garageCount)garageCount.textContent=String((state.ownedCars||[]).length);
   if(state.inVehicle&&state.currentVehicle){
     vehicleHud.classList.remove('hidden');
     const speed=Math.round(Math.abs(state.currentVehicle.userData.speed||0)*3.6);
