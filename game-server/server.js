@@ -232,7 +232,7 @@ function normalizeSave(input, previous) {
         bodyCondition: safeNumber(raw.bodyCondition, 60, 0, 100),
         estimatedRepair: safeNumber(raw.estimatedRepair, 0, 0, 1000000000),
         repairRequired: raw.repairRequired === true,
-        source: ['market', 'auction', 'scrapyard'].includes(raw.source) ? raw.source : 'market',
+        source: ['market', 'auction', 'scrapyard', 'staff-purchase'].includes(raw.source) ? raw.source : 'market',
         rotationY: safeNumber(raw.rotationY, 0, -6.3, 6.3),
         width: safeNumber(raw.width, 1.9, 1, 3.2),
         length: safeNumber(raw.length, 4.6, 3, 7.5)
@@ -383,8 +383,8 @@ function processStaffOperationsForUser(user) {
         const estimatedRepair = roundMoney((100 - engine) * 400 + (100 - body) * 260);
         const profitPotential = vehicle.market * .9 - purchasePrice - estimatedRepair;
         return { vehicle, condition, engine, body, purchasePrice, estimatedRepair, profitPotential };
-      }).filter(item => item.purchasePrice <= Number(save.cash || 0) - Math.max(5000, Number(save.cash || 0) * .06))
-        .sort((a, b) => b.profitPotential / a.purchasePrice - a.profitPotential / b.purchasePrice);
+      }).filter(item => item.profitPotential > 0 && item.purchasePrice <= Number(save.cash || 0) - Math.max(5000, Number(save.cash || 0) * .06))
+        .sort((a, b) => (b.profitPotential / b.purchasePrice) - (a.profitPotential / a.purchasePrice));
       if (candidates.length) {
         const chosen = candidates[0];
         const vehicle = chosen.vehicle;
