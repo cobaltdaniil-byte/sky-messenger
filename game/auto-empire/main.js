@@ -548,6 +548,7 @@ const busStop=new THREE.Group();busStop.position.set(-23,0,-10.7);scene.add(busS
 mountAsset('bus-stop.glb',busStop,{width:6.4,depth:3.3,rotationY:Math.PI/2});
 const junk=new THREE.Group();junk.position.set(0,0,130);scene.add(junk);
 mountAsset('scrapyard.glb',junk,{width:30,depth:25,rotationY:0});
+sign(junk,'ПРИЁМКА АВТО · ТОРГИ',0,4.7,-8.4,12,.9,'#172326','#e5f1c8');
 
 function tree(x,z,s=1){
   const g=new THREE.Group();g.position.set(x,0,z);scene.add(g);
@@ -913,7 +914,10 @@ function scrapyardVehicleRecord(lot){
 }
 function renderScrapyardVehicle(lot){
   if(!lot||scrapyardDisplayLotId===lot.id)return;
-  if(scrapyardDisplayVehicle)scene.remove(scrapyardDisplayVehicle);
+  if(scrapyardDisplayVehicle){
+    scene.remove(scrapyardDisplayVehicle);
+    if(scrapyardDisplayVehicle.userData.scrapDebris)scene.remove(scrapyardDisplayVehicle.userData.scrapDebris);
+  }
   const record=scrapyardVehicleRecord(lot);
   scrapyardDisplayVehicle=makeCar(record);
   scrapyardDisplayVehicle.position.set(11,.15,126);
@@ -1526,6 +1530,10 @@ async function openJunkyard(){
     if(!m.panel.isConnected){clearInterval(refreshTimer);return;}
     if(refreshBusy)return;
     refreshBusy=true;
+    const previousBidInput=body.querySelector('#scrapyard-bid');
+    const previousBidValue=previousBidInput?.value||'';
+    const previousBidFocused=previousBidInput&&document.activeElement===previousBidInput;
+    const previousSelection=previousBidFocused?previousBidInput.selectionStart:null;
     try{
       const response=await apiRequest('/scrapyard/current');
       const lot=response.lot;
@@ -1573,9 +1581,10 @@ async function openJunkyard(){
       actions.innerHTML='';
       if(lot.status==='open'){
         const input=document.createElement('input');
-        input.className='field';input.type='number';input.id='scrapyard-bid';input.min=lot.minNextBid;input.step=1000;input.value=lot.ownBid?Math.max(lot.minNextBid,lot.ownBid+1000):lot.minNextBid;
+        input.className='field';input.type='number';input.id='scrapyard-bid';input.min=lot.minNextBid;input.step=1000;input.value=previousBidValue?Math.max(lot.minNextBid,Number(previousBidValue)||lot.minNextBid):(lot.ownBid?Math.max(lot.minNextBid,lot.ownBid+1000):lot.minNextBid);
         input.setAttribute('aria-label','Твоё предложение за аварийный автомобиль в рублях');
         actions.appendChild(input);
+        if(previousBidFocused){input.focus();try{input.setSelectionRange(previousSelection,previousSelection);}catch{}}
         const button=document.createElement('button');
         button.className='btn';button.textContent=garageFull?'Гараж заполнен · '+garageCapacity+' мест':'Предложить цену · от '+money(lot.minNextBid);
         button.disabled=garageFull;
@@ -1697,7 +1706,7 @@ function openGarage(){
   const body='<div class="personnel-summary"><div><small>ГАРАЖНЫЕ МЕСТА</small><strong>'+items.length+' / '+capacity+'</strong></div><div><small>СВОБОДНО</small><strong>'+free+'</strong></div><div><small>УРОВЕНЬ САЛОНА</small><strong>'+capacity+' / 100</strong></div></div><div class="card-grid" id="garage-cards">'+items.map(car=>{
     const active=state.activeInventoryId===car.id;
     const condition=Math.round(Number(car.condition)||0);
-    return '<div class="game-card"><div class="eyebrow">АУКЦИОН · '+(car.category||'АВТОМОБИЛЬ')+'</div><h3>'+String(car.model||'Автомобиль')+'</h3><div class="muted">Состояние '+condition+'% · двигатель '+Math.round(car.engineCondition||0)+'% · кузов '+Math.round(car.bodyCondition||0)+'%</div><div class="stat-row"><span>Покупка + сборы</span><strong>'+money((Number(car.purchasePrice)||0)+(Number(car.fees)||0))+'</strong></div><div class="stat-row"><span>Рыночная цена</span><strong>'+money(car.marketPrice||0)+'</strong></div><div class="stat-row"><span>Оценка ремонта</span><strong>'+money(car.estimatedRepair||0)+'</strong></div><div class="muted">'+(active?'Сейчас находится у твоего автосалона':'Хранится в автопарке')+'</div><button class="btn" data-activate-car="'+String(car.id)+'" '+(active||state.carOwned?'disabled':'')+'>'+(active?'Уже на площадке':'Поставить в работу')+'</button></div>';
+    return '<div class="game-card"><div class="eyebrow">'+(car.source==='scrapyard'?'СВАЛКА · АВАРИЙНЫЙ АВТОМОБИЛЬ':'АУКЦИОН · '+(car.category||'АВТОМОБИЛЬ'))+'</div><h3>'+String(car.model||'Автомобиль')+'</h3><div class="muted">Состояние '+condition+'% · двигатель '+Math.round(car.engineCondition||0)+'% · кузов '+Math.round(car.bodyCondition||0)+'%</div><div class="stat-row"><span>Покупка</span><strong>'+money((Number(car.purchasePrice)||0)+(Number(car.fees)||0))+'</strong></div><div class="stat-row"><span>Рыночная цена</span><strong>'+money(car.marketPrice||0)+'</strong></div><div class="stat-row"><span>Оценка ремонта</span><strong>'+money(car.estimatedRepair||0)+'</strong></div>'+(car.repairRequired?'<div class="notice">Ремонт обязателен. Продажа пока заблокирована.</div>':'')+'<div class="muted">'+(active?'Сейчас находится у твоего автосалона':'Хранится в автопарке')+'</div><button class="btn" data-activate-car="'+String(car.id)+'" '+(active||state.carOwned?'disabled':'')+'>'+(active?'Уже на площадке':'Поставить в работу')+'</button></div>';
   }).join('')+Array.from({length:free},(_,i)=>'<div class="game-card garage-empty-slot"><div class="eyebrow">ГАРАЖНОЕ МЕСТО '+(items.length+i+1)+'</div><h3>Свободный слот</h3><div class="muted">Можно занять следующим автомобилем с аукциона.</div></div>').join('')+'</div>';
   const m=modal('Мой автопарк','На каждом уровне компании открывается одно дополнительное гаражное место. Сейчас доступно '+capacity+' мест.',body);
   m.panel.querySelectorAll('[data-activate-car]').forEach(button=>{
