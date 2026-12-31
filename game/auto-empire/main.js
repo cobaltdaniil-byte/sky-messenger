@@ -191,6 +191,7 @@ document.getElementById('auth-register-tab').addEventListener('click',()=>setAut
 
 function applyAccountSave(user){
   accountProfile=user;
+  setPlayerNameplate(user.displayName||user.username||'Cobalt');
   Object.assign(state,user.save||{});
   state.currentVehicle=null;
   state.inVehicle=false;
@@ -271,7 +272,7 @@ async function initializeAccount(){
 const scene=new THREE.Scene();
 scene.background=new THREE.Color(0x9fc3d0);
 scene.fog=new THREE.Fog(0x9fc3d0,105,245);
-const camera=new THREE.PerspectiveCamera(62,innerWidth/innerHeight,.1,260);
+const camera=new THREE.PerspectiveCamera(62,innerWidth/innerHeight,.1,340);
 const renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:'high-performance'});
 let renderScale=Math.min(devicePixelRatio||1,1.2);
 renderer.setPixelRatio(renderScale);
@@ -448,11 +449,33 @@ const marketHalls=[
   {x:108,z:78,category:'Бизнес',title:'АВТОРЫНОК БИЗНЕС · 2'}
 ];
 const marketBuildings=[];
-for(const hall of marketHalls){
+function addMarketHallFacade(building,hall,index){
+  const accent=hall.category==='Эконом'?materials.lime:materials.yellow;
+  box(building,0,.38,6.18,22.6,.68,.5,materials.dark);
+  box(building,0,3.62,6.22,22.8,.24,.5,materials.roof);
+  box(building,0,4.02,6.32,21.8,.16,.28,accent);
+  for(const x of [-10.2,-5.1,0,5.1,10.2])box(building,x,2.0,6.35,.17,2.75,.28,materials.white);
+  for(const x of [-7.65,-2.55,2.55,7.65]){
+    box(building,x,2.0,6.28,4.65,2.25,.12,materials.glass,{cast:false});
+    box(building,x,3.17,6.36,4.7,.12,.16,materials.white);
+    box(building,x,.83,6.36,4.7,.12,.16,materials.white);
+  }
+  box(building,0,3.52,6.62,5.8,.22,.35,materials.dark);
+  sign(building,hall.category.toUpperCase()+' · ПЛОЩАДКА '+(index+1),0,4.43,6.7,17,.75,'#172326',hall.category==='Эконом'?'#c8ed78':'#e3bd75');
+  for(const x of [-10.8,10.8]){
+    const lamp=new THREE.Mesh(new THREE.SphereGeometry(.12,8,6),new THREE.MeshBasicMaterial({color:0xffe6bc}));
+    lamp.position.set(x,4.05,6.8);building.add(lamp);
+  }
+}
+for(const [index,hall] of marketHalls.entries()){
   const building=makeBuilding(hall.x,hall.z,23,12,5.8,0xb7a17b,0x5b5144,hall.title,'market.glb',Math.PI);
   addFacilitySign(building,hall.title);
+  addMarketHallFacade(building,hall,index);
   box(scene,hall.x,.025,hall.z+15,29,.16,17,materials.concrete,{cast:false});
-  for(const dx of [-7,0,7])box(scene,hall.x+dx,.12,hall.z+15,.08,.035,13,materials.white,{cast:false});
+  for(const dx of [-7,0,7]){
+    box(scene,hall.x+dx,.12,hall.z+15,.08,.035,13,materials.white,{cast:false});
+    box(scene,hall.x+dx+2.25,.12,hall.z+15,.08,.035,13,materials.white,{cast:false});
+  }
   marketBuildings.push(building);
 }
 const busStop=new THREE.Group();busStop.position.set(-23,0,-10.7);scene.add(busStop);
@@ -722,6 +745,18 @@ function scheduleMarketRestock(){
   clearTimeout(marketRestockTimer);
   marketRestockTimer=setTimeout(()=>restockMarket(12,true),9000);
 }
+let marketVisibilityClock=0;
+function updateMarketVisibility(dt){
+  marketVisibilityClock+=dt;
+  if(marketVisibilityClock<.45)return;
+  marketVisibilityClock=0;
+  const p=playerPosition();
+  for(const offer of marketOffers){
+    const dx=offer.x-p.x,dz=offer.z-p.z;
+    const visible=dx*dx+dz*dz<190*190;
+    if(offer.vehicle.visible!==visible)offer.vehicle.visible=visible;
+  }
+}
 for(let i=0;i<marketSlots.length;i++)createMarketOffer(carCatalogue[i%carCatalogue.length],marketSlots[i],i<carCatalogue.length);
 let marketCar=null;
 
@@ -814,17 +849,30 @@ function animateHumanoid(group,dt,moving){
 const player=createHumanoidRig(0);scene.add(player);
 const legs=player.userData.legs,armL=player.userData.arms[0],armR=player.userData.arms[1];
 const skin=humanMaterial(0xc99a7c);
+function setPlayerNameplate(name){
+  const texture=remoteNameTexture(name||'Cobalt');
+  if(player.userData.nameplate){
+    const oldMap=player.userData.nameplate.material.map;
+    player.userData.nameplate.material.map=texture;
+    player.userData.nameplate.material.needsUpdate=true;
+    oldMap?.dispose?.();
+  }else{
+    const label=new THREE.Sprite(new THREE.SpriteMaterial({map:texture,transparent:true,depthWrite:false}));
+    label.position.y=2.85;label.scale.set(4.8,1.05,1);
+    player.add(label);player.userData.nameplate=label;
+  }
+}
 player.position.set(-54,.1,-18.5);
 
 const markers=[];
-function marker(type,x,z,label,color=0xc8ed78,slot=null){
+function marker(type,x,z,label,color=0xc8ed78,slot=null,marketCategory=null){
   const g=new THREE.Group();g.position.set(x,0,z);scene.add(g);
   const tagCanvas=document.createElement('canvas');tagCanvas.width=512;tagCanvas.height=96;const tagCtx=tagCanvas.getContext('2d');tagCtx.fillStyle='rgba(12,21,24,.82)';tagCtx.roundRect(4,4,504,88,22);tagCtx.fill();tagCtx.fillStyle='#f0f4eb';tagCtx.font='700 36px Manrope,Arial';tagCtx.textAlign='center';tagCtx.textBaseline='middle';tagCtx.fillText(label,256,50);const tagTexture=new THREE.CanvasTexture(tagCanvas);tagTexture.colorSpace=THREE.SRGBColorSpace;const tag=new THREE.Sprite(new THREE.SpriteMaterial({map:tagTexture,transparent:true,depthWrite:false}));tag.position.y=3.55;tag.scale.set(6.7,1.25,1);g.add(tag);
   const ring=new THREE.Mesh(new THREE.TorusGeometry(1.55,.055,8,36),new THREE.MeshBasicMaterial({color,transparent:true,opacity:.78}));ring.rotation.x=Math.PI/2;ring.position.y=.12;g.add(ring);
   const beam=new THREE.Mesh(new THREE.CylinderGeometry(.025,.025,2.6,8),new THREE.MeshBasicMaterial({color,transparent:true,opacity:.35}));beam.position.y=1.4;g.add(beam);
-  markers.push({type,position:g.position,label,slot});
+  markers.push({type,position:g.position,label,slot,marketCategory});
 }
-for(const hall of marketHalls)marker('market',hall.x,87,'Авторынок '+hall.category.toUpperCase()+' · '+(hall.category==='Эконом'?(hall.x<0?'1':'2'):(hall.x<0?'1':'2')));
+for(const [index,hall] of marketHalls.entries())marker('market',hall.x,87,'Авторынок '+hall.category.toUpperCase()+' · '+(index+1),0xc8ed78,null,hall.category);
 marker('auction',153,87,'Автомобильный аукцион',0x8bc4e0);
 marker('workshop',-153,87,'Заехать в автосервис',0xf2a76e);
 marker('junkyard',0,116,'Поиск на свалке',0xf2a76e);
@@ -937,12 +985,12 @@ function buyFirstCar(def,close){
   close();save();updateHud();
   showToast(def.name+' куплен за '+money(def.price)+'. Подойди к машине и нажми E, чтобы сесть.');
 }
-function openMarket(){
-  if(!marketOffers.length)restockMarket(6,false);
+function openMarket(initialCategory='Эконом'){
+  if(!marketOffers.length)restockMarket(12,false);
   const marketBody='<div class="market-category-tabs"><button type="button" class="btn" data-market-category="Эконом">Эконом</button><button type="button" class="btn secondary" data-market-category="Бизнес">Бизнес</button></div><div class="card-grid" id="market-cards"></div><div class="notice">Лоты обновляются автоматически: после покупки на площадку приезжает новый автомобиль. Смотри состояние двигателя и кузова перед сделкой.</div>';
   const m=modal('Авторынки','Выбери категорию площадки. После продажи или покупки запас авторынка пополняется новыми машинами.',marketBody);
   const cardRoot=m.panel.querySelector('#market-cards');
-  let selected='Эконом';
+  let selected=initialCategory==='Бизнес'?'Бизнес':'Эконом';
   function render(){
     const available=!state.carOwned;
     const listed=marketOffers.filter(def=>def.category===selected);
@@ -1280,8 +1328,8 @@ function completeSale(amount,close){
   state.currentVehicle=null;state.inVehicle=false;
   customer.visible=false;close();save();updateHud();showToast('Сделка закрыта! На счет поступило '+money(amount)+'.');
 }
-function interact(type){
-  if(type==='market')openMarket();
+function interact(type,markerData=null){
+  if(type==='market')openMarket(markerData?.marketCategory||'Эконом');
   if(type==='auction')openAuction();
   if(type==='workshop')openWorkshop();
   if(type==='laptop')openLaptop();
@@ -1326,7 +1374,7 @@ function onInteract(){
   if(!n){showToast('Рядом пока нечего делать');return;}
   if(state.inVehicle){if(n.type==='workshop'){interact('workshop');}else showToast('Сначала выйди из автомобиля клавишей F');return;}
   if(n.type==='car'){enterVehicle(marketCar);return;}
-  interact(n.type);
+  interact(n.type,n);
 }
 window.addEventListener('keydown',e=>{
   keys[e.code]=true;
@@ -1359,7 +1407,7 @@ function movePlayer(dt){
   const dx=(-Math.sin(angle)*forward+Math.cos(angle)*side)/len;
   const dz=(-Math.cos(angle)*forward-Math.sin(angle)*side)/len;
   const nx=player.position.x+dx*speed*dt,nz=player.position.z+dz*speed*dt;
-  if(Math.abs(nx)<82&&Math.abs(nz)<82){
+  if(Math.abs(nx)<168&&Math.abs(nz)<150){
     let blocked=false;
     for(const o of obstacles){if(nx>o.x-o.w/2-1.0&&nx<o.x+o.w/2+1.0&&nz>o.z-o.d/2-1.0&&nz<o.z+o.d/2+1.0)blocked=true;}
     if(!blocked){player.position.x=nx;player.position.z=nz;}
@@ -1378,14 +1426,15 @@ function moveCar(dt){
   if(Math.abs(speed)>.4)car.rotation.y+=steering*dt*(1.9*Math.min(1,Math.abs(speed)/7))*(speed>=0?1:-1);
   const vx=-Math.sin(car.rotation.y)*speed*dt,vz=-Math.cos(car.rotation.y)*speed*dt;
   const nx=car.position.x+vx,nz=car.position.z+vz;
-  let blocked=Math.abs(nx)>78||Math.abs(nz)>78;
+  let blocked=Math.abs(nx)>168||Math.abs(nz)>150;
   for(const o of obstacles){if(nx>o.x-o.w/2-1.2&&nx<o.x+o.w/2+1.2&&nz>o.z-o.d/2-1.2&&nz<o.z+o.d/2+1.2)blocked=true;}
   if(blocked){speed*=-.22;state.carCondition=Math.max(15,state.carCondition-.12);}
   else{car.position.x=nx;car.position.z=nz;}
   car.userData.speed=speed;
   const wheelAngularSpeed=speed/(car.userData.wheelRadius||.36);
   car.userData.wheels.forEach(({pivot,axis})=>{pivot.rotation[axis]+=wheelAngularSpeed*dt;});
-  if(state.carOwned&&car.position.x<-17&&car.position.x>-45&&car.position.z<-17&&car.position.z>-43){state.tutorialStep=Math.max(state.tutorialStep,3);}
+  const ownLayout=dealershipLayouts.find(item=>item.slot===Number(accountProfile?.dealershipSlot))||dealershipLayouts[0];
+  if(state.carOwned&&Math.hypot(car.position.x-ownLayout.x,car.position.z-ownLayout.spawnZ)<28){state.tutorialStep=Math.max(state.tutorialStep,3);}
 }
 function updateCamera(dt){
   const p=playerPosition();const distance=state.inVehicle?10.8:7.8;
@@ -1476,6 +1525,7 @@ function animate(){
   updateCamera(dt);
   updateCityTraffic(dt);
   updatePedestrianTraffic(dt);
+  updateMarketVisibility(dt);
   adaptRenderQuality();
   for(const actor of remoteActors.values())animateHumanoid(actor,dt,!!actor.userData.moving);
   networkSyncClock+=dt;
