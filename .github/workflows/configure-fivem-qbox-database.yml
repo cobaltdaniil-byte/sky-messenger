@@ -1,0 +1,133 @@
+name: Configure dedicated Qbox database for FiveM test server
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/configure-fivem-qbox-database.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: configure-fivem-qbox-database
+  cancel-in-progress: false
+
+jobs:
+  configure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      VPS_HOST: "194.147.114.241"
+      VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT || '22' }}
+      VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+    steps:
+      - name: Validate existing VDS credential
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test -n "${VPS_ROOT_PASSWORD:-}" || {
+            echo "::error::VPS_ROOT_PASSWORD is unavailable."
+            exit 1
+          }
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+
+      - name: Verify the pinned VDS host fingerprint
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$RUNNER_TEMP/vps_known_hosts"
+          ACTUAL_FP="$(ssh-keygen -lf "$RUNNER_TEMP/vps_known_hosts" -E sha256 | awk '{print $2}' | sort -u)"
+          test "$ACTUAL_FP" = "SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8" || {
+            echo "::error::VDS SSH fingerprint mismatch. No VDS changes were attempted."
+            exit 1
+          }
+
+      - name: Provision isolated database and txAdmin defaults
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e ssh -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            "root@$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          SERVICE=fivem-test-txadmin.service
+          CRED_DIR=/etc/fivem-test
+          CRED_FILE=$CRED_DIR/qbox-db.env
+          DROPIN_DIR=/etc/systemd/system/$SERVICE.d
+          DB_NAME=kt5rp_qbox
+          DB_USER=kt5rp_qbox
+
+          systemctl is-active --quiet "$SERVICE"
+          systemctl is-active --quiet mariadb
+          ss -lnt | grep -q '127.0.0.1:40120'
+          ss -lnt | grep -q '127.0.0.1:3306'
+
+          DB_VERSION="$(mariadb -Nse 'SELECT VERSION()')"
+          printf '%s' "$DB_VERSION" | grep -qi 'MariaDB'
+          DB_NUM="$(printf '%s' "$DB_VERSION" | sed -E 's/^[^0-9]*([0-9]+\.[0-9]+).*/\1/')"
+          dpkg --compare-versions "$DB_NUM" ge 10.9
+
+          install -d -o root -g root -m 0700 "$CRED_DIR" "$DROPIN_DIR"
+          if [[ -s "$CRED_FILE" ]]; then
+            DB_PASSWORD="$(sed -n 's/^DB_PASSWORD=//p' "$CRED_FILE")"
+            [[ "$DB_PASSWORD" =~ ^[a-f0-9]{64}$ ]] || {
+              echo "Existing dedicated Qbox credential has unexpected format; refusing to rotate."
+              exit 51
+            }
+          else
+            DB_PASSWORD="$(openssl rand -hex 32)"
+          fi
+
+          mariadb -e "CREATE DATABASE IF NOT EXISTS $DB_NAME CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci; CREATE USER IF NOT EXISTS '$DB_USER'@'127.0.0.1' IDENTIFIED BY '$DB_PASSWORD'; ALTER USER '$DB_USER'@'127.0.0.1' IDENTIFIED BY '$DB_PASSWORD'; GRANT ALL PRIVILEGES ON $DB_NAME.* TO '$DB_USER'@'127.0.0.1'; CREATE USER IF NOT EXISTS '$DB_USER'@'localhost' IDENTIFIED BY '$DB_PASSWORD'; ALTER USER '$DB_USER'@'localhost' IDENTIFIED BY '$DB_PASSWORD'; GRANT ALL PRIVILEGES ON $DB_NAME.* TO '$DB_USER'@'localhost'; FLUSH PRIVILEGES;"
+
+          DB_TMP="$(mktemp "$CRED_DIR/.qbox-db.XXXXXX")"
+          printf 'DB_HOST=127.0.0.1\nDB_PORT=3306\nDB_NAME=%s\nDB_USER=%s\nDB_PASSWORD=%s\n' "$DB_NAME" "$DB_USER" "$DB_PASSWORD" > "$DB_TMP"
+          chown root:root "$DB_TMP"
+          chmod 0600 "$DB_TMP"
+          mv -f "$DB_TMP" "$CRED_FILE"
+
+          MYSQL_PWD="$DB_PASSWORD" mariadb --protocol=TCP -h 127.0.0.1 -P 3306 -u "$DB_USER" "$DB_NAME" -Nse 'SELECT DATABASE(), CURRENT_USER()' >/dev/null
+
+          DEFAULTS_TMP="$(mktemp "$CRED_DIR/.txadmin-db.XXXXXX")"
+          {
+            printf 'TXHOST_DEFAULT_DBHOST=127.0.0.1\n'
+            printf 'TXHOST_DEFAULT_DBPORT=3306\n'
+            printf 'TXHOST_DEFAULT_DBUSER=%s\n' "$DB_USER"
+            printf 'TXHOST_DEFAULT_DBPASS=%s\n' "$DB_PASSWORD"
+            printf 'TXHOST_DEFAULT_DBNAME=%s\n' "$DB_NAME"
+          } > "$DEFAULTS_TMP"
+          chown root:root "$DEFAULTS_TMP"
+          chmod 0600 "$DEFAULTS_TMP"
+          mv -f "$DEFAULTS_TMP" "$CRED_DIR/txadmin-db-defaults.env"
+
+          cat > "$DROPIN_DIR/20-qbox-db-defaults.conf" <<UNIT
+          [Service]
+          EnvironmentFile=$CRED_DIR/txadmin-db-defaults.env
+          UNIT
+          chmod 0600 "$DROPIN_DIR/20-qbox-db-defaults.conf"
+
+          systemctl daemon-reload
+          systemctl restart "$SERVICE"
+          for _ in $(seq 1 30); do
+            if systemctl is-active --quiet "$SERVICE" && ss -lnt | grep -q '127.0.0.1:40120'; then break; fi
+            sleep 2
+          done
+          systemctl is-active --quiet "$SERVICE"
+          curl --fail --silent --show-error --max-time 20 --resolve panel.cobaltinc.ru:443:127.0.0.1 https://panel.cobaltinc.ru/ -o /dev/null
+
+          echo "QBOX_DATABASE=$DB_NAME"
+          echo "QBOX_DB_USER=$DB_USER"
+          echo "QBOX_DB_ENDPOINT=127.0.0.1:3306"
+          echo "QBOX_DB_PASSWORD=STORED_ON_VDS_ROOT_ONLY"
+          echo "TXADMIN_DB_DEFAULTS=CONFIGURED"
+          echo "TXADMIN_PANEL=https://panel.cobaltinc.ru"
+          echo "QBOX_DATABASE_READY=SUCCESS"
+          unset DB_PASSWORD MYSQL_PWD
+          REMOTE
