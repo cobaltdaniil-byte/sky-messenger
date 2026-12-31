@@ -1218,7 +1218,7 @@ async function handleHttp(req, res) {
     }
 
     const serviceSlots = Math.max(4, Math.min(10, Number(save.serviceEmployeeSlots) || 4));
-    const totalCapacity = 11 + serviceSlots;
+    const totalCapacity = 16 + serviceSlots;
     const departmentCapacity = department === 'service' ? serviceSlots : 4;
     if (save.staff.length >= totalCapacity) {
       return sendJson(res, 409, { error: 'Штат компании заполнен (' + totalCapacity + ' человек).' });
@@ -1260,6 +1260,75 @@ async function handleHttp(req, res) {
       save,
       revision: user.staffRevision
     });
+  }
+
+  if (req.method === 'POST' && url.pathname === '/staff/department') {
+    const user = authUser(req);
+    if (!user) return sendJson(res, 401, { error: 'Требуется вход в аккаунт.' });
+    let body;
+    try { body = await readJson(req); } catch { return sendJson(res, 400, { error: 'Некорректный перевод сотрудника.' }); }
+    const save = user.save || (user.save = initialSave());
+    save.staff = Array.isArray(save.staff) ? save.staff : [];
+    const employee = save.staff.find(item => item.id === cleanText(body.employeeId, 96));
+    const department = cleanText(body.department, 24);
+    if (!employee) return sendJson(res, 404, { error: 'Сотрудник уже отсутствует в штате.' });
+    if (!staffDepartmentIds.includes(department)) return sendJson(res, 400, { error: 'Выбран неизвестный отдел.' });
+    const capacity = department === 'service'
+      ? Math.max(4, Math.min(10, Number(save.serviceEmployeeSlots) || 4)) : 4;
+    const count = save.staff.filter(item => item.department === department && item.id !== employee.id).length;
+    if (count >= capacity) return sendJson(res, 409, { error: 'В отделе достигнут лимит ' + capacity + ' сотрудников.' });
+    if (employee.department !== department) {
+      employee.department = department;
+      employee.isHead = false;
+      addStaffLog(save, 'info', employee.name + ' переведён в отдел «' + department + '».', 0, 0);
+      user.staffRevision = (Number(user.staffRevision) || 0) + 1;
+      persist();
+    }
+    return sendJson(res, 200, { ok: true, save, revision: Number(user.staffRevision) || 0 });
+  }
+
+  if (req.method === 'POST' && url.pathname === '/staff/train') {
+    const user = authUser(req);
+    if (!user) return sendJson(res, 401, { error: 'Требуется вход в аккаунт.' });
+    let body;
+    try { body = await readJson(req); } catch { return sendJson(res, 400, { error: 'Некорректное обучение.' }); }
+    const save = user.save || (user.save = initialSave());
+    const employee = (Array.isArray(save.staff) ? save.staff : []).find(item => item.id === cleanText(body.employeeId, 96));
+    if (!employee) return sendJson(res, 404, { error: 'Сотрудник уже отсутствует в штате.' });
+    const level = staffExperienceLevel(employee.xp);
+    const cost = 7000 + level * 3500;
+    if (level >= 6) return sendJson(res, 409, { error: 'У сотрудника максимальный уровень.' });
+    if ((Number(save.cash) || 0) < cost) return sendJson(res, 400, { error: 'Не хватает денег на обучение.' });
+    save.cash -= cost;
+    employee.xp = Math.min(100000, (Number(employee.xp) || 0) + 90);
+    addStaffLog(save, 'info', employee.name + ' прошёл обучение. Новый уровень: ' + staffExperienceLevel(employee.xp) + '.', cost, 0);
+    user.staffRevision = (Number(user.staffRevision) || 0) + 1;
+    persist();
+    return sendJson(res, 200, { ok: true, save, revision: user.staffRevision, cost });
+  }
+
+  if (req.method === 'POST' && url.pathname === '/staff/leader') {
+    const user = authUser(req);
+    if (!user) return sendJson(res, 401, { error: 'Требуется вход в аккаунт.' });
+    let body;
+    try { body = await readJson(req); } catch { return sendJson(res, 400, { error: 'Некорректное назначение руководителя.' }); }
+    const save = user.save || (user.save = initialSave());
+    const employee = (Array.isArray(save.staff) ? save.staff : []).find(item => item.id === cleanText(body.employeeId, 96));
+    if (!employee) return sendJson(res, 404, { error: 'Сотрудник уже отсутствует в штате.' });
+    if (employee.isHead) {
+      employee.isHead = false;
+      addStaffLog(save, 'info', employee.name + ' снят с должности руководителя.', 0, 0);
+    } else {
+      if ((Number(save.companyLevel) || 1) < 4 || staffExperienceLevel(employee.xp) < 3) {
+        return sendJson(res, 403, { error: 'Нужен 4-й уровень компании и 3-й уровень специалиста.' });
+      }
+      for (const colleague of save.staff) if (colleague.department === employee.department) colleague.isHead = false;
+      employee.isHead = true;
+      addStaffLog(save, 'info', employee.name + ' назначен руководителем отдела «' + employee.department + '».', 0, 0);
+    }
+    user.staffRevision = (Number(user.staffRevision) || 0) + 1;
+    persist();
+    return sendJson(res, 200, { ok: true, save, revision: user.staffRevision });
   }
 
   if (req.method === 'POST' && url.pathname === '/staff/automation') {
