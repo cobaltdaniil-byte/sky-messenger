@@ -30,7 +30,7 @@ jobs:
           grep -q '/staff/train' game-server/server.js
           grep -q '/staff/leader' game-server/server.js
           grep -q '16 + serviceSlots' game-server/server.js
-          grep -q 'apiRequest('/staff/department'' game/auto-empire/main.js
+          grep -q "apiRequest('/staff/department'" game/auto-empire/main.js
           grep -q 'nissan-gtr-r34.glb' game/auto-empire/main.js
           grep -q 'toyota-supra-a90.glb' game/auto-empire/main.js
           grep -q 'marketSlots.length' game/auto-empire/main.js
