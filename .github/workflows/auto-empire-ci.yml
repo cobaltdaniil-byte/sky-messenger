@@ -26,6 +26,9 @@ jobs:
           grep -q '/staff/vehicle-arrived' game-server/server.js
           grep -q '/staff/service-upgrade' game-server/server.js
           grep -q 'service-queue' game-server/server.js
+          grep -q 'normalizeServiceAssignments' game-server/server.js
+          grep -q 'readServiceSlot' game-server/server.js
+          grep -q 'serviceSlotIndex' game/auto-empire/main.js
           grep -q 'ПРОКАЧКА АВТОСЕРВИСА' game/auto-empire/main.js
           grep -q 'staffServiceQueuePosition' game/auto-empire/main.js
           echo "AUTO_EMPIRE_STATIC_CHECKS=ok"

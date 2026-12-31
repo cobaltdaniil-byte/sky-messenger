@@ -455,18 +455,23 @@ function nextStaffParkingSlot(save) {
   while (occupied.has(slot)) slot++;
   return slot;
 }
+function readServiceSlot(value, limit) {
+  if (value === null || value === undefined || value === '') return null;
+  const slot = Number(value);
+  return Number.isInteger(slot) && slot >= 0 && slot < limit ? slot : null;
+}
 function nextServiceQueueSlot(save) {
   const used = new Set((Array.isArray(save.ownedCars) ? save.ownedCars : [])
     .filter(car => car.staffManaged && ['to-service','service-queue'].includes(car.businessStatus))
-    .map(car => Number(car.serviceQueueSlot)).filter(Number.isInteger));
+    .map(car => readServiceSlot(car.serviceQueueSlot, 8)).filter(slot => slot !== null));
   for (let slot = 0; slot < 8; slot++) if (!used.has(slot)) return slot;
   return null;
 }
 function nextFreeServiceLift(save) {
   const count = Math.max(1,Math.min(4,Number(save.serviceLiftCount)||1));
   const used = new Set((Array.isArray(save.ownedCars) ? save.ownedCars : [])
-    .filter(car => car.staffManaged && ['to-service','moving-to-lift','in-service'].includes(car.businessStatus) && Number.isInteger(Number(car.serviceBaySlot)))
-    .map(car => Number(car.serviceBaySlot)));
+    .filter(car => car.staffManaged && ['to-service','moving-to-lift','in-service'].includes(car.businessStatus))
+    .map(car => readServiceSlot(car.serviceBaySlot, count)).filter(slot => slot !== null));
   for (let slot=0;slot<count;slot++) if (!used.has(slot)) return slot;
   return null;
 }
@@ -488,6 +493,111 @@ function promoteServiceQueue(save,now) {
   }
   return changed;
 }
+function normalizeServiceAssignments(save, now = Date.now()) {
+  const cars = (Array.isArray(save.ownedCars) ? save.ownedCars : [])
+    .filter(car => car && car.staffManaged === true);
+  const activeStatuses = new Set(['to-service', 'service-queue', 'moving-to-lift', 'in-service']);
+  const liftCount = Math.max(1, Math.min(4, Number(save.serviceLiftCount) || 1));
+  const usedLifts = new Set();
+  const waiting = [];
+  let changed = false;
+
+  for (const car of cars) {
+    if (activeStatuses.has(car.businessStatus)) continue;
+    if (car.serviceBaySlot !== undefined) { delete car.serviceBaySlot; changed = true; }
+    if (car.serviceQueueSlot !== undefined) { delete car.serviceQueueSlot; changed = true; }
+  }
+
+  const liftCandidates = cars
+    .filter(car => activeStatuses.has(car.businessStatus) && car.businessStatus !== 'service-queue')
+    .sort((a, b) => {
+      const rank = status => status === 'in-service' ? 0 : status === 'moving-to-lift' ? 1 : 2;
+      const priority = rank(a.businessStatus) - rank(b.businessStatus);
+      if (priority) return priority;
+      return (Number(a.serviceQueueEnteredAt || a.serviceArrivalAt) || 0) -
+        (Number(b.serviceQueueEnteredAt || b.serviceArrivalAt) || 0);
+    });
+
+  for (const car of liftCandidates) {
+    const lift = readServiceSlot(car.serviceBaySlot, liftCount);
+    const queue = readServiceSlot(car.serviceQueueSlot, 8);
+    if (lift !== null && !usedLifts.has(lift)) {
+      usedLifts.add(lift);
+      if (Number(car.serviceBaySlot) !== lift) { car.serviceBaySlot = lift; changed = true; }
+      if (car.serviceQueueSlot !== undefined) { delete car.serviceQueueSlot; changed = true; }
+      continue;
+    }
+    if (car.serviceBaySlot !== undefined) { delete car.serviceBaySlot; changed = true; }
+
+    // A car already assigned to a queue space keeps that reservation.
+    if (car.businessStatus === 'to-service' && queue !== null) {
+      waiting.push(car);
+      continue;
+    }
+
+    // A newly scheduled trip can reserve a free lift before it starts driving.
+    if (car.businessStatus === 'to-service' && queue === null) {
+      let freeLift = null;
+      for (let slot = 0; slot < liftCount; slot++) {
+        if (!usedLifts.has(slot)) { freeLift = slot; break; }
+      }
+      if (freeLift !== null) {
+        car.serviceBaySlot = freeLift;
+        usedLifts.add(freeLift);
+        changed = true;
+        continue;
+      }
+    }
+    waiting.push(car);
+  }
+
+  for (const car of cars.filter(item => item.businessStatus === 'service-queue')) {
+    if (car.serviceBaySlot !== undefined) { delete car.serviceBaySlot; changed = true; }
+    waiting.push(car);
+  }
+
+  waiting.sort((a, b) =>
+    (Number(a.serviceQueueEnteredAt || a.serviceArrivalAt) || 0) -
+    (Number(b.serviceQueueEnteredAt || b.serviceArrivalAt) || 0));
+
+  const usedQueueSlots = new Set();
+  for (const car of waiting) {
+    let queue = readServiceSlot(car.serviceQueueSlot, 8);
+    if (queue === null || usedQueueSlots.has(queue)) {
+      queue = null;
+      for (let slot = 0; slot < 8; slot++) {
+        if (!usedQueueSlots.has(slot)) { queue = slot; break; }
+      }
+    }
+
+    if (queue === null) {
+      if (car.businessStatus !== 'needs-repair') {
+        car.businessStatus = 'needs-repair';
+        car.serviceCompleteAt = 0;
+        car.serviceArrivalAt = 0;
+        car.serviceFallbackAt = 0;
+        changed = true;
+      }
+      if (car.serviceBaySlot !== undefined) { delete car.serviceBaySlot; changed = true; }
+      if (car.serviceQueueSlot !== undefined) { delete car.serviceQueueSlot; changed = true; }
+      continue;
+    }
+
+    usedQueueSlots.add(queue);
+    if (Number(car.serviceQueueSlot) !== queue) { car.serviceQueueSlot = queue; changed = true; }
+    if (car.serviceBaySlot !== undefined) { delete car.serviceBaySlot; changed = true; }
+    if (car.businessStatus === 'moving-to-lift' || car.businessStatus === 'in-service') {
+      car.businessStatus = 'service-queue';
+      car.serviceQueueEnteredAt = Number(car.serviceQueueEnteredAt) || now;
+      car.serviceCompleteAt = 0;
+      car.serviceArrivalAt = 0;
+      car.serviceFallbackAt = 0;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
 function initializeStaffRouteFallbacks(save, now) {
   let queued = 0;
   let changed = false;
@@ -559,6 +669,7 @@ function processStaffOperationsForUser(user) {
   ensureStaffInbox(save);
   const now = Date.now();
   let changed = ensureStaffParkingSlots(save);
+  changed = normalizeServiceAssignments(save, now) || changed;
   const teamCounts = Object.fromEntries(staffDepartmentIds.map(id => [id, staffTeam(save, id).length]));
   if (!save.staffAutoAssignedProcurement && staff.length) {
     save.staffAutoAssignedProcurement = true;
@@ -1182,23 +1293,64 @@ async function handleHttp(req, res) {
     } else if (expectedStatus === 'to-service') {
       car.serviceArrivalAt=0;
       car.serviceFallbackAt=0;
-      if(Number.isInteger(Number(car.serviceBaySlot))){
+      const liftCount=Math.max(1,Math.min(4,Number(user.save.serviceLiftCount)||1));
+      let lift=readServiceSlot(car.serviceBaySlot,liftCount);
+      const liftTaken=lift!==null&&user.save.ownedCars.some(other=>other!==car&&other.staffManaged&&
+        ['to-service','moving-to-lift','in-service'].includes(other.businessStatus)&&
+        readServiceSlot(other.serviceBaySlot,liftCount)===lift);
+      if(lift!==null&&!liftTaken){
+        car.serviceBaySlot=lift;
+        delete car.serviceQueueSlot;
         car.businessStatus='in-service';
         car.serviceCompleteAt=now+Math.max(7000,Number(car.serviceWorkDuration)||18000);
-        addStaffLog(user.save,'service-arrival',car.model+' заехал на подъёмник №'+(Number(car.serviceBaySlot)+1)+'. Ремонт начался.',0,0);
+        addStaffLog(user.save,'service-arrival',car.model+' заехал на подъёмник №'+(lift+1)+'. Ремонт начался.',0,0);
       }else{
-        car.businessStatus='service-queue';
-        car.serviceQueueEnteredAt=now;
+        delete car.serviceBaySlot;
+        let queue=readServiceSlot(car.serviceQueueSlot,8);
+        const queueTaken=queue!==null&&user.save.ownedCars.some(other=>other!==car&&other.staffManaged&&
+          ['to-service','service-queue'].includes(other.businessStatus)&&
+          readServiceSlot(other.serviceQueueSlot,8)===queue);
+        if(queue===null||queueTaken)queue=nextServiceQueueSlot(user.save);
+        if(queue===null){
+          delete car.serviceQueueSlot;
+          car.businessStatus='needs-repair';
+        }else{
+          car.serviceQueueSlot=queue;
+          car.businessStatus='service-queue';
+          car.serviceQueueEnteredAt=now;
+        }
         car.serviceCompleteAt=0;
-        addStaffLog(user.save,'service-queue',car.model+' прибыл в автосервис и встал в очередь на свободный подъёмник.',0,0);
+        addStaffLog(user.save,'service-queue',car.model+' прибыл в автосервис и ожидает отдельное свободное место в очереди.',0,0);
       }
-    } else if(expectedStatus==='moving-to-lift'){
-      car.businessStatus='in-service';
       car.serviceArrivalAt=0;
       car.serviceFallbackAt=0;
-      car.serviceCompleteAt=now+Math.max(7000,Number(car.serviceWorkDuration)||18000);
-      delete car.serviceQueueSlot;
-      addStaffLog(user.save,'service-arrival',car.model+' заехал на подъёмник №'+(Number(car.serviceBaySlot)+1)+'. Ремонт начался.',0,0);
+    } else if(expectedStatus==='moving-to-lift'){
+      const liftCount=Math.max(1,Math.min(4,Number(user.save.serviceLiftCount)||1));
+      const lift=readServiceSlot(car.serviceBaySlot,liftCount);
+      const liftTaken=lift===null||user.save.ownedCars.some(other=>other!==car&&other.staffManaged&&
+        ['to-service','moving-to-lift','in-service'].includes(other.businessStatus)&&
+        readServiceSlot(other.serviceBaySlot,liftCount)===lift);
+      if(liftTaken){
+        delete car.serviceBaySlot;
+        const queue=nextServiceQueueSlot(user.save);
+        if(queue===null){
+          delete car.serviceQueueSlot;
+          car.businessStatus='needs-repair';
+        }else{
+          car.serviceQueueSlot=queue;
+          car.businessStatus='service-queue';
+          car.serviceQueueEnteredAt=now;
+        }
+        car.serviceCompleteAt=0;
+      }else{
+        car.serviceBaySlot=lift;
+        delete car.serviceQueueSlot;
+        car.businessStatus='in-service';
+        car.serviceArrivalAt=0;
+        car.serviceFallbackAt=0;
+        car.serviceCompleteAt=now+Math.max(7000,Number(car.serviceWorkDuration)||18000);
+        addStaffLog(user.save,'service-arrival',car.model+' заехал на подъёмник №'+(lift+1)+'. Ремонт начался.',0,0);
+      }
     } else {
       car.businessStatus = 'ready-for-sale';
       delete car.serviceBaySlot;

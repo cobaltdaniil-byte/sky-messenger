@@ -605,12 +605,17 @@ for(const layout of dealershipLayouts)makeDealership(layout);
 function addFacilitySign(group,text){
   sign(group,text,0,4.6,6.25,13,1.0,'#1a282b','#c8ed78');
 }
+function serviceSlotIndex(value,limit){
+  if(value===null||value===undefined||value==='')return null;
+  const slot=Number(value);
+  return Number.isInteger(slot)&&slot>=0&&slot<limit?slot:null;
+}
 function serviceLiftOffset(slot){
-  return [0,-3.6,3.6,7.0][clamp(Number(slot)||0,0,3)];
+  return [-6.6,-2.2,2.2,6.6][clamp(Number(slot)||0,0,3)];
 }
 function serviceQueueWorld(site,slot){
   const outside=site.x<0?-1:1;
-  return {x:site.x+outside*(11+clamp(Number(slot)||0,0,7)*3.5),z:site.bay.z};
+  return {x:site.x+outside*(11+clamp(Number(slot)||0,0,7)*5.2),z:site.bay.z};
 }
 const serviceBuildings=[];
 const serviceSites=[];
@@ -1236,11 +1241,12 @@ function staffParkingAisleZ(car,layout){
 }
 function staffServiceBay(car,layout){
   const site=staffServiceSite(layout);
-  const slot=clamp(Number(car.serviceBaySlot)||0,0,3);
+  const slot=serviceSlotIndex(car.serviceBaySlot,4)??0;
   return {x:site.x+serviceLiftOffset(slot),z:site.bay.z};
 }
 function staffServiceQueuePosition(car,layout){
-  return serviceQueueWorld(staffServiceSite(layout),Number(car.serviceQueueSlot)||0);
+  const slot=serviceSlotIndex(car.serviceQueueSlot,8)??0;
+  return serviceQueueWorld(staffServiceSite(layout),slot);
 }
 function refreshServiceFacilityVisuals(){
   for(const site of serviceSites){
@@ -1294,7 +1300,7 @@ function startStaffInboundRoute(id,vehicle,car,layout){
 }
 function startStaffServiceRoute(id,vehicle,car,layout){
   const from={x:vehicle.position.x,z:vehicle.position.z};
-  const target=Number.isInteger(Number(car.serviceQueueSlot))?staffServiceQueuePosition(car,layout):staffServiceBay(car,layout);
+  const target=serviceSlotIndex(car.serviceQueueSlot,8)!==null?staffServiceQueuePosition(car,layout):staffServiceBay(car,layout);
   const approach=staffRoadApproach(layout);
   const aisleZ=staffParkingAisleZ(car,layout);
   const bypassX=staffBypassX(layout);
@@ -1408,7 +1414,8 @@ function updateStaffVehicleAnimations(dt){
     route.speed=route.length/(durationMs/1000);
   }
   let distanceToMove=route.speed*dt;
-  while(distanceToMove>0&&route.segment<route.points.length){
+  let routeStepGuard=0;
+  while(distanceToMove>0&&route.segment<route.points.length&&routeStepGuard++<route.points.length*2){
     const target=route.points[route.segment];
     const dx=target.x-vehicle.position.x,dz=target.z-vehicle.position.z;
     const distance=Math.hypot(dx,dz);
@@ -1419,10 +1426,20 @@ function updateStaffVehicleAnimations(dt){
     const nz=vehicle.position.z+dz/distance*step;
     if(staffVehiclePathBlocked(id,vehicle,nx,nz,nextYaw)){
       route.waiting=true;
+      route.blockedFor=(Number(route.blockedFor)||0)+dt;
       vehicle.userData.speed=0;
+      // Yield the route token after a prolonged obstruction so other cars can
+      // clear the shared driveway; the blocked vehicle remains queued safely.
+      if(route.blockedFor>=8){
+        route.blockedFor=0;
+        staffVehicleRoutes.delete(id);
+        staffVehicleRoutes.set(id,route);
+        activeStaffRouteId=null;
+      }
       break;
     }
     route.waiting=false;
+    route.blockedFor=0;
     vehicle.rotation.y=nextYaw;
     vehicle.position.x=nx;
     vehicle.position.z=nz;
