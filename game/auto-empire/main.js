@@ -70,8 +70,8 @@ function mountAsset(file, parent, options = {}) {
     model.position.set(-center.x * scale, -bounds.min.y * scale, -center.z * scale);
     model.traverse(node => {
       if (node.isMesh) {
-        node.castShadow = true;
-        node.receiveShadow = true;
+        node.castShadow = false;
+        node.receiveShadow = false;
         node.frustumCulled = true;
       }
     });
@@ -272,11 +272,25 @@ const scene=new THREE.Scene();
 scene.background=new THREE.Color(0x9fc3d0);
 scene.fog=new THREE.Fog(0x9fc3d0,105,245);
 const camera=new THREE.PerspectiveCamera(62,innerWidth/innerHeight,.1,260);
-const renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'});
-renderer.setPixelRatio(Math.min(devicePixelRatio,1.55));
+const renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:'high-performance'});
+let renderScale=Math.min(devicePixelRatio||1,1.2);
+renderer.setPixelRatio(renderScale);
 renderer.setSize(innerWidth,innerHeight);
-renderer.shadowMap.enabled=true;
-renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+// Shadow maps on every detailed showroom/vehicle mesh were the main GPU bottleneck.
+// Keep the full PBR materials and direct lighting, but remove the costly global shadow pass.
+renderer.shadowMap.enabled=false;
+renderer.shadowMap.autoUpdate=false;
+let fpsFrames=0,lastFpsSample=performance.now();
+function adaptRenderQuality(){
+  fpsFrames++;
+  const now=performance.now();
+  if(now-lastFpsSample<3000)return;
+  const fps=fpsFrames*1000/(now-lastFpsSample);
+  const target=Math.min(devicePixelRatio||1,1.2);
+  if(fps<42&&renderScale>.82){renderScale=Math.max(.82,renderScale-.12);renderer.setPixelRatio(renderScale);}
+  else if(fps>57&&renderScale<target){renderScale=Math.min(target,renderScale+.06);renderer.setPixelRatio(renderScale);}
+  fpsFrames=0;lastFpsSample=now;
+}
 renderer.outputColorSpace=THREE.SRGBColorSpace;
 renderer.toneMapping=THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure=1.0;
@@ -284,7 +298,7 @@ root.appendChild(renderer.domElement);
 scene.add(new THREE.HemisphereLight(0xe5f4ff,0x62685d,1.45));
 scene.add(new THREE.AmbientLight(0xffffff,0.28));
 const sun=new THREE.DirectionalLight(0xffe2bd,2.7);
-sun.position.set(-45,70,30);sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);
+sun.position.set(-45,70,30);sun.castShadow=false;sun.intensity=2.35;
 sun.shadow.camera.left=-90;sun.shadow.camera.right=90;sun.shadow.camera.top=90;sun.shadow.camera.bottom=-90;
 sun.shadow.bias=-.0002;scene.add(sun);
 
@@ -308,7 +322,7 @@ function surfaceTexture(base,kind) {
   texture.colorSpace=THREE.SRGBColorSpace;
   texture.wrapS=texture.wrapT=THREE.RepeatWrapping;
   texture.repeat.set(kind==='road'?18:kind==='grass'?28:9,kind==='road'?3:kind==='grass'?28:7);
-  texture.anisotropy=renderer.capabilities.getMaxAnisotropy();
+  texture.anisotropy=Math.min(4,renderer.capabilities.getMaxAnisotropy());
   return texture;
 }
 const materials={
@@ -319,8 +333,8 @@ const materials={
   glass:new THREE.MeshPhysicalMaterial({color:0x55717a,roughness:.16,metalness:.12,transparent:true,opacity:.9}),
   wood:mat(0x80674a),roof:mat(0x39464a),leaf:mat(0x536d50),trunk:mat(0x5c4a38),yellow:mat(0xd5a64f),lime:mat(0xc8ed78)
 };
-function box(parent,x,y,z,w,h,d,material,opts={}){const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),material);m.position.set(x,y,z);m.castShadow=opts.cast!==false;m.receiveShadow=true;parent.add(m);return m;}
-function cylinder(parent,x,y,z,r,h,material,segments=12){const m=new THREE.Mesh(new THREE.CylinderGeometry(r,r,h,segments),material);m.position.set(x,y,z);m.castShadow=true;m.receiveShadow=true;parent.add(m);return m;}
+function box(parent,x,y,z,w,h,d,material,opts={}){const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),material);m.position.set(x,y,z);m.castShadow=opts.cast===true;m.receiveShadow=false;parent.add(m);return m;}
+function cylinder(parent,x,y,z,r,h,material,segments=12){const m=new THREE.Mesh(new THREE.CylinderGeometry(r,r,h,segments),material);m.position.set(x,y,z);m.castShadow=false;m.receiveShadow=false;parent.add(m);return m;}
 function labelTexture(text,bg='#1e3031',fg='#d8f09c'){
   const c=document.createElement('canvas');c.width=512;c.height=128;const ctx=c.getContext('2d');
   ctx.fillStyle=bg;ctx.fillRect(0,0,512,128);ctx.fillStyle=fg;ctx.font='800 52px Manrope,Arial';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(text,256,66);
@@ -336,28 +350,28 @@ function makeBuilding(x,z,w,d,height,wallColor,roofColor,name,assetFile,rotation
   return g;
 }
 
-const ground=box(scene,0,-.55,0,190,1,190,materials.grass,{cast:false});
+const ground=box(scene,0,-.55,0,360,1,320,materials.grass,{cast:false});
 const roadMat=materials.road;
-// Один длинный городской проспект без центрального перекрёстка.
-box(scene,0,-.015,0,174,.14,15.2,roadMat,{cast:false});
-box(scene,0,.045,-9.6,174,.12,4.1,materials.concrete,{cast:false});
-box(scene,0,.045,9.6,174,.12,4.1,materials.concrete,{cast:false});
-box(scene,0,.12,-7.55,174,.24,.34,materials.white,{cast:false});
-box(scene,0,.12,7.55,174,.24,.34,materials.white,{cast:false});
-for(let x=-81;x<=81;x+=10){
+// Удлинённый проспект на 300 метров: две полосы, широкие тротуары и никаких перекрёстков.
+box(scene,0,-.015,0,310,.14,15.2,roadMat,{cast:false});
+box(scene,0,.045,-9.6,310,.12,4.1,materials.concrete,{cast:false});
+box(scene,0,.045,9.6,310,.12,4.1,materials.concrete,{cast:false});
+box(scene,0,.12,-7.55,310,.24,.34,materials.white,{cast:false});
+box(scene,0,.12,7.55,310,.24,.34,materials.white,{cast:false});
+for(let x=-148;x<=148;x+=10){
   box(scene,x,.075,0,4.7,.025,.17,materials.line,{cast:false});
   box(scene,x,.13,-11.72,.16,.12,.16,materials.white,{cast:false});
   box(scene,x,.13,11.72,.16,.12,.16,materials.white,{cast:false});
 }
-for(let x=-82;x<=82;x+=4){
+for(let x=-150;x<=150;x+=4){
   box(scene,x,.115,-9.55,.055,.025,3.8,materials.white,{cast:false});
   box(scene,x,.115,9.55,.055,.025,3.8,materials.white,{cast:false});
 }
 const dealershipLayouts=[
-  {slot:1,x:-51,z:-29,side:'north',spawnX:-54,spawnZ:-18.5,yaw:0},
-  {slot:2,x:-15,z:-29,side:'north',spawnX:-18,spawnZ:-18.5,yaw:0},
-  {slot:3,x:21,z:29,side:'south',spawnX:18,spawnZ:18.5,yaw:Math.PI},
-  {slot:4,x:57,z:29,side:'south',spawnX:54,spawnZ:18.5,yaw:Math.PI}
+  {slot:1,x:-105,z:-30,side:'north',spawnX:-108,spawnZ:-18.5,yaw:0},
+  {slot:2,x:-35,z:-30,side:'north',spawnX:-38,spawnZ:-18.5,yaw:0},
+  {slot:3,x:35,z:30,side:'south',spawnX:38,spawnZ:18.5,yaw:Math.PI},
+  {slot:4,x:105,z:30,side:'south',spawnX:102,spawnZ:18.5,yaw:Math.PI}
 ];
 const dealershipBuildings=[];
 function dealershipFront(layout){return layout.side==='north'?6.65:-6.65;}
@@ -389,8 +403,7 @@ function addDealershipFacade(building,layout){
     lamp.position.set(x,3.95,front+dir*1.2);building.add(lamp);
   }
   box(building,0,3.2,front+dir*1.5,20,.16,2.8,materials.roof);
-  const canopyPosts=[-8.8,8.8];
-  for(const x of canopyPosts)box(building,x,1.75,front+dir*2.7,.22,3.5,.22,materials.dark);
+  for(const x of [-8.8,8.8])box(building,x,1.75,front+dir*2.7,.22,3.5,.22,materials.dark);
   const desk=new THREE.Group();
   desk.position.set(3.2,0,front-dir*2.9);
   box(desk,0,.9,0,2.3,.16,1.05,materials.wood);
@@ -412,8 +425,8 @@ function makeDealership(layout){
   const apronZ=layout.z+dir*10.8;
   box(scene,layout.x,.02,apronZ,24,.16,10.6,materials.concrete,{cast:false});
   for(const dx of [-8,-2,4,10]){
-    box(scene,layout.x+dx,.12,apronZ, .09,.035,8.0,materials.white,{cast:false});
-    box(scene,layout.x+dx+3.1,.12,apronZ, .09,.035,8.0,materials.white,{cast:false});
+    box(scene,layout.x+dx,.12,apronZ,.09,.035,8.0,materials.white,{cast:false});
+    box(scene,layout.x+dx+3.1,.12,apronZ,.09,.035,8.0,materials.white,{cast:false});
   }
   const upgrades=new THREE.Group();building.add(upgrades);building.userData.upgradeGroup=upgrades;
   dealershipBuildings.push(building);
@@ -422,18 +435,30 @@ function makeDealership(layout){
 for(const layout of dealershipLayouts)makeDealership(layout);
 
 function addFacilitySign(group,text){
-  sign(group,text,0,4.6,6.25,10,1.0,'#1a282b','#c8ed78');
+  sign(group,text,0,4.6,6.25,13,1.0,'#1a282b','#c8ed78');
 }
-const workshop=makeBuilding(-39,65,18,13,6.8,0x89958d,0x46545b,'АВТОСЕРВИС','workshop.glb',0);
+const workshop=makeBuilding(-153,78,20,13,6.8,0x89958d,0x46545b,'АВТОСЕРВИС','workshop.glb',0);
 addFacilitySign(workshop,'АВТОСЕРВИС');
-const market=makeBuilding(31,65,19,13,6.0,0xb7a17b,0x5b5144,'АВТОРЫНОК','market.glb',Math.PI);
-addFacilitySign(market,'АВТОРЫНОК');
-const auctionBuilding=makeBuilding(65,65,16,12,5.6,0x8795a0,0x36434d,'АУКЦИОН','market.glb',Math.PI);
+const auctionBuilding=makeBuilding(153,78,18,13,5.8,0x8795a0,0x36434d,'АУКЦИОН','market.glb',Math.PI);
 addFacilitySign(auctionBuilding,'АУКЦИОН');
+const marketHalls=[
+  {x:-108,z:78,category:'Эконом',title:'АВТОРЫНОК ЭКОНОМ · 1'},
+  {x:-36,z:78,category:'Эконом',title:'АВТОРЫНОК ЭКОНОМ · 2'},
+  {x:36,z:78,category:'Бизнес',title:'АВТОРЫНОК БИЗНЕС · 1'},
+  {x:108,z:78,category:'Бизнес',title:'АВТОРЫНОК БИЗНЕС · 2'}
+];
+const marketBuildings=[];
+for(const hall of marketHalls){
+  const building=makeBuilding(hall.x,hall.z,23,12,5.8,0xb7a17b,0x5b5144,hall.title,'market.glb',Math.PI);
+  addFacilitySign(building,hall.title);
+  box(scene,hall.x,.025,hall.z+15,29,.16,17,materials.concrete,{cast:false});
+  for(const dx of [-7,0,7])box(scene,hall.x+dx,.12,hall.z+15,.08,.035,13,materials.white,{cast:false});
+  marketBuildings.push(building);
+}
 const busStop=new THREE.Group();busStop.position.set(-23,0,-10.7);scene.add(busStop);
 mountAsset('bus-stop.glb',busStop,{width:6.4,depth:3.3,rotationY:Math.PI/2});
-const junk=new THREE.Group();junk.position.set(0,0,66);scene.add(junk);
-mountAsset('scrapyard.glb',junk,{width:26,depth:21,rotationY:0});
+const junk=new THREE.Group();junk.position.set(0,0,130);scene.add(junk);
+mountAsset('scrapyard.glb',junk,{width:30,depth:25,rotationY:0});
 
 function tree(x,z,s=1){
   const g=new THREE.Group();g.position.set(x,0,z);scene.add(g);
@@ -443,14 +468,15 @@ function shrub(x,z,s=1){
   const g=new THREE.Group();g.position.set(x,0,z);scene.add(g);
   mountAsset('shrubs.glb',g,{width:3.2*s,depth:2.3*s,rotationY:Math.random()*Math.PI*2});
 }
-for(const [x,z] of [[-80,-42],[-68,-48],[-30,-45],[2,-46],[39,-46],[77,-45],[-78,46],[-49,49],[-15,47],[18,47],[51,48],[80,46],[-80,78],[-58,83],[13,84],[43,83],[79,78]])tree(x,z,.8+Math.random()*.4);
-for(const [x,z] of [[-74,-23],[-36,-23],[0,-23],[37,-23],[74,-23],[-74,23],[-36,23],[0,23],[37,23],[74,23],[-23,48],[3,48],[26,48],[53,48]])shrub(x,z,.85+Math.random()*.35);
+for(const [x,z] of [[-160,-65],[-160,-8],[-160,48],[-145,143],[-100,145],[-50,145],[0,145],[50,145],[100,145],[145,143],[160,48],[160,-8],[160,-65],[-145,-78],[-75,-78],[0,-78],[75,-78],[145,-78]])tree(x,z,.85+Math.random()*.35);
+for(const [x,z] of [[-140,-24],[-70,-24],[0,-24],[70,-24],[140,-24],[-140,24],[-70,24],[0,24],[70,24],[140,24],[-140,60],[-70,60],[0,60],[70,60],[140,60]])shrub(x,z,.85+Math.random()*.35);
 function streetlight(x,z){
   const g=new THREE.Group();g.position.set(x,0,z);scene.add(g);
   mountAsset('streetlight.glb',g,{width:1.75,depth:1.75,rotationY:z<0?Math.PI:0});
-  const lamp=new THREE.PointLight(0xffe6bc,.45,13,2);lamp.position.set(0,5.6,0);g.add(lamp);
+  const bulb=new THREE.Mesh(new THREE.SphereGeometry(.14,8,6),new THREE.MeshBasicMaterial({color:0xffe6bc}));
+  bulb.position.set(0,5.6,0);g.add(bulb);
 }
-for(let x=-72;x<=72;x+=24){streetlight(x,-12.1);streetlight(x,12.1);}
+for(let x=-142;x<=142;x+=24){streetlight(x,-12.1);streetlight(x,12.1);}
 
 function makeCityBus(color=0x3e7180,route='7'){
   const bus=new THREE.Group();
@@ -494,15 +520,15 @@ function makeCityBus(color=0x3e7180,route='7'){
   return bus;
 }
 const cityBuses=[
-  {mesh:makeCityBus(0x3d7181,'7'),direction:1,speed:5.2,z:-3.35,x:-73},
-  {mesh:makeCityBus(0x536e8b,'12'),direction:-1,speed:4.7,z:3.35,x:73}
+  {mesh:makeCityBus(0x3d7181,'7'),direction:1,speed:5.2,z:-3.35,x:-150},
+  {mesh:makeCityBus(0x536e8b,'12'),direction:-1,speed:4.7,z:3.35,x:150}
 ];
 for(const item of cityBuses){scene.add(item.mesh);item.mesh.position.set(item.x,0,item.z);if(item.direction<0)item.mesh.rotation.y=Math.PI;}
 function updateCityTraffic(dt){
   for(const item of cityBuses){
     item.x+=item.direction*item.speed*dt;
-    if(item.direction>0&&item.x>84)item.x=-84;
-    if(item.direction<0&&item.x<-84)item.x=84;
+    if(item.direction>0&&item.x>158)item.x=-158;
+    if(item.direction<0&&item.x<-158)item.x=158;
     item.mesh.position.x=item.x;
     item.mesh.userData.wheels.forEach(w=>{w.rotation.y+=item.speed*dt*1.5;});
   }
@@ -521,7 +547,7 @@ function applyDealershipLevel(level){
     box(group,0,4.05,front+dir*1.95,18.6,.12,.28,mat(accent,.38,.35));
     for(const x of [-7.8,7.8]){
       box(group,x,2.15,front+dir*3.1,.22,3.6,.22,mat(accent,.4,.35));
-      const lamp=new THREE.PointLight(accent,level>=4?.9:.35,8,2);
+      const lamp=new THREE.Mesh(new THREE.SphereGeometry(.16,8,6),new THREE.MeshBasicMaterial({color:accent}));
       lamp.position.set(x,3.8,front+dir*3.3);group.add(lamp);
     }
   }
@@ -541,7 +567,8 @@ function applyDealershipLevel(level){
       const post=cylinder(group,x,.5,front+dir*4.8,.16,1,mat(accent,.32,.5),12);
       const bollard=cylinder(group,x,.12,front+dir*4.8,.25,.24,materials.dark,12);
       post.position.y=.68;
-      const glow=new THREE.PointLight(accent,.7,5,2);glow.position.set(x,1.35,front+dir*4.8);group.add(glow);
+      const glow=new THREE.Mesh(new THREE.SphereGeometry(.13,8,6),new THREE.MeshBasicMaterial({color:accent}));
+      glow.position.set(x,1.35,front+dir*4.8);group.add(glow);
     }
     for(const x of [-8,8]){
       const flag=box(group,x,5.3,front+dir*2.7,.06,1.7,.08,mat(accent,.4,.2));
@@ -552,7 +579,7 @@ function applyDealershipLevel(level){
     box(group,0,7.02,0,13,.22,8,materials.dark);
     box(group,0,7.52,0,12.5,.78,7.5,materials.glass,{cast:false});
     for(const x of [-6,0,6])box(group,x,7.52,0,.12,.9,7.6,mat(accent,.35,.4));
-    sign(group,'AUTO EMPIRE',0,8.0,3.82,10,.72,'#101d22','#e5f1c8');
+    sign(group,(accountProfile?.companyTag?accountProfile.companyTag+' · ':'')+(accountProfile?.companyName||'AUTO EMPIRE'),0,8.0,3.82,12,.72,'#101d22','#e5f1c8');
   }
   building.userData.level=level;
 }
@@ -560,10 +587,13 @@ function updateDealershipBrand(){
   const slot=Number(accountProfile?.dealershipSlot)||1;
   const building=dealershipBuildings.find(item=>item.userData.layout.slot===slot);
   if(!building)return;
-  const canvas=document.createElement('canvas');canvas.width=768;canvas.height=128;
-  const ctx=canvas.getContext('2d');ctx.fillStyle='#172326';ctx.fillRect(0,0,768,128);
-  ctx.fillStyle='#d8f09c';ctx.font='800 52px Manrope,Arial';ctx.textAlign='center';ctx.textBaseline='middle';
-  ctx.fillText(String(accountProfile?.companyName||'АВТОСАЛОН').slice(0,22),384,66);
+  const canvas=document.createElement('canvas');canvas.width=768;canvas.height=160;
+  const ctx=canvas.getContext('2d');ctx.fillStyle='#172326';ctx.fillRect(0,0,768,160);
+  ctx.textAlign='center';ctx.textBaseline='middle';
+  ctx.fillStyle='#c8ed78';ctx.font='800 30px Manrope,Arial';
+  ctx.fillText(String(accountProfile?.companyTag||'AUTO').slice(0,18),384,35);
+  ctx.fillStyle='#f1f5e9';ctx.font='900 60px Manrope,Arial';
+  ctx.fillText(String(accountProfile?.companyName||'АВТОСАЛОН').slice(0,22),384,105);
   const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;
   const panel=building.children.find(child=>child.userData&&child.userData.companySign);
   if(panel){panel.material.map.dispose();panel.material.map=texture;panel.material.needsUpdate=true;}
@@ -644,8 +674,10 @@ function spawnActiveVehicle(record,layout){
   return vehicle;
 }
 const marketSlots=[
-  {x:23,z:48},{x:29,z:48},{x:35,z:48},{x:41,z:48},
-  {x:25,z:55},{x:33,z:55},{x:41,z:55},{x:49,z:55}
+  {x:-115,z:99},{x:-108,z:99},{x:-101,z:99},
+  {x:-43,z:99},{x:-36,z:99},{x:-29,z:99},
+  {x:29,z:99},{x:36,z:99},{x:43,z:99},
+  {x:101,z:99},{x:108,z:99},{x:115,z:99}
 ];
 const cars=[];
 const marketOffers=[];
@@ -674,12 +706,12 @@ function createMarketOffer(template,slot,initial=false){
   cars.push(offer);
   return offer;
 }
-function restockMarket(target=6,announce=false){
+function restockMarket(target=12,announce=false){
   const freeSlots=marketSlots.filter(slot=>!marketOffers.some(item=>item.slotKey===slot.x+':'+slot.z));
   while(marketOffers.length<target&&freeSlots.length){
     const economyCount=marketOffers.filter(item=>item.category==='Эконом').length;
     const businessCount=marketOffers.filter(item=>item.category==='Бизнес').length;
-    const preferred=economyCount<2?'Эконом':businessCount<2?'Бизнес':null;
+    const preferred=economyCount<6?'Эконом':businessCount<6?'Бизнес':null;
     const pool=preferred?carCatalogue.filter(item=>item.category===preferred):carCatalogue;
     const template=pool[Math.floor(Math.random()*pool.length)];
     createMarketOffer(template,freeSlots.shift(),false);
@@ -688,9 +720,9 @@ function restockMarket(target=6,announce=false){
 }
 function scheduleMarketRestock(){
   clearTimeout(marketRestockTimer);
-  marketRestockTimer=setTimeout(()=>restockMarket(6,true),9000);
+  marketRestockTimer=setTimeout(()=>restockMarket(12,true),9000);
 }
-for(let i=0;i<Math.min(6,carCatalogue.length);i++)createMarketOffer(carCatalogue[i],marketSlots[i],true);
+for(let i=0;i<marketSlots.length;i++)createMarketOffer(carCatalogue[i%carCatalogue.length],marketSlots[i],i<carCatalogue.length);
 let marketCar=null;
 
 const humanPalettes=[
@@ -792,10 +824,10 @@ function marker(type,x,z,label,color=0xc8ed78,slot=null){
   const beam=new THREE.Mesh(new THREE.CylinderGeometry(.025,.025,2.6,8),new THREE.MeshBasicMaterial({color,transparent:true,opacity:.35}));beam.position.y=1.4;g.add(beam);
   markers.push({type,position:g.position,label,slot});
 }
-marker('market',31,43,'Авторынки · Эконом и Бизнес');
-marker('auction',65,51,'Автомобильный аукцион',0x8bc4e0);
-marker('workshop',-39,51,'Заехать в автосервис',0xf2a76e);
-marker('junkyard',0,48,'Поиск на свалке',0xf2a76e);
+for(const hall of marketHalls)marker('market',hall.x,87,'Авторынок '+hall.category.toUpperCase()+' · '+(hall.category==='Эконом'?(hall.x<0?'1':'2'):(hall.x<0?'1':'2')));
+marker('auction',153,87,'Автомобильный аукцион',0x8bc4e0);
+marker('workshop',-153,87,'Заехать в автосервис',0xf2a76e);
+marker('junkyard',0,116,'Поиск на свалке',0xf2a76e);
 marker('bus',-23,-6.5,'Автобусная остановка',0x8bc4e0);
 for(const layout of dealershipLayouts){
   marker('laptop',layout.x+2,layout.spawnZ,'Ноутбук · салон №'+layout.slot,0xc8ed78,layout.slot);
@@ -1095,20 +1127,20 @@ function openGarage(){
 function openBus(){
   const m=modal('Автобусная остановка','Городской маршрут № 7 идёт по главному проспекту до авторынка. Автобусы курсируют по улице постоянно.', '<div class="game-card"><h3>Маршрут № 7 · Проспект — Авторынок</h3><div class="muted">Стоимость проезда: 250 ₽ · Автобусы движутся по выделенным полосам в обе стороны.</div><div class="price">250 ₽</div></div>');
   const b=document.createElement('button');b.className='btn';b.textContent='Доехать до авторынка';m.panel.querySelector('.modal-actions').appendChild(b);
-  b.onclick=()=>{if(state.cash<250){showToast('Не хватает на проезд');return;}state.cash-=250;player.position.set(31,.1,43);m.close();save();updateHud();showToast('Ты приехал к авторынку.');};
+  b.onclick=()=>{if(state.cash<250){showToast('Не хватает на проезд');return;}state.cash-=250;player.position.set(-108,.1,99);m.close();save();updateHud();showToast('Ты приехал к авторынку.');};
 }
 const customer=createHumanoidRig(4);scene.add(customer);customer.visible=!!state.customerReady;
 customer.position.set(dealershipLayouts[0].x+7,.1,dealershipLayouts[0].spawnZ);
 const pedestrians=[];
-for(let i=0;i<10;i++){
+for(let i=0;i<6;i++){
   const side=i%2===0?-1:1;
-  const startX=-73+((i*31)%142);
+  const startX=-140+((i*53)%280);
   const walker=createHumanoidRig((i+1)%humanPalettes.length);
   walker.position.set(startX,.1,side*9.15);
   const direction=i%3===0?-1:1;
   walker.rotation.y=direction>0?-Math.PI/2:Math.PI/2;
   scene.add(walker);
-  pedestrians.push({mesh:walker,direction,speed:1.0+(i%4)*.24,min:-82,max:82});
+  pedestrians.push({mesh:walker,direction,speed:1.0+(i%4)*.24,min:-155,max:155});
 }
 function updatePedestrianTraffic(dt){
   for(const person of pedestrians){
@@ -1116,7 +1148,9 @@ function updatePedestrianTraffic(dt){
     if(person.mesh.position.x>person.max){person.mesh.position.x=person.max;person.direction=-1;}
     if(person.mesh.position.x<person.min){person.mesh.position.x=person.min;person.direction=1;}
     person.mesh.rotation.y=person.direction>0?-Math.PI/2:Math.PI/2;
-    animateHumanoid(person.mesh,dt,true);
+    const dx=person.mesh.position.x-camera.position.x,dz=person.mesh.position.z-camera.position.z;
+    person.mesh.visible=(dx*dx+dz*dz)<95*95;
+    if(person.mesh.visible)animateHumanoid(person.mesh,dt,true);
   }
   animateHumanoid(customer,dt,false);
 }
@@ -1310,7 +1344,7 @@ document.getElementById('sound-toggle').onclick=()=>{state.muted=!state.muted;do
 
 const obstacles=[
   ...dealershipLayouts.map(item=>({x:item.x,z:item.z,w:19,d:13})),
-  {x:-39,z:65,w:18,d:13},{x:31,z:65,w:19,d:13},{x:65,z:65,w:16,d:12},{x:0,z:66,w:26,d:21}
+  {x:-153,z:78,w:20,d:13},{x:153,z:78,w:18,d:13},...marketHalls.map(h=>({x:h.x,z:h.z,w:23,d:12})),{x:0,z:130,w:30,d:25}
 ];
 function movePlayer(dt){
   const forward=(keys.KeyW||keys.ArrowUp?1:0)-(keys.KeyS||keys.ArrowDown?1:0);
@@ -1442,13 +1476,14 @@ function animate(){
   updateCamera(dt);
   updateCityTraffic(dt);
   updatePedestrianTraffic(dt);
+  adaptRenderQuality();
   for(const actor of remoteActors.values())animateHumanoid(actor,dt,!!actor.userData.moving);
   networkSyncClock+=dt;
   if(networkSyncClock>=.1){networkSyncClock=0;sendMultiplayerState();}
   renderer.render(scene,camera);
   if(state.inVehicle){const sp=Math.round(Math.abs(state.currentVehicle.userData.speed||0)*3.6);document.getElementById('speed').textContent=String(sp);document.getElementById('condition').textContent=Math.round(state.carCondition)+'%';}
 }
-window.addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,1.7));});
+window.addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(renderScale);});
 
 progress.style.width='18%';
 Promise.allSettled(pendingAssetLoads).then(async()=>{
