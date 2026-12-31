@@ -184,7 +184,7 @@ function normalizeSave(input, previous) {
   for (const key of numeric) {
     if (Number.isFinite(Number(input[key]))) {
       const min = key === 'cash' ? 0 : key.endsWith('Condition') ? 0 : 0;
-      const max = key === 'cash' ? 1000000000 : key.endsWith('Condition') ? 100 : 1000000000;
+      const max = key === 'cash' ? 1000000000 : key.endsWith('Condition') ? 100 : (key === 'companyLevel' || key === 'dealershipLevel') ? 100 : 1000000000;
       next[key] = Math.max(min, Math.min(max, Number(input[key])));
     }
   }
@@ -230,7 +230,7 @@ function normalizeSave(input, previous) {
       };
     }
   }
-  if (Array.isArray(input.ownedCars)) next.ownedCars = input.ownedCars.slice(0, 30);
+  if (Array.isArray(input.ownedCars)) next.ownedCars = input.ownedCars.slice(0, 100);
   if (Array.isArray(input.staff)) next.staff = input.staff.slice(0, 30);
   return next;
 }
@@ -441,6 +441,10 @@ async function handleHttp(req, res) {
     user.save.cash -= total;
     // The car stays in inventory until activated; its cost is applied when it enters the active deal.
     user.save.ownedCars = Array.isArray(user.save.ownedCars) ? user.save.ownedCars : [];
+    const garageCapacity = Math.max(1, Math.min(100, Number(user.save.companyLevel) || 1));
+    if (user.save.ownedCars.length >= garageCapacity) {
+      return sendJson(res, 409, { error: 'Гараж заполнен: на уровне ' + garageCapacity + ' доступно ' + garageCapacity + ' мест. Продай автомобиль или повысь уровень автосалона.' });
+    }
     user.save.ownedCars.push({
       id: lot.vehicleId + '-' + randomUUID().slice(0, 8),
       model: lot.name,
