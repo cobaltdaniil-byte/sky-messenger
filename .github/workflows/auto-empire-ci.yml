@@ -1,0 +1,23 @@
+name: Auto Empire browser game checks
+on:
+  push:
+    branches: [game/auto-empire]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Validate game files
+        run: |
+          test -s game/auto-empire/index.html
+          test -s game/auto-empire/styles.css
+          test -s game/auto-empire/main.js
+          node --check game/auto-empire/main.js
+          grep -q 'Перекуп: Автоимперия' game/auto-empire/index.html
+          echo "AUTO_EMPIRE_STATIC_CHECKS=ok"
