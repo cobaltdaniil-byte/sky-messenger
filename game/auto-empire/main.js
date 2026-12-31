@@ -712,9 +712,46 @@ function showToast(message){
   toastEl.textContent=message;toastEl.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>toastEl.classList.remove('show'),2500);
 }
 function setObjective(text){objectiveEl.textContent=text;}
+const companyLevelThresholds=[0,250,650,1250,2050,3100];
+const companyLevelNames=['Старт','Новая вывеска','Шоурум','Автоцентр','Премиум','Флагман'];
+function levelFromExperience(xp){
+  let level=1;
+  for(let i=1;i<companyLevelThresholds.length;i++)if(xp>=companyLevelThresholds[i])level=i+1;
+  return level;
+}
+function refreshCompanyLevel(announce=true){
+  const previous=Number(state.companyLevel)||1;
+  const xp=Math.max(0,Number(state.companyXp)||0);
+  const next=levelFromExperience(xp);
+  state.companyLevel=next;
+  state.dealershipLevel=next;
+  applyDealershipLevel(next);
+  if(announce&&next>previous){
+    showToast('Новый уровень '+next+' · '+companyLevelNames[next-1]+'. Автосалон обновлён!');
+  }
+}
+function awardCompanyXp(amount,announce=true){
+  state.companyXp=Math.max(0,(Number(state.companyXp)||0)+Math.max(0,Number(amount)||0));
+  refreshCompanyLevel(announce);
+  save();
+  updateHud();
+}
 function updateHud(){
   cashEl.textContent=money(state.cash);
   document.getElementById('reputation').textContent=state.reputation<3?'Новичок':state.reputation<8?'Знаток рынка':'Автоделец';
+  const level=state.companyLevel||1,xp=Number(state.companyXp)||0;
+  const levelEl=document.getElementById('company-level');
+  const xpEl=document.getElementById('company-xp');
+  const xpBar=document.getElementById('company-xp-bar');
+  if(levelEl)levelEl.textContent='УРОВЕНЬ '+level+' · '+(companyLevelNames[level-1]||'Флагман');
+  if(level>=companyLevelThresholds.length){
+    if(xpEl)xpEl.textContent='МАКСИМАЛЬНЫЙ УРОВЕНЬ';
+    if(xpBar)xpBar.style.width='100%';
+  }else{
+    const base=companyLevelThresholds[level-1],next=companyLevelThresholds[level];
+    if(xpEl)xpEl.textContent=(xp-base)+' / '+(next-base)+' XP';
+    if(xpBar)xpBar.style.width=(Math.max(0,Math.min(100,(xp-base)/(next-base)*100)))+'%';
+  }
   if(state.inVehicle&&state.currentVehicle){
     vehicleHud.classList.remove('hidden');
     const speed=Math.round(Math.abs(state.currentVehicle.userData.speed||0)*3.6);
