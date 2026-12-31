@@ -1061,7 +1061,7 @@ function awardStaffDepartmentXp(department,amount){
     const oldLevel=staffLevel(employee.xp);
     employee.xp+=Math.round(amount*(employee.isHead?1.2:1));
     const newLevel=staffLevel(employee.xp);
-    if(newLevel>oldLevel)showToast(employee.name+' повысил квалификацию до '+newLevel-го уровня.');
+    if(newLevel>oldLevel)showToast(employee.name+' повысил квалификацию до '+newLevel+'-го уровня.');
   }
   save();
 }
