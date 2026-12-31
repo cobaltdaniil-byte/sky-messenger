@@ -1064,13 +1064,26 @@ const carCatalogue = [
   {id:'koenigsegg-jesko',category:'Бизнес',name:'Koenigsegg Jesko Attack',year:'2024',body:'Гиперкар · 5.0 V8 Twin Turbo',mileage:'1 200 км',price:25000000,resale:34000000,condition:99,engine:100,bodyCondition:99,asset:'koenigsegg-jesko.glb',rotationY:Math.PI,width:2.03,length:4.61,x:53,z:56},
   {id:'nissan-gtr-r35',category:'Бизнес',name:'Nissan GT-R R35',year:'2017',body:'Купе · 3.8 V6 Twin Turbo',mileage:'74 000 км',price:850000,resale:1300000,condition:84,engine:88,bodyCondition:83,asset:'nissan-gtr-r35.glb',rotationY:Math.PI,width:1.90,length:4.71,x:58,z:49.5},
   {id:'ford-mustang-gt',category:'Бизнес',name:'Ford Mustang GT',year:'2005',body:'Купе · 4.6 V8',mileage:'126 000 км',price:420000,resale:640000,condition:76,engine:79,bodyCondition:74,asset:'ford-mustang-2005.glb',rotationY:Math.PI,width:1.88,length:4.77,x:63,z:56},
-  {id:'dodge-charger',category:'Бизнес',name:'Dodge Charger',year:'Классический muscle car',body:'Купе · V8',mileage:'91 000 км',price:520000,resale:790000,condition:80,engine:82,bodyCondition:78,asset:'dodge-charger.glb',rotationY:Math.PI,width:1.95,length:5.02,x:68,z:49.5}
+  {id:'dodge-charger',category:'Бизнес',name:'Dodge Charger',year:'Классический muscle car',body:'Купе · V8',mileage:'91 000 км',price:520000,resale:790000,condition:80,engine:82,bodyCondition:78,asset:'dodge-charger.glb',rotationY:Math.PI,width:1.95,length:5.02,x:68,z:49.5},
+  {id:'nissan-gtr-r34',category:'Премиум',name:'Nissan Skyline GT-R R34',year:'2001 · BNR34',body:'Купе · RB26DETT',mileage:'86 000 км',price:1080000,resale:1650000,condition:82,engine:86,bodyCondition:80,asset:'nissan-gtr-r34.glb',rotationY:Math.PI,width:1.78,length:4.60},
+  {id:'toyota-supra-a90',category:'Премиум',name:'Toyota GR Supra A90',year:'2021 · A90',body:'Купе · 3.0 Turbo',mileage:'42 000 км',price:2850000,resale:4200000,condition:92,engine:94,bodyCondition:92,asset:'toyota-supra-a90.glb',rotationY:Math.PI/2,width:1.90,length:4.38,wheelAxis:'y'},
+  {id:'executive-sedan',category:'Бизнес',name:'Executive Sedan',year:'Представительский седан',body:'Седан · V6',mileage:'68 000 км',price:175000,resale:260000,condition:78,engine:81,bodyCondition:77,asset:'executive-sedan.glb',rotationY:Math.PI,width:2.17,length:5.01,wheelAxis:'y'},
+  {id:'sport-sedan',category:'Бизнес',name:'Sport Sedan',year:'Спортивный седан',body:'Седан · Turbo',mileage:'54 000 км',price:260000,resale:390000,condition:81,engine:84,bodyCondition:80,asset:'sport-sedan.glb',rotationY:Math.PI,width:2.10,length:4.81,wheelAxis:'y'},
+  {id:'boxy-off-roader',category:'Бизнес',name:'Boxy Off-Roader 4x4',year:'Внедорожник',body:'Внедорожник · 4x4',mileage:'112 000 км',price:470000,resale:690000,condition:73,engine:78,bodyCondition:69,asset:'boxy-off-roader.glb',rotationY:Math.PI,width:2.29,length:4.86,wheelAxis:'y'},
+  {id:'luxury-suv',category:'Премиум',name:'Luxury SUV',year:'Премиальный SUV',body:'Кроссовер · 4x4',mileage:'48 000 км',price:1200000,resale:1850000,condition:88,engine:91,bodyCondition:87,asset:'luxury-suv.glb',rotationY:Math.PI,width:2.35,length:4.96,wheelAxis:'y'},
+  {id:'rear-engine-sports-coupe',category:'Премиум',name:'Rear-Engine Sports Coupe',year:'Спортивное купе',body:'Купе · оппозитный мотор',mileage:'36 000 км',price:1450000,resale:2100000,condition:89,engine:92,bodyCondition:88,asset:'rear-engine-sports-coupe.glb',rotationY:Math.PI,width:2.00,length:4.33,wheelAxis:'y'},
+  {id:'grand-tourer',category:'Премиум',name:'Grand Tourer V12',year:'Гран-турер',body:'Купе · V12',mileage:'29 000 км',price:1500000,resale:2200000,condition:90,engine:94,bodyCondition:89,asset:'grand-tourer.glb',rotationY:Math.PI,width:2.08,length:4.78,wheelAxis:'y'},
+  {id:'muscle-coupe',category:'Бизнес',name:'Muscle Coupe V8',year:'Американское купе',body:'Купе · V8',mileage:'78 000 км',price:840000,resale:1250000,condition:82,engine:86,bodyCondition:80,asset:'muscle-coupe.glb',rotationY:Math.PI,width:2.11,length:4.87,wheelAxis:'y'},
+  {id:'hot-hatchback',category:'Бизнес',name:'Hot Hatchback',year:'Спортивный хэтчбек',body:'Хэтчбек · Turbo',mileage:'63 000 км',price:190000,resale:295000,condition:79,engine:82,bodyCondition:78,asset:'hot-hatchback.glb',rotationY:Math.PI,width:2.10,length:4.22,wheelAxis:'y'},
+  {id:'wedge-supercar',category:'Гиперкар',name:'Wedge Supercar',year:'Среднемоторный суперкар',body:'Купе · V8',mileage:'8 200 км',price:4800000,resale:7000000,condition:96,engine:98,bodyCondition:95,asset:'wedge-supercar.glb',rotationY:Math.PI,width:2.15,length:4.46,wheelAxis:'y'},
+  {id:'electric-hypercar',category:'Гиперкар',name:'Electric Hypercar',year:'Электрический гиперкар',body:'Купе · Electric AWD',mileage:'4 800 км',price:8500000,resale:12000000,condition:98,engine:99,bodyCondition:98,asset:'electric-hypercar.glb',rotationY:Math.PI,width:2.15,length:4.44,wheelAxis:'y'},
+  {id:'american-v8-supercar',category:'Гиперкар',name:'American V8 Supercar',year:'Трековый суперкар',body:'Купе · V8',mileage:'12 000 км',price:4000000,resale:6000000,condition:95,engine:97,bodyCondition:94,asset:'american-v8-supercar.glb',rotationY:Math.PI,width:2.11,length:4.87,wheelAxis:'y'}
 ];
 function makeCar(def){
   const g=new THREE.Group();
   g.userData={
     id:def.id,name:def.name,type:def.body,width:def.width*1.2,length:def.length*1.2,
-    wheels:[],wheelRadius:def.wheelRadius||.36,speed:0,asset:def.asset
+    wheels:[],wheelRadius:def.wheelRadius||.36,wheelAxis:def.wheelAxis==='y'?'y':'x',speed:0,asset:def.asset
   };
   mountAsset(def.asset,g,{width:def.width*1.2,depth:def.length*1.2,rotationY:def.rotationY,castShadow:true}).then(model=>{
     if(!model)return;
@@ -1095,7 +1108,7 @@ function makeCar(def){
     const pivotPattern=/^wheel[_-]*(?:lf|rf|lr|rr|fl|fr|rl|front[_-]?left|front[_-]?right|rear[_-]?left|rear[_-]?right)$/i;
     model.traverse(node=>{
       if(!node.isMesh&&node.children?.length&&pivotPattern.test(String(node.name||''))){
-        g.userData.wheels.push({pivot:node,axis:'x'});
+        g.userData.wheels.push({pivot:node,axis:g.userData.wheelAxis});
       }
     });
     if(!g.userData.wheels.length){
@@ -1113,7 +1126,8 @@ function vehicleRecord(def){
     estimatedRepair:Number(def.estimatedRepair)||0,repairRequired:def.repairRequired===true,
     source:def.source||'market',
     asset:def.asset,rotationY:Number(def.rotationY)||0,
-    width:Number(def.width)||1.9,length:Number(def.length)||4.6
+    width:Number(def.width)||1.9,length:Number(def.length)||4.6,
+    wheelAxis:def.wheelAxis==='y'?'y':'x'
   };
 }
 const auctionVehicleModels={
@@ -1132,7 +1146,20 @@ const auctionVehicleModels={
   'koenigsegg-jesko':{asset:'koenigsegg-jesko.glb',baseId:'koenigsegg-jesko',width:2.03,length:4.61,rotationY:Math.PI},
   'nissan-gtr-r35':{asset:'nissan-gtr-r35.glb',baseId:'nissan-gtr-r35',width:1.90,length:4.71,rotationY:Math.PI},
   'ford-mustang-gt':{asset:'ford-mustang-2005.glb',baseId:'ford-mustang-gt',width:1.88,length:4.77,rotationY:Math.PI},
-  'dodge-charger':{asset:'dodge-charger.glb',baseId:'dodge-charger',width:1.95,length:5.02,rotationY:Math.PI}
+  'dodge-charger':{asset:'dodge-charger.glb',baseId:'dodge-charger',width:1.95,length:5.02,rotationY:Math.PI},
+  'nissan-gtr-r34':{asset:'nissan-gtr-r34.glb',baseId:'nissan-gtr-r34',width:1.78,length:4.60,rotationY:Math.PI},
+  'toyota-supra-a90':{asset:'toyota-supra-a90.glb',baseId:'toyota-supra-a90',width:1.90,length:4.38,rotationY:Math.PI/2,wheelAxis:'y'},
+  'executive-sedan':{asset:'executive-sedan.glb',baseId:'executive-sedan',width:2.17,length:5.01,rotationY:Math.PI,wheelAxis:'y'},
+  'sport-sedan':{asset:'sport-sedan.glb',baseId:'sport-sedan',width:2.10,length:4.81,rotationY:Math.PI,wheelAxis:'y'},
+  'boxy-off-roader':{asset:'boxy-off-roader.glb',baseId:'boxy-off-roader',width:2.29,length:4.86,rotationY:Math.PI,wheelAxis:'y'},
+  'luxury-suv':{asset:'luxury-suv.glb',baseId:'luxury-suv',width:2.35,length:4.96,rotationY:Math.PI,wheelAxis:'y'},
+  'rear-engine-sports-coupe':{asset:'rear-engine-sports-coupe.glb',baseId:'rear-engine-sports-coupe',width:2.00,length:4.33,rotationY:Math.PI,wheelAxis:'y'},
+  'grand-tourer':{asset:'grand-tourer.glb',baseId:'grand-tourer',width:2.08,length:4.78,rotationY:Math.PI,wheelAxis:'y'},
+  'muscle-coupe':{asset:'muscle-coupe.glb',baseId:'muscle-coupe',width:2.11,length:4.87,rotationY:Math.PI,wheelAxis:'y'},
+  'hot-hatchback':{asset:'hot-hatchback.glb',baseId:'hot-hatchback',width:2.10,length:4.22,rotationY:Math.PI,wheelAxis:'y'},
+  'wedge-supercar':{asset:'wedge-supercar.glb',baseId:'wedge-supercar',width:2.15,length:4.46,rotationY:Math.PI,wheelAxis:'y'},
+  'electric-hypercar':{asset:'electric-hypercar.glb',baseId:'electric-hypercar',width:2.15,length:4.44,rotationY:Math.PI,wheelAxis:'y'},
+  'american-v8-supercar':{asset:'american-v8-supercar.glb',baseId:'american-v8-supercar',width:2.11,length:4.87,rotationY:Math.PI,wheelAxis:'y'}
 };
 function auctionCarRecord(car){
   const storedId=String(car.vehicleId||car.id||'');
@@ -1148,7 +1175,7 @@ function auctionCarRecord(car){
     bodyCondition:Number(car.bodyCondition||60),asset:model.asset,
     estimatedRepair:Number(car.estimatedRepair)||0,repairRequired:car.repairRequired===true,
     source:car.source||'auction',
-    rotationY:model.rotationY,width:model.width,length:model.length
+    rotationY:model.rotationY,width:model.width,length:model.length,wheelAxis:model.wheelAxis||'x'
   };
 }
 let scrapyardDisplayVehicle=null;

@@ -228,6 +228,10 @@ function normalizeSave(input, previous) {
       'vw-golf-r-mk6.glb', 'volkswagen-passat-b55.glb', 'bmw-m140i-f20.glb',
       'bmw-525i-e60.glb', 'mercedes-e-w212.glb', 'bmw-m4-g82.glb',
       'audi-r8.glb','bugatti-chiron.glb','koenigsegg-jesko.glb','nissan-gtr-r35.glb',
+      'nissan-gtr-r34.glb','toyota-supra-a90.glb',
+      'executive-sedan.glb','sport-sedan.glb','boxy-off-roader.glb','luxury-suv.glb',
+      'rear-engine-sports-coupe.glb','grand-tourer.glb','muscle-coupe.glb','hot-hatchback.glb',
+      'wedge-supercar.glb','electric-hypercar.glb','american-v8-supercar.glb',
       'ford-mustang-2005.glb','dodge-charger.glb','sedan.glb','hatch.glb','truck.glb'
     ]);
     const asset = cleanText(raw.asset, 80);
@@ -253,7 +257,8 @@ function normalizeSave(input, previous) {
         source: ['market', 'auction', 'scrapyard', 'staff-purchase'].includes(raw.source) ? raw.source : 'market',
         rotationY: safeNumber(raw.rotationY, 0, -6.3, 6.3),
         width: safeNumber(raw.width, 1.9, 1, 3.2),
-        length: safeNumber(raw.length, 4.6, 3, 7.5)
+        length: safeNumber(raw.length, 4.6, 3, 7.5),
+        wheelAxis: raw.wheelAxis === 'y' ? 'y' : 'x'
       };
     }
   }
@@ -328,7 +333,20 @@ const staffVehicleStock = [
   { id: 'ford-mustang-gt', name: 'Ford Mustang GT', category: 'Бизнес', market: 640000, buy: 420000 },
   { id: 'dodge-charger', name: 'Dodge Charger V8', category: 'Бизнес', market: 790000, buy: 520000 },
   { id: 'bugatti-chiron', name: 'Bugatti Chiron Super Sport 300+', category: 'Гиперкар', market: 16500000, buy: 12000000 },
-  { id: 'koenigsegg-jesko', name: 'Koenigsegg Jesko Attack', category: 'Гиперкар', market: 34000000, buy: 25000000 }
+  { id: 'koenigsegg-jesko', name: 'Koenigsegg Jesko Attack', category: 'Гиперкар', market: 34000000, buy: 25000000 },
+  { id: 'nissan-gtr-r34', name: 'Nissan Skyline GT-R R34', category: 'Премиум', market: 1650000, buy: 1080000 },
+  { id: 'toyota-supra-a90', name: 'Toyota GR Supra A90', category: 'Премиум', market: 4200000, buy: 2850000 },
+  { id: 'executive-sedan', name: 'Executive Sedan', category: 'Бизнес', market: 260000, buy: 175000 },
+  { id: 'sport-sedan', name: 'Sport Sedan', category: 'Бизнес', market: 390000, buy: 260000 },
+  { id: 'boxy-off-roader', name: 'Boxy Off-Roader 4x4', category: 'Бизнес', market: 690000, buy: 470000 },
+  { id: 'luxury-suv', name: 'Luxury SUV', category: 'Премиум', market: 1850000, buy: 1200000 },
+  { id: 'rear-engine-sports-coupe', name: 'Rear-Engine Sports Coupe', category: 'Премиум', market: 2100000, buy: 1450000 },
+  { id: 'grand-tourer', name: 'Grand Tourer V12', category: 'Премиум', market: 2200000, buy: 1500000 },
+  { id: 'muscle-coupe', name: 'Muscle Coupe V8', category: 'Бизнес', market: 1250000, buy: 840000 },
+  { id: 'hot-hatchback', name: 'Hot Hatchback', category: 'Бизнес', market: 295000, buy: 190000 },
+  { id: 'wedge-supercar', name: 'Wedge Supercar', category: 'Гиперкар', market: 7000000, buy: 4800000 },
+  { id: 'electric-hypercar', name: 'Electric Hypercar', category: 'Гиперкар', market: 12000000, buy: 8500000 },
+  { id: 'american-v8-supercar', name: 'American V8 Supercar', category: 'Гиперкар', market: 6000000, buy: 4000000 }
 ];
 const staffDepartmentIds = ['procurement', 'service', 'sales', 'logistics', 'finance'];
 const staffExperienceLevel = xp => {
