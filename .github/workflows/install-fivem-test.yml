@@ -71,7 +71,7 @@ jobs:
           SERVER="$ROOT/server"
           TXDATA="$ROOT/txData"
           UNIT=/etc/systemd/system/fivem-test-txadmin.service
-          BASE=https://runtime.fivem.net/artifacts/fivem/build_server_linux/master
+          ARTIFACT_URL=https://cfx-downloads.akamaized.net/prod/01a23105-a67f-78e3-9b08-b9484342f464/fx.tar.xz
 
           if [[ -e "$ROOT" ]] || id fivemtest >/dev/null 2>&1 || systemctl cat fivem-test-txadmin.service >/dev/null 2>&1; then
             echo "Refusing to overwrite an existing FiveM test installation."
@@ -87,15 +87,9 @@ jobs:
           apt-get update -qq
           apt-get install -y -qq --no-install-recommends ca-certificates curl git xz-utils libatomic1
 
-          echo "===== RESOLVE CURRENT FXSERVER LINUX ARTIFACT ====="
-          INDEX="$(curl -fsSL --retry 3 --connect-timeout 10 "$BASE/")"
-          BUILD="$(printf '%s' "$INDEX" | grep -oE '[0-9]{4,}-[a-fA-F0-9]{20,64}/' | tr -d '/' | sort -V | tail -n 1)"
-          test -n "$BUILD" || {
-            echo "Could not resolve a Linux FXServer artifact from the official Cfx.re artifact index."
-            exit 21
-          }
-          ARTIFACT_URL="$BASE/$BUILD/fx.tar.xz"
-          echo "Selected official FXServer artifact build: $BUILD"
+          echo "===== USE CURRENT RECOMMENDED FXSERVER LINUX ARTIFACT ====="
+          BUILD=38435
+          echo "Selected Cfx.re recommended Linux FXServer artifact build: $BUILD"
           curl -fL --retry 3 --connect-timeout 15 "$ARTIFACT_URL" -o /tmp/fivem-test-fx.tar.xz
           test "$(stat -c '%s' /tmp/fivem-test-fx.tar.xz)" -gt 1000000
           tar -tJf /tmp/fivem-test-fx.tar.xz | grep -Eq '(^|/)run\.sh$'
