@@ -1,0 +1,211 @@
+name: Bootstrap txAdmin account without VNC
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/bootstrap-fivem-txadmin-account.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bootstrap-fivem-txadmin-account
+  cancel-in-progress: false
+
+jobs:
+  bootstrap:
+    name: Create txAdmin master login and Qbox database
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      VPS_HOST: "194.147.114.241"
+      VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT || '22' }}
+      VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+    steps:
+      - name: Validate existing VDS credential
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test -n "${VPS_ROOT_PASSWORD:-}" || {
+            echo "::error::VPS_ROOT_PASSWORD is unavailable."
+            exit 1
+          }
+          echo "Existing VDS credential is available; its value will not be printed."
+
+      - name: Install SSH password client
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+
+      - name: Verify the pinned VDS host fingerprint
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$RUNNER_TEMP/vps_known_hosts"
+          test -s "$RUNNER_TEMP/vps_known_hosts"
+          ACTUAL_FP="$(ssh-keygen -lf "$RUNNER_TEMP/vps_known_hosts" -E sha256 | awk '{print $2}' | sort -u)"
+          test "$ACTUAL_FP" = "SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8" || {
+            echo "::error::VDS SSH fingerprint mismatch. No VDS changes were attempted."
+            exit 1
+          }
+          echo "Pinned VDS host fingerprint verified."
+
+      - name: Bootstrap account and database; emit only RSA-encrypted password
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e ssh -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            "root@$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          SERVICE=fivem-test-txadmin.service
+          TXDATA=/opt/fivem-test/txData
+          CRED_DIR=/etc/fivem-test
+          DB_FILE=$CRED_DIR/qbox-db.env
+          DEFAULTS_FILE=$CRED_DIR/txadmin-defaults.env
+          ADMIN_DROPIN=/etc/systemd/system/$SERVICE.d/00-bootstrap-account.conf
+          PUB=/tmp/txadmin-bootstrap-public.pem
+          ENC=/tmp/txadmin-bootstrap-password.enc
+          B64=/tmp/txadmin-bootstrap-password.b64
+
+          systemctl is-active --quiet "$SERVICE"
+          systemctl is-active --quiet mariadb
+          ss -lnt | grep -q '127.0.0.1:40120'
+          ss -lnt | grep -q '127.0.0.1:3306'
+
+          EXISTING_ADMINS="$(find "$TXDATA" -type f -name admins.json -size +0c -print -quit 2>/dev/null || true)"
+          if [[ -n "$EXISTING_ADMINS" ]] && grep -q '"cobaltadmin"' "$EXISTING_ADMINS"; then
+            echo "ADMIN_STATE=COBALTADMIN_ALREADY_EXISTS"
+            exit 42
+          elif [[ -n "$EXISTING_ADMINS" ]]; then
+            echo "ADMIN_STATE=OTHER_ACCOUNT_ALREADY_EXISTS"
+            echo "Refusing to overwrite an existing txAdmin master/admin database."
+            exit 43
+          fi
+
+          install -d -o root -g root -m 0700 "$CRED_DIR"
+          install -d -o root -g root -m 0700 "/etc/systemd/system/$SERVICE.d"
+
+          if ! command -v htpasswd >/dev/null 2>&1; then
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends apache2-utils
+          fi
+
+          if [[ -s "$DB_FILE" ]]; then
+            DB_PASSWORD="$(sed -n 's/^DB_PASSWORD=//p' "$DB_FILE")"
+            [[ "$DB_PASSWORD" =~ ^[a-f0-9]{64}$ ]] || {
+              echo "Existing Qbox DB credential file has unexpected format; refusing to rotate."
+              exit 44
+            }
+          else
+            DB_PASSWORD="$(openssl rand -hex 32)"
+          fi
+
+          DB_VERSION="$(mariadb -Nse 'SELECT VERSION()')"
+          printf '%s' "$DB_VERSION" | grep -qi 'MariaDB'
+          DB_NUM="$(printf '%s' "$DB_VERSION" | sed -E 's/^[^0-9]*([0-9]+\.[0-9]+).*/\1/')"
+          dpkg --compare-versions "$DB_NUM" ge 10.9
+
+          mariadb <<SQL
+          CREATE DATABASE IF NOT EXISTS `qbox` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+          CREATE USER IF NOT EXISTS 'qbox'@'127.0.0.1' IDENTIFIED BY '$DB_PASSWORD';
+          ALTER USER 'qbox'@'127.0.0.1' IDENTIFIED BY '$DB_PASSWORD';
+          GRANT ALL PRIVILEGES ON `qbox`.* TO 'qbox'@'127.0.0.1';
+          CREATE USER IF NOT EXISTS 'qbox'@'localhost' IDENTIFIED BY '$DB_PASSWORD';
+          ALTER USER 'qbox'@'localhost' IDENTIFIED BY '$DB_PASSWORD';
+          GRANT ALL PRIVILEGES ON `qbox`.* TO 'qbox'@'localhost';
+          FLUSH PRIVILEGES;
+          SQL
+
+          DB_TMP="$(mktemp "$CRED_DIR/.qbox-db.XXXXXX")"
+          printf 'DB_HOST=127.0.0.1\nDB_PORT=3306\nDB_NAME=qbox\nDB_USER=qbox\nDB_PASSWORD=%s\n' "$DB_PASSWORD" > "$DB_TMP"
+          chown root:root "$DB_TMP"
+          chmod 0600 "$DB_TMP"
+          mv -f "$DB_TMP" "$DB_FILE"
+
+          MYSQL_PWD="$DB_PASSWORD" mariadb --protocol=TCP -h 127.0.0.1 -P 3306 -u qbox qbox -Nse 'SELECT DATABASE(), CURRENT_USER()' >/dev/null
+          DEFAULT_TMP="$(mktemp "$CRED_DIR/.txadmin-defaults.XXXXXX")"
+          {
+            printf 'TXHOST_DEFAULT_DBHOST=127.0.0.1\n'
+            printf 'TXHOST_DEFAULT_DBPORT=3306\n'
+            printf 'TXHOST_DEFAULT_DBUSER=qbox\n'
+            printf 'TXHOST_DEFAULT_DBPASS=%s\n' "$DB_PASSWORD"
+            printf 'TXHOST_DEFAULT_DBNAME=qbox\n'
+          } > "$DEFAULT_TMP"
+          chown root:root "$DEFAULT_TMP"
+          chmod 0600 "$DEFAULT_TMP"
+          mv -f "$DEFAULT_TMP" "$DEFAULTS_FILE"
+          unset MYSQL_PWD
+
+          ADMIN_PASSWORD="$(openssl rand -hex 24)"
+          ADMIN_HASH="$(htpasswd -bnBC 12 -i cobaltadmin <<<"$ADMIN_PASSWORD" | cut -d: -f2 | sed 's/^\$2y\$/\$2a\$/')"
+          [[ "$ADMIN_HASH" =~ ^\$2a\$12\$[./A-Za-z0-9]{53}$ ]] || {
+            echo "Bcrypt hash creation failed."
+            exit 45
+          }
+
+          printf '[Service]\nEnvironmentFile=-%s\n' "$DEFAULTS_FILE" > /etc/systemd/system/$SERVICE.d/20-qbox-defaults.conf
+          printf '[Service]\nEnvironment="TXHOST_DEFAULT_ACCOUNT=cobaltadmin::%s"\n' "$ADMIN_HASH" > "$ADMIN_DROPIN"
+          chmod 0600 /etc/systemd/system/$SERVICE.d/20-qbox-defaults.conf "$ADMIN_DROPIN"
+          systemctl daemon-reload
+          systemctl restart "$SERVICE"
+
+          ADMIN_FILE=""
+          for _ in $(seq 1 40); do
+            ADMIN_FILE="$(find "$TXDATA" -type f -name admins.json -size +0c -print -quit 2>/dev/null || true)"
+            if [[ -n "$ADMIN_FILE" ]] && grep -q '"cobaltadmin"' "$ADMIN_FILE"; then break; fi
+            sleep 2
+          done
+
+          if [[ -z "$ADMIN_FILE" ]] || ! grep -q '"cobaltadmin"' "$ADMIN_FILE"; then
+            echo "ADMIN_BOOTSTRAP=FAILED"
+            exit 46
+          fi
+
+          rm -f "$ADMIN_DROPIN"
+          systemctl daemon-reload
+          systemctl restart "$SERVICE"
+          for _ in $(seq 1 30); do
+            if systemctl is-active --quiet "$SERVICE" && ss -lnt | grep -q '127.0.0.1:40120'; then break; fi
+            sleep 2
+          done
+          systemctl is-active --quiet "$SERVICE"
+
+          cat > "$PUB" <<'PUBLICKEY'
+          -----BEGIN PUBLIC KEY-----
+          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA4Ub4XR+cjQse6nSwOxoS
+          kpZVbatV0E2HVqR1EIo/Jshv+lJOx+BJLbwIsfz+s+KxwJ4lbKL2laj2LWtmzfwT
+          PLuTRfbCrKcKLVKPlYGtDUP9O/S8V75iszB0tdfJ8YKWaBDC47vE7SB5WXBp7Jw+
+          WpPqd6bIvhYvgFJIWctpWdH4tiAojodveJJNIeM6u8jVh/TzADJpAi7bzh2A3nTh
+          rYfj+OOTqBIEMJkZ/BR25UdaUul8fJd3M9kd/8exzxsSq0AL/CP7CLYVvxbLWkr2
+          fJr+mnfRAlAo5V9OznykNQCg2HRaFa60PxK8fOwlvOpoOHIj+cYgMomrXGqokvRm
+          R/6nop9GO+AZDdG1W5PaOLD10E5+oe3J6+DrSZvvS1y0XiBv2SzSgPcJCUmlprNu
+          RB+Wv6QXKR1cvcjSVbz8xCrMfgJ1uGHDvB2vzJNj4wQhnHrs323l7b+kaT4eAgAG
+          iPc8eO9ZLIEFNHRoFfEYKMqshGT42xbE2efIbZHSY9rdAgMBAAE=
+          -----END PUBLIC KEY-----
+          PUBLICKEY
+          printf '%s' "$ADMIN_PASSWORD" > "$ENC.plain"
+          chmod 0600 "$ENC.plain"
+          openssl pkeyutl -encrypt -pubin -inkey "$PUB" \
+            -in "$ENC.plain" -out "$ENC" \
+            -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256
+          base64 -w0 "$ENC" > "$B64"
+          echo
+          echo "ADMIN_STATE=CREATED"
+          echo "TXADMIN_USERNAME=cobaltadmin"
+          echo "QBOX_DATABASE=qbox"
+          echo "QBOX_DB_ENDPOINT=127.0.0.1:3306"
+          echo "QBOX_DB_CREDENTIALS=ROOT_ONLY_0600"
+          printf 'TXADMIN_PASSWORD_RSA_OAEP_SHA256=%s\n' "$(cat "$B64")"
+          rm -f "$ENC.plain" "$ENC" "$B64" "$PUB"
+          unset ADMIN_PASSWORD ADMIN_HASH DB_PASSWORD
+          REMOTE
