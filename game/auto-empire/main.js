@@ -1039,30 +1039,197 @@ function spawnActiveVehicle(record,layout){
   return vehicle;
 }
 const staffFleetVisuals=new Map();
+const staffVehicleRoutes=new Map();
+const staffVehicleStatuses=new Map();
+
+function staffServiceSite(layout){
+  return serviceSites.find(site=>site.slot===layout.slot)||{
+    slot:layout.slot,x:layout.x,z:(layout.side==='north'?1:-1)*21.2,
+    side:layout.side==='north'?1:-1,
+    bay:{x:layout.x,z:(layout.side==='north'?1:-1)*12.4}
+  };
+}
+function staffVehicleParking(car,layout){
+  const companyCars=(state.ownedCars||[]).filter(item=>item.staffManaged);
+  const index=Math.max(0,companyCars.findIndex(item=>item.id===car.id));
+  return garageSlotWorld(index+1,layout,state.companyLevel||1);
+}
+function staffRoadApproach(layout){
+  const dir=layout.side==='north'?1:-1;
+  return {x:layout.x,z:layout.z+dir*18.5};
+}
+function staffBypassX(layout){
+  const side=layout.x<0?1:-1;
+  return layout.x+side*(12.7*dealershipGrowth(state.companyLevel||1).x);
+}
+function startStaffVehicleRoute(id,vehicle,points,arrivalAt=0){
+  const routePoints=points.map(point=>({x:Number(point.x),z:Number(point.z)}));
+  if(routePoints.length<2)return;
+  let length=0;
+  for(let i=1;i<routePoints.length;i++)length+=Math.hypot(routePoints[i].x-routePoints[i-1].x,routePoints[i].z-routePoints[i-1].z);
+  if(length<.1)return;
+  const remaining=arrivalAt>0?arrivalAt-Date.now():0;
+  const durationMs=clamp(remaining>0?remaining:15000,6500,22000);
+  vehicle.position.set(routePoints[0].x,.16,routePoints[0].z);
+  staffVehicleRoutes.set(id,{vehicle,points:routePoints,segment:1,length,speed:length/(durationMs/1000),distance:0});
+}
+function startStaffInboundRoute(id,vehicle,car,layout){
+  const target=staffVehicleParking(car,layout);
+  const approach=staffRoadApproach(layout);
+  const bypassX=staffBypassX(layout);
+  const side=layout.x<0?1:-1;
+  const start={x:layout.x+side*42,z:0};
+  startStaffVehicleRoute(id,vehicle,[
+    start,
+    {x:layout.x+side*15,z:0},
+    {x:bypassX,z:approach.z},
+    {x:bypassX,z:target.z},
+    target
+  ],Number(car.deliveredAt)||0);
+}
+function startStaffServiceRoute(id,vehicle,car,layout){
+  const from={x:vehicle.position.x,z:vehicle.position.z};
+  const target=staffServiceSite(layout).bay;
+  const approach=staffRoadApproach(layout);
+  const bypassX=staffBypassX(layout);
+  startStaffVehicleRoute(id,vehicle,[
+    from,
+    {x:bypassX,z:from.z},
+    {x:bypassX,z:approach.z},
+    approach,
+    target
+  ],Number(car.serviceArrivalAt)||0);
+}
+function startStaffReturnRoute(id,vehicle,car,layout){
+  const target=staffVehicleParking(car,layout);
+  const service=staffServiceSite(layout).bay;
+  const approach=staffRoadApproach(layout);
+  const bypassX=staffBypassX(layout);
+  startStaffVehicleRoute(id,vehicle,[
+    service,
+    approach,
+    {x:bypassX,z:approach.z},
+    {x:bypassX,z:target.z},
+    target
+  ],Number(car.returnAt)||0);
+}
+function positionStaffVehicleAtService(vehicle,layout){
+  const bay=staffServiceSite(layout).bay;
+  vehicle.position.set(bay.x,.16,bay.z);
+  vehicle.rotation.y=layout.side==='north'?Math.PI:0;
+}
+function updateStaffVehicleAnimations(dt){
+  for(const [id,route] of staffVehicleRoutes){
+    const vehicle=route.vehicle;
+    let distanceToMove=route.speed*dt;
+    while(distanceToMove>0&&route.segment<route.points.length){
+      const target=route.points[route.segment];
+      const dx=target.x-vehicle.position.x,dz=target.z-vehicle.position.z;
+      const distance=Math.hypot(dx,dz);
+      if(distance<.03){vehicle.position.set(target.x,.16,target.z);route.segment++;continue;}
+      vehicle.rotation.y=Math.atan2(-dx,-dz);
+      const step=Math.min(distance,distanceToMove);
+      vehicle.position.x+=dx/distance*step;
+      vehicle.position.z+=dz/distance*step;
+      const radius=Number(vehicle.userData.wheelRadius)||.36;
+      const spin=step/radius;
+      (vehicle.userData.wheels||[]).forEach(({pivot,axis})=>{pivot.rotation[axis]+=spin;});
+      route.distance+=step;
+      distanceToMove-=step;
+      if(step>=distance-.001){vehicle.position.set(target.x,.16,target.z);route.segment++;}
+    }
+    if(route.segment>=route.points.length){
+      const last=route.points[route.points.length-1];
+      vehicle.position.set(last.x,.16,last.z);
+      staffVehicleRoutes.delete(id);
+    }
+  }
+}
+function staffCarStatusText(status){
+  return ({
+    'in-transit':'Едет от поставщика в автосалон',
+    'needs-repair':'На парковке · ожидает отправки в сервис',
+    'to-service':'Едет через дорогу в автосервис',
+    'in-service':'На подъёмнике · проходит ремонт',
+    'returning-to-showroom':'Возвращается из сервиса на парковку',
+    'ready-for-sale':'На парковке · готов к продаже'
+  })[status]||'В обработке';
+}
 function refreshStaffFleetDisplay(){
   if(!accountProfile)return;
   const layout=dealershipLayouts.find(item=>item.slot===Number(accountProfile?.dealershipSlot))||dealershipLayouts[0];
-  const roster=(state.ownedCars||[]).filter(car=>car.staffManaged&&car.businessStatus!=='in-transit').slice(0,12);
+  const roster=(state.ownedCars||[]).filter(car=>car.staffManaged).slice(0,30);
   const visibleIds=new Set(roster.map(car=>car.id));
   for(const [id,vehicle] of staffFleetVisuals){
     if(!visibleIds.has(id)){
       scene.remove(vehicle);
       staffFleetVisuals.delete(id);
+      staffVehicleRoutes.delete(id);
+      staffVehicleStatuses.delete(id);
     }
   }
-  roster.forEach((car,index)=>{
-    let vehicle=staffFleetVisuals.get(car.id);
+  roster.forEach(car=>{
+    const id=car.id;
+    const parking=staffVehicleParking(car,layout);
+    let vehicle=staffFleetVisuals.get(id);
     if(!vehicle){
       const record=auctionCarRecord(car);
       vehicle=makeCar({...record,id:'staff-stock-'+car.id});
       scene.add(vehicle);
-      staffFleetVisuals.set(car.id,vehicle);
+      staffFleetVisuals.set(id,vehicle);
+      vehicle.position.set(parking.x,.16,parking.z);
     }
-    const parking=garageSlotWorld(index+1,layout,state.companyLevel||1);
-    vehicle.position.set(parking.x,.15,parking.z);
     vehicle.visible=true;
+    const status=car.businessStatus||'ready-for-sale';
+    const previous=staffVehicleStatuses.get(id);
+    if(previous!==status){
+      staffVehicleRoutes.delete(id);
+      if(status==='in-transit'){
+        startStaffInboundRoute(id,vehicle,car,layout);
+      }else if(status==='to-service'){
+        // A newly synced task starts from the actual bay, then takes the full road route.
+        if(previous===undefined)vehicle.position.set(parking.x,.16,parking.z);
+        startStaffServiceRoute(id,vehicle,car,layout);
+      }else if(status==='in-service'){
+        positionStaffVehicleAtService(vehicle,layout);
+      }else if(status==='returning-to-showroom'){
+        if(previous===undefined)positionStaffVehicleAtService(vehicle,layout);
+        startStaffReturnRoute(id,vehicle,car,layout);
+      }else{
+        vehicle.position.set(parking.x,.16,parking.z);
+        vehicle.rotation.y=layout.side==='north'?Math.PI:0;
+      }
+      staffVehicleStatuses.set(id,status);
+    }else if(!staffVehicleRoutes.has(id)){
+      if(status==='in-service')positionStaffVehicleAtService(vehicle,layout);
+      else if(status==='needs-repair'||status==='ready-for-sale'){
+        vehicle.position.set(parking.x,.16,parking.z);
+      }
+    }
   });
 }
+function openStaffCarInfo(carId){
+  const car=(state.ownedCars||[]).find(item=>item.id===carId);
+  if(!car)return;
+  const purchase=Number(car.purchasePrice)||0;
+  const repair=Number(car.repairSpent)||Number(car.estimatedRepair)||0;
+  const plannedSale=Number(car.marketPrice)||0;
+  const cost=purchase+repair;
+  const expectedProfit=plannedSale-cost;
+  const margin=cost>0?expectedProfit/cost*100:0;
+  const repairLabel=car.repairRequired||Number(car.estimatedRepair)>0?'Предстоит: '+money(Number(car.estimatedRepair)||repair):'Оплачен: '+money(repair);
+  const status=staffCarStatusText(car.businessStatus);
+  const body='<div class="game-card"><div class="eyebrow">'+escapeStaffText(car.category||'АВТОМOBILE')+'</div><h3>'+escapeStaffText(car.model||car.name||'Автомобиль')+'</h3><div class="muted">'+status+'</div>'+
+    '<div class="stat-row"><span>Купили за</span><strong>'+money(purchase)+'</strong></div>'+
+    '<div class="stat-row"><span>Ремонт</span><strong>'+repairLabel+'</strong></div>'+
+    '<div class="stat-row"><span>План продажи</span><strong>'+money(plannedSale)+'</strong></div>'+
+    '<div class="stat-row"><span>Себестоимость с ремонтом</span><strong>'+money(cost)+'</strong></div>'+
+    '<div class="stat-row"><span>Ожидаемая прибыль</span><strong>'+money(expectedProfit)+'</strong></div>'+
+    '<div class="stat-row"><span>Маржа</span><strong>'+margin.toFixed(1)+'%</strong></div></div>';
+  modal('Карточка автомобиля','Осмотр служебного автомобиля на парковке или у автосервиса.',body);
+}
+
+// replaces the previous static fleet parking display
 const marketSlots=[
   {x:-115,z:99},{x:-108,z:99},{x:-101,z:99},
   {x:-43,z:99},{x:-36,z:99},{x:-29,z:99},
@@ -2246,6 +2413,15 @@ function nearestInteraction(){
     const d=Math.hypot(p.x-marketCar.position.x,p.z-marketCar.position.z);
     if(d<4.2&&d<bestD){best={type:'car',label:'Сесть за руль'};bestD=d;}
   }
+  if(!state.inVehicle){
+    for(const [id,vehicle] of staffFleetVisuals){
+      const d=Math.hypot(p.x-vehicle.position.x,p.z-vehicle.position.z);
+      if(d<3.7&&d<bestD){
+        const car=(state.ownedCars||[]).find(item=>item.id===id);
+        if(car){best={type:'staff-car',label:'E · Осмотреть '+(car.model||'автомобиль'),carId:id};bestD=d;}
+      }
+    }
+  }
   return best;
 }
 function onInteract(){
@@ -2254,6 +2430,7 @@ function onInteract(){
   if(!n){showToast('Рядом пока нечего делать');return;}
   if(state.inVehicle){if(n.type==='workshop'){interact('workshop');}else showToast('Сначала выйди из автомобиля клавишей F');return;}
   if(n.type==='car'){enterVehicle(marketCar);return;}
+  if(n.type==='staff-car'){openStaffCarInfo(n.carId);return;}
   interact(n.type,n);
 }
 window.addEventListener('keydown',e=>{
@@ -2434,6 +2611,7 @@ function animate(){
   updateCityTraffic(dt);
   updatePedestrianTraffic(dt);
   updateMarketVisibility(dt);
+  updateStaffVehicleAnimations(dt);
   adaptRenderQuality();
   shadowRefreshClock+=dt;
   if(shadowRefreshClock>=.33){sun.shadow.needsUpdate=true;shadowRefreshClock=0;}
@@ -2469,4 +2647,4 @@ Promise.allSettled(pendingAssetLoads).then(async()=>{
 });
 window.addEventListener('beforeunload',()=>{save();});
 setInterval(()=>{if(accountProfile)save();},30000);
-setInterval(()=>{if(accountProfile)syncStaffOperations();},12000);
+setInterval(()=>{if(accountProfile)syncStaffOperations();},1500);
