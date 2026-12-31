@@ -683,7 +683,7 @@ function scheduleMarketRestock(){
   clearTimeout(marketRestockTimer);
   marketRestockTimer=setTimeout(()=>restockMarket(6,true),9000);
 }
-restockMarket(6,false);
+for(let i=0;i<Math.min(6,carCatalogue.length);i++)createMarketOffer(carCatalogue[i],marketSlots[i],true);
 let marketCar=null;
 
 const humanPalettes=[
