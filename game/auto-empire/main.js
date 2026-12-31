@@ -2318,8 +2318,10 @@ function scheduleNextBuyer(delay=14000){
     if(state.carListed&&!state.carSold){
       activeBuyer=makeBuyerProfile();
       state.customerReady=true;customer.visible=true;
+      // The buyer starts the conversation by SMS; the owner does not have to walk up to the NPC.
+      openCustomer();
       save();updateHud();
-      showToast(activeBuyer.buyerName+' приехал посмотреть автомобиль.');
+      showToast(activeBuyer.buyerName+' написал тебе SMS по объявлению.');
     }
   },delay);
 }
