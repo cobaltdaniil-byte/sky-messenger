@@ -35,7 +35,8 @@ const state = {
   inVehicle: false,
   muted: false,
   tutorialStep: 0,
-  totalProfit: 0
+  totalProfit: 0,
+  dealCost: 0
 };
 function loadSave(){
   try{
@@ -48,7 +49,7 @@ function loadSave(){
   }catch(e){console.warn('Save could not be loaded',e);}
 }
 function save(){
-  const data={cash:state.cash,reputation:state.reputation,carOwned:state.carOwned,carSold:state.carSold,carListed:state.carListed,carPrice:state.carPrice,carCondition:state.carCondition,engineCondition:state.engineCondition,bodyCondition:state.bodyCondition,listingFeePaid:state.listingFeePaid,customerReady:state.customerReady,customerMood:state.customerMood,sales:state.sales,tutorialStep:state.tutorialStep,totalProfit:state.totalProfit};
+  const data={cash:state.cash,reputation:state.reputation,carOwned:state.carOwned,carSold:state.carSold,carListed:state.carListed,carPrice:state.carPrice,carCondition:state.carCondition,engineCondition:state.engineCondition,bodyCondition:state.bodyCondition,listingFeePaid:state.listingFeePaid,customerReady:state.customerReady,customerMood:state.customerMood,sales:state.sales,tutorialStep:state.tutorialStep,totalProfit:state.totalProfit,dealCost:state.dealCost};
   try{localStorage.setItem(SAVE_KEY,JSON.stringify(data));}catch(e){console.warn('Save failed',e);}
 }
 loadSave();
@@ -231,18 +232,23 @@ function modal(title,subtitle,body,actions=[]){
   return {close,panel};
 }
 function buyFirstCar(close){
-  if(state.carOwned||state.cash<60000){showToast('Не хватает денег или автомобиль уже куплен');return;}
-  state.cash-=60000;state.carOwned=true;state.carSold=false;state.carCondition=66;state.engineCondition=72;state.bodyCondition=61;
-  marketCar.visible=true;state.currentVehicle=marketCar;
-  close();save();updateHud();showToast('Автомобиль куплен за 60 000 ₽. Теперь отвези его в сервис.');
+  const purchasePrice=state.sales>0?78000:60000;
+  if(state.carOwned||state.cash<purchasePrice){showToast('Не хватает денег или автомобиль уже куплен');return;}
+  state.cash-=purchasePrice;state.dealCost=purchasePrice;state.carOwned=true;state.carSold=false;state.carListed=false;state.customerReady=false;state.carPrice=state.sales>0?120000:92000;
+  state.carCondition=state.sales>0?58:66;state.engineCondition=state.sales>0?55:72;state.bodyCondition=state.sales>0?60:61;
+  marketCar.position.set(28,.15,18);marketCar.rotation.y=-.25;marketCar.visible=true;customer.visible=false;state.currentVehicle=marketCar;
+  close();save();updateHud();showToast('Автомобиль куплен за '+money(purchasePrice)+'. Теперь отвези его в сервис.');
 }
 function openMarket(){
-  const available=!state.carOwned&&!state.carSold;
+  const available=!state.carOwned;
+  const price=state.sales>0?78000:60000;
+  const heading=state.sales>0?'ПОВТОРНОЕ ПРЕДЛОЖЕНИЕ':'ПЕРВАЯ НАХОДКА';
+  const description=state.sales>0?'Пробег 211 000 км · двигатель требует внимания · есть следы ремонта':'Пробег 184 000 км · двигатель шумит · кузов с царапинами';
   const body='<div class="card-grid">'+
-    '<div class="game-card"><div class="eyebrow">ПЕРВАЯ НАХОДКА</div><h3>Седан «Вектор» · 2012</h3><div class="muted">Пробег 184 000 км · двигатель шумит · кузов с царапинами</div><div class="price">60 000 ₽</div><button id="buy-vector" class="btn" '+(available&&state.cash>=60000?'':'disabled')+'>Купить автомобиль</button></div>'+
+    '<div class="game-card"><div class="eyebrow">'+heading+'</div><h3>Седан «Вектор» · 2012</h3><div class="muted">'+description+'</div><div class="price">'+money(price)+'</div><button id="buy-vector" class="btn" '+(available&&state.cash>=price?'':'disabled')+'>Купить автомобиль</button></div>'+
     '<div class="game-card"><div class="eyebrow">ДРУГОЙ ПРОДАВЕЦ</div><h3>Хэтчбек «Город» · 2015</h3><div class="muted">Пробег 126 000 км · среднее состояние · документы в порядке</div><div class="price">118 000 ₽</div><button class="btn secondary" disabled>Скоро в продаже</button></div>'+
   '</div><div class="notice">Перед покупкой проверяй состояние. Дешёвый автомобиль может потребовать серьёзных вложений — прибыль считается после всех расходов.</div>';
-  const m=modal('Авторынок','Продавцы привозят сюда машины с разной историей. Начни с доступного седана.',body);
+  const m=modal('Авторынок','Продавцы привозят сюда машины с разной историей. Торгуйся и оценивай будущие расходы.',body);
   const button=m.panel.querySelector('#buy-vector');if(button)button.onclick=()=>buyFirstCar(m.close);
 }
 function openWorkshop(){
@@ -255,9 +261,9 @@ function openWorkshop(){
     '<div class="stat-row"><span>Комплексный ремонт</span><strong>10 000 ₽</strong></div>'+
     '<div class="notice">После ремонта автомобиль станет привлекательнее для покупателей. Не вкладывай больше, чем сможешь вернуть при продаже.</div>';
   const m=modal('Автосервис «Гараж №1»','Механик посмотрит машину и предложит восстановление.',body,[
-    {label:'Диагностика · 2 000 ₽',kind:'secondary',disabled:state.cash<2000,onClick:close=>{state.cash-=2000;state.reputation+=0;save();updateHud();close();showToast('Диагностика завершена. Механик выявил износ двигателя и кузова.');}},
+    {label:'Диагностика · 2 000 ₽',kind:'secondary',disabled:state.cash<2000,onClick:close=>{state.cash-=2000;state.dealCost+=2000;state.reputation+=0;save();updateHud();close();showToast('Диагностика завершена. Механик выявил износ двигателя и кузова.');}},
     {label:'Комплексный ремонт · 10 000 ₽',disabled:!canRepair,onClick:close=>{
-      state.cash-=10000;state.engineCondition=98;state.bodyCondition=94;state.carCondition=96;state.totalProfit-=12000;save();updateHud();close();showToast('Готово! Машина восстановлена.');}}
+      state.cash-=10000;state.dealCost+=10000;state.engineCondition=98;state.bodyCondition=94;state.carCondition=96;save();updateHud();close();showToast('Готово! Машина восстановлена.');}}
   ]);
 }
 function openLaptop(){
@@ -273,7 +279,7 @@ function openLaptop(){
       const price=Number(m.panel.querySelector('#ask-price').value||0);
       if(state.cash<500||price<50000||price>160000){showToast('Проверь цену или баланс');return;}
       if(dist2(player.position,{x:-31,z:-17})>36||dist2(marketCar.position,{x:-31,z:-17})>225){showToast('Припаркуй автомобиль на площадке перед автосалоном и подойди к ноутбуку');return;}
-      state.cash-=500;state.carPrice=Math.round(price);state.carListed=true;state.listingFeePaid=true;state.tutorialStep=4;
+      state.cash-=500;state.dealCost+=500;state.carPrice=Math.round(price);state.carListed=true;state.listingFeePaid=true;state.tutorialStep=4;
       state.customerReady=false;save();updateHud();m.close();showToast('Объявление опубликовано! Покупатель скоро подъедет.');
       setTimeout(()=>{if(state.carListed&&!state.carSold){state.customerReady=true;customer.visible=true;save();updateHud();showToast('Покупатель приехал в автосалон.');}},12000);
     };
@@ -296,7 +302,7 @@ box(customer,0,.45,0,.55,.8,.32,mat(0x263039));
 function openCustomer(){
   const base=Math.round(state.carPrice*(state.customerMood?1.02:.91));
   const offer=Math.min(state.carPrice-500,base);
-  const body='<div class="game-card"><div class="eyebrow">ПОКУПАТЕЛЬ · ЧАСТНЫЙ КЛИЕНТ</div><h3>«Машина выглядит неплохо. Но есть вопросы по пробегу…»</h3><div class="muted">Покупатель осмотрел кузов и двигатель. Он готов купить машину прямо сейчас.</div><div class="price">Предложение: '+money(offer)+'</div><div class="stat-row"><span>Твоя цена</span><strong>'+money(state.carPrice)+'</strong></div><div class="stat-row"><span>Себестоимость с расходами</span><strong>74 000 ₽</strong></div></div>';
+  const body='<div class="game-card"><div class="eyebrow">ПОКУПАТЕЛЬ · ЧАСТНЫЙ КЛИЕНТ</div><h3>«Машина выглядит неплохо. Но есть вопросы по пробегу…»</h3><div class="muted">Покупатель осмотрел кузов и двигатель. Он готов купить машину прямо сейчас.</div><div class="price">Предложение: '+money(offer)+'</div><div class="stat-row"><span>Твоя цена</span><strong>'+money(state.carPrice)+'</strong></div><div class="stat-row"><span>Себестоимость с расходами</span><strong>'+money(state.dealCost)+'</strong></div></div>';
   const m=modal('Торг с покупателем','Не обязательно соглашаться на первое предложение. Можно рискнуть и попросить больше.',body,[
     {label:'Согласиться · '+money(offer),onClick:close=>completeSale(offer,close)},
     {label:'Попросить '+money(state.carPrice-1000),kind:'orange',onClick:close=>{
@@ -318,7 +324,7 @@ function openCustomerCounter(counter){
   ]);
 }
 function completeSale(amount,close){
-  state.cash+=amount;state.totalProfit+=amount-74500;state.sales++;state.reputation+=2;state.carSold=true;state.carOwned=false;state.carListed=false;state.customerReady=false;state.currentVehicle=null;state.inVehicle=false;
+  state.cash+=amount;state.totalProfit+=amount-state.dealCost;state.sales++;state.reputation+=2;state.carSold=true;state.carOwned=false;state.carListed=false;state.customerReady=false;state.currentVehicle=null;state.inVehicle=false;
   marketCar.visible=false;customer.visible=false;close();save();updateHud();showToast('Сделка закрыта! На счет поступило '+money(amount)+'.');
 }
 function interact(type){
