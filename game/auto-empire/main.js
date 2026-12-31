@@ -303,7 +303,7 @@ sun.shadow.mapSize.set(2048,2048);
 sun.shadow.camera.left=-175;sun.shadow.camera.right=175;sun.shadow.camera.top=105;sun.shadow.camera.bottom=-105;
 sun.shadow.camera.near=.5;sun.shadow.camera.far=280;
 sun.shadow.radius=2.5;
-sun.shadow.bias=-.00015;sun.shadow.normalBias=.025;scene.add(sun);
+sun.shadow.bias=-.00015;sun.shadow.normalBias=.025;sun.shadow.camera.updateProjectionMatrix();scene.add(sun);
 let shadowRefreshClock=0;
 
 function mat(color,rough=.8,metal=0){return new THREE.MeshStandardMaterial({color,roughness:rough,metalness:metal});}
