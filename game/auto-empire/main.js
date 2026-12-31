@@ -131,6 +131,8 @@ const API_BASE = '/game-api';
 const AUTH_KEY = 'auto-empire-session-v1';
 let authToken = localStorage.getItem(AUTH_KEY) || '';
 let accountProfile = null;
+let activeBuyer = null;
+let buyerArrivalTimer = 0;
 let remoteSaveTimer = 0;
 let multiplayerSocket = null;
 let multiplayerRetryTimer = 0;
@@ -967,7 +969,7 @@ function openLaptop(){
       if(dist2(player.position,shopPoint)>64||dist2(marketCar.position,shopPoint)>225){showToast('Припаркуй автомобиль на площадке своего автосалона и подойди к ноутбуку');return;}
       state.cash-=500;state.dealCost+=500;state.carPrice=Math.round(price);state.carListed=true;state.listingFeePaid=true;state.tutorialStep=4;
       state.customerReady=false;save();updateHud();m.close();showToast('Объявление опубликовано! Покупатель скоро подъедет.');
-      setTimeout(()=>{if(state.carListed&&!state.carSold){state.customerReady=true;customer.visible=true;save();updateHud();showToast('Покупатель приехал в автосалон.');}},12000);
+      activeBuyer=null;scheduleNextBuyer(12000);
     };
   }
 }
@@ -1116,35 +1118,125 @@ function updatePedestrianTraffic(dt){
   }
   animateHumanoid(customer,dt,false);
 }
-function openCustomer(){
-  const base=Math.round(state.carPrice*(state.customerMood?1.02:.91));
-  const offer=Math.min(state.carPrice-500,base);
-  const carName=state.currentVehicle?.userData?.name||'Автомобиль';
-  const body='<div class="game-card"><div class="eyebrow">ПОКУПАТЕЛЬ · ЧАСТНЫЙ КЛИЕНТ</div><h3>«'+carName+' выглядит неплохо. Но есть вопросы по пробегу…»</h3><div class="muted">Покупатель осмотрел кузов и двигатель. Он готов купить машину прямо сейчас.</div><div class="price">Предложение: '+money(offer)+'</div><div class="stat-row"><span>Твоя цена</span><strong>'+money(state.carPrice)+'</strong></div><div class="stat-row"><span>Себестоимость с расходами</span><strong>'+money(state.dealCost)+'</strong></div></div>';
-  const m=modal('Торг с покупателем','Не обязательно соглашаться на первое предложение. Можно рискнуть и попросить больше.',body,[
-    {label:'Согласиться · '+money(offer),onClick:close=>completeSale(offer,close)},
-    {label:'Попросить '+money(state.carPrice-1000),kind:'orange',onClick:close=>{
-      const counter=state.carPrice-1000;
-      if(counter<=offer+2000){completeSale(counter,close);return;}
-      state.customerMood=1;state.customerReady=true;save();close();showToast('Покупатель думает над твоей ценой…');
-      setTimeout(()=>{if(state.customerReady&&state.carListed)openCustomerCounter(counter);},3000);
-    }},
-    {label:'Отказаться',kind:'secondary',onClick:close=>{state.customerReady=false;state.customerMood=1;save();customer.visible=false;close();showToast('Покупатель ушёл. Объявление осталось активно.');}}
-  ]);
+function makeBuyerProfile(){
+  const profiles=[
+    {type:'Семейный покупатель',name:['Алексей','Дмитрий','Игорь','Сергей'],start:.79,ceiling:.955,patience:3,reason:'Ищет надёжную машину на каждый день. Внимательно проверяет кузов и обслуживание.'},
+    {type:'Перекупщик',name:['Роман','Максим','Антон','Влад'],start:.73,ceiling:.91,patience:2,reason:'Считает маржу и расходы на перепродажу. Сильно сбивает цену и не любит ждать.'},
+    {type:'Любитель марки',name:['Евгений','Павел','Артём','Никита'],start:.85,ceiling:1.015,patience:2,reason:'Модель ему нравится, но он всё равно проверяет состояние и пытается сторговать скидку.'},
+    {type:'Практичный водитель',name:['Михаил','Андрей','Олег','Виктор'],start:.81,ceiling:.965,patience:2,reason:'Сравнивает цену с рынком, обращает внимание на двигатель и предстоящий ремонт.'},
+    {type:'Срочный покупатель',name:['Кирилл','Рустам','Денис','Глеб'],start:.88,ceiling:.99,patience:1,reason:'Машина нужна быстро. Готов платить больше среднего, но бюджет у него ограничен.'}
+  ];
+  const profile=profiles[Math.floor(Math.random()*profiles.length)];
+  const quality=clamp((state.carCondition*.42+state.engineCondition*.36+state.bodyCondition*.22)/100,0,1);
+  const ceilingFactor=clamp(profile.ceiling+(quality-.65)*.09+(Math.random()-.5)*.045,.76,1.08);
+  const openingFactor=clamp(profile.start+(quality-.65)*.055+(Math.random()-.5)*.055,.68,ceilingFactor-.025);
+  const maxPrice=Math.max(1000,Math.floor(state.carPrice*ceilingFactor/1000)*1000);
+  const offer=Math.max(1000,Math.min(maxPrice-1000,Math.floor(state.carPrice*openingFactor/1000)*1000));
+  let concern='Сначала хочу проверить документы и прокатиться.';
+  if(state.engineCondition<60)concern='Двигатель работает неидеально. Придётся закладывать деньги на ремонт.';
+  else if(state.bodyCondition<60)concern='По кузову есть вопросы: придётся вкладываться в косметику.';
+  else if(state.carCondition>=90&&state.engineCondition>=90)concern='Состояние хорошее, но цена всё равно кажется высокой.';
+  else if(state.carCondition<75)concern='Есть следы износа. За такую цену хотелось бы получить скидку.';
+  return {
+    ...profile,
+    buyerName:profile.name[Math.floor(Math.random()*profile.name.length)],
+    maxPrice,
+    offer,
+    patience:profile.patience,
+    round:0,
+    concern,
+    quality
+  };
 }
-function openCustomerCounter(counter){
+function scheduleNextBuyer(delay=14000){
+  clearTimeout(buyerArrivalTimer);
+  buyerArrivalTimer=setTimeout(()=>{
+    if(state.carListed&&!state.carSold){
+      activeBuyer=makeBuyerProfile();
+      state.customerReady=true;customer.visible=true;
+      save();updateHud();
+      showToast(activeBuyer.buyerName+' приехал посмотреть автомобиль.');
+    }
+  },delay);
+}
+function buyerLeaves(message){
+  activeBuyer=null;
+  state.customerReady=false;state.customerMood=0;
+  customer.visible=false;
+  save();updateHud();
+  showToast(message+' Объявление осталось активно, скоро приедет другой покупатель.');
+  scheduleNextBuyer(16000+Math.floor(Math.random()*8000));
+}
+function openCustomer(){
   if(!state.customerReady||!state.carListed)return;
-  const accepted=Math.random()>.25;
-  const body='<div class="game-card"><div class="eyebrow">ПОВТОРНЫЙ ТОРГ</div><h3>'+(accepted?'«Ладно, договорились. Беру.»':'«Это дороговато. Могу добавить немного, но не больше.»')+'</h3><div class="price">'+money(accepted?counter:Math.round(counter*.96))+'</div></div>';
-  modal('Ответ покупателя','Торгуйся разумно: покупатель может уйти.',body,[
-    {label:'Закрыть сделку',onClick:close=>completeSale(accepted?counter:Math.round(counter*.96),close)},
-    {label:'Пока нет',kind:'secondary',onClick:close=>{close();showToast('Покупатель ждёт твоего решения. Нажми E рядом с ним.');}}
-  ]);
+  if(!activeBuyer)activeBuyer=makeBuyerProfile();
+  const buyer=activeBuyer;
+  const carName=state.currentVehicle?.userData?.name||state.activeVehicleData?.name||'Автомобиль';
+  const m=modal('Осмотр и торг','Покупатель внимательно осмотрел автомобиль. У него есть собственный бюджет и предел торга.',
+    '<div class="game-card"><div class="eyebrow">'+buyer.type.toUpperCase()+' · '+buyer.buyerName+'</div><h3>«'+carName+' мне подходит, но давайте обсудим цену»</h3><div class="muted">'+buyer.reason+'</div><div class="notice">'+buyer.concern+'</div><div class="stat-row"><span>Предложение покупателя</span><strong>'+money(buyer.offer)+'</strong></div><div class="stat-row"><span>Цена в объявлении</span><strong>'+money(state.carPrice)+'</strong></div><div class="stat-row"><span>Твоя себестоимость</span><strong>'+money(state.dealCost)+'</strong></div><div class="stat-row"><span>Раунд переговоров</span><strong>'+(buyer.round+1)+' · терпение '+buyer.patience+'</strong></div><label class="muted" for="buyer-counter" style="display:block;margin-top:12px">Твоя встречная цена, ₽</label><input id="buyer-counter" class="field" type="number" min="'+(buyer.offer+1000)+'" max="'+Math.round(state.carPrice*1.3)+'" step="1000" value="'+Math.max(buyer.offer+1000,Math.round(state.carPrice*.98/1000)*1000)+'"></div>');
+  const actions=m.panel.querySelector('.modal-actions');
+  const accept=document.createElement('button');accept.className='btn';accept.textContent='Принять · '+money(buyer.offer);
+  accept.onclick=()=>completeSale(buyer.offer,m.close);
+  actions.appendChild(accept);
+  const counter=document.createElement('button');counter.className='btn orange';counter.textContent='Назвать встречную цену';
+  counter.onclick=()=>negotiateWithBuyer(Number(m.panel.querySelector('#buyer-counter').value),m.close);
+  actions.appendChild(counter);
+  const leave=document.createElement('button');leave.className='btn secondary';leave.textContent='Отказаться от покупателя';
+  leave.onclick=()=>{m.close();buyerLeaves('Ты отказался от сделки.');};
+  actions.appendChild(leave);
+}
+function negotiateWithBuyer(askingPrice,close){
+  const buyer=activeBuyer;
+  if(!buyer||!state.customerReady||!state.carListed)return;
+  const ask=Math.round(Number(askingPrice)/1000)*1000;
+  if(!Number.isFinite(ask)||ask<=buyer.offer||ask>Math.round(state.carPrice*1.3)){
+    showToast('Встречная цена должна быть выше предложения покупателя и не превышать 130% цены объявления.');
+    return;
+  }
+  buyer.round++;
+  const gapRatio=(buyer.maxPrice-ask)/Math.max(1,buyer.maxPrice);
+  const acceptanceChance=clamp(.42+gapRatio*1.8+buyer.patience*.055-buyer.round*.055,.08,.94);
+  if(ask<=buyer.maxPrice&&Math.random()<acceptanceChance){
+    completeSale(ask,close);
+    showToast(buyer.buyerName+' согласился на '+money(ask)+'. Сделка закрыта.');
+    return;
+  }
+  buyer.patience--;
+  if(buyer.patience<=0){
+    close();
+    buyerLeaves(buyer.buyerName+' не принял твою цену и уехал.');
+    return;
+  }
+  const increment=Math.max(1000,Math.round((buyer.maxPrice-buyer.offer)*(ask>buyer.maxPrice?.56:.38)/1000)*1000);
+  buyer.offer=Math.min(buyer.maxPrice,buyer.offer+increment);
+  close();
+  showToast(buyer.buyerName+' предлагает '+money(buyer.offer)+'. Он ещё готов торговаться.');
+  setTimeout(()=>{
+    if(state.customerReady&&state.carListed&&activeBuyer===buyer)openCustomerCounter();
+  },1800);
+}
+function openCustomerCounter(){
+  const buyer=activeBuyer;
+  if(!buyer||!state.customerReady||!state.carListed)return;
+  const carName=state.currentVehicle?.userData?.name||state.activeVehicleData?.name||'Автомобиль';
+  const m=modal('Покупатель отвечает','Переговоры продолжаются. Покупатель повысил ставку, но не обещает принять любую цену.',
+    '<div class="game-card"><div class="eyebrow">'+buyer.type.toUpperCase()+' · '+buyer.buyerName+'</div><h3>«Выше '+money(buyer.offer)+' я сейчас не готов предложить. Может, сойдёмся?»</h3><div class="muted">'+buyer.concern+'</div><div class="stat-row"><span>Новое предложение</span><strong>'+money(buyer.offer)+'</strong></div><div class="stat-row"><span>Твоя цена</span><strong>'+money(state.carPrice)+'</strong></div><div class="stat-row"><span>Осталось терпения</span><strong>'+buyer.patience+'</strong></div><label class="muted" for="buyer-counter" style="display:block;margin-top:12px">Твоя встречная цена, ₽</label><input id="buyer-counter" class="field" type="number" min="'+(buyer.offer+1000)+'" max="'+Math.round(state.carPrice*1.3)+'" step="1000" value="'+Math.max(buyer.offer+1000,Math.round((buyer.offer+state.carPrice)/2/1000)*1000)+'"></div>');
+  const actions=m.panel.querySelector('.modal-actions');
+  const accept=document.createElement('button');accept.className='btn';accept.textContent='Принять · '+money(buyer.offer);
+  accept.onclick=()=>completeSale(buyer.offer,m.close);
+  actions.appendChild(accept);
+  const counter=document.createElement('button');counter.className='btn orange';counter.textContent='Продолжить торг';
+  counter.onclick=()=>negotiateWithBuyer(Number(m.panel.querySelector('#buyer-counter').value),m.close);
+  actions.appendChild(counter);
+  const leave=document.createElement('button');leave.className='btn secondary';leave.textContent='Завершить переговоры';
+  leave.onclick=()=>{m.close();buyerLeaves(buyer.buyerName+' не удалось договориться.');};
+  actions.appendChild(leave);
 }
 function completeSale(amount,close){
   const dealProfit=amount-state.dealCost;
   if(state.activeInventoryId)state.ownedCars=(state.ownedCars||[]).filter(item=>item.id!==state.activeInventoryId);
   state.activeInventoryId=null;state.activeVehicleData=null;
+  activeBuyer=null;clearTimeout(buyerArrivalTimer);
   state.cash+=amount;state.totalProfit+=dealProfit;state.sales++;state.reputation+=2;state.carSold=true;state.carOwned=false;state.carListed=false;state.customerReady=false;state.ownedCarId=null;
   awardCompanyXp(180+Math.max(0,Math.round(dealProfit/1800)),true);
   const soldCar=state.currentVehicle||marketCar;
