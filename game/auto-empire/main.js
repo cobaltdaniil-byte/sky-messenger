@@ -499,7 +499,7 @@ function addFacilitySign(group,text){
 }
 const workshop=makeBuilding(-153,78,20,13,6.8,0x89958d,0x46545b,'АВТОСЕРВИС','workshop.glb',0);
 addFacilitySign(workshop,'АВТОСЕРВИС');
-const auctionBuilding=makeBuilding(153,78,18,13,5.8,0x8795a0,0x36434d,'АУКЦИОН','market.glb',Math.PI);
+const auctionBuilding=makeBuilding(153,78,18,13,5.8,0x8795a0,0x36434d,'АУКЦИОН','market.glb',0);
 addFacilitySign(auctionBuilding,'АУКЦИОН');
 const marketHalls=[
   {x:-108,z:78,category:'Эконом',title:'АВТОРЫНОК ЭКОНОМ · 1'},
@@ -527,7 +527,7 @@ function addMarketHallFacade(building,hall,index){
   }
 }
 for(const [index,hall] of marketHalls.entries()){
-  const building=makeBuilding(hall.x,hall.z,23,12,5.8,0xb7a17b,0x5b5144,hall.title,'market.glb',Math.PI);
+  const building=makeBuilding(hall.x,hall.z,23,12,5.8,0xb7a17b,0x5b5144,hall.title,'market.glb',0);
   addFacilitySign(building,hall.title);
   addMarketHallFacade(building,hall,index);
   box(scene,hall.x,.025,hall.z+15,29,.16,17,materials.concrete,{cast:false});
