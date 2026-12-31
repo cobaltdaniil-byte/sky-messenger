@@ -161,6 +161,7 @@ function initialSave() {
     staff: [],
     staffAutomation: { procurement: true, service: true, sales: true, logistics: true, finance: true },
     staffAutomationNextAt: {},
+    staffAutoAssignedProcurement: false,
     staffLog: [],
     activeInventoryId: null,
     activeVehicleData: null,
@@ -248,7 +249,9 @@ function normalizeSave(input, previous) {
     isHead: employee?.isHead === true,
     trait: cleanText(employee?.trait, 80, 'Универсальный специалист')
   }));
-  const automation = input.staffAutomation && typeof input.staffAutomation === 'object' ? input.staffAutomation : {};
+  const automation = input.staffAutomation && typeof input.staffAutomation === 'object'
+    ? input.staffAutomation
+    : (previous.staffAutomation || {});
   next.staffAutomation = {
     procurement: automation.procurement !== false,
     service: automation.service !== false,
@@ -256,6 +259,7 @@ function normalizeSave(input, previous) {
     logistics: automation.logistics !== false,
     finance: automation.finance !== false
   };
+  next.staffAutoAssignedProcurement = input.staffAutoAssignedProcurement === true || previous.staffAutoAssignedProcurement === true;
   if (Array.isArray(input.staffLog)) next.staffLog = input.staffLog.slice(0, 50).map(item => ({
     id: cleanText(item?.id, 64),
     at: Number(item?.at) || Date.now(),
@@ -264,7 +268,9 @@ function normalizeSave(input, previous) {
     amount: Math.max(0, Number(item?.amount) || 0),
     profit: Number(item?.profit) || 0
   }));
-  const nextAt = input.staffAutomationNextAt && typeof input.staffAutomationNextAt === 'object' ? input.staffAutomationNextAt : {};
+  const nextAt = input.staffAutomationNextAt && typeof input.staffAutomationNextAt === 'object'
+    ? input.staffAutomationNextAt
+    : (previous.staffAutomationNextAt || {});
   next.staffAutomationNextAt = {};
   for (const key of ['procurement', 'service', 'sales', 'logistics', 'finance']) {
     next.staffAutomationNextAt[key] = Math.max(0, Number(nextAt[key]) || 0);
@@ -341,6 +347,16 @@ function processStaffOperationsForUser(user) {
   const now = Date.now();
   let changed = false;
   const teamCounts = Object.fromEntries(staffDepartmentIds.map(id => [id, staffTeam(save, id).length]));
+  if (!save.staffAutoAssignedProcurement && staff.length) {
+    save.staffAutoAssignedProcurement = true;
+    if (!teamCounts.procurement) {
+      const firstHire = [...staff].sort((a, b) => Number(b.skill || 1) - Number(a.skill || 1))[0];
+      firstHire.department = 'procurement';
+      teamCounts.procurement = 1;
+      addStaffLog(save, 'info', firstHire.name + ' назначен в отдел закупок, чтобы компания начала самостоятельно приобретать автомобили.', 0, 0);
+    }
+    changed = true;
+  }
   const enabled = id => save.staffAutomation[id] !== false && teamCounts[id] > 0;
   const capacity = Math.max(1, Math.min(100, Number(save.companyLevel) || 1));
   const garageUsed = () => save.ownedCars.length + (save.carOwned && !save.carSold ? 1 : 0);
@@ -353,7 +369,7 @@ function processStaffOperationsForUser(user) {
   };
 
   // Procurement department scans the local wholesale network and buys vehicles with a repair margin.
-  if (enabled('procurement') && due('procurement', Math.max(45000, 115000 - teamCounts.procurement * 16000 - (staffTeam(save, 'procurement').some(e => e.isHead) ? 12000 : 0)))) {
+  if (enabled('procurement') && due('procurement', Math.max(35000, 85000 - teamCounts.procurement * 14000 - (staffTeam(save, 'procurement').some(e => e.isHead) ? 10000 : 0)))) {
     if (garageUsed() < capacity) {
       const team = staffTeam(save, 'procurement');
       const power = staffPower(team);
@@ -417,7 +433,7 @@ function processStaffOperationsForUser(user) {
     }
   }
 
-  if (enabled('service') && due('service', Math.max(30000, 65000 - teamCounts.service * 10000))) {
+  if (enabled('service') && due('service', Math.max(20000, 45000 - teamCounts.service * 8000))) {
     const target = save.ownedCars.find(car => car.staffManaged && car.businessStatus === 'needs-repair');
     if (target) {
       const power = staffPower(staffTeam(save, 'service'));
@@ -446,7 +462,7 @@ function processStaffOperationsForUser(user) {
     }
   }
 
-  if (enabled('sales') && due('sales', Math.max(45000, 80000 - teamCounts.sales * 10000))) {
+  if (enabled('sales') && due('sales', Math.max(30000, 55000 - teamCounts.sales * 9000))) {
     const target = save.ownedCars.find(car => car.staffManaged && car.businessStatus === 'ready-for-sale' && now - (Number(car.readyAt) || now) >= 30000);
     if (target) {
       const power = staffPower(staffTeam(save, 'sales'));
@@ -763,7 +779,7 @@ async function handleHttp(req, res) {
     }
     if (clientStaffRevision < serverStaffRevision) {
       // Background staff jobs are server-owned; an older tab must not undo their purchases, repairs or sales.
-      for (const key of ['cash', 'ownedCars', 'totalProfit', 'sales', 'companyXp', 'companyLevel', 'dealershipLevel', 'staff', 'staffLog', 'staffAutomation', 'staffAutomationNextAt']) {
+      for (const key of ['cash', 'ownedCars', 'totalProfit', 'sales', 'companyXp', 'companyLevel', 'dealershipLevel', 'staff', 'staffLog', 'staffAutomation', 'staffAutomationNextAt', 'staffAutoAssignedProcurement']) {
         nextSave[key] = previousSave[key];
       }
     }
@@ -787,6 +803,8 @@ async function handleHttp(req, res) {
     user.save = user.save || initialSave();
     const automation = body.automation && typeof body.automation === 'object' ? body.automation : {};
     user.save.staffAutomation = Object.fromEntries(staffDepartmentIds.map(id => [id, automation[id] !== false]));
+    user.save.staffAutomationNextAt = user.save.staffAutomationNextAt || {};
+    for (const id of staffDepartmentIds) if (user.save.staffAutomation[id]) user.save.staffAutomationNextAt[id] = 0;
     user.staffRevision = (Number(user.staffRevision) || 0) + 1;
     persist();
     return sendJson(res, 200, { ok: true, automation: user.save.staffAutomation, revision: user.staffRevision });
