@@ -224,6 +224,9 @@ function normalizeSave(input, previous) {
         condition: safeNumber(raw.condition, 60, 0, 100),
         engine: safeNumber(raw.engine, 60, 0, 100),
         bodyCondition: safeNumber(raw.bodyCondition, 60, 0, 100),
+        estimatedRepair: safeNumber(raw.estimatedRepair, 0, 0, 1000000000),
+        repairRequired: raw.repairRequired === true,
+        source: ['market', 'auction', 'scrapyard'].includes(raw.source) ? raw.source : 'market',
         rotationY: safeNumber(raw.rotationY, 0, -6.3, 6.3),
         width: safeNumber(raw.width, 1.9, 1, 3.2),
         length: safeNumber(raw.length, 4.6, 3, 7.5)
