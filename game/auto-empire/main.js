@@ -372,16 +372,20 @@ function openWorkshop(){
 }
 function openLaptop(){
   if(!state.carOwned||state.carSold){modal('Рабочий стол','Твой ноутбук готов к работе. Сначала купи автомобиль, чтобы разместить объявление.','<div class="notice">Здесь будет твоя площадка объявлений. Покупатели будут видеть цену и состояние машины.</div>');return;}
+  const def=carCatalogue.find(item=>item.id===state.ownedCarId)||carCatalogue[0];
+  const carName=def.name+' · '+def.year;
+  const minPrice=Math.round(def.price*.65);
+  const maxPrice=Math.round(def.price*2.7);
   const listed=state.carListed;
   const body=listed?
-    '<div class="game-card"><div class="eyebrow">ОБЪЯВЛЕНИЕ АКТИВНО</div><h3>Седан «Вектор» · 2012</h3><div class="muted">Твоё объявление опубликовано. Покупатель готов к осмотру.</div><div class="price">'+money(state.carPrice)+'</div><div class="stat-row"><span>Состояние</span><strong>'+state.carCondition+'%</strong></div></div>':
-    '<div class="game-card"><div class="eyebrow">НОВОЕ ОБЪЯВЛЕНИЕ</div><h3>Седан «Вектор» · 2012</h3><div class="muted">Проверь цену. Размещение стоит 500 ₽. Машина должна быть у автосалона.</div><div style="margin-top:12px"><label class="muted" for="ask-price">Цена продажи, ₽</label><input id="ask-price" class="field" type="number" min="50000" max="160000" value="'+Math.max(70000,state.carPrice)+'"></div><div class="stat-row"><span>Цена размещения</span><strong>500 ₽</strong></div><div class="stat-row"><span>Твоё состояние машины</span><strong>'+Math.round(state.carCondition)+'%</strong></div></div>';
+    '<div class="game-card"><div class="eyebrow">ОБЪЯВЛЕНИЕ АКТИВНО</div><h3>'+carName+'</h3><div class="muted">Твоё объявление опубликовано. Покупатель готов к осмотру.</div><div class="price">'+money(state.carPrice)+'</div><div class="stat-row"><span>Состояние</span><strong>'+state.carCondition+'%</strong></div></div>':
+    '<div class="game-card"><div class="eyebrow">НОВОЕ ОБЪЯВЛЕНИЕ</div><h3>'+carName+'</h3><div class="muted">Проверь цену. Размещение стоит 500 ₽. Машина должна быть у автосалона.</div><div style="margin-top:12px"><label class="muted" for="ask-price">Цена продажи, ₽</label><input id="ask-price" class="field" type="number" min="'+minPrice+'" max="'+maxPrice+'" value="'+Math.max(minPrice,state.carPrice)+'"></div><div class="stat-row"><span>Цена размещения</span><strong>500 ₽</strong></div><div class="stat-row"><span>Твоё состояние машины</span><strong>'+Math.round(state.carCondition)+'%</strong></div></div>';
   const m=modal('Ноутбук · AutoMarket','Здесь ты публикуешь объявления и управляешь продажами.',body);
   if(!listed){
     const button=document.createElement('button');button.className='btn';button.textContent='Опубликовать объявление · 500 ₽';m.panel.querySelector('.modal-actions').appendChild(button);
     button.onclick=()=>{
       const price=Number(m.panel.querySelector('#ask-price').value||0);
-      if(state.cash<500||price<50000||price>160000){showToast('Проверь цену или баланс');return;}
+      if(state.cash<500||price<minPrice||price>maxPrice){showToast('Проверь цену или баланс');return;}
       if(dist2(player.position,{x:-31,z:-17})>36||dist2(marketCar.position,{x:-31,z:-17})>225){showToast('Припаркуй автомобиль на площадке перед автосалоном и подойди к ноутбуку');return;}
       state.cash-=500;state.dealCost+=500;state.carPrice=Math.round(price);state.carListed=true;state.listingFeePaid=true;state.tutorialStep=4;
       state.customerReady=false;save();updateHud();m.close();showToast('Объявление опубликовано! Покупатель скоро подъедет.');
@@ -407,7 +411,8 @@ const custLegs=new THREE.Mesh(new THREE.CapsuleGeometry(.13,.5,4,8),mat(0x263039
 function openCustomer(){
   const base=Math.round(state.carPrice*(state.customerMood?1.02:.91));
   const offer=Math.min(state.carPrice-500,base);
-  const body='<div class="game-card"><div class="eyebrow">ПОКУПАТЕЛЬ · ЧАСТНЫЙ КЛИЕНТ</div><h3>«Машина выглядит неплохо. Но есть вопросы по пробегу…»</h3><div class="muted">Покупатель осмотрел кузов и двигатель. Он готов купить машину прямо сейчас.</div><div class="price">Предложение: '+money(offer)+'</div><div class="stat-row"><span>Твоя цена</span><strong>'+money(state.carPrice)+'</strong></div><div class="stat-row"><span>Себестоимость с расходами</span><strong>'+money(state.dealCost)+'</strong></div></div>';
+  const carName=state.currentVehicle?.userData?.name||'Автомобиль';
+  const body='<div class="game-card"><div class="eyebrow">ПОКУПАТЕЛЬ · ЧАСТНЫЙ КЛИЕНТ</div><h3>«'+carName+' выглядит неплохо. Но есть вопросы по пробегу…»</h3><div class="muted">Покупатель осмотрел кузов и двигатель. Он готов купить машину прямо сейчас.</div><div class="price">Предложение: '+money(offer)+'</div><div class="stat-row"><span>Твоя цена</span><strong>'+money(state.carPrice)+'</strong></div><div class="stat-row"><span>Себестоимость с расходами</span><strong>'+money(state.dealCost)+'</strong></div></div>';
   const m=modal('Торг с покупателем','Не обязательно соглашаться на первое предложение. Можно рискнуть и попросить больше.',body,[
     {label:'Согласиться · '+money(offer),onClick:close=>completeSale(offer,close)},
     {label:'Попросить '+money(state.carPrice-1000),kind:'orange',onClick:close=>{
@@ -429,8 +434,11 @@ function openCustomerCounter(counter){
   ]);
 }
 function completeSale(amount,close){
-  state.cash+=amount;state.totalProfit+=amount-state.dealCost;state.sales++;state.reputation+=2;state.carSold=true;state.carOwned=false;state.carListed=false;state.customerReady=false;state.currentVehicle=null;state.inVehicle=false;
-  marketCar.visible=false;customer.visible=false;close();save();updateHud();showToast('Сделка закрыта! На счет поступило '+money(amount)+'.');
+  state.cash+=amount;state.totalProfit+=amount-state.dealCost;state.sales++;state.reputation+=2;state.carSold=true;state.carOwned=false;state.carListed=false;state.customerReady=false;state.ownedCarId=null;
+  const soldCar=state.currentVehicle||marketCar;
+  if(soldCar)soldCar.visible=false;
+  state.currentVehicle=null;state.inVehicle=false;
+  customer.visible=false;close();save();updateHud();showToast('Сделка закрыта! На счет поступило '+money(amount)+'.');
 }
 function interact(type){
   if(type==='market')openMarket();
