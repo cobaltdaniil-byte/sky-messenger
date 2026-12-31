@@ -113,6 +113,7 @@ const state = {
   dealershipLevel: 1,
   ownedCars: [],
   staff: [],
+  scrapyardRevision: 0,
   ownedCarId: 'vw-golf-r-mk6',
   activeInventoryId: null,
   activeVehicleData: null
@@ -148,7 +149,7 @@ function savedState(){
     customerMood:state.customerMood,sales:state.sales,tutorialStep:state.tutorialStep,
     totalProfit:state.totalProfit,dealCost:state.dealCost,ownedCarId:state.ownedCarId,
     companyXp:state.companyXp,companyLevel:state.companyLevel,dealershipLevel:state.dealershipLevel,
-    ownedCars:state.ownedCars,staff:state.staff,
+    ownedCars:state.ownedCars,staff:state.staff,scrapyardRevision:state.scrapyardRevision||0,
     activeInventoryId:state.activeInventoryId,
     activeVehicleData:state.activeVehicleData
   };
@@ -191,6 +192,7 @@ document.getElementById('auth-register-tab').addEventListener('click',()=>setAut
 
 function applyAccountSave(user){
   accountProfile=user;
+  state.scrapyardRevision=Math.max(0,Number(user.scrapyardRevision)||0);
   setPlayerNameplate(user.displayName||user.username||'Cobalt');
   Object.assign(state,user.save||{});
   state.currentVehicle=null;
@@ -1543,9 +1545,10 @@ async function openJunkyard(){
         const won=owned.find(item=>item.scrapyardLotId===lot.id);
         if(won&&awardedId!==lot.id){
           awardedId=lot.id;
-          state.cash=Number(response.save.cash)||state.cash;
+          state.cash=Number.isFinite(Number(response.save.cash))?Number(response.save.cash):state.cash;
           state.ownedCars=owned;
-          state.companyXp=Number(response.save.companyXp)||state.companyXp;
+          state.companyXp=Number.isFinite(Number(response.save.companyXp))?Number(response.save.companyXp):state.companyXp;
+          state.scrapyardRevision=Math.max(0,Number(response.revision)||state.scrapyardRevision||0);
           refreshCompanyLevel(true);save();updateHud();
           showToast('Ты выиграл '+lot.name+'. Машина добавлена в автопарк — ремонт обязательный.');
         }
