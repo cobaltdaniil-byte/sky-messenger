@@ -1,0 +1,146 @@
+name: Diagnose FiveM external UDP connectivity
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/diagnose-fivem-udp.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: diagnose-fivem-udp
+  cancel-in-progress: false
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      VPS_HOST: "194.147.114.241"
+      VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT || '22' }}
+      VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+    steps:
+      - name: Validate credentials and install SSH client
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test -n "${VPS_ROOT_PASSWORD:-}" || {
+            echo "::error::VPS_ROOT_PASSWORD is not available."
+            exit 1
+          }
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+
+      - name: Verify pinned VDS host fingerprint
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$RUNNER_TEMP/known_hosts"
+          ACTUAL_FP="$(ssh-keygen -lf "$RUNNER_TEMP/known_hosts" -E sha256 | awk '{print $2}' | sort -u)"
+          test "$ACTUAL_FP" = "SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8"
+          echo "Pinned VDS host fingerprint verified."
+
+      - name: Check HTTP endpoint from outside
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          python3 - <<'PY'
+          import urllib.request
+          url = "http://194.147.114.241:30120/info.json"
+          try:
+              with urllib.request.urlopen(url, timeout=5) as response:
+                  body = response.read(65536)
+                  print(f"EXTERNAL_HTTP_INFO_STATUS={response.status}")
+                  print(f"EXTERNAL_HTTP_INFO_BYTES={len(body)}")
+          except Exception as exc:
+              print(f"EXTERNAL_HTTP_INFO_ERROR={type(exc).__name__}: {exc}")
+          PY
+
+      - name: Probe FiveM getinfo over real external UDP
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          python3 - <<'PY'
+          import socket
+          host, port = "194.147.114.241", 30120
+          packet = b"\xff\xff\xff\xffgetinfo xyz\x00"
+          received = False
+          for attempt in range(1, 4):
+              sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+              sock.settimeout(2.5)
+              try:
+                  sock.sendto(packet, (host, port))
+                  data, peer = sock.recvfrom(8192)
+                  prefix = data[4:32].split(b"\x00", 1)[0].decode("ascii", "replace")
+                  print(f"EXTERNAL_UDP_REPLY=YES attempt={attempt} bytes={len(data)} peer={peer[0]}:{peer[1]} marker={prefix}")
+                  received = True
+                  break
+              except socket.timeout:
+                  print(f"EXTERNAL_UDP_REPLY=NO attempt={attempt}")
+              except Exception as exc:
+                  print(f"EXTERNAL_UDP_ERROR={type(exc).__name__}: {exc}")
+                  break
+              finally:
+                  sock.close()
+          if not received:
+              print("EXTERNAL_UDP_GETINFO=NO_RESPONSE")
+          PY
+
+      - name: Read-only VDS listener, firewall, and config checks
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e ssh -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            "root@$VPS_HOST" 'bash -s' <<'REMOTE'
+          set +e
+          echo "===== TXADMIN / FXSERVER ====="
+          systemctl is-active fivem-test-txadmin.service
+          pgrep -af 'FXServer|citizen-server-impl' | grep -v 'pgrep -af' | sed -E 's/(sv_licenseKey|mysql_connection_string)[[:space:]]+[^ ]+/\1 [redacted]/g' | head -n 8
+
+          echo "===== GAME PORT LISTENERS ====="
+          ss -lntup 2>/dev/null | grep -E '(:30120)([[:space:]]|$)' | sed -E 's/users:\(\(.*$/users:([redacted])/' || true
+
+          echo "===== UFW RULES ====="
+          ufw status numbered 2>/dev/null | grep -E 'Status:|30120|40120' || true
+
+          echo "===== NFTABLES RELEVANT RULES ====="
+          if command -v nft >/dev/null 2>&1; then
+            nft list ruleset 2>/dev/null | grep -Ei '30120|hook input|policy drop' | head -n 40 || true
+          else
+            echo "nft command unavailable"
+          fi
+
+          echo "===== IPTABLES RELEVANT RULES ====="
+          if command -v iptables >/dev/null 2>&1; then
+            iptables -vnL INPUT 2>/dev/null | head -n 30 || true
+          fi
+
+          echo "===== SERVER CFG ENDPOINTS ====="
+          find /opt/fivem-test/txData -maxdepth 5 -type f -name server.cfg -print 2>/dev/null | while read -r cfg; do
+            echo "CONFIG=$cfg"
+            grep -E '^[[:space:]]*(endpoint_add_tcp|endpoint_add_udp|sv_maxclients)' "$cfg" 2>/dev/null | head -n 20
+          done
+
+          echo "===== LOCAL HTTP INFO ENDPOINT ====="
+          curl -sS --max-time 4 -o /dev/null -w 'LOCAL_HTTP_INFO_STATUS=%{http_code}\n' http://127.0.0.1:30120/info.json || true
+
+          echo "===== OPTIONAL PACKET CAPTURE ====="
+          if [ -f /tmp/fivem-udp-probe.capture ]; then
+            tail -n 30 /tmp/fivem-udp-probe.capture
+          elif command -v tcpdump >/dev/null 2>&1; then
+            echo "tcpdump installed but capture was not started"
+          else
+            echo "tcpdump unavailable; no packet capture performed"
+          fi
+
+          echo "===== END READ-ONLY DIAGNOSTICS ====="
+          REMOTE
