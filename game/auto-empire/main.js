@@ -2119,12 +2119,12 @@ function openPersonnel(){
       '<article class="service-upgrade-card"><small>ПОДЪЁМНИКИ</small><strong>'+serviceLifts+' / 4</strong><p>Больше машин ремонтируются одновременно. Остальные стоят на размеченных местах очереди у сервиса.</p><button class="btn" data-service-upgrade="lifts" '+(serviceLifts>=4||state.cash<125000*serviceLifts?'disabled':'')+'>Установить подъёмник · '+money(125000*serviceLifts)+'</button></article>'+
       '</div><div class="service-upgrade-note">У сервиса восемь отдельных мест ожидания. Машина занимает подъёмник только после фактического въезда.</div></section>';
     const operatingGuide='<section class="staff-operating-guide"><div class="personnel-section-title"><h3>ИГРОВОЙ ГАЙД · АВТОБИЗНЕС</h3><span>Порядок работы команды</span></div><div class="staff-guide-steps">'+
-      '<div><b>01 · ЗАКУПКИ</b><span>Команда выбирает из 12 реальных моделей, учитывает лимит банка и маржу. Последние пять покупок не повторяются, пока есть другие выгодные варианты.</span></div>'+
+      '<div><b>01 · ЗАКУПКИ</b><span>Команда выбирает из 35 моделей: серийные Volkswagen, BMW, Mercedes-Benz, Audi, Nissan, Toyota, Ford, Dodge, Bugatti и Koenigsegg, а также оригинальные седаны, внедорожники, электрокары и супер-кары. Учитываются лимит банка и маржа; последние пять покупок не повторяются, пока есть другие выгодные варианты.</span></div>'+
       '<div><b>02 · ДОСТАВКА</b><span>Купленная машина появляется за пределами площадки, едет по дороге и занимает закреплённое свободное место. Слоты не сдвигаются, когда соседняя машина уезжает.</span></div>'+
       '<div><b>03 · ОЧЕРЕДЬ СЕРВИСА</b><span>Механики отправляют автомобиль по дороге в автосервис. Если подъёмники заняты, он паркуется в отдельной очереди и ждёт освобождения места.</span></div>'+
       '<div><b>04 · ПРОКАЧКА</b><span>Новые подъёмники увеличивают число одновременных ремонтов; инструмент уменьшает время и расходы; места для механиков расширяют бригаду.</span></div>'+
       '<div><b>05 · ВОЗВРАТ И ПРОДАЖА</b><span>После ремонта машина выезжает с подъёмника, возвращается по маршруту и доезжает до своего парковочного места. Затем отдел продаж ищет покупателя.</span></div>'+
-      '</div></section>';
+      '</div><div class="service-upgrade-note">Авторы и лицензии новых моделей: <a href="./ASSET-CREDITS.md" target="_blank" rel="noopener">список атрибуций 3D-моделей</a>.</div></section>';
     const departments=staffDepartments.map(dep=>{
       const team=state.staff.filter(e=>e.department===dep.id);
       const head=team.find(e=>e.isHead);
