@@ -622,7 +622,9 @@ const auctionVehicleModels={
   'audi-a6':{asset:'sedan.glb',baseId:'volkswagen-passat-b55',width:1.92,length:4.92,rotationY:Math.PI}
 };
 function auctionCarRecord(car){
-  const model=auctionVehicleModels[car.vehicleId]||auctionVehicleModels['audi-a6'];
+  const storedId=String(car.vehicleId||car.id||'');
+  const resolvedId=car.vehicleId||Object.keys(auctionVehicleModels).find(id=>storedId===id||storedId.startsWith(id+'-'));
+  const model=auctionVehicleModels[resolvedId]||auctionVehicleModels['audi-a6'];
   const template=carCatalogue.find(item=>item.id===model.baseId)||carCatalogue[0];
   return {
     baseId:model.baseId,name:car.model||car.name||'Автомобиль с аукциона',
