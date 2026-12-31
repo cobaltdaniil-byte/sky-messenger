@@ -575,12 +575,23 @@ const carCatalogue = [
 ];
 function makeCar(def){
   const g=new THREE.Group();
-  g.userData={id:def.id,name:def.name,type:def.body,width:def.width*1.2,length:def.length*1.2,wheels:[],speed:0,asset:def.asset};
+  g.userData={
+    id:def.id,name:def.name,type:def.body,width:def.width*1.2,length:def.length*1.2,
+    wheels:[],wheelRadius:def.wheelRadius||.36,speed:0,asset:def.asset
+  };
   mountAsset(def.asset,g,{width:def.width*1.2,depth:def.length*1.2,rotationY:def.rotationY}).then(model=>{
     if(!model)return;
+    // Rotate complete wheel pivot groups, never individual rim/tyre meshes.
+    // On the Golf GLB these are WHEEL_LF/RF/LR/RR with their axle on local X.
+    const pivotPattern=/^wheel[_\\s-]*(?:lf|rf|lr|rr|fl|fr|rl|front[_\\s-]?left|front[_\\s-]?right|rear[_\\s-]?left|rear[_\\s-]?right)$/i;
     model.traverse(node=>{
-      if(node.isMesh&&/roda|wheel|pneu|tyre|tire|rim/i.test(node.name))g.userData.wheels.push(node);
+      if(!node.isMesh&&node.children?.length&&pivotPattern.test(String(node.name||''))){
+        g.userData.wheels.push({pivot:node,axis:'x'});
+      }
     });
+    if(!g.userData.wheels.length){
+      console.info('No separate wheel pivots in model; wheels kept static rather than rotating around the wrong center:',def.id);
+    }
   });
   return g;
 }
@@ -1113,7 +1124,8 @@ function moveCar(dt){
   if(blocked){speed*=-.22;state.carCondition=Math.max(15,state.carCondition-.12);}
   else{car.position.x=nx;car.position.z=nz;}
   car.userData.speed=speed;
-  car.userData.wheels.forEach(w=>{w.rotation.x+=speed*dt*1.6;});
+  const wheelAngularSpeed=speed/(car.userData.wheelRadius||.36);
+  car.userData.wheels.forEach(({pivot,axis})=>{pivot.rotation[axis]+=wheelAngularSpeed*dt;});
   if(state.carOwned&&car.position.x<-17&&car.position.x>-45&&car.position.z<-17&&car.position.z>-43){state.tutorialStep=Math.max(state.tutorialStep,3);}
 }
 function updateCamera(dt){
