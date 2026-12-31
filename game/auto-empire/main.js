@@ -113,6 +113,10 @@ const state = {
   dealershipLevel: 1,
   ownedCars: [],
   staff: [],
+  staffAutomation: {procurement:true,service:true,sales:true,logistics:true,finance:true},
+  staffAutomationNextAt: {},
+  staffLog: [],
+  staffRevision: 0,
   scrapyardRevision: 0,
   ownedCarId: 'vw-golf-r-mk6',
   activeInventoryId: null,
@@ -149,7 +153,10 @@ function savedState(){
     customerMood:state.customerMood,sales:state.sales,tutorialStep:state.tutorialStep,
     totalProfit:state.totalProfit,dealCost:state.dealCost,ownedCarId:state.ownedCarId,
     companyXp:state.companyXp,companyLevel:state.companyLevel,dealershipLevel:state.dealershipLevel,
-    ownedCars:state.ownedCars,staff:state.staff,scrapyardRevision:state.scrapyardRevision||0,
+    ownedCars:state.ownedCars,staff:state.staff,
+    staffAutomation:state.staffAutomation,staffAutomationNextAt:state.staffAutomationNextAt,
+    staffLog:state.staffLog,staffRevision:state.staffRevision||0,
+    scrapyardRevision:state.scrapyardRevision||0,
     activeInventoryId:state.activeInventoryId,
     activeVehicleData:state.activeVehicleData
   };
@@ -180,6 +187,40 @@ async function apiRequest(path,options={}){
   if(!response.ok)throw new Error(result.error||('Ошибка сервера '+response.status));
   return result;
 }
+let staffSyncBusy=false;
+async function syncStaffOperations(){
+  if(!accountProfile||staffSyncBusy)return false;
+  staffSyncBusy=true;
+  try{
+    const response=await apiRequest('/staff/status');
+    const revision=Math.max(0,Number(response.revision)||0);
+    if(revision<=Number(state.staffRevision||0))return false;
+    const remote=response.save||{};
+    state.staffRevision=revision;
+    for(const key of ['cash','ownedCars','totalProfit','sales','companyXp','companyLevel','dealershipLevel','staff','staffLog','staffAutomation','staffAutomationNextAt']){
+      if(remote[key]!==undefined)state[key]=remote[key];
+    }
+    refreshCompanyLevel(false);
+    updateHud();
+    try{localStorage.setItem(SAVE_KEY,JSON.stringify(savedState()));}catch{}
+    return true;
+  }catch(error){
+    console.warn('Staff automation sync failed:',error.message);
+    return false;
+  }finally{staffSyncBusy=false;}
+}
+async function setStaffAutomation(department,enabled){
+  state.staffAutomation=state.staffAutomation||{procurement:true,service:true,sales:true,logistics:true,finance:true};
+  const next={...state.staffAutomation,[department]:!!enabled};
+  try{
+    const result=await apiRequest('/staff/automation',{method:'POST',body:JSON.stringify({automation:next})});
+    state.staffAutomation=result.automation||next;
+    state.staffRevision=Math.max(0,Number(result.revision)||state.staffRevision);
+    try{localStorage.setItem(SAVE_KEY,JSON.stringify(savedState()));}catch{}
+    showToast(departmentName(department)+': '+(enabled?'самостоятельная работа включена':'самостоятельная работа выключена'));
+  }catch(error){showToast('Не удалось изменить режим: '+error.message);}
+}
+
 function setAuthMode(mode){
   document.getElementById('auth-login-form').classList.toggle('hidden',mode!=='login');
   document.getElementById('auth-register-form').classList.toggle('hidden',mode!=='register');
@@ -193,8 +234,12 @@ document.getElementById('auth-register-tab').addEventListener('click',()=>setAut
 function applyAccountSave(user){
   accountProfile=user;
   state.scrapyardRevision=Math.max(0,Number(user.scrapyardRevision)||0);
+  state.staffRevision=Math.max(0,Number(user.staffRevision)||0);
   setPlayerNameplate(user.displayName||user.username||'Cobalt');
   Object.assign(state,user.save||{});
+  if(!state.staffAutomation)state.staffAutomation={procurement:true,service:true,sales:true,logistics:true,finance:true};
+  if(!state.staffAutomationNextAt)state.staffAutomationNextAt={};
+  if(!Array.isArray(state.staffLog))state.staffLog=[];
   state.currentVehicle=null;
   state.inVehicle=false;
   state.ownedCars=Array.isArray(state.ownedCars)?state.ownedCars:[];
@@ -868,7 +913,8 @@ const auctionVehicleModels={
   'passat-b7':{asset:'volkswagen-passat-b55.glb',baseId:'volkswagen-passat-b55',width:1.9,length:4.7,rotationY:Math.PI},
   'bmw-e60':{asset:'bmw-525i-e60.glb',baseId:'bmw-525i-e60',width:1.9,length:4.84,rotationY:Math.PI},
   'mercedes-w212':{asset:'mercedes-e-w212.glb',baseId:'mercedes-e-w212',width:1.9,length:4.87,rotationY:Math.PI/2},
-  'audi-a6':{asset:'sedan.glb',baseId:'volkswagen-passat-b55',width:1.92,length:4.92,rotationY:Math.PI}
+  'audi-a6':{asset:'sedan.glb',baseId:'volkswagen-passat-b55',width:1.92,length:4.92,rotationY:Math.PI},
+  'bmw-m4':{asset:'bmw-m4-g82.glb',baseId:'bmw-m4-g82',width:2.0,length:4.79,rotationY:Math.PI/2}
 };
 function auctionCarRecord(car){
   const storedId=String(car.vehicleId||car.id||'');
@@ -1247,6 +1293,16 @@ const staffDepartments=[
   {id:'logistics',name:'Логистика',desc:'Ускоряют доставку автомобилей и обновление авторынков.'}
 ];
 const staffLevelThresholds=[0,100,260,480,760,1100];
+function renderStaffActivity(){
+  const entries=Array.isArray(state.staffLog)?state.staffLog.slice(0,8):[];
+  if(!entries.length)return '<div class="staff-empty">Пока нет операций. Когда отдел закупок найдёт выгодный автомобиль, здесь появится отчёт.</div>';
+  return entries.map(item=>{
+    const time=item.at?new Date(item.at).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}):'';
+    const color=item.type==='sale'?'#c8ed78':item.type==='repair'?'#8bc4e0':item.type==='purchase'?'#edb777':'#aab7b0';
+    const result=item.type==='sale'?(Number(item.profit)>=0?'Прибыль ':'Убыток ')+money(Math.abs(Number(item.profit)||0)):item.amount?money(item.amount):'';
+    return '<div class="staff-log-entry"><time>'+time+'</time><span class="staff-log-dot" style="background:'+color+'"></span><div><strong>'+escapeStaffText(item.text||'Операция завершена')+'</strong>'+(result?'<small>'+result+'</small>':'')+'</div></div>';
+  }).join('');
+}
 const staffNames=['Александр','Дмитрий','Максим','Артём','Илья','Кирилл','Никита','Роман','Михаил','Сергей','Егор','Павел','Тимур','Владимир','Антон','Виктор','Андрей','Денис'];
 const staffSurnames=['Орлов','Соколов','Волков','Морозов','Крылов','Белов','Фомин','Громов','Лебедев','Зайцев','Медведев','Комаров','Ершов','Никитин'];
 const staffTraits=['Сильный переговорщик','Внимательный аналитик','Опытный механик','Организатор процессов','Эксперт по рынку','Быстро обучается'];
@@ -1305,7 +1361,7 @@ function openPersonnel(){
     name:staffNames[Math.floor(Math.random()*staffNames.length)]+' '+staffSurnames[Math.floor(Math.random()*staffSurnames.length)],
     skill:1+Math.floor(Math.random()*3),
     trait:staffTraits[Math.floor(Math.random()*staffTraits.length)],
-    department:staffDepartments[Math.floor(Math.random()*staffDepartments.length)].id,
+    department:(!state.staff.some(e=>e.department==='procurement')&&i===0)?'procurement':staffDepartments[Math.floor(Math.random()*staffDepartments.length)].id,
     cost:8000+Math.floor(Math.random()*5)*2500
   }));
   const body='<div id="personnel-content"></div>';
@@ -1315,6 +1371,12 @@ function openPersonnel(){
     const leaders=state.staff.filter(e=>e.isHead).length;
     const totalEfficiency=staffDepartments.reduce((sum,dep)=>sum+departmentEfficiency(dep.id),0);
     const header='<div class="personnel-summary"><div><small>СОТРУДНИКИ</small><strong>'+state.staff.length+' / 15</strong></div><div><small>РУКОВОДИТЕЛИ</small><strong>'+leaders+' / 5</strong></div><div><small>ЭФФЕКТИВНОСТЬ</small><strong>'+totalEfficiency.toFixed(1)+' ед.</strong></div></div>';
+    const automationPanel='<div class="personnel-section-title"><h3>АВТОНОМНАЯ РАБОТА</h3><span>Сервер выполняет поручения постоянно</span></div><div class="staff-automation-grid">'+staffDepartments.map(dep=>{
+      const enabled=state.staffAutomation?.[dep.id]!==false;
+      const count=state.staff.filter(e=>e.department===dep.id).length;
+      return '<div class="staff-automation-row"><div><strong>'+dep.name+'</strong><small>'+(count?count+' сотрудн. · '+(enabled?'работают автоматически':'приостановлено'):'Нужен сотрудник в отделе')+'</small></div><button class="staff-auto-toggle '+(enabled?'active':'')+'" data-toggle-staff="'+dep.id+'" '+(!count?'disabled':'')+'>'+(enabled?'ВКЛ':'ВЫКЛ')+'</button></div>';
+    }).join('')+'</div>';
+    const activityPanel='<div class="personnel-section-title"><h3>ПОСЛЕДНИЕ ДЕЙСТВИЯ КОМАНДЫ</h3><span>Покупки, ремонт и продажи</span></div><div id="staff-activity-log" class="staff-activity-log">'+renderStaffActivity()+'</div>';
     const departments=staffDepartments.map(dep=>{
       const team=state.staff.filter(e=>e.department===dep.id);
       const head=team.find(e=>e.isHead);
@@ -1334,7 +1396,13 @@ function openPersonnel(){
       return '<article class="staff-candidate"><div><div class="eyebrow">КАНДИДАТ · НАВЫК '+candidate.skill+'/3</div><h4>'+escapeStaffText(candidate.name)+'</h4><div class="muted">'+candidate.trait+'</div></div><label>Назначить в отдел<select class="field" data-candidate-department="'+candidate.id+'">'+staffOptions(candidate.department)+'</select></label><div class="candidate-footer"><strong>'+money(candidate.cost)+'</strong><button class="btn" data-hire-staff="'+candidate.id+'" '+(disabled?'disabled':'')+'>Нанять</button></div></article>';
     }).join('');
     const requirement=(state.companyLevel||1)<3?'<div class="notice">Найм персонала открывается с 3-го уровня компании. Текущий уровень: '+(state.companyLevel||1)+'.</div>':'';
-    root.innerHTML=header+requirement+'<div class="personnel-section-title"><h3>ОТДЕЛЫ КОМПАНИИ</h3><span>Назначай по одному руководителю на отдел</span></div>'+departments+'<div class="personnel-section-title"><h3>КАНДИДАТЫ НА НАЙМ</h3><span>Стоимость указана за найм</span></div><div class="staff-candidates">'+candidateCards+'</div><div class="notice">Обучение повышает уровень специалиста. Команда получает опыт автоматически за покупки, ремонт, аукционы и продажи. Руководитель быстрее развивается и усиливает бонус отдела.</div>';
+    root.innerHTML=header+requirement+automationPanel+activityPanel+'<div class="personnel-section-title"><h3>ОТДЕЛЫ КОМПАНИИ</h3><span>Назначай по одному руководителю на отдел</span></div>'+departments+'<div class="personnel-section-title"><h3>КАНДИДАТЫ НА НАЙМ</h3><span>Стоимость указана за найм</span></div><div class="staff-candidates">'+candidateCards+'</div><div class="notice">Закупки самостоятельно приобретают машины из бюджета компании. Логистика доставляет их, механики ремонтируют, отдел продаж реализует и зачисляет прибыль. Если отдел пустой или автономия выключена, эта часть работы остановится.</div>';
+    root.querySelectorAll('[data-toggle-staff]').forEach(button=>button.onclick=async()=>{
+      const department=button.dataset.toggleStaff;
+      const next=state.staffAutomation?.[department]===false;
+      await setStaffAutomation(department,next);
+      render();
+    });
     root.querySelectorAll('[data-hire-staff]').forEach(button=>button.onclick=()=>{
       const candidate=candidates.find(item=>item.id===button.dataset.hireStaff);
       const select=root.querySelector('[data-candidate-department="'+candidate.id+'"]');
@@ -1375,6 +1443,17 @@ function openPersonnel(){
     });
   }
   render();
+  const oldClose=m.close;
+  let refreshTimer=setInterval(async()=>{
+    const changed=await syncStaffOperations();
+    if(changed&&m.panel.isConnected){
+      render();
+    }else{
+      const log=m.panel.querySelector('#staff-activity-log');
+      if(log)log.innerHTML=renderStaffActivity();
+    }
+  },8000);
+  m.close=()=>{clearInterval(refreshTimer);oldClose();};
 }
 
 function modal(title,subtitle,body,actions=[]){
@@ -1681,6 +1760,7 @@ function activateOwnedCar(carId,close){
   if(state.carOwned&&!state.carSold){showToast('Сначала заверши сделку с текущим автомобилем.');return;}
   const owned=state.ownedCars.find(item=>item.id===carId);
   if(!owned){showToast('Автомобиль не найден в автопарке.');return;}
+  if(owned.staffManaged){owned.staffManaged=false;owned.businessStatus='player-managed';}
   const record=auctionCarRecord(owned);
   state.activeInventoryId=owned.id;
   state.activeVehicleData=record;
@@ -2140,3 +2220,4 @@ Promise.allSettled(pendingAssetLoads).then(async()=>{
 });
 window.addEventListener('beforeunload',()=>{save();});
 setInterval(()=>{if(accountProfile)save();},30000);
+setInterval(()=>{if(accountProfile)syncStaffOperations();},12000);
