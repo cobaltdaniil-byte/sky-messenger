@@ -443,7 +443,13 @@ function movePlayer(dt){
   const forward=(keys.KeyW||keys.ArrowUp?1:0)-(keys.KeyS||keys.ArrowDown?1:0);
   const side=(keys.KeyD?1:0)-(keys.KeyA?1:0);
   const len=Math.hypot(forward,side)||1;
-  if(!forward&&!side)return;
+  if(!forward&&!side){
+    legs[0].rotation.x=THREE.MathUtils.damp(legs[0].rotation.x,0,10,dt);
+    legs[1].rotation.x=THREE.MathUtils.damp(legs[1].rotation.x,0,10,dt);
+    armL.rotation.x=THREE.MathUtils.damp(armL.rotation.x,0,10,dt);
+    armR.rotation.x=THREE.MathUtils.damp(armR.rotation.x,0,10,dt);
+    return;
+  }
   const speed=keys.ShiftLeft||keys.ShiftRight?9.5:5.8;
   const angle=yaw;
   const dx=(-Math.sin(angle)*forward+Math.cos(angle)*side)/len;
@@ -484,123 +490,6 @@ function updateCamera(dt){
   camera.position.lerp(desired,1-Math.pow(.001,dt));camera.lookAt(target);
 }
 
-const remotePlayers = new Map();
-let networkSocket = null;
-let networkPlayerId = null;
-let lastNetworkSend = 0;
-const networkStatusEl = document.getElementById('network-status');
-
-function setNetworkStatus(message, connected = false) {
-  if (!networkStatusEl) return;
-  networkStatusEl.textContent = message;
-  networkStatusEl.classList.toggle('is-online', connected);
-}
-function makeRemotePlayer(id) {
-  const avatar = new THREE.Group();
-  const body = new THREE.Mesh(new THREE.CapsuleGeometry(.32,.72,5,10),mat(0x526d82));
-  body.position.y=1.18;body.castShadow=true;avatar.add(body);
-  const head = new THREE.Mesh(new THREE.SphereGeometry(.27,20,16),mat(0xc99d7d));
-  head.position.y=1.9;head.castShadow=true;avatar.add(head);
-  const legs = new THREE.Mesh(new THREE.CapsuleGeometry(.13,.5,4,8),mat(0x28333d));
-  legs.position.y=.43;legs.castShadow=true;avatar.add(legs);
-  scene.add(avatar);
-  const vehicle = makeCar('Автомобиль игрока',0x536d82,'sedan','sedan.glb');
-  scene.add(vehicle);
-  vehicle.visible=false;
-  const remote={id,avatar,vehicle,target:new THREE.Vector3(),carTarget:new THREE.Vector3(),rotation:0,carRotation:0,inVehicle:false,lastSeen:performance.now()};
-  remotePlayers.set(id,remote);
-  return remote;
-}
-function applyRemoteState(record) {
-  if(!record||!record.id||record.id===networkPlayerId)return;
-  const remote=remotePlayers.get(record.id)||makeRemotePlayer(record.id);
-  const data=record.state||{};
-  remote.target.set(Number(data.x)||0,0,Number(data.z)||0);
-  remote.carTarget.set(Number(data.carX)||0,.15,Number(data.carZ)||0);
-  remote.rotation=Number(data.rotation)||0;
-  remote.carRotation=Number(data.carRotation)||0;
-  remote.inVehicle=data.inVehicle===true;
-  remote.vehicle.userData.type=data.vehicleModel||'sedan';
-  remote.lastSeen=performance.now();
-  remote.avatar.visible=!remote.inVehicle;
-  remote.vehicle.visible=remote.inVehicle;
-}
-function applyNetworkSnapshot(records) {
-  const seen=new Set();
-  for(const record of records||[]){
-    if(!record||record.id===networkPlayerId)continue;
-    seen.add(record.id);
-    applyRemoteState(record);
-  }
-  for(const [id,remote] of remotePlayers){
-    if(!seen.has(id)){
-      scene.remove(remote.avatar);
-      scene.remove(remote.vehicle);
-      remotePlayers.delete(id);
-    }
-  }
-  setNetworkStatus('ОНЛАЙН · '+(remotePlayers.size+1),true);
-}
-function connectMultiplayer() {
-  const scheme=location.protocol==='https:'?'wss:':'ws:';
-  setNetworkStatus('ПОДКЛЮЧЕНИЕ…');
-  try {
-    networkSocket=new WebSocket(scheme+'//'+location.host+'/ws/');
-    networkSocket.addEventListener('open',()=>setNetworkStatus('СВЯЗЬ · ОЖИДАНИЕ'));
-    networkSocket.addEventListener('message',event=>{
-      let message;
-      try{message=JSON.parse(event.data);}catch{return;}
-      if(message.type==='welcome'){
-        networkPlayerId=message.id;
-        applyNetworkSnapshot(message.players||[]);
-        showToast('Ты в общем мире. Игроков рядом: '+(remotePlayers.size+1));
-      }else if(message.type==='snapshot'){
-        applyNetworkSnapshot(message.players||[]);
-      }else if(message.type==='full'){
-        setNetworkStatus('КОМНАТА ЗАПОЛНЕНА');
-        showToast('В комнате уже максимальное число игроков.');
-      }
-    });
-    networkSocket.addEventListener('close',()=>setNetworkStatus('НЕТ СВЯЗИ'));
-    networkSocket.addEventListener('error',()=>setNetworkStatus('ОШИБКА СВЯЗИ'));
-  } catch(error) {
-    console.warn('Multiplayer connection failed',error);
-    setNetworkStatus('НЕТ СВЯЗИ');
-  }
-}
-function sendNetworkState(now) {
-  if(!networkSocket||networkSocket.readyState!==WebSocket.OPEN||now-lastNetworkSend<50)return;
-  lastNetworkSend=now;
-  const driving=state.inVehicle&&state.currentVehicle;
-  const position=driving?state.currentVehicle.position:player.position;
-  const payload={
-    type:'state',
-    state:{
-      x:position.x,
-      z:position.z,
-      rotation:player.rotation.y,
-      inVehicle:!!driving,
-      carX:driving?state.currentVehicle.position.x:position.x,
-      carZ:driving?state.currentVehicle.position.z:position.z,
-      carRotation:driving?state.currentVehicle.rotation.y:0,
-      vehicleModel:driving?(state.currentVehicle.userData.type==='van'?'truck':state.currentVehicle.userData.type):'sedan'
-    }
-  };
-  networkSocket.send(JSON.stringify(payload));
-}
-function updateRemotePlayers(dt) {
-  const alpha=1-Math.pow(.0005,dt);
-  for(const remote of remotePlayers.values()){
-    if(remote.inVehicle){
-      remote.vehicle.position.lerp(remote.carTarget,alpha);
-      remote.vehicle.rotation.y=THREE.MathUtils.damp(remote.vehicle.rotation.y,remote.carRotation,12,dt);
-    }else{
-      remote.avatar.position.lerp(remote.target,alpha);
-      remote.avatar.rotation.y=THREE.MathUtils.damp(remote.avatar.rotation.y,remote.rotation,12,dt);
-    }
-  }
-}
-
 function animate(){
   requestAnimationFrame(animate);const dt=Math.min(clock.getDelta(),.035);
   if(!modalRoot.childElementCount){
@@ -608,9 +497,7 @@ function animate(){
     nearby=nearestInteraction();
     if(nearby){promptEl.classList.remove('hidden');promptText.textContent=nearby.label;}else promptEl.classList.add('hidden');
   }else{promptEl.classList.add('hidden');}
-  updateRemotePlayers(dt);
   updateCamera(dt);
-  sendNetworkState(performance.now());
   renderer.render(scene,camera);
   if(state.inVehicle){const sp=Math.round(Math.abs(state.currentVehicle.userData.speed||0)*3.6);document.getElementById('speed').textContent=String(sp);document.getElementById('condition').textContent=Math.round(state.carCondition)+'%';}
 }
@@ -620,7 +507,7 @@ progress.style.width='18%';
 Promise.allSettled(pendingAssetLoads).then(()=>{
   progress.style.width='100%';
   setTimeout(()=>{
-    loading.classList.add('hidden');hud.classList.remove('hidden');updateHud();connectMultiplayer();animate();
+    loading.classList.add('hidden');hud.classList.remove('hidden');updateHud();animate();
     showToast('Добро пожаловать! Найди авторынок и осмотри первый автомобиль.');
   },350);
 });
