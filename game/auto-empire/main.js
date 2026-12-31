@@ -13,6 +13,7 @@ const promptEl = document.getElementById('prompt');
 const promptText = document.getElementById('prompt-text');
 const vehicleHud = document.getElementById('vehicle-hud');
 const toastEl = document.getElementById('toast');
+const authScreen = document.getElementById('auth-screen');
 
 const STARTING_CASH = 100000;
 const gltfLoader = new GLTFLoader();
@@ -107,6 +108,11 @@ const state = {
   tutorialStep: 0,
   totalProfit: 0,
   dealCost: 0,
+  companyXp: 0,
+  companyLevel: 1,
+  dealershipLevel: 1,
+  ownedCars: [],
+  staff: [],
   ownedCarId: 'vw-golf-r-mk6'
 };
 function loadSave(){
@@ -119,11 +125,131 @@ function loadSave(){
     }
   }catch(e){console.warn('Save could not be loaded',e);}
 }
+const API_BASE = '/game-api';
+const AUTH_KEY = 'auto-empire-session-v1';
+let authToken = localStorage.getItem(AUTH_KEY) || '';
+let accountProfile = null;
+let remoteSaveTimer = 0;
+let multiplayerSocket = null;
+let multiplayerRetryTimer = 0;
+let networkSyncClock = 0;
+const remoteActors = new Map();
+
+function savedState(){
+  return {
+    cash:state.cash,reputation:state.reputation,carOwned:state.carOwned,carSold:state.carSold,
+    carListed:state.carListed,carPrice:state.carPrice,carCondition:state.carCondition,
+    engineCondition:state.engineCondition,bodyCondition:state.bodyCondition,
+    listingFeePaid:state.listingFeePaid,customerReady:state.customerReady,
+    customerMood:state.customerMood,sales:state.sales,tutorialStep:state.tutorialStep,
+    totalProfit:state.totalProfit,dealCost:state.dealCost,ownedCarId:state.ownedCarId,
+    companyXp:state.companyXp,companyLevel:state.companyLevel,dealershipLevel:state.dealershipLevel,
+    ownedCars:state.ownedCars,staff:state.staff
+  };
+}
+function scheduleRemoteSave(data){
+  if(!authToken)return;
+  clearTimeout(remoteSaveTimer);
+  remoteSaveTimer=setTimeout(()=>{
+    apiRequest('/state',{method:'POST',body:JSON.stringify({save:data})})
+      .catch(error=>console.warn('Server save failed:',error.message));
+  },450);
+}
 function save(){
-  const data={cash:state.cash,reputation:state.reputation,carOwned:state.carOwned,carSold:state.carSold,carListed:state.carListed,carPrice:state.carPrice,carCondition:state.carCondition,engineCondition:state.engineCondition,bodyCondition:state.bodyCondition,listingFeePaid:state.listingFeePaid,customerReady:state.customerReady,customerMood:state.customerMood,sales:state.sales,tutorialStep:state.tutorialStep,totalProfit:state.totalProfit,dealCost:state.dealCost,ownedCarId:state.ownedCarId};
+  const data=savedState();
   try{localStorage.setItem(SAVE_KEY,JSON.stringify(data));}catch(e){console.warn('Save failed',e);}
+  scheduleRemoteSave(data);
 }
 loadSave();
+
+async function apiRequest(path,options={}){
+  const {auth=true,...requestOptions}=options;
+  const headers=new Headers(requestOptions.headers||{});
+  if(requestOptions.body&&!headers.has('Content-Type'))headers.set('Content-Type','application/json');
+  if(auth&&authToken)headers.set('Authorization','Bearer '+authToken);
+  const response=await fetch(API_BASE+path,{...requestOptions,headers,cache:'no-store'});
+  let result={};
+  try{result=await response.json();}catch{}
+  if(!response.ok)throw new Error(result.error||('Ошибка сервера '+response.status));
+  return result;
+}
+function setAuthMode(mode){
+  document.getElementById('auth-login-form').classList.toggle('hidden',mode!=='login');
+  document.getElementById('auth-register-form').classList.toggle('hidden',mode!=='register');
+  document.getElementById('auth-login-tab').classList.toggle('active',mode==='login');
+  document.getElementById('auth-register-tab').classList.toggle('active',mode==='register');
+  document.getElementById('auth-error').textContent='';
+}
+document.getElementById('auth-login-tab').addEventListener('click',()=>setAuthMode('login'));
+document.getElementById('auth-register-tab').addEventListener('click',()=>setAuthMode('register'));
+
+function applyAccountSave(user){
+  accountProfile=user;
+  Object.assign(state,user.save||{});
+  state.currentVehicle=null;
+  state.inVehicle=false;
+  state.ownedCars=Array.isArray(state.ownedCars)?state.ownedCars:[];
+  state.staff=Array.isArray(state.staff)?state.staff:[];
+  player.visible=true;
+  const ownedDef=carCatalogue.find(def=>def.id===state.ownedCarId);
+  if(state.carOwned&&ownedDef){
+    cars.forEach(def=>{if(def.id===ownedDef.id)def.vehicle.visible=true;});
+    marketCar=ownedDef.vehicle;
+    marketCar.position.set(-23,.15,-17);
+    state.currentVehicle=marketCar;
+  }
+  customer.visible=!!state.customerReady;
+  updateHud();
+}
+function acceptAccount(payload){
+  authToken=payload.token;
+  localStorage.setItem(AUTH_KEY,authToken);
+  applyAccountSave(payload.user);
+  authScreen.classList.add('hidden');
+}
+async function initializeAccount(){
+  if(authToken){
+    try{
+      const payload=await apiRequest('/auth/me');
+      applyAccountSave(payload.user);
+      authScreen.classList.add('hidden');
+      return;
+    }catch(error){
+      authToken='';
+      localStorage.removeItem(AUTH_KEY);
+      console.warn('Saved session is no longer valid:',error.message);
+    }
+  }
+  loading.classList.add('hidden');
+  authScreen.classList.remove('hidden');
+  await new Promise(resolve=>{
+    const errorEl=document.getElementById('auth-error');
+    async function submit(form,event,mode){
+      event.preventDefault();
+      const button=form.querySelector('button[type="submit"]');
+      button.disabled=true;
+      errorEl.textContent='';
+      const fields=Object.fromEntries(new FormData(form).entries());
+      const payload=mode==='register'
+        ?{username:fields.username,password:fields.password,displayName:fields.displayName,companyName:fields.companyName}
+        :{username:fields.username,password:fields.password};
+      try{
+        const result=await apiRequest(mode==='register'?'/auth/register':'/auth/login',{
+          method:'POST',auth:false,body:JSON.stringify(payload)
+        });
+        acceptAccount(result);
+        resolve();
+      }catch(error){
+        errorEl.textContent=error.message||'Не удалось выполнить вход.';
+      }finally{button.disabled=false;}
+    }
+    const loginForm=document.getElementById('auth-login-form');
+    const registerForm=document.getElementById('auth-register-form');
+    loginForm.addEventListener('submit',event=>submit(loginForm,event,'login'));
+    registerForm.addEventListener('submit',event=>submit(registerForm,event,'register'));
+    setAuthMode('login');
+  });
+}
 
 const scene=new THREE.Scene();
 scene.background=new THREE.Color(0x9fc3d0);
@@ -234,17 +360,17 @@ for(let x=-65;x<=65;x+=26){streetlight(x,-16);streetlight(x,24);}
 for(let z=-36;z<=42;z+=26){streetlight(-10,z);streetlight(13,z);}
 
 const carCatalogue = [
-  {id:'vw-golf-r-mk6',name:'Volkswagen Golf R',year:'2011 · Mk6',body:'Хэтчбек · 4Motion',mileage:'186 000 км',price:60000,resale:92000,condition:66,engine:72,bodyCondition:61,asset:'vw-golf-r-mk6.glb',rotationY:Math.PI,width:2.02,length:4.21,x:24,z:14.5},
-  {id:'volkswagen-passat-b55',name:'Volkswagen Passat',year:'2004 · B5.5',body:'Седан · 1.8T',mileage:'244 000 км',price:78000,resale:112000,condition:62,engine:58,bodyCondition:64,asset:'volkswagen-passat-b55.glb',rotationY:Math.PI,width:1.9,length:4.7,x:29,z:14.5},
-  {id:'bmw-m140i-f20',name:'BMW M140i',year:'2018 · F20',body:'Хэтчбек · 3.0 Turbo',mileage:'145 000 км',price:185000,resale:260000,condition:70,engine:74,bodyCondition:72,asset:'bmw-m140i-f20.glb',rotationY:Math.PI,width:1.8,length:4.33,x:34,z:14.5},
-  {id:'bmw-525i-e60',name:'BMW 525i',year:'2007 · E60',body:'Седан · 2.5 бензин',mileage:'218 000 км',price:145000,resale:218000,condition:59,engine:55,bodyCondition:63,asset:'bmw-525i-e60.glb',rotationY:Math.PI,width:1.9,length:4.84,x:39,z:14.5},
-  {id:'mercedes-e-w212',name:'Mercedes-Benz E-Class',year:'2012 · W212',body:'Седан · E 250',mileage:'196 000 км',price:235000,resale:340000,condition:67,engine:69,bodyCondition:65,asset:'mercedes-e-w212.glb',rotationY:Math.PI/2,width:1.9,length:4.87,x:26,z:21},
-  {id:'bmw-m4-g82',name:'BMW M4 CS',year:'2021 · G82',body:'Купе · 3.0 Twin Turbo',mileage:'38 000 км',price:920000,resale:1280000,condition:91,engine:95,bodyCondition:93,asset:'bmw-m4-g82.glb',rotationY:Math.PI/2,width:2.0,length:4.79,x:34,z:21}
+  {id:'vw-golf-r-mk6',category:'Эконом',name:'Volkswagen Golf R',year:'2011 · Mk6',body:'Хэтчбек · 4Motion',mileage:'186 000 км',price:60000,resale:92000,condition:66,engine:72,bodyCondition:61,asset:'vw-golf-r-mk6.glb',rotationY:Math.PI,width:2.02,length:4.21,x:24,z:14.5},
+  {id:'volkswagen-passat-b55',category:'Эконом',name:'Volkswagen Passat',year:'2004 · B5.5',body:'Седан · 1.8T',mileage:'244 000 км',price:78000,resale:112000,condition:62,engine:58,bodyCondition:64,asset:'volkswagen-passat-b55.glb',rotationY:Math.PI,width:1.9,length:4.7,x:29,z:14.5},
+  {id:'bmw-m140i-f20',category:'Бизнес',name:'BMW M140i',year:'2018 · F20',body:'Хэтчбек · 3.0 Turbo',mileage:'145 000 км',price:185000,resale:260000,condition:70,engine:74,bodyCondition:72,asset:'bmw-m140i-f20.glb',rotationY:Math.PI,width:1.8,length:4.33,x:34,z:14.5},
+  {id:'bmw-525i-e60',category:'Бизнес',name:'BMW 525i',year:'2007 · E60',body:'Седан · 2.5 бензин',mileage:'218 000 км',price:145000,resale:218000,condition:59,engine:55,bodyCondition:63,asset:'bmw-525i-e60.glb',rotationY:Math.PI,width:1.9,length:4.84,x:39,z:14.5},
+  {id:'mercedes-e-w212',category:'Бизнес',name:'Mercedes-Benz E-Class',year:'2012 · W212',body:'Седан · E 250',mileage:'196 000 км',price:235000,resale:340000,condition:67,engine:69,bodyCondition:65,asset:'mercedes-e-w212.glb',rotationY:Math.PI/2,width:1.9,length:4.87,x:26,z:21},
+  {id:'bmw-m4-g82',category:'Бизнес',name:'BMW M4 CS',year:'2021 · G82',body:'Купе · 3.0 Twin Turbo',mileage:'38 000 км',price:920000,resale:1280000,condition:91,engine:95,bodyCondition:93,asset:'bmw-m4-g82.glb',rotationY:Math.PI/2,width:2.0,length:4.79,x:34,z:21}
 ];
 function makeCar(def){
   const g=new THREE.Group();
-  g.userData={id:def.id,name:def.name,type:def.body,width:def.width,length:def.length,wheels:[],speed:0,asset:def.asset};
-  mountAsset(def.asset,g,{width:def.width,depth:def.length,rotationY:def.rotationY}).then(model=>{
+  g.userData={id:def.id,name:def.name,type:def.body,width:def.width*1.2,length:def.length*1.2,wheels:[],speed:0,asset:def.asset};
+  mountAsset(def.asset,g,{width:def.width*1.2,depth:def.length*1.2,rotationY:def.rotationY}).then(model=>{
     if(!model)return;
     model.traverse(node=>{
       if(node.isMesh&&/roda|wheel|pneu|tyre|tire|rim/i.test(node.name))g.userData.wheels.push(node);
@@ -283,7 +409,8 @@ function marker(type,x,z,label,color=0xc8ed78){
   const beam=new THREE.Mesh(new THREE.CylinderGeometry(.025,.025,2.6,8),new THREE.MeshBasicMaterial({color,transparent:true,opacity:.35}));beam.position.y=1.4;g.add(beam);
   markers.push({type,position:g.position,label});
 }
-marker('market',28,11,'Осмотреть автомобили');
+marker('market',28,11,'Авторынки · Эконом и Бизнес');
+marker('auction',54,30,'Автомобильный аукцион',0x8bc4e0);
 marker('workshop',-4,-16,'Заехать в автосервис',0xf2a76e);
 marker('laptop',-28,-16.8,'Ноутбук автосалона');
 marker('junkyard',-34,20,'Поиск на свалке',0xf2a76e);
@@ -345,19 +472,32 @@ function buyFirstCar(def,close){
 }
 function openMarket(){
   const available=!state.carOwned;
-  const cards=carCatalogue.map(def=>{
-    const disabled=!available||state.cash<def.price;
-    const status=!available?'Сначала заверши текущую сделку':state.cash<def.price?'Не хватает денег':'Доступен к покупке';
-    return '<div class="game-card"><div class="eyebrow">'+def.year+' · '+def.body+'</div><h3>'+def.name+'</h3><div class="muted">'+def.mileage+' · состояние '+def.condition+'%</div><div class="price">'+money(def.price)+'</div><div class="muted">'+status+'</div><button class="btn" data-buy-car="'+def.id+'" '+(disabled?'disabled':'')+'>Купить автомобиль</button></div>';
-  }).join('');
-  const body='<div class="card-grid">'+cards+'</div><div class="notice">На площадке стоят реальные модели автомобилей. У каждой — своя цена, пробег и состояние. Одновременно можно держать одну машину в работе.</div>';
-  const m=modal('Авторынок','Выбери машину для первой или следующей сделки. Чем дороже модель, тем больше потенциальная прибыль и расходы.',body);
-  m.panel.querySelectorAll('[data-buy-car]').forEach(button=>{
-    button.onclick=()=>{
-      const def=carCatalogue.find(item=>item.id===button.dataset.buyCar);
-      if(def)buyFirstCar(def,m.close);
-    };
+  const marketBody='<div class="market-category-tabs"><button type="button" class="btn" data-market-category="Эконом">Эконом</button><button type="button" class="btn secondary" data-market-category="Бизнес">Бизнес</button></div><div class="card-grid" id="market-cards"></div><div class="notice">У каждого автомобиля индивидуальные цена, пробег и состояние. Перед покупкой сравни стоимость с рынком и будущим ремонтом.</div>';
+  const m=modal('Авторынки','Выбери категорию площадки. Здесь представлены реальные модели автомобилей.',marketBody);
+  const cardRoot=m.panel.querySelector('#market-cards');
+  let selected='Эконом';
+  function render(){
+    cardRoot.innerHTML=carCatalogue.filter(def=>def.category===selected).map(def=>{
+      const disabled=!available||state.cash<def.price;
+      const status=!available?'Сначала заверши текущую сделку':state.cash<def.price?'Не хватает денег':'Доступен к покупке';
+      const marketValue=Math.round(def.resale*(1.08+Math.random()*.04));
+      const repair=Math.round((100-def.condition)*650);
+      return '<div class="game-card"><div class="eyebrow">'+def.category+' · '+def.year+'</div><h3>'+def.name+'</h3><div class="muted">'+def.body+' · '+def.mileage+'</div><div class="stat-row"><span>Состояние</span><strong>'+def.condition+'%</strong></div><div class="stat-row"><span>Средняя цена рынка</span><strong>'+money(marketValue)+'</strong></div><div class="stat-row"><span>Покупка</span><strong>'+money(def.price)+'</strong></div><div class="stat-row"><span>Ориентир ремонта</span><strong>'+money(repair)+'</strong></div><div class="price">'+money(def.price)+'</div><div class="muted">'+status+'</div><button class="btn" data-buy-car="'+def.id+'" '+(disabled?'disabled':'')+'>Купить автомобиль</button></div>';
+    }).join('');
+    m.panel.querySelectorAll('[data-market-category]').forEach(button=>{
+      button.classList.toggle('secondary',button.dataset.marketCategory!==selected);
+    });
+    m.panel.querySelectorAll('[data-buy-car]').forEach(button=>{
+      button.onclick=()=>{
+        const def=carCatalogue.find(item=>item.id===button.dataset.buyCar);
+        if(def)buyFirstCar(def,m.close);
+      };
+    });
+  }
+  m.panel.querySelectorAll('[data-market-category]').forEach(button=>{
+    button.onclick=()=>{selected=button.dataset.marketCategory;render();};
   });
+  render();
 }
 function openWorkshop(){
   if(!state.carOwned||state.carSold){modal('Автосервис','Пока нечего ремонтировать. Сначала купи автомобиль на авторынке.','<div class="notice">Механик осмотрит машину, проверит двигатель и кузов. Ремонт оплачивается отдельно.</div>');return;}
@@ -398,10 +538,83 @@ function openLaptop(){
   }
 }
 function openJunkyard(){
-  if(state.carOwned&&!state.carSold){modal('Свалка','У тебя уже есть машина. Сначала закончи сделку — затем можно искать следующую.','<div class="notice">На свалке иногда попадаются редкие автомобили, но покупка вслепую рискованна.</div>');return;}
-  const m=modal('Свалка','Среди старых машин иногда можно найти выгодный вариант. Поиск стоит 1 500 ₽.','<div class="stat-row"><span>Стоимость поиска</span><strong>1 500 ₽</strong></div><div class="stat-row"><span>Шанс находки</span><strong>Не гарантирован</strong></div><div class="notice">В первой версии поиск даёт случайный бонус или приводит к пустой находке. Система скрытых дефектов появится в следующем обновлении.</div>');
-  const b=document.createElement('button');b.className='btn';b.textContent='Осмотреть ряды · 1 500 ₽';m.panel.querySelector('.modal-actions').appendChild(b);
-  b.onclick=()=>{if(state.cash<1500){showToast('Не хватает денег');return;}state.cash-=1500;const found=Math.random()>.48;if(found){state.cash+=5500;state.reputation+=1;showToast('Нашёл полезные запчасти. Продал их за 5 500 ₽.');}else showToast('Сегодня ничего интересного. Попробуй позже.');save();updateHud();m.close();};
+  if(state.carOwned&&!state.carSold){modal('Свалка','Сначала заверши текущую сделку, чтобы освободить место для новой машины.','<div class="notice">На свалке в основном автомобили с тяжёлым износом, но иногда попадаются редкие выгодные экземпляры.</div>');return;}
+  const m=modal('Автомобильная свалка','Новые машины поступают примерно раз в минуту. Большинство требуют серьёзного ремонта, но иногда здесь можно найти настоящую жемчужину.','<div class="stat-row"><span>Осмотр и поиск</span><strong>1 500 ₽</strong></div><div class="stat-row"><span>Риск скрытых дефектов</span><strong>Высокий</strong></div><div class="notice">Пока это первый этап механики поиска. Следующий шаг — показать прибывающие машины прямо на площадке, с индивидуальными повреждениями и возможностью торговаться.</div>');
+  const b=document.createElement('button');b.className='btn';b.textContent='Осмотреть поступивший автомобиль · 1 500 ₽';m.panel.querySelector('.modal-actions').appendChild(b);
+  b.onclick=()=>{
+    if(state.cash<1500){showToast('Не хватает денег');return;}
+    state.cash-=1500;
+    const rarity=Math.random();
+    if(rarity<.12){
+      const salvageValue=25000+Math.round(Math.random()*35000);
+      state.cash+=salvageValue;
+      state.reputation+=1;
+      showToast('Редкая находка! Нашёл комплект ценных деталей на '+money(salvageValue)+'.');
+    }else if(rarity<.45){
+      showToast('Нашёл машину с тяжёлыми повреждениями. Вложения пока слишком рискованные.');
+    }else{
+      showToast('Сегодня попалась только машина под разбор. Попробуй следующий завоз.');
+    }
+    save();updateHud();m.close();
+  };
+}
+async function openAuction(){
+  const m=modal('Автомобильный аукцион','Здесь торгуются четыре компании и независимые боты. У каждого лота своя рыночная цена, состояние и предполагаемые вложения.','<div class="notice">Загружаем текущие торги…</div>');
+  const body=m.panel.querySelector('.modal-body');
+  const actions=m.panel.querySelector('.modal-actions');
+  let refreshTimer=null;
+  async function refresh(){
+    if(!m.panel.isConnected){if(refreshTimer)clearInterval(refreshTimer);return;}
+    try{
+      const result=await apiRequest('/auction/current');
+      const lot=result.auction;
+      if(!lot){body.innerHTML='<div class="notice">Сейчас нет активного лота.</div>';return;}
+      const margin=lot.marketPrice-lot.currentBid-lot.fees-lot.repairCost;
+      const seconds=Math.max(0,Math.ceil((lot.endsAt-Date.now())/1000));
+      const leading=lot.leader===accountProfile?.id;
+      body.innerHTML='<div class="game-card"><div class="eyebrow">'+lot.category+' · ТОРГИ</div><h3>'+lot.name+'</h3><div class="stat-row"><span>Общее состояние</span><strong>'+lot.condition+'%</strong></div><div class="stat-row"><span>Двигатель / кузов</span><strong>'+lot.engineCondition+'% / '+lot.bodyCondition+'%</strong></div><div class="stat-row"><span>Средняя рыночная цена</span><strong>'+money(lot.marketPrice)+'</strong></div><div class="stat-row"><span>Текущая ставка</span><strong>'+money(lot.currentBid)+'</strong></div><div class="stat-row"><span>Аукционные сборы</span><strong>'+money(lot.fees)+'</strong></div><div class="stat-row"><span>Оценка ремонта</span><strong>'+money(lot.repairCost)+'</strong></div><div class="stat-row"><span>Маржа по текущей цене</span><strong style="color:'+(margin>0?'#c8ed78':'#ed7772')+'">'+money(margin)+'</strong></div><div class="stat-row"><span>Лидер торгов</span><strong>'+lot.leaderName+'</strong></div><div class="stat-row"><span>До завершения</span><strong>'+seconds+' сек.</strong></div>'+(leading?'<div class="notice">Ты лидируешь. После окончания торгов нажми «Забрать автомобиль».</div>':'<div class="notice">Боты считают ремонт, сборы и потенциальную прибыль. Они не будут перебивать ставки выше своего лимита.</div>')+'</div>';
+      actions.innerHTML='';
+      if(lot.status==='open'&&seconds===0&&leading){
+        const claim=document.createElement('button');claim.className='btn';claim.textContent='Забрать автомобиль · '+money(lot.currentBid+lot.fees);
+        claim.onclick=async()=>{
+          claim.disabled=true;
+          try{
+            const claimed=await apiRequest('/auction/claim',{method:'POST',body:JSON.stringify({auctionId:lot.id})});
+            state.cash=claimed.save.cash;
+            state.dealCost=claimed.save.dealCost;
+            state.ownedCars=claimed.save.ownedCars;
+            state.companyXp=claimed.save.companyXp;
+            save();updateHud();
+            showToast('Аукционный автомобиль добавлен в твой автопарк.');
+            await refresh();
+          }catch(error){showToast(error.message);}
+          finally{claim.disabled=false;}
+        };
+        actions.appendChild(claim);
+      }else if(lot.status==='open'){
+        const bid=document.createElement('input');bid.className='field';bid.type='number';bid.id='auction-bid';bid.min=lot.minNextBid;bid.value=lot.minNextBid;bid.setAttribute('aria-label','Твоя ставка в рублях');
+        actions.appendChild(bid);
+        const button=document.createElement('button');button.className='btn';button.textContent='Сделать ставку';
+        button.onclick=async()=>{
+          const amount=Number(bid.value);
+          button.disabled=true;
+          try{
+            const response=await apiRequest('/auction/bid',{method:'POST',body:JSON.stringify({auctionId:lot.id,amount})});
+            showToast(response.message||'Ставка принята.');
+            await refresh();
+          }catch(error){showToast(error.message);await refresh();}
+          finally{button.disabled=false;}
+        };
+        actions.appendChild(button);
+      }else{
+        const info=document.createElement('div');info.className='notice';info.textContent='Этот лот завершён. Скоро появится следующий автомобиль.';actions.appendChild(info);
+      }
+    }catch(error){
+      body.innerHTML='<div class="notice">'+error.message+'</div>';
+    }
+  }
+  await refresh();
+  refreshTimer=setInterval(refresh,3500);
 }
 function openBus(){
   const m=modal('Автобусная остановка','Выбери маршрут. Автобус отвезёт тебя к авторынку.', '<div class="game-card"><h3>Маршрут № 7 · Центр — Авторынок</h3><div class="muted">Время в пути: 18 минут · Стоимость проезда: 250 ₽</div><div class="price">250 ₽</div></div>');
@@ -446,6 +659,7 @@ function completeSale(amount,close){
 }
 function interact(type){
   if(type==='market')openMarket();
+  if(type==='auction')openAuction();
   if(type==='workshop')openWorkshop();
   if(type==='laptop')openLaptop();
   if(type==='junkyard')openJunkyard();
@@ -551,11 +765,93 @@ function moveCar(dt){
   if(state.carOwned&&car.position.x<-17&&car.position.x>-45&&car.position.z<-17&&car.position.z>-43){state.tutorialStep=Math.max(state.tutorialStep,3);}
 }
 function updateCamera(dt){
-  const p=playerPosition();const distance=state.inVehicle?9.5:7.8;
+  const p=playerPosition();const distance=state.inVehicle?10.8:7.8;
   const target=new THREE.Vector3(p.x,p.y+(state.inVehicle?1.6:1.45),p.z);
   const offset=new THREE.Vector3(Math.sin(yaw)*distance*Math.cos(pitch),distance*(.22+pitch),Math.cos(yaw)*distance*Math.cos(pitch));
   const desired=target.clone().add(offset);
   camera.position.lerp(desired,1-Math.pow(.001,dt));camera.lookAt(target);
+}
+
+
+function remoteNameTexture(name){
+  const canvas=document.createElement('canvas');canvas.width=512;canvas.height=112;
+  const ctx=canvas.getContext('2d');ctx.fillStyle='rgba(12,21,24,.86)';
+  ctx.beginPath();ctx.roundRect(6,6,500,100,24);ctx.fill();
+  ctx.fillStyle='#eef4ef';ctx.font='700 36px Manrope,Arial';ctx.textAlign='center';ctx.textBaseline='middle';
+  ctx.fillText(String(name||'Игрок').slice(0,24),256,56);
+  const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;return texture;
+}
+function createRemoteActor(info){
+  const group=new THREE.Group();
+  const cloth=mat(0x567b70),trousers=mat(0x283b47),skinTone=mat(0xc99d7d),shoes=mat(0x151d20);
+  const torsoMesh=new THREE.Mesh(new THREE.CapsuleGeometry(.29,.64,5,12),cloth);torsoMesh.position.y=1.2;torsoMesh.castShadow=true;group.add(torsoMesh);
+  const headMesh=new THREE.Mesh(new THREE.SphereGeometry(.235,20,16),skinTone);headMesh.position.y=1.82;headMesh.castShadow=true;group.add(headMesh);
+  const legsMesh=[];
+  for(const x of [-.14,.14]){
+    const leg=new THREE.Mesh(new THREE.CapsuleGeometry(.105,.47,4,10),trousers);leg.position.set(x,.47,0);leg.castShadow=true;group.add(leg);legsMesh.push(leg);
+    const shoe=new THREE.Mesh(new THREE.BoxGeometry(.2,.11,.34),shoes);shoe.position.set(x,.12,-.06);group.add(shoe);
+  }
+  const armsMesh=[];
+  for(const x of [-.39,.39]){
+    const arm=new THREE.Mesh(new THREE.CapsuleGeometry(.085,.45,4,10),cloth);arm.position.set(x,1.18,0);arm.rotation.z=x<0?-.13:.13;arm.castShadow=true;group.add(arm);armsMesh.push(arm);
+  }
+  const label=new THREE.Sprite(new THREE.SpriteMaterial({map:remoteNameTexture(info.name||info.companyName),transparent:true,depthWrite:false}));
+  label.position.y=2.65;label.scale.set(4.6,1,1);group.add(label);
+  group.userData={id:info.id,legs:legsMesh,arms:armsMesh,lastX:0,lastZ:0};
+  scene.add(group);
+  return group;
+}
+function syncRemotePlayers(list){
+  const present=new Set();
+  for(const info of list||[]){
+    if(!info||!info.id||info.id===accountProfile?.id)continue;
+    present.add(info.id);
+    let actor=remoteActors.get(info.id);
+    if(!actor){actor=createRemoteActor(info);remoteActors.set(info.id,actor);}
+    const st=info.state||{};
+    const x=Number(st.inVehicle?st.carX:st.x)||0;
+    const z=Number(st.inVehicle?st.carZ:st.z)||0;
+    actor.position.set(x,.1,z);
+    actor.rotation.y=Number(st.inVehicle?st.carRotation:st.rotation)||0;
+  }
+  for(const [id,actor] of remoteActors){
+    if(!present.has(id)){scene.remove(actor);remoteActors.delete(id);}
+  }
+}
+function connectMultiplayer(){
+  if(!authToken)return;
+  if(multiplayerSocket&&(multiplayerSocket.readyState===WebSocket.OPEN||multiplayerSocket.readyState===WebSocket.CONNECTING))return;
+  const scheme=location.protocol==='https:'?'wss:':'ws:';
+  const socket=new WebSocket(scheme+'//'+location.host+API_BASE+'/ws/?token='+encodeURIComponent(authToken));
+  multiplayerSocket=socket;
+  socket.addEventListener('message',event=>{
+    let message;try{message=JSON.parse(event.data);}catch{return;}
+    if(message.type==='welcome'||message.type==='snapshot')syncRemotePlayers(message.players||[]);
+    if(message.type==='full')showToast('Все четыре места в игровой сессии заняты.');
+    if(message.type==='unauthorized')showToast('Сессия истекла. Перезагрузи страницу и войди снова.');
+  });
+  socket.addEventListener('close',()=>{
+    if(multiplayerSocket===socket)multiplayerSocket=null;
+    clearTimeout(multiplayerRetryTimer);
+    multiplayerRetryTimer=setTimeout(connectMultiplayer,4000);
+  });
+  socket.addEventListener('error',()=>{});
+}
+function sendMultiplayerState(){
+  const socket=multiplayerSocket;
+  if(!socket||socket.readyState!==WebSocket.OPEN)return;
+  const car=state.currentVehicle;
+  socket.send(JSON.stringify({
+    type:'state',
+    state:{
+      x:player.position.x,z:player.position.z,rotation:player.rotation.y,
+      inVehicle:!!state.inVehicle,
+      carX:car?car.position.x:player.position.x,
+      carZ:car?car.position.z:player.position.z,
+      carRotation:car?car.rotation.y:player.rotation.y,
+      vehicleModel:state.ownedCarId&&state.ownedCarId.includes('hatch')?'hatch':'sedan'
+    }
+  }));
 }
 
 function animate(){
@@ -566,16 +862,34 @@ function animate(){
     if(nearby){promptEl.classList.remove('hidden');promptText.textContent=nearby.label;}else promptEl.classList.add('hidden');
   }else{promptEl.classList.add('hidden');}
   updateCamera(dt);
+  networkSyncClock+=dt;
+  if(networkSyncClock>=.1){networkSyncClock=0;sendMultiplayerState();}
   renderer.render(scene,camera);
   if(state.inVehicle){const sp=Math.round(Math.abs(state.currentVehicle.userData.speed||0)*3.6);document.getElementById('speed').textContent=String(sp);document.getElementById('condition').textContent=Math.round(state.carCondition)+'%';}
 }
 window.addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,1.7));});
 
 progress.style.width='18%';
-Promise.allSettled(pendingAssetLoads).then(()=>{
+Promise.allSettled(pendingAssetLoads).then(async()=>{
   progress.style.width='100%';
-  setTimeout(()=>{
-    loading.classList.add('hidden');hud.classList.remove('hidden');updateHud();animate();
-    showToast('Добро пожаловать! Найди авторынок и осмотри первый автомобиль.');
-  },350);
+  try{
+    await initializeAccount();
+    connectMultiplayer();
+    setTimeout(()=>{
+      loading.classList.add('hidden');
+      authScreen.classList.add('hidden');
+      hud.classList.remove('hidden');
+      updateHud();
+      animate();
+      if(accountProfile){
+        showToast('Добро пожаловать, '+accountProfile.displayName+'! Автосалон №'+accountProfile.dealershipSlot+'.');
+      }
+    },350);
+  }catch(error){
+    loading.classList.add('hidden');
+    authScreen.classList.remove('hidden');
+    document.getElementById('auth-error').textContent='Не удалось подключиться к игровому серверу: '+error.message;
+  }
 });
+window.addEventListener('beforeunload',()=>{save();});
+setInterval(()=>{if(accountProfile)save();},30000);
