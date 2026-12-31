@@ -414,7 +414,7 @@ async function handleHttp(req, res) {
     const total = lot.currentBid + lot.fees;
     if (Number(user.save?.cash || 0) < total) return sendJson(res, 409, { error: 'Не хватает денег на оплату ставки и сборов.' });
     user.save.cash -= total;
-    user.save.dealCost = Number(user.save.dealCost || 0) + total;
+    // The car stays in inventory until activated; its cost is applied when it enters the active deal.
     user.save.ownedCars = Array.isArray(user.save.ownedCars) ? user.save.ownedCars : [];
     user.save.ownedCars.push({
       id: lot.vehicleId + '-' + randomUUID().slice(0, 8),
