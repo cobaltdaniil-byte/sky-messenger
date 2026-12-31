@@ -182,6 +182,7 @@ player.position.set(-29,.1,-16);
 const markers=[];
 function marker(type,x,z,label,color=0xc8ed78){
   const g=new THREE.Group();g.position.set(x,0,z);scene.add(g);
+  const tagCanvas=document.createElement('canvas');tagCanvas.width=512;tagCanvas.height=96;const tagCtx=tagCanvas.getContext('2d');tagCtx.fillStyle='rgba(12,21,24,.82)';tagCtx.roundRect(4,4,504,88,22);tagCtx.fill();tagCtx.fillStyle='#f0f4eb';tagCtx.font='700 36px Manrope,Arial';tagCtx.textAlign='center';tagCtx.textBaseline='middle';tagCtx.fillText(label,256,50);const tagTexture=new THREE.CanvasTexture(tagCanvas);tagTexture.colorSpace=THREE.SRGBColorSpace;const tag=new THREE.Sprite(new THREE.SpriteMaterial({map:tagTexture,transparent:true,depthWrite:false}));tag.position.y=3.55;tag.scale.set(6.7,1.25,1);g.add(tag);
   const ring=new THREE.Mesh(new THREE.TorusGeometry(1.55,.055,8,36),new THREE.MeshBasicMaterial({color,transparent:true,opacity:.78}));ring.rotation.x=Math.PI/2;ring.position.y=.12;g.add(ring);
   const beam=new THREE.Mesh(new THREE.CylinderGeometry(.025,.025,2.6,8),new THREE.MeshBasicMaterial({color,transparent:true,opacity:.35}));beam.position.y=1.4;g.add(beam);
   markers.push({type,position:g.position,label});
@@ -216,6 +217,7 @@ function updateHud(){
   else if(state.carSold)setObjective('Первая сделка закрыта! Ищи следующую выгодную машину');
 }
 function modal(title,subtitle,body,actions=[]){
+  if(document.pointerLockElement&&document.exitPointerLock)document.exitPointerLock();
   modalRoot.innerHTML='';
   const backdrop=document.createElement('div');backdrop.className='modal-backdrop';
   const panel=document.createElement('section');panel.className='modal';
