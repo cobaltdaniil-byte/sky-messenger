@@ -219,7 +219,10 @@ function newAuctionLot() {
 }
 
 function currentAuction() {
-  if (!store.auction || (store.auction.status === 'open' && store.auction.endsAt < Date.now() && store.auction.leader === 'auction-house')) {
+  const lot = store.auction;
+  const hasPlayerLeader = lot && store.users.some(user => user.id === lot.leader);
+  const auctionFinishedWithoutPlayer = lot && lot.status === 'open' && lot.endsAt <= Date.now() && !hasPlayerLeader;
+  if (!lot || lot.status === 'sold' || auctionFinishedWithoutPlayer) {
     store.auction = newAuctionLot();
     persist();
   }
@@ -535,9 +538,26 @@ const heartbeat = setInterval(() => {
   }
 }, 20000);
 
+const auctionBotLoop = setInterval(() => {
+  const lot = store.auction;
+  if (!lot || lot.status !== 'open' || lot.endsAt <= Date.now()) return;
+  const playerIsLeading = store.users.some(user => user.id === lot.leader);
+  if (!playerIsLeading || lot.currentBid >= lot.botCeiling) return;
+  if (Math.random() > 0.24) return;
+  const increment = Math.max(5000, Math.round(lot.currentBid * (0.025 + Math.random() * 0.025)));
+  const nextBid = Math.min(lot.botCeiling, lot.currentBid + increment);
+  if (nextBid <= lot.currentBid) return;
+  lot.currentBid = nextBid;
+  lot.leader = 'bot';
+  lot.leaderName = lot.botName;
+  lot.endsAt = Math.max(lot.endsAt, Date.now() + 14000);
+  persist();
+}, 5500);
+
 function shutdown() {
   clearInterval(broadcast);
   clearInterval(heartbeat);
+  clearInterval(auctionBotLoop);
   for (const ws of wss.clients) ws.close(1001, 'Server restarting');
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(1), 5000).unref();
