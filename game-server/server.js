@@ -534,33 +534,76 @@ function processStaffOperationsForUser(user) {
     }
   }
 
+  // Cars visibly leave the dealership, cross the boulevard and reach the service centre.
+  for (const car of save.ownedCars) {
+    if (car.staffManaged && car.businessStatus === 'in-transit' && Number(car.deliveredAt) <= now) {
+      car.businessStatus = 'needs-repair';
+      car.deliveredAt = 0;
+      addStaffLog(save, 'delivery', 'Логистика доставила ' + car.model + ' в автосалон. Автомобиль ожидает механиков.', 0, 0);
+      changed = true;
+    }
+    if (car.staffManaged && car.businessStatus === 'to-service' && Number(car.serviceArrivalAt) <= now) {
+      car.businessStatus = 'in-service';
+      car.serviceArrivalAt = 0;
+      car.serviceCompleteAt = now + 18000;
+      addStaffLog(save, 'service-arrival', car.model + ' прибыл в автосервис. Механики начали диагностику.', 0, 0);
+      changed = true;
+    }
+    if (car.staffManaged && car.businessStatus === 'returning-to-showroom' && Number(car.returnAt) <= now) {
+      car.businessStatus = 'ready-for-sale';
+      car.returnAt = 0;
+      car.readyAt = now;
+      addStaffLog(save, 'return', car.model + ' вернулся из автосервиса и выставлен на площадку для продажи.', 0, 0);
+      changed = true;
+    }
+  }
+
+  // Mechanics dispatch a car to the repair centre; the client animates the full trip.
   if (enabled('service') && due('service', Math.max(20000, 45000 - teamCounts.service * 8000))) {
     const target = save.ownedCars.find(car => car.staffManaged && car.businessStatus === 'needs-repair');
     if (target) {
-      const power = staffPower(staffTeam(save, 'service'));
-      const financeDiscount = enabled('finance') ? Math.min(.16, staffPower(staffTeam(save, 'finance')) * .018) : 0;
-      const repairCost = roundMoney((Number(target.estimatedRepair) || 12000) * (1 - Math.min(.28, power * .022) - financeDiscount));
-      if (Number(save.cash || 0) >= repairCost) {
-        save.cash -= repairCost;
-        target.repairSpent = repairCost;
-        target.estimatedRepair = 0;
-        target.repairRequired = false;
-        target.condition = 94;
-        target.engineCondition = 96;
-        target.bodyCondition = 92;
-        target.businessStatus = 'ready-for-sale';
-        target.repairedAt = new Date(now).toISOString();
-        target.readyAt = now;
-        target.staffNextSaleAt = now + 30000;
-        grantStaffXp(save, 'service', 24);
-        grantStaffXp(save, 'finance', 10);
-        applyCompanyExperience(save, 10);
-        addStaffLog(save, 'repair', 'Механики восстановили ' + target.model + '. Ремонт обошёлся в ' + repairCost + ' ₽.', repairCost, 0);
-        changed = true;
-      } else {
-        addStaffLog(save, 'info', 'Механики ждут бюджет на ремонт ' + target.model + ': нужно ' + repairCost + ' ₽.', 0, 0);
-        changed = true;
+      target.businessStatus = 'to-service';
+      target.serviceSlot = Number(user.dealershipSlot) || 1;
+      target.serviceArrivalAt = now + 18000;
+      target.serviceCompleteAt = 0;
+      addStaffLog(save, 'service-departure', target.model + ' выехал из автосалона в автосервис на ремонт.', 0, 0);
+      grantStaffXp(save, 'service', 8);
+      changed = true;
+    }
+  }
+
+  // Repair is charged only after the car reaches the workshop.
+  const repairTarget = enabled('service')
+    ? save.ownedCars.find(car => car.staffManaged && car.businessStatus === 'in-service' && Number(car.serviceCompleteAt) <= now)
+    : null;
+  if (repairTarget) {
+    const power = staffPower(staffTeam(save, 'service'));
+    const financeDiscount = enabled('finance') ? Math.min(.16, staffPower(staffTeam(save, 'finance')) * .018) : 0;
+    const repairCost = roundMoney((Number(repairTarget.estimatedRepair) || 12000) * (1 - Math.min(.28, power * .022) - financeDiscount));
+    if (Number(save.cash || 0) >= repairCost) {
+      save.cash -= repairCost;
+      repairTarget.repairSpent = repairCost;
+      repairTarget.estimatedRepair = 0;
+      repairTarget.repairRequired = false;
+      repairTarget.condition = 94;
+      repairTarget.engineCondition = 96;
+      repairTarget.bodyCondition = 92;
+      repairTarget.businessStatus = 'returning-to-showroom';
+      repairTarget.serviceCompleteAt = 0;
+      repairTarget.returnAt = now + 18000;
+      repairTarget.repairedAt = new Date(now).toISOString();
+      grantStaffXp(save, 'service', 24);
+      grantStaffXp(save, 'finance', 10);
+      applyCompanyExperience(save, 10);
+      addStaffLog(save, 'repair', 'Механики завершили ремонт ' + repairTarget.model + ' за ' + repairCost + ' ₽. Машина едет обратно в автосалон.', repairCost, 0);
+      changed = true;
+    } else {
+      repairTarget.serviceCompleteAt = now + 60000;
+      if (!repairTarget.repairBudgetWarningAt || now - Number(repairTarget.repairBudgetWarningAt) > 300000) {
+        repairTarget.repairBudgetWarningAt = now;
+        addStaffLog(save, 'info', 'Автомобиль в сервисе ожидает бюджет на ремонт ' + repairTarget.model + ': нужно ' + repairCost + ' ₽.', 0, 0);
       }
+      changed = true;
     }
   }
 
