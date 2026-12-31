@@ -584,7 +584,7 @@ function makeCar(def){
     if(!model)return;
     // Rotate complete wheel pivot groups, never individual rim/tyre meshes.
     // On the Golf GLB these are WHEEL_LF/RF/LR/RR with their axle on local X.
-    const pivotPattern=/^wheel[_\\s-]*(?:lf|rf|lr|rr|fl|fr|rl|front[_\\s-]?left|front[_\\s-]?right|rear[_\\s-]?left|rear[_\\s-]?right)$/i;
+    const pivotPattern=/^wheel[_-]*(?:lf|rf|lr|rr|fl|fr|rl|front[_-]?left|front[_-]?right|rear[_-]?left|rear[_-]?right)$/i;
     model.traverse(node=>{
       if(!node.isMesh&&node.children?.length&&pivotPattern.test(String(node.name||''))){
         g.userData.wheels.push({pivot:node,axis:'x'});
