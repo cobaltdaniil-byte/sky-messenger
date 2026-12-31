@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/meshopt_decoder.module.js';
 
 const root = document.getElementById('game');
 const loading = document.getElementById('loading');
@@ -15,6 +16,7 @@ const toastEl = document.getElementById('toast');
 
 const STARTING_CASH = 100000;
 const gltfLoader = new GLTFLoader();
+gltfLoader.setMeshoptDecoder(MeshoptDecoder);
 const assetCache = new Map();
 const pendingAssetLoads = [];
 const chunkedAssets = {
@@ -36,7 +38,9 @@ async function loadAssetScene(file) {
     const partName = stem + '.part' + String(index + 1).padStart(2, '0') + '.glb';
     const response = await fetch(new URL(partName, assetBase), {cache:'force-cache'});
     if (!response.ok) throw new Error('Missing model data part: ' + partName);
-    return response.arrayBuffer();
+    const framed = await response.arrayBuffer();
+    if (framed.byteLength <= 12) throw new Error('Empty model data part: ' + partName);
+    return framed.slice(12);
   }));
   const total = buffers.reduce((sum, buffer) => sum + buffer.byteLength, 0);
   const merged = new Uint8Array(total);
@@ -230,12 +234,12 @@ for(let x=-65;x<=65;x+=26){streetlight(x,-16);streetlight(x,24);}
 for(let z=-36;z<=42;z+=26){streetlight(-10,z);streetlight(13,z);}
 
 const carCatalogue = [
-  {id:'vw-golf-r-mk6',name:'Volkswagen Golf R',year:'2011 · Mk6',body:'Хэтчбек · 4Motion',mileage:'186 000 км',price:60000,resale:92000,condition:66,engine:72,bodyCondition:61,asset:'vw-golf-r-mk6.glb',rotationY:Math.PI,width:2.02,length:4.21,x:22,z:17},
-  {id:'volkswagen-passat-b55',name:'Volkswagen Passat',year:'2004 · B5.5',body:'Седан · 1.8T',mileage:'244 000 км',price:78000,resale:112000,condition:62,engine:58,bodyCondition:64,asset:'volkswagen-passat-b55.glb',rotationY:Math.PI,width:1.9,length:4.7,x:27,z:17},
-  {id:'bmw-m140i-f20',name:'BMW M140i',year:'2018 · F20',body:'Хэтчбек · 3.0 Turbo',mileage:'145 000 км',price:185000,resale:260000,condition:70,engine:74,bodyCondition:72,asset:'bmw-m140i-f20.glb',rotationY:Math.PI,width:1.8,length:4.33,x:32,z:17},
-  {id:'bmw-525i-e60',name:'BMW 525i',year:'2007 · E60',body:'Седан · 2.5 бензин',mileage:'218 000 км',price:145000,resale:218000,condition:59,engine:55,bodyCondition:63,asset:'bmw-525i-e60.glb',rotationY:Math.PI,width:1.9,length:4.84,x:37,z:17},
-  {id:'mercedes-e-w212',name:'Mercedes-Benz E-Class',year:'2012 · W212',body:'Седан · E 250',mileage:'196 000 км',price:235000,resale:340000,condition:67,engine:69,bodyCondition:65,asset:'mercedes-e-w212.glb',rotationY:Math.PI/2,width:1.9,length:4.87,x:25,z:24},
-  {id:'bmw-m4-g82',name:'BMW M4 CS',year:'2021 · G82',body:'Купе · 3.0 Twin Turbo',mileage:'38 000 км',price:920000,resale:1280000,condition:91,engine:95,bodyCondition:93,asset:'bmw-m4-g82.glb',rotationY:Math.PI/2,width:2.0,length:4.79,x:32,z:24}
+  {id:'vw-golf-r-mk6',name:'Volkswagen Golf R',year:'2011 · Mk6',body:'Хэтчбек · 4Motion',mileage:'186 000 км',price:60000,resale:92000,condition:66,engine:72,bodyCondition:61,asset:'vw-golf-r-mk6.glb',rotationY:Math.PI,width:2.02,length:4.21,x:24,z:14.5},
+  {id:'volkswagen-passat-b55',name:'Volkswagen Passat',year:'2004 · B5.5',body:'Седан · 1.8T',mileage:'244 000 км',price:78000,resale:112000,condition:62,engine:58,bodyCondition:64,asset:'volkswagen-passat-b55.glb',rotationY:Math.PI,width:1.9,length:4.7,x:29,z:14.5},
+  {id:'bmw-m140i-f20',name:'BMW M140i',year:'2018 · F20',body:'Хэтчбек · 3.0 Turbo',mileage:'145 000 км',price:185000,resale:260000,condition:70,engine:74,bodyCondition:72,asset:'bmw-m140i-f20.glb',rotationY:Math.PI,width:1.8,length:4.33,x:34,z:14.5},
+  {id:'bmw-525i-e60',name:'BMW 525i',year:'2007 · E60',body:'Седан · 2.5 бензин',mileage:'218 000 км',price:145000,resale:218000,condition:59,engine:55,bodyCondition:63,asset:'bmw-525i-e60.glb',rotationY:Math.PI,width:1.9,length:4.84,x:39,z:14.5},
+  {id:'mercedes-e-w212',name:'Mercedes-Benz E-Class',year:'2012 · W212',body:'Седан · E 250',mileage:'196 000 км',price:235000,resale:340000,condition:67,engine:69,bodyCondition:65,asset:'mercedes-e-w212.glb',rotationY:Math.PI/2,width:1.9,length:4.87,x:26,z:21},
+  {id:'bmw-m4-g82',name:'BMW M4 CS',year:'2021 · G82',body:'Купе · 3.0 Twin Turbo',mileage:'38 000 км',price:920000,resale:1280000,condition:91,engine:95,bodyCondition:93,asset:'bmw-m4-g82.glb',rotationY:Math.PI/2,width:2.0,length:4.79,x:34,z:21}
 ];
 function makeCar(def){
   const g=new THREE.Group();
