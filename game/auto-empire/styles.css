@@ -44,3 +44,23 @@
 .level-block{width:178px}.level-block #company-next-milestone{font-size:7px;line-height:1.3;letter-spacing:.01em;color:#c8ed78;white-space:normal;max-width:178px}
 @media(max-width:900px){.level-block{width:130px}.level-block #company-next-milestone{max-width:130px;font-size:6px}}
 @media(max-width:700px){.level-block{width:108px;min-width:100px}.level-block #company-next-milestone{max-width:108px;font-size:6px}}
+
+.staff-automation-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0 18px}
+.staff-automation-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px;border:1px solid #ffffff1c;border-radius:11px;background:linear-gradient(145deg,#172327,#10191d)}
+.staff-automation-row>div{display:flex;flex-direction:column;gap:4px;min-width:0}
+.staff-automation-row strong{font-size:12px;color:#e8f0e5}
+.staff-automation-row small{font-size:9px;line-height:1.35;color:#9eada5}
+.staff-auto-toggle{flex:0 0 54px;border:1px solid #aeb8b133;border-radius:8px;background:#ffffff0b;color:#9aa7a1;font-size:9px;font-weight:900;padding:8px 7px;cursor:pointer}
+.staff-auto-toggle.active{border-color:#c8ed7866;background:#c8ed7818;color:#c8ed78}
+.staff-auto-toggle:disabled{opacity:.42;cursor:not-allowed}
+.staff-activity-log{border:1px solid #ffffff19;border-radius:12px;background:#10191d;overflow:hidden;margin:8px 0 16px}
+.staff-log-entry{display:grid;grid-template-columns:44px 8px minmax(0,1fr);align-items:start;gap:9px;padding:10px 12px;border-bottom:1px solid #ffffff10}
+.staff-log-entry:last-child{border-bottom:0}
+.staff-log-entry time{font-size:9px;color:#86958f;padding-top:2px;font-variant-numeric:tabular-nums}
+.staff-log-dot{width:7px;height:7px;border-radius:50%;margin-top:4px;box-shadow:0 0 10px currentColor}
+.staff-log-entry>div{display:flex;flex-direction:column;gap:4px;min-width:0}
+.staff-log-entry strong{font-size:10px;line-height:1.45;color:#dce7dc;font-weight:650}
+.staff-log-entry small{font-size:9px;color:#c8ed78}
+.garage-staff-status{margin:8px 0;padding:8px 10px;border:1px solid #c8ed7830;border-radius:8px;background:#c8ed780c;color:#c8ed78;font-size:9px;line-height:1.4}
+.garage-business-state{font-size:9px;color:#9caea5;margin-top:5px}
+@media(max-width:700px){.staff-automation-grid{grid-template-columns:1fr}.staff-automation-row{padding:10px}}
