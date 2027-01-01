@@ -1318,36 +1318,49 @@ function startStaffInboundRoute(id,vehicle,car,layout){
     target
   ],Number(car.deliveredAt)||0,'in-transit',{hideWhileQueued:true,finalYaw:layout.side==='north'?Math.PI:0});
 }
+function serviceLiftApproachLaneZ(site,slot){
+  const row=Math.floor((serviceSlotIndex(slot,10)??0)/5);
+  return row===0?site.bay.z-site.side*6.5:site.z+site.side*19;
+}
 function startStaffServiceRoute(id,vehicle,car,layout){
   const from={x:vehicle.position.x,z:vehicle.position.z};
   const queueSlot=serviceSlotIndex(car.serviceQueueSlot,10);
+  const liftSlot=serviceSlotIndex(car.serviceBaySlot,10);
   const target=queueSlot!==null?staffServiceQueuePosition(car,layout):staffServiceBay(car,layout);
+  const site=staffServiceSite(layout);
   const roadX=staffServiceRoadX(layout);
   const aisleZ=staffParkingAisleZ(car,layout);
+  const approachZ=queueSlot!==null?target.z:serviceLiftApproachLaneZ(site,liftSlot);
   const finalYaw=layout.side==='north'?Math.PI:0;
-  // Leave the parking aisle, join the private workshop road, then turn
-  // directly into the assigned queue bay or lift. No boulevard detour/U-turn.
+  // Leave the parking aisle, join the private workshop road, then use a
+  // clear side approach into the reserved queue bay or lift row.
   startStaffVehicleRoute(id,vehicle,[
     from,{x:from.x,z:aisleZ},{x:roadX,z:aisleZ},
-    {x:roadX,z:target.z},target
+    {x:roadX,z:approachZ},{x:target.x,z:approachZ},target
   ],Number(car.serviceArrivalAt)||0,'to-service',{finalYaw});
 }
 function startStaffLiftRoute(id,vehicle,car,layout){
   const from={x:vehicle.position.x,z:vehicle.position.z};
   const target=staffServiceBay(car,layout);
+  const site=staffServiceSite(layout);
   const roadX=staffServiceRoadX(layout);
+  const approachZ=serviceLiftApproachLaneZ(site,car.serviceBaySlot);
   startStaffVehicleRoute(id,vehicle,car,[
-    from,{x:roadX,z:from.z},{x:roadX,z:target.z},target
+    from,{x:roadX,z:from.z},{x:roadX,z:approachZ},
+    {x:target.x,z:approachZ},target
   ],Number(car.serviceArrivalAt)||0,'moving-to-lift',{finalYaw:layout.side==='north'?Math.PI:0});
 }
 function startStaffReturnRoute(id,vehicle,car,layout){
   const target=staffVehicleParking(car,layout);
   const from={x:vehicle.position.x,z:vehicle.position.z};
+  const site=staffServiceSite(layout);
   const roadX=staffServiceRoadX(layout);
+  const liftSlot=serviceSlotIndex(car.returnFromServiceBaySlot,10)??serviceSlotIndex(car.serviceBaySlot,10)??0;
+  const approachZ=serviceLiftApproachLaneZ(site,liftSlot);
   const aisleZ=staffParkingAisleZ(car,layout);
   startStaffVehicleRoute(id,vehicle,[
-    from,{x:roadX,z:from.z},{x:roadX,z:aisleZ},
-    {x:target.x,z:aisleZ},target
+    from,{x:from.x,z:approachZ},{x:roadX,z:approachZ},
+    {x:roadX,z:aisleZ},{x:target.x,z:aisleZ},target
   ],Number(car.returnAt)||0,'returning-to-showroom',{finalYaw:layout.side==='north'?Math.PI:0});
 }
 function positionStaffVehicleAtService(vehicle,car,layout){
