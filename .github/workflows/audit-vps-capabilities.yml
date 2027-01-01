@@ -1,0 +1,78 @@
+name: Audit VDS for Unreal Engine Pixel Streaming
+on:
+  push:
+    branches: [ops/audit-vps-capabilities]
+    paths:
+      - ".github/workflows/audit-vps-capabilities.yml"
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      VPS_HOST: "194.147.114.241"
+      VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT || '22' }}
+      VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+    steps:
+      - name: Validate credentials and verify the known VDS host
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test -n "${VPS_ROOT_PASSWORD:-}" || { echo "VPS credential unavailable"; exit 1; }
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$RUNNER_TEMP/vps_known_hosts"
+          ACTUAL_FP="$(ssh-keygen -lf "$RUNNER_TEMP/vps_known_hosts" -E sha256 | awk '{print $2}' | sort -u)"
+          test "$ACTUAL_FP" = "SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8"
+          echo "Known VDS host verified; credential hidden."
+      - name: Read-only hardware, service and old-game inventory
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e ssh -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            "root@$VPS_HOST" 'bash -s' <<'REMOTE'
+          set +e
+          echo "===== HOST ====="
+          hostnamectl 2>/dev/null | sed -n '1,12p'
+          uname -a
+          echo "===== CPU ====="
+          lscpu | grep -E '^(Architecture|CPU\(s\)|Model name|Thread|Socket|Core|Virtualization):'
+          echo "===== MEMORY ====="
+          free -h
+          echo "===== STORAGE ====="
+          df -hT /
+          echo "===== GPU / DISPLAY DEVICES ====="
+          if command -v lspci >/dev/null 2>&1; then lspci -nn | grep -Ei 'VGA|3D controller|Display controller' || true; else echo "lspci unavailable"; fi
+          if command -v nvidia-smi >/dev/null 2>&1; then nvidia-smi; else echo "NVIDIA_SMI=not-installed"; fi
+          ls -la /dev/dri 2>&1 || true
+          echo "===== GPU ENCODER / RUNTIME ====="
+          for bin in nvidia-smi nvenc ffmpeg docker podman; do command -v "$bin" 2>/dev/null || true; done
+          if command -v ffmpeg >/dev/null 2>&1; then ffmpeg -hide_banner -encoders 2>/dev/null | grep -Ei 'nvenc|vaapi|amf' | head -20; fi
+          echo "===== LISTENING PORTS ====="
+          ss -lntup 2>/dev/null | sed -n '1,100p'
+          echo "===== SYSTEM SERVICES MATCHING OLD GTA / PANEL ====="
+          systemctl list-unit-files --type=service --no-pager 2>/dev/null | grep -Ei 'gta|fivem|fxserver|xpanel|txadmin|tx-admin' || true
+          systemctl --no-pager --type=service --state=running 2>/dev/null | grep -Ei 'gta|fivem|fxserver|xpanel|txadmin|tx-admin' || true
+          echo "===== PROCESS MATCHES ====="
+          ps -eo pid,ppid,user,comm,args --sort=pid | grep -Ei '[f]xserver|[f]ivem|[g]ta.?5|[t]xadmin|[x]panel' || true
+          echo "===== CONTAINERS ====="
+          if command -v docker >/dev/null 2>&1; then docker ps -a --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}'; fi
+          if command -v podman >/dev/null 2>&1; then podman ps -a --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}'; fi
+          echo "===== KNOWN GAME / PANEL DIRECTORIES ====="
+          for root in /opt /srv /var/www /home /root; do
+            [ -d "$root" ] || continue
+            find "$root" -maxdepth 4 -type d \( -iname '*fivem*' -o -iname '*fxserver*' -o -iname '*gta*' -o -iname '*xpanel*' -o -iname '*txadmin*' \) -print 2>/dev/null | head -100
+          done
+          echo "===== PM2 (IF INSTALLED) ====="
+          if command -v pm2 >/dev/null 2>&1; then pm2 list; fi
+          echo "===== ACTIVE PROJECT SERVICES TO PRESERVE ====="
+          systemctl --no-pager --type=service --state=running 2>/dev/null | grep -Ei 'nginx|auto-empire|sky-messenger|majestic|postgres|mysql' || true
+          echo "===== END READ-ONLY AUDIT ====="
+          REMOTE
