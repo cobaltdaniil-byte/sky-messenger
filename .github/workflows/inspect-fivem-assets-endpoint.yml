@@ -1,0 +1,69 @@
+name: Inspect VDS web endpoint for FiveM assets
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/inspect-fivem-assets-endpoint.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: inspect-fivem-assets-endpoint
+  cancel-in-progress: false
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      VPS_HOST: "194.147.114.241"
+      VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT || '22' }}
+      VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+    steps:
+      - name: Validate credentials and install SSH client
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test -n "${VPS_ROOT_PASSWORD:-}"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+
+      - name: Verify pinned VDS host fingerprint
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$RUNNER_TEMP/known_hosts"
+          ACTUAL_FP="$(ssh-keygen -lf "$RUNNER_TEMP/known_hosts" -E sha256 | awk '{print $2}' | sort -u)"
+          test "$ACTUAL_FP" = "SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8"
+
+      - name: Inspect web server configuration read-only
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e ssh -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            "root@$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          echo "===== NGINX SERVICE ====="
+          systemctl is-active nginx || true
+          echo "===== NGINX SERVER NAMES AND ROOTS ====="
+          nginx -T 2>/dev/null | grep -E 'server_name|root |alias |listen ' | head -n 120 || true
+          echo "===== CERTBOT DOMAIN NAMES ====="
+          if command -v certbot >/dev/null 2>&1; then certbot certificates 2>/dev/null | grep -E 'Certificate Name:|Domains:' || true; fi
+          echo "===== WEB ROOTS ====="
+          for d in /var/www /srv/www /opt/www; do
+            if test -d "$d"; then echo "$d"; du -sh "$d" 2>/dev/null || true; fi
+          done
+          echo "===== LISTENERS ====="
+          ss -lntp | grep -E ':80 |:443 ' || true
+          echo "===== DISK ====="
+          df -h /opt
+          echo "READ_ONLY_INSPECTION=COMPLETE"
+          REMOTE
