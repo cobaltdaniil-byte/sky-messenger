@@ -1052,7 +1052,9 @@ function makeCar(def){
   const g=new THREE.Group();
   g.userData={
     id:def.id,name:def.name,type:def.body,width:def.width*1.2,length:def.length*1.2,
-    wheels:[],wheelRadius:def.wheelRadius||.36,wheelAxis:['x','y','z'].includes(def.wheelAxis)?def.wheelAxis:'x',speed:0,asset:def.asset
+    wheels:[],wheelRadius:def.wheelRadius||.36,wheelAxis:['x','y','z'].includes(def.wheelAxis)?def.wheelAxis:'x',
+    // GLB local orientation correction; world driving direction combines it with the parent yaw.
+    modelYawOffset:Number(def.rotationY)||0,speed:0,asset:def.asset
   };
   mountAsset(def.asset,g,{width:def.width*1.2,depth:def.length*1.2,rotationY:def.rotationY,castShadow:true}).then(model=>{
     if(!model)return;
@@ -1085,6 +1087,16 @@ function makeCar(def){
     }
   });
   return g;
+}
+function vehicleModelYawOffset(vehicle){
+  return Number(vehicle?.userData?.modelYawOffset)||0;
+}
+function vehicleWorldYaw(vehicle){
+  return (Number(vehicle?.rotation?.y)||0)+vehicleModelYawOffset(vehicle);
+}
+function setVehicleWorldYaw(vehicle,yaw){
+  if(!vehicle?.rotation)return;
+  vehicle.rotation.y=Number(yaw||0)-vehicleModelYawOffset(vehicle);
 }
 function vehicleRecord(def){
   return {
@@ -1368,15 +1380,15 @@ function positionStaffVehicleAtService(vehicle,car,layout){
   const slot=serviceSlotIndex(car.serviceBaySlot,10)??serviceSlotIndex(car.returnFromServiceBaySlot,10)??0;
   const bay=serviceLiftWorld(site,slot);
   vehicle.position.set(bay.x,.16,bay.z);
-  vehicle.rotation.y=layout.side==='north'?Math.PI:0;
+  setVehicleWorldYaw(vehicle,layout.side==='north'?Math.PI:0);
 }
 function positionStaffVehicleInQueue(vehicle,car,layout){
   const queue=staffServiceQueuePosition(car,layout);
   vehicle.position.set(queue.x,.16,queue.z);
-  vehicle.rotation.y=layout.side==='north'?Math.PI:0;
+  setVehicleWorldYaw(vehicle,layout.side==='north'?Math.PI:0);
 }
 let activeStaffRouteId=null;
-function vehicleObb(vehicle,x=vehicle.position.x,z=vehicle.position.z,yaw=vehicle.rotation.y){
+function vehicleObb(vehicle,x=vehicle.position.x,z=vehicle.position.z,yaw=vehicleWorldYaw(vehicle)){
   const width=Math.max(1.7,Math.min(3.9,Number(vehicle.userData.width)||2.25));
   const length=Math.max(3.2,Math.min(13.5,Number(vehicle.userData.length)||5.5));
   return {
@@ -1474,7 +1486,7 @@ function updateStaffVehicleAnimations(dt){
     }
     route.waiting=false;
     route.blockedFor=0;
-    vehicle.rotation.y=nextYaw;
+    setVehicleWorldYaw(vehicle,nextYaw);
     vehicle.position.x=nx;
     vehicle.position.z=nz;
     const radius=Number(vehicle.userData.wheelRadius)||.36;
@@ -1486,7 +1498,7 @@ function updateStaffVehicleAnimations(dt){
   if(route.segment>=route.points.length){
     const last=route.points[route.points.length-1];
     vehicle.position.set(last.x,.16,last.z);
-    if(route.finalYaw!==null)vehicle.rotation.y=route.finalYaw;
+    if(route.finalYaw!==null)setVehicleWorldYaw(vehicle,route.finalYaw);
     vehicle.userData.speed=0;
     staffVehicleRoutes.delete(id);
     activeStaffRouteId=null;
@@ -1575,7 +1587,7 @@ function refreshStaffFleetDisplay(){
         startStaffReturnRoute(id,vehicle,car,layout);
       }else{
         vehicle.position.set(parking.x,.16,parking.z);
-        vehicle.rotation.y=layout.side==='north'?Math.PI:0;
+        setVehicleWorldYaw(vehicle,layout.side==='north'?Math.PI:0);
       }
       staffVehicleStatuses.set(id,status);
     }else if(!staffVehicleRoutes.has(id)){
@@ -3088,12 +3100,14 @@ function moveCar(dt){
   if(!keys.KeyW&&!keys.KeyS&&!keys.ArrowUp&&!keys.ArrowDown)speed*=Math.pow(.985,dt*60);
   speed=clamp(speed,-9,24);
   let steering=(keys.KeyA||keys.ArrowLeft?1:0)-(keys.KeyD||keys.ArrowRight?1:0);
-  if(Math.abs(speed)>.4)car.rotation.y+=steering*dt*(1.9*Math.min(1,Math.abs(speed)/7))*(speed>=0?1:-1);
-  const vx=-Math.sin(car.rotation.y)*speed*dt,vz=-Math.cos(car.rotation.y)*speed*dt;
+  let heading=vehicleWorldYaw(car);
+  if(Math.abs(speed)>.4)heading+=steering*dt*(1.9*Math.min(1,Math.abs(speed)/7))*(speed>=0?1:-1);
+  setVehicleWorldYaw(car,heading);
+  const vx=-Math.sin(heading)*speed*dt,vz=-Math.cos(heading)*speed*dt;
   const nx=car.position.x+vx,nz=car.position.z+vz;
   let blocked=Math.abs(nx)>310||Math.abs(nz)>270;
   for(const o of obstacles){if(nx>o.x-o.w/2-1.2&&nx<o.x+o.w/2+1.2&&nz>o.z-o.d/2-1.2&&nz<o.z+o.d/2+1.2)blocked=true;}
-  if(anyVehicleBlocks(vehicleObb(car,nx,nz,car.rotation.y),null,car))blocked=true;
+  if(anyVehicleBlocks(vehicleObb(car,nx,nz,heading),null,car))blocked=true;
   if(blocked){speed*=-.22;state.carCondition=Math.max(15,state.carCondition-.12);}
   else{car.position.x=nx;car.position.z=nz;}
   car.userData.speed=speed;
@@ -3176,7 +3190,7 @@ function sendMultiplayerState(){
       inVehicle:!!state.inVehicle,
       carX:car?car.position.x:player.position.x,
       carZ:car?car.position.z:player.position.z,
-      carRotation:car?car.rotation.y:player.rotation.y,
+      carRotation:car?vehicleWorldYaw(car):player.rotation.y,
       vehicleModel:state.ownedCarId&&state.ownedCarId.includes('hatch')?'hatch':'sedan'
     }
   }));

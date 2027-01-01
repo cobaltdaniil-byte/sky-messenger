@@ -224,3 +224,17 @@ button:focus-visible,input:focus-visible{outline:2px solid #d7e98a;outline-offse
   .activity-item small{font-size:7px}
   .objective{top:74px;right:8px;max-width:48vw}
 }
+
+
+/* Keep the notification iPhone in the lower-right corner on all screen sizes. */
+.activity-phone{
+  top:auto!important;
+  bottom:26px!important;
+  max-height:min(620px,calc(100vh - 52px))!important;
+}
+@media(max-width:900px){
+  .activity-phone{top:auto!important;bottom:24px!important;max-height:54vh!important}
+}
+@media(max-width:700px){
+  .activity-phone{top:auto!important;bottom:22px!important;max-height:43vh!important}
+}
