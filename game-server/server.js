@@ -888,6 +888,62 @@ function processStaffOperationsForUser(user) {
     changed = true;
   }
   const enabled = id => save.staffAutomation[id] !== false && teamCounts[id] > 0;
+
+  // A client-side route can stall behind the shared dealership driveway or a
+  // collision. Never leave service work waiting forever for a browser callback:
+  // after the normal route window, reconcile the car with its reserved lift.
+  if (enabled('service')) {
+    for (const car of save.ownedCars) {
+      if (!car || car.staffManaged !== true) continue;
+      if (car.businessStatus === 'to-service' || car.businessStatus === 'moving-to-lift') {
+        const plannedArrival = Number(car.serviceArrivalAt) || 0;
+        if (!plannedArrival || now < plannedArrival + 18000) continue;
+        const liftCount = Math.max(1, Math.min(10, Number(save.serviceLiftCount) || 1));
+        const lift = readServiceSlot(car.serviceBaySlot, liftCount);
+        if (lift !== null) {
+          car.businessStatus = 'in-service';
+          car.serviceArrivalAt = 0;
+          car.serviceFallbackAt = 0;
+          delete car.serviceQueueSlot;
+          delete car.serviceQueueOriginSlot;
+          startServiceRepair(car, now);
+          addStaffLog(save, 'service-arrival', car.model + ' автоматически принят на зарезервированный подъёмник №' + (lift + 1) + '. Начался 30-секундный ремонт.', 0, 0);
+          changed = true;
+        } else {
+          const queue = readServiceSlot(car.serviceQueueSlot, 10);
+          if (queue !== null) {
+            car.businessStatus = 'service-queue';
+            car.serviceQueueEnteredAt = Number(car.serviceQueueEnteredAt) || now;
+            car.serviceArrivalAt = 0;
+            car.serviceFallbackAt = 0;
+            delete car.serviceStartedAt;
+            car.serviceCompleteAt = 0;
+            addStaffLog(save, 'service-queue', car.model + ' автоматически поставлен на отдельное место очереди №' + (queue + 1) + '. Ожидает свободный подъёмник.', 0, 0);
+          } else {
+            car.businessStatus = 'needs-repair';
+            car.serviceArrivalAt = 0;
+            car.serviceFallbackAt = 0;
+            delete car.serviceBaySlot;
+            delete car.serviceQueueSlot;
+          }
+          changed = true;
+        }
+      } else if (car.businessStatus === 'returning-to-showroom') {
+        const plannedReturn = Number(car.returnAt) || 0;
+        if (!plannedReturn || now < plannedReturn + 18000) continue;
+        car.businessStatus = 'ready-for-sale';
+        delete car.serviceBaySlot;
+        delete car.serviceQueueSlot;
+        delete car.serviceQueueOriginSlot;
+        delete car.returnFromServiceBaySlot;
+        car.returnAt = 0;
+        car.returnFallbackAt = 0;
+        car.readyAt = now;
+        addStaffLog(save, 'return', car.model + ' освобождён с подъёмника и возвращён в автосалон. Маршрут восстановлен автоматически.', 0, 0);
+        changed = true;
+      }
+    }
+  }
   const procurementBudgetPct = Number.isFinite(Number(save.staffProcurementBudgetPct))
     ? Math.max(5, Math.min(100, Number(save.staffProcurementBudgetPct))) : 70;
   const targetMarginPct = Number.isFinite(Number(save.staffTargetMarginPct))
