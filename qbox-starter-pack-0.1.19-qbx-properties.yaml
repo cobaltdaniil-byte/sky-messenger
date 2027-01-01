@@ -1126,6 +1126,16 @@ tasks:
     dest: "./resources/[libs]/PolyZone"
     overwrite: true
   - action: download_file
+    url: "https://panel.cobaltinc.ru/_fivem_codeload/qbcore-fivem/qb-interior/zip/0af85e04673eeee832dd607b8972fe02e9795e72"
+    path: "./tmp/dl/qb-interior.zip"
+  - action: unzip
+    src: "./tmp/dl/qb-interior.zip"
+    dest: "./tmp/x/qb-interior"
+  - action: move_path
+    src: "./tmp/x/qb-interior/qb-interior-0af85e04673eeee832dd607b8972fe02e9795e72"
+    dest: "./resources/[libs]/qb-interior"
+    overwrite: true
+  - action: download_file
     url: "https://panel.cobaltinc.ru/_fivem_github/Byte-Labs-Studio/bl_ui/releases/download/v2.1.0/bl_ui.zip"
     path: "./tmp/dl/bl_ui.zip"
   - action: unzip
@@ -2633,6 +2643,14 @@ tasks:
   - action: copy_path
     src: "./tmp/pack/docs/resources/PolyZone.md"
     dest: "./resources/[libs]/PolyZone/PACK_README.md"
+    overwrite: true
+  - action: copy_path
+    src: "./tmp/pack/docs/resources/PolyZone.md"
+    dest: "./resources/[libs]/PolyZone/PACK_README.md"
+    overwrite: true
+  - action: copy_path
+    src: "./tmp/pack/docs/resources/qb-interior.md"
+    dest: "./resources/[libs]/qb-interior/PACK_README.md"
     overwrite: true
   - action: copy_path
     src: "./tmp/pack/docs/resources/bl_ui.md"
