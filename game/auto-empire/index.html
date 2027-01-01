@@ -60,7 +60,13 @@
       <button id="sms-launcher" class="garage-button sms-launcher" type="button">SMS <span id="sms-unread-count" class="sms-unread hidden">0</span></button>
       <button id="sound-toggle" class="icon-btn" title="Звук">♫</button>
     </div>
-    <div id="activity-feed" class="activity-feed" aria-live="polite"></div>
+    <aside class="activity-phone" aria-label="Уведомления компании">
+      <div class="iphone-status"><span>9:41</span><span class="iphone-status-icons">●●● ▰</span></div>
+      <div class="iphone-island"></div>
+      <div class="iphone-heading"><small>АВТОИМПЕРИЯ · КОМАНДА</small><strong>Уведомления</strong></div>
+      <div id="activity-feed" class="activity-feed" aria-live="polite" aria-relevant="additions"></div>
+      <div class="iphone-home-indicator"></div>
+    </aside>
     <div class="objective"><small>ТВОЯ ЦЕЛЬ</small><strong id="objective">Найди первый автомобиль на авторынке</strong></div>
     <div id="vehicle-hud" class="vehicle-hud hidden">
       <div><small>СКОРОСТЬ</small><strong><span id="speed">0</span><em> км/ч</em></strong></div>

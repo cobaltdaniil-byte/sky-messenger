@@ -170,3 +170,57 @@ button:focus-visible,input:focus-visible{outline:2px solid #d7e98a;outline-offse
 .personnel-history-action{display:flex;align-items:center;justify-content:space-between;gap:14px;margin:12px 0 18px;padding:14px 16px;border:1px solid #c8ed7840;border-radius:14px;background:#c8ed780b}.personnel-history-action>div{display:flex;flex-direction:column;gap:4px}.personnel-history-action strong{font-size:12px;letter-spacing:.08em;color:#dce8d1}.personnel-history-action small{font-size:10px;color:var(--muted)}
 .staff-history-toolbar{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px}.staff-history-toolbar>span{font-size:9px;letter-spacing:.13em;color:var(--muted);font-weight:800}.staff-history-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin-bottom:14px}.staff-history-summary>div{display:flex;flex-direction:column;gap:6px;padding:12px;border:1px solid var(--line);border-radius:12px;background:#ffffff08}.staff-history-summary small,.staff-history-grid small{font-size:8px;letter-spacing:.1em;color:var(--muted);font-weight:800}.staff-history-summary strong{font-size:17px;font-variant-numeric:tabular-nums}.staff-history-list{display:flex;flex-direction:column;gap:9px}.staff-history-row{padding:13px;border:1px solid var(--line);border-radius:13px;background:#ffffff08}.staff-history-title{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:11px}.staff-history-title strong{font-size:13px}.staff-history-title span{font-size:8px;letter-spacing:.1em;font-weight:900;padding:5px 7px;border-radius:7px}.staff-history-title span.sold{color:var(--lime);background:#c8ed7816}.staff-history-title span.active{color:#f2bd78;background:#f2bd7816}.staff-history-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}.staff-history-grid>div{display:flex;flex-direction:column;gap:4px;min-width:0}.staff-history-grid strong{font-size:11px;font-variant-numeric:tabular-nums}.staff-history-grid time{font-size:9px;color:var(--muted)}.profit-positive{color:var(--lime)!important}.profit-negative{color:#ff928d!important}
 @media(max-width:700px){.personnel-history-action{align-items:flex-start;flex-direction:column}.staff-history-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.staff-history-toolbar{align-items:flex-start;flex-direction:column}.staff-history-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+
+/* Right-side iPhone notification screen: persistent, calm and non-flickering. */
+.activity-phone{
+  position:fixed;top:88px;right:18px;z-index:5;
+  width:278px;max-height:min(620px,calc(100vh - 112px));min-height:360px;
+  display:flex;flex-direction:column;overflow:hidden;pointer-events:none;
+  padding:15px 11px 17px;border:7px solid #10151b;border-radius:39px;
+  background:linear-gradient(165deg,#17232e 0%,#0b121a 56%,#101922 100%);
+  box-shadow:0 24px 70px #000b,0 0 0 1px #ffffff18,inset 0 1px 0 #ffffff20;
+}
+.activity-phone:not(.has-notifications){display:none}
+.iphone-status{position:relative;z-index:2;height:19px;flex:0 0 19px;display:flex;align-items:center;justify-content:space-between;padding:0 9px;color:#f5f7fb;font-size:9px;font-weight:900;letter-spacing:.02em}
+.iphone-status-icons{font-size:8px;letter-spacing:2px;color:#f5f7fb}
+.iphone-island{position:absolute;top:6px;left:50%;transform:translateX(-50%);width:82px;height:19px;border-radius:14px;background:#020407;box-shadow:inset 0 1px 0 #ffffff12}
+.iphone-heading{display:flex;flex-direction:column;gap:3px;padding:13px 8px 11px;border-bottom:1px solid #ffffff14}
+.iphone-heading small{font-size:7px;font-weight:900;letter-spacing:.13em;color:#91a7bb}
+.iphone-heading strong{font-size:19px;letter-spacing:-.04em;color:#f4f7fb}
+.activity-feed{
+  position:relative!important;left:auto!important;top:auto!important;right:auto!important;
+  width:auto!important;max-height:none!important;min-height:0;flex:1;
+  display:flex;flex-direction:column;gap:7px;overflow-y:auto;overflow-x:hidden;
+  padding:10px 1px 7px;pointer-events:none;scrollbar-width:thin;
+}
+.activity-item{
+  flex:0 0 auto;display:grid;grid-template-columns:5px minmax(0,1fr);
+  gap:8px;padding:9px 9px;border:1px solid #ffffff12;border-radius:12px;
+  background:linear-gradient(145deg,#24313e,#19242f);
+  box-shadow:0 5px 13px #0003;animation:none!important;
+}
+.activity-item:before{content:"";width:4px;height:100%;min-height:28px;border-radius:8px;background:var(--lime)}
+.activity-item.purchase:before{background:#e5bf72}
+.activity-item.sale:before{background:#c8ed78}
+.activity-item.service-departure:before,.activity-item.repair:before{background:#8bc4e0}
+.activity-item.info:before{background:#aab7b0}
+.activity-item strong{display:block;color:#f1f5fa;font-size:9px;line-height:1.45;font-weight:750}
+.activity-item small{display:block;margin-top:4px;color:#9eafbf;font-size:7px;line-height:1.4}
+.iphone-home-indicator{flex:0 0 auto;align-self:center;width:78px;height:4px;margin-top:7px;border-radius:99px;background:#f4f6fb;opacity:.72}
+@media(max-width:900px){
+  .activity-phone{right:9px;top:76px;width:228px;max-height:54vh;min-height:290px}
+  .iphone-heading strong{font-size:16px}
+  .objective{top:84px;right:250px;max-width:220px}
+}
+@media(max-width:700px){
+  .activity-phone{right:7px;top:auto;bottom:52px;width:min(198px,43vw);max-height:43vh;min-height:220px;border-width:5px;border-radius:27px;padding:10px 7px 11px}
+  .iphone-status{height:16px;flex-basis:16px;font-size:8px}
+  .iphone-island{top:4px;width:65px;height:15px}
+  .iphone-heading{padding:9px 6px 7px}
+  .iphone-heading strong{font-size:14px}
+  .activity-item{padding:7px 6px;gap:6px}
+  .activity-item strong{font-size:8px}
+  .activity-item small{font-size:7px}
+  .objective{top:74px;right:8px;max-width:48vw}
+}

@@ -485,7 +485,7 @@ function makeBuilding(x,z,w,d,height,wallColor,roofColor,name,assetFile,rotation
   return g;
 }
 
-const ground=box(scene,0,-.55,0,700,1,600,materials.grass,{cast:false,receive:true});
+const ground=box(scene,0,-.55,0,700,1,720,materials.grass,{cast:false,receive:true});
 const roadMat=materials.road;
 // Удлинённый проспект на 300 метров: две полосы, широкие тротуары и никаких перекрёстков.
 box(scene,0,-.015,0,310,.14,15.2,roadMat,{cast:false});
@@ -641,12 +641,55 @@ function serviceLiftWorld(site,slot){
   const row=Math.floor(index/5);
   return {x:site.x+(column-2)*5.7,z:site.bay.z+site.side*row*6.4};
 }
+const SERVICE_ACCESS_ROAD_OFFSET=24.5;
 function serviceQueueWorld(site,slot){
   const outside=site.x<0?-1:1;
   const index=clamp(Number(slot)||0,0,9);
-  const column=index%5;
-  const row=Math.floor(index/5);
-  return {x:site.x+outside*(22+column*5.6),z:site.bay.z+site.side*row*6.3};
+  return {
+    x:site.x+outside*(SERVICE_ACCESS_ROAD_OFFSET+12.5),
+    z:site.bay.z-site.side*(6.4+index*7.0)
+  };
+}
+function buildServiceAccessRoad(site,layout){
+  const outside=site.x<0?-1:1;
+  const roadX=site.x+outside*SERVICE_ACCESS_ROAD_OFFSET;
+  const dir=layout.side==='north'?1:-1;
+  const scale=dealershipGrowth(100);
+  const lastParkingRow=garageGrid(100).rows-1;
+  const lastAisleZ=layout.z+(-dealershipFront(layout)-dir*7.9)*scale.z-
+    dir*lastParkingRow*12.5*scale.z;
+  const startZ=lastAisleZ-dir*9;
+  const endZ=site.bay.z+site.side*9.5;
+  const minZ=Math.min(startZ,endZ),maxZ=Math.max(startZ,endZ);
+  const run=maxZ-minZ,midZ=(minZ+maxZ)/2;
+
+  // Asphalt carriageway, edge lines, dashed centre line and raised kerbs.
+  box(scene,roadX,.02,midZ,8.2,.14,run,materials.road,{cast:false});
+  for(const side of [-1,1]){
+    box(scene,roadX+side*3.82,.12,midZ,.14,.025,run,materials.white,{cast:false});
+    box(scene,roadX+side*4.25,.12,midZ,.24,.20,run,materials.white,{cast:false});
+    const sidewalkX=roadX+side*5.55;
+    box(scene,sidewalkX,.09,midZ,2.05,.16,run,materials.concrete,{cast:false});
+    for(let z=minZ+3;z<maxZ-2;z+=6.5){
+      box(scene,sidewalkX,.18,z,1.95,.018,.07,materials.white,{cast:false});
+    }
+  }
+  for(let z=minZ+4;z<maxZ-3;z+=9){
+    box(scene,roadX,.12,z,.15,.025,3.2,materials.line,{cast:false});
+  }
+
+  // Zebra crossing and a stop bar at the boulevard-side entrance.
+  const crossingZ=endZ-site.side*4.0;
+  for(let stripe=-3;stripe<=3;stripe++){
+    box(scene,roadX+stripe*1.0,.13,crossingZ,.48,.025,1.8,materials.white,{cast:false});
+  }
+  box(scene,roadX,.13,endZ-site.side*1.4,7.8,.025,.18,materials.yellow,{cast:false});
+
+  // Service direction sign above the outer sidewalk.
+  sign(scene,'АВТОСЕРВИС',roadX+outside*6.7,2.35,midZ,7.2,.72,'#172326','#d8f09c');
+  site.serviceRoadX=roadX;
+  site.serviceRoadStartZ=startZ;
+  site.serviceRoadEndZ=endZ;
 }
 const serviceBuildings=[];
 const serviceSites=[];
@@ -679,8 +722,9 @@ for(const layout of dealershipLayouts){
     const queuePos=serviceQueueWorld(site,queueIndex);
     box(scene,queuePos.x,.025,queuePos.z,5.2,.07,5.8,materials.concrete,{cast:false});
     box(scene,queuePos.x-2.55,.09,queuePos.z,.07,.035,5.4,materials.white,{cast:false});
-    box(scene,queuePos.x+2.55,.09,queuePos.z,.07,.035,5.4,materials.white,{cast:false});
+    box(scene,queuePos.x+2.55,.09,queuePos.z,.07,.035,6.2,materials.white,{cast:false});
   }
+  buildServiceAccessRoad(site,layout);
   serviceBuildings.push(building);serviceSites.push(site);
 }
 const auctionBuilding=makeBuilding(153,78,18,13,5.8,0x8795a0,0x36434d,'АУКЦИОН','market.glb',0);
@@ -1216,6 +1260,10 @@ function staffServiceBay(car,layout){
   const slot=serviceSlotIndex(car.serviceBaySlot,10)??0;
   return serviceLiftWorld(site,slot);
 }
+function staffServiceRoadX(layout){
+  const site=staffServiceSite(layout);
+  return Number(site.serviceRoadX)||site.x+(site.x<0?-1:1)*SERVICE_ACCESS_ROAD_OFFSET;
+}
 function staffServiceQueuePosition(car,layout){
   const slot=serviceSlotIndex(car.serviceQueueSlot,10)??serviceSlotIndex(car.serviceQueueOriginSlot,10)??0;
   return serviceQueueWorld(staffServiceSite(layout),slot);
@@ -1273,55 +1321,34 @@ function startStaffInboundRoute(id,vehicle,car,layout){
 function startStaffServiceRoute(id,vehicle,car,layout){
   const from={x:vehicle.position.x,z:vehicle.position.z};
   const queueSlot=serviceSlotIndex(car.serviceQueueSlot,10);
-  const liftSlot=serviceSlotIndex(car.serviceBaySlot,10);
   const target=queueSlot!==null?staffServiceQueuePosition(car,layout):staffServiceBay(car,layout);
-  const targetSlot=queueSlot!==null?queueSlot:(liftSlot!==null?liftSlot:0);
-  const targetRow=Math.floor(targetSlot/5);
-  const site=staffServiceSite(layout);
-  const approach=staffRoadApproach(layout);
+  const roadX=staffServiceRoadX(layout);
   const aisleZ=staffParkingAisleZ(car,layout);
-  const bypassX=staffBypassX(layout);
-  const outside=site.x<0?-1:1;
-  const serviceBypassX=site.x+outside*52;
-  const serviceLaneZ=targetRow===0?site.bay.z-site.side*6.5:site.z+site.side*19;
   const finalYaw=layout.side==='north'?Math.PI:0;
+  // Leave the parking aisle, join the private workshop road, then turn
+  // directly into the assigned queue bay or lift. No boulevard detour/U-turn.
   startStaffVehicleRoute(id,vehicle,[
-    from,{x:from.x,z:aisleZ},{x:bypassX,z:aisleZ},{x:bypassX,z:approach.z},approach,
-    {x:serviceBypassX,z:approach.z},{x:serviceBypassX,z:serviceLaneZ},
-    {x:target.x,z:serviceLaneZ},target
+    from,{x:from.x,z:aisleZ},{x:roadX,z:aisleZ},
+    {x:roadX,z:target.z},target
   ],Number(car.serviceArrivalAt)||0,'to-service',{finalYaw});
 }
 function startStaffLiftRoute(id,vehicle,car,layout){
   const from={x:vehicle.position.x,z:vehicle.position.z};
   const target=staffServiceBay(car,layout);
-  const site=staffServiceSite(layout);
-  const queueSlot=serviceSlotIndex(car.serviceQueueOriginSlot,10)??serviceSlotIndex(car.serviceQueueSlot,10)??0;
-  const queueRow=Math.floor(queueSlot/5);
-  const targetRow=Math.floor((serviceSlotIndex(car.serviceBaySlot,10)??0)/5);
-  const outside=site.x<0?-1:1;
-  const serviceBypassX=site.x+outside*52;
-  const queueLaneZ=queueRow===0?site.bay.z-site.side*6.5:site.z+site.side*19;
-  const liftLaneZ=targetRow===0?site.bay.z-site.side*6.5:site.z+site.side*19;
-  startStaffVehicleRoute(id,vehicle,[from,{x:from.x,z:queueLaneZ},{x:serviceBypassX,z:queueLaneZ},
-    {x:serviceBypassX,z:liftLaneZ},{x:target.x,z:liftLaneZ},target],
-    Number(car.serviceArrivalAt)||0,'moving-to-lift',{finalYaw:layout.side==='north'?Math.PI:0});
+  const roadX=staffServiceRoadX(layout);
+  startStaffVehicleRoute(id,vehicle,car,[
+    from,{x:roadX,z:from.z},{x:roadX,z:target.z},target
+  ],Number(car.serviceArrivalAt)||0,'moving-to-lift',{finalYaw:layout.side==='north'?Math.PI:0});
 }
 function startStaffReturnRoute(id,vehicle,car,layout){
   const target=staffVehicleParking(car,layout);
-  const site=staffServiceSite(layout);
-  const liftSlot=serviceSlotIndex(car.returnFromServiceBaySlot,10)??serviceSlotIndex(car.serviceBaySlot,10)??0;
-  const row=Math.floor(liftSlot/5);
-  const service=serviceLiftWorld(site,liftSlot);
-  const approach=staffRoadApproach(layout);
+  const from={x:vehicle.position.x,z:vehicle.position.z};
+  const roadX=staffServiceRoadX(layout);
   const aisleZ=staffParkingAisleZ(car,layout);
-  const bypassX=staffBypassX(layout);
-  const outside=site.x<0?-1:1;
-  const serviceBypassX=site.x+outside*52;
-  const serviceLaneZ=row===0?site.bay.z-site.side*6.5:site.z+site.side*19;
-  startStaffVehicleRoute(id,vehicle,[service,{x:service.x,z:serviceLaneZ},{x:serviceBypassX,z:serviceLaneZ},
-    {x:serviceBypassX,z:approach.z},approach,{x:bypassX,z:approach.z},{x:bypassX,z:aisleZ},
-    {x:target.x,z:aisleZ},target],
-    Number(car.returnAt)||0,'returning-to-showroom',{finalYaw:layout.side==='north'?Math.PI:0});
+  startStaffVehicleRoute(id,vehicle,[
+    from,{x:roadX,z:from.z},{x:roadX,z:aisleZ},
+    {x:target.x,z:aisleZ},target
+  ],Number(car.returnAt)||0,'returning-to-showroom',{finalYaw:layout.side==='north'?Math.PI:0});
 }
 function positionStaffVehicleAtService(vehicle,car,layout){
   const site=staffServiceSite(layout);
@@ -1383,8 +1410,8 @@ function nextStaffRouteId(){
 function updateStaffVehicleAnimations(dt){
   if(!staffVehicleRoutes.has(activeStaffRouteId))activeStaffRouteId=nextStaffRouteId();
   if(!activeStaffRouteId)return;
-  // One car at a time uses the narrow dealership driveway. Other cars queue
-  // at their bays/service entrance instead of driving through one another.
+  // One service car at a time uses the dedicated marked workshop road.
+  // Vehicles waiting in side bays remain clear of the driving lane.
   const id=activeStaffRouteId;
   const route=staffVehicleRoutes.get(id);
   if(!route){activeStaffRouteId=null;return;}
@@ -1395,10 +1422,17 @@ function updateStaffVehicleAnimations(dt){
     route.started=true;
   }
   if(!route.speed){
-    const fastServiceRoute=route.expectedStatus==='to-service'||route.expectedStatus==='moving-to-lift'||route.expectedStatus==='returning-to-showroom';
-    const remaining=route.arrivalAt>0?route.arrivalAt-Date.now():0;
-    const durationMs=clamp(remaining>0?remaining:(fastServiceRoute?2500:18000),fastServiceRoute?2200:9000,fastServiceRoute?6500:45000);
-    route.speed=route.length/(durationMs/1000);
+    const serviceRoute=route.expectedStatus==='to-service'||
+      route.expectedStatus==='moving-to-lift'||route.expectedStatus==='returning-to-showroom';
+    if(serviceRoute){
+      // Service vehicles move at a calm 6.2 world-units/second, with a
+      // 7.5-second minimum route time instead of the old 2.2–6.5s sprint.
+      route.speed=Math.min(6.2,route.length/7.5);
+    }else{
+      const remaining=route.arrivalAt>0?route.arrivalAt-Date.now():0;
+      const durationMs=clamp(remaining>0?remaining:18000,9000,45000);
+      route.speed=route.length/(durationMs/1000);
+    }
   }
   let distanceToMove=route.speed*dt;
   let routeStepGuard=0;
@@ -1978,14 +2012,32 @@ function renderStaffActivity(){
 function renderActivityFeed(){
   const root=document.getElementById('activity-feed');
   if(!root)return;
-  const entries=(Array.isArray(state.staffLog)?state.staffLog:[]).slice(0,4);
-  root.innerHTML=entries.map(item=>{
-    const time=item.at?new Date(item.at).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}):'';
+  const phone=root.closest('.activity-phone');
+  const entries=(Array.isArray(state.staffLog)?state.staffLog:[]).slice(0,6);
+  if(phone)phone.classList.toggle('has-notifications',entries.length>0);
+  const existing=new Map(Array.from(root.children).map(node=>[node.dataset.activityId,node]));
+  entries.forEach((item,index)=>{
+    const id=String(item.id||[item.at,item.type,item.text].join(':'));
     const kind=item.type==='sale'?'sale':item.type==='purchase'?'purchase':item.type==='service-departure'?'service-departure':item.type==='repair'?'repair':'info';
     const label=item.type==='sale'?'ПРОДАЖА':item.type==='purchase'?'ПОКУПКА':item.type==='service-departure'?'АВТОСЕРВИС':item.type==='repair'?'РЕМОНТ':item.type==='return'?'ВОЗВРАТ':'КОМАНДА';
+    const time=item.at?new Date(item.at).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}):'';
     const detail=item.type==='sale'?'Продажа: '+money(item.amount||0)+' · '+(Number(item.profit)>=0?'заработали ':'убыток ')+money(Math.abs(Number(item.profit)||0)):item.type==='purchase'?'Купили автомобиль за '+money(item.amount||0):item.type==='repair'?'Ремонт: '+money(item.amount||0):item.type==='service-departure'?'Автомобиль отправился в сервис':'';
-    return '<div class="activity-item '+kind+'"><div><strong>'+label+' · '+escapeStaffText(item.text||'Операция завершена')+'</strong><small>'+time+(detail?' · '+detail:'')+'</small></div></div>';
-  }).join('');
+    const markup='<div><strong>'+label+' · '+escapeStaffText(item.text||'Операция завершена')+'</strong><small>'+time+(detail?' · '+detail:'')+'</small></div>';
+    let node=existing.get(id);
+    if(node)existing.delete(id);
+    else{
+      node=document.createElement('article');
+      node.dataset.activityId=id;
+    }
+    node.className='activity-item '+kind;
+    if(node.dataset.activityMarkup!==markup){
+      node.innerHTML=markup;
+      node.dataset.activityMarkup=markup;
+    }
+    const current=root.children[index];
+    if(current!==node)root.insertBefore(node,current||null);
+  });
+  existing.forEach(node=>node.remove());
 }
 const staffNames=['Александр','Дмитрий','Максим','Артём','Илья','Кирилл','Никита','Роман','Михаил','Сергей','Егор','Павел','Тимур','Владимир','Антон','Виктор','Андрей','Денис'];
 const staffSurnames=['Орлов','Соколов','Волков','Морозов','Крылов','Белов','Фомин','Громов','Лебедев','Зайцев','Медведев','Комаров','Ершов','Никитин'];
