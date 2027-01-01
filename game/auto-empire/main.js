@@ -2013,15 +2013,15 @@ function openPersonnel(){
       '<button class="btn" type="button" data-save-staff-policy>СОХРАНИТЬ ПРАВИЛА</button></section>';
     const serviceUpgradePanel='<section class="service-upgrade-panel"><div class="personnel-section-title"><h3>ПРОКАЧКА АВТОСЕРВИСА</h3><span>Штат, инструмент, подъёмники и очередь</span></div>'+
       '<div class="service-upgrade-grid">'+
-      '<article class="service-upgrade-card"><small>МЕХАНИКИ</small><strong>'+state.staff.filter(e=>e.department==="service").length+' / '+serviceStaff+'</strong><p>Открой больше мест для механиков. Дополнительные специалисты ускоряют обслуживание очереди.</p><button class="btn" data-service-upgrade="staff" '+(serviceStaff>=10||state.cash<85000*(1+(serviceStaff-4)/2)?'disabled':'')+'>Расширить штат · '+money(85000*(1+(serviceStaff-4)/2))+'</button></article>'+
-      '<article class="service-upgrade-card"><small>ИНСТРУМЕНТ</small><strong>УРОВЕНЬ '+serviceTools+' / 5</strong><p>Сокращает время ремонта, снижает расходы и повышает качество восстановления.</p><button class="btn" data-service-upgrade="tools" '+(serviceTools>=5||state.cash<65000*serviceTools?'disabled':'')+'>Улучшить инструмент · '+money(65000*serviceTools)+'</button></article>'+
+      '<article class="service-upgrade-card"><small>МЕХАНИКИ</small><strong>'+state.staff.filter(e=>e.department==="service").length+' / '+serviceStaff+'</strong><p>Открой больше мест для механиков. Дополнительные специалисты чаще отправляют машины к подъёмникам и помогают обслуживать очередь.</p><button class="btn" data-service-upgrade="staff" '+(serviceStaff>=10||state.cash<85000*(1+(serviceStaff-4)/2)?'disabled':'')+'>Расширить штат · '+money(85000*(1+(serviceStaff-4)/2))+'</button></article>'+
+      '<article class="service-upgrade-card"><small>ИНСТРУМЕНТ</small><strong>УРОВЕНЬ '+serviceTools+' / 5</strong><p>Снижает расходы и повышает качество восстановления. Каждая машина ремонтируется 30 секунд после заезда на подъёмник.</p><button class="btn" data-service-upgrade="tools" '+(serviceTools>=5||state.cash<65000*serviceTools?'disabled':'')+'>Улучшить инструмент · '+money(65000*serviceTools)+'</button></article>'+
       '<article class="service-upgrade-card"><small>ПОДЪЁМНИКИ</small><strong>'+serviceLifts+' / 4</strong><p>Больше машин ремонтируются одновременно. Остальные стоят на размеченных местах очереди у сервиса.</p><button class="btn" data-service-upgrade="lifts" '+(serviceLifts>=4||state.cash<125000*serviceLifts?'disabled':'')+'>Установить подъёмник · '+money(125000*serviceLifts)+'</button></article>'+
-      '</div><div class="service-upgrade-note">У сервиса восемь отдельных мест ожидания. Машина занимает подъёмник только после фактического въезда.</div></section>';
+      '</div><div class="service-upgrade-note">У сервиса восемь отдельных мест ожидания. Машина занимает подъёмник только после фактического въезда; с этого момента запускается таймер 30 секунд.</div></section>';
     const operatingGuide='<section class="staff-operating-guide"><div class="personnel-section-title"><h3>ИГРОВОЙ ГАЙД · АВТОБИЗНЕС</h3><span>Порядок работы команды</span></div><div class="staff-guide-steps">'+
       '<div><b>01 · ЗАКУПКИ</b><span>Команда выбирает из 35 моделей: серийные Volkswagen, BMW, Mercedes-Benz, Audi, Nissan, Toyota, Ford, Dodge, Bugatti и Koenigsegg, а также оригинальные седаны, внедорожники, электрокары и супер-кары. Учитываются лимит банка и маржа; последние пять покупок не повторяются, пока есть другие выгодные варианты.</span></div>'+
       '<div><b>02 · ДОСТАВКА</b><span>Купленная машина появляется за пределами площадки, едет по дороге и занимает закреплённое свободное место. Слоты не сдвигаются, когда соседняя машина уезжает.</span></div>'+
       '<div><b>03 · ОЧЕРЕДЬ СЕРВИСА</b><span>Механики отправляют автомобиль по дороге в автосервис. Если подъёмники заняты, он паркуется в отдельной очереди и ждёт освобождения места.</span></div>'+
-      '<div><b>04 · ПРОКАЧКА</b><span>Новые подъёмники увеличивают число одновременных ремонтов; инструмент уменьшает время и расходы; места для механиков расширяют бригаду.</span></div>'+
+      '<div><b>04 · ПРОКАЧКА</b><span>Новые подъёмники увеличивают число одновременных ремонтов. На каждом подъёмнике машина проходит фиксированный 30-секундный цикл после фактического заезда. Механики ускоряют обработку очереди, инструмент снижает расходы.</span></div>'+
       '<div><b>05 · ВОЗВРАТ И ПРОДАЖА</b><span>После ремонта машина выезжает с подъёмника, возвращается по маршруту и доезжает до своего парковочного места. Затем отдел продаж ищет покупателя.</span></div>'+
       '</div><div class="service-upgrade-note">Авторы и лицензии новых моделей: <a href="./ASSET-CREDITS.md" target="_blank" rel="noopener">список атрибуций 3D-моделей</a>.</div></section>';
     const departments=staffDepartments.map(dep=>{
@@ -2614,6 +2614,30 @@ function activateOwnedCar(carId,close){
   if(close)close();
   showToast(record.name+' доставлен на площадку твоего автосалона.');
 }
+function serviceCountdownText(milliseconds){
+  const seconds=Math.max(0,Math.ceil(milliseconds/1000));
+  return String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0');
+}
+function refreshGarageServiceTimers(){
+  modalRoot.querySelectorAll('[data-service-timer]').forEach(node=>{
+    const car=(state.ownedCars||[]).find(item=>item.id===node.dataset.serviceTimer);
+    if(!car||car.businessStatus!=='in-service'||!Number(car.serviceCompleteAt)){
+      node.hidden=true;
+      return;
+    }
+    node.hidden=false;
+    const caption=node.querySelector('span');
+    const value=node.querySelector('strong');
+    if(car.serviceWaitingForBudget){
+      if(caption)caption.textContent='ОЖИДАЕТ БЮДЖЕТ НА РЕМОНТ';
+      if(value)value.textContent='Проверка через '+serviceCountdownText(Number(car.serviceCompleteAt)-Date.now());
+      return;
+    }
+    if(caption)caption.textContent='РЕМОНТ НА ПОДЪЁМНИКЕ';
+    const remaining=Number(car.serviceCompleteAt)-Date.now();
+    if(value)value.textContent=remaining>0?serviceCountdownText(remaining):'Завершение…';
+  });
+}
 function openGarage(){
   const items=Array.isArray(state.ownedCars)?state.ownedCars:[];
   const capacity=Math.max(1,Math.min(100,Number(state.companyLevel)||1));
@@ -2625,12 +2649,18 @@ function openGarage(){
     const condition=Math.round(Number(car.condition)||0);
     const sourceLabel=car.staffManaged?'АВТОБИЗНЕС · КУПЛЕНО КОМАНДОЙ':car.source==='scrapyard'?'СВАЛКА · АВАРИЙНЫЙ АВТОМОБИЛЬ':'АУКЦИОН · '+(car.category||'АВТОМОБИЛЬ');
     const staffState=car.businessStatus==='in-transit'?'Машина едет к своему парковочному месту':car.businessStatus==='needs-repair'?'Механики готовят восстановление':car.businessStatus==='to-service'?'Едет в автосервис':car.businessStatus==='service-queue'?'Ожидает свободный подъёмник':car.businessStatus==='moving-to-lift'?'Заезжает на подъёмник':car.businessStatus==='in-service'?'На подъёмнике · идёт ремонт':car.businessStatus==='returning-to-showroom'?'Возвращается на парковку':car.businessStatus==='ready-for-sale'?'Готова к продаже отделом':'';
-    return '<div class="game-card"><div class="eyebrow">'+sourceLabel+'</div><h3>'+String(car.model||'Автомобиль')+'</h3><div class="muted">Состояние '+condition+'% · двигатель '+Math.round(car.engineCondition||0)+'% · кузов '+Math.round(car.bodyCondition||0)+'%</div><div class="stat-row"><span>Покупка</span><strong>'+money((Number(car.purchasePrice)||0)+(Number(car.fees)||0))+'</strong></div><div class="stat-row"><span>Рыночная цена</span><strong>'+money(car.marketPrice||0)+'</strong></div><div class="stat-row"><span>Оценка ремонта</span><strong>'+money(car.estimatedRepair||0)+'</strong></div>'+(car.repairRequired?'<div class="notice">Ремонт обязателен. Продажа пока заблокирована.</div>':'')+(staffState?'<div class="garage-staff-status">'+staffState+'</div>':'')+'<div class="muted">'+(active?'Сейчас находится у твоего автосалона':'Хранится в автопарке')+'</div><button class="btn" data-activate-car="'+String(car.id)+'" '+(active||state.carOwned?'disabled':'')+'>'+(active?'Уже на площадке':'Поставить в работу')+'</button></div>';
+    const serviceTimer=car.staffManaged?'<div class="garage-service-timer" data-service-timer="'+escapeStaffText(car.id)+'" hidden><span>РЕМОНТ НА ПОДЪЁМНИКЕ</span><strong>00:30</strong></div>':'';
+    return '<div class="game-card"><div class="eyebrow">'+sourceLabel+'</div><h3>'+String(car.model||'Автомобиль')+'</h3><div class="muted">Состояние '+condition+'% · двигатель '+Math.round(car.engineCondition||0)+'% · кузов '+Math.round(car.bodyCondition||0)+'%</div><div class="stat-row"><span>Покупка</span><strong>'+money((Number(car.purchasePrice)||0)+(Number(car.fees)||0))+'</strong></div><div class="stat-row"><span>Рыночная цена</span><strong>'+money(car.marketPrice||0)+'</strong></div><div class="stat-row"><span>Оценка ремонта</span><strong>'+money(car.estimatedRepair||0)+'</strong></div>'+(car.repairRequired?'<div class="notice">Ремонт обязателен. Продажа пока заблокирована.</div>':'')+(staffState?'<div class="garage-staff-status">'+staffState+'</div>':'')+serviceTimer+'<div class="muted">'+(active?'Сейчас находится у твоего автосалона':'Хранится в автопарке')+'</div><button class="btn" data-activate-car="'+String(car.id)+'" '+(active||state.carOwned?'disabled':'')+'>'+(active?'Уже на площадке':'Поставить в работу')+'</button></div>';
   }).join('')+Array.from({length:free},(_,i)=>'<div class="game-card garage-empty-slot"><div class="eyebrow">ГАРАЖНОЕ МЕСТО '+(items.length+i+1)+'</div><h3>Свободный слот</h3><div class="muted">Можно занять следующим автомобилем с аукциона.</div></div>').join('')+'</div>';
   const m=modal('Мой автопарк','На каждом уровне компании открывается одно дополнительное гаражное место. Сейчас доступно '+capacity+' мест.',body);
   m.panel.querySelectorAll('[data-activate-car]').forEach(button=>{
     button.onclick=()=>activateOwnedCar(button.dataset.activateCar,m.close);
   });
+  refreshGarageServiceTimers();
+  const serviceTimerInterval=setInterval(()=>{
+    if(!m.panel.isConnected){clearInterval(serviceTimerInterval);return;}
+    refreshGarageServiceTimers();
+  },250);
 }
 const customer=createHumanoidRig(4);scene.add(customer);customer.visible=!!state.customerReady;
 customer.position.set(dealershipLayouts[0].x+7,.1,dealershipLayouts[0].spawnZ);

@@ -164,3 +164,5 @@ body{background:#091119;color:#edf4f7}
 .activity-item{background:rgba(8,17,25,.86);border-color:#b5d2dd20;box-shadow:0 8px 24px #0005}
 button:focus-visible,input:focus-visible{outline:2px solid #d7e98a;outline-offset:3px}
 *{scrollbar-color:#486170 #101c25;scrollbar-width:thin}
+
+.garage-service-timer{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:10px;padding:10px 12px;border:1px solid #c8ed7850;border-radius:11px;background:#c8ed7812}.garage-service-timer[hidden]{display:none!important}.garage-service-timer span{font-size:9px;font-weight:800;letter-spacing:.08em;color:#dce8d1}.garage-service-timer strong{font-size:18px;font-weight:900;letter-spacing:.04em;color:var(--lime);font-variant-numeric:tabular-nums}

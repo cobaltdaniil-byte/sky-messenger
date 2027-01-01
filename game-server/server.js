@@ -505,6 +505,16 @@ function nextStaffParkingSlot(save) {
   while (occupied.has(slot)) slot++;
   return slot;
 }
+const SERVICE_REPAIR_DURATION_MS = 30_000;
+
+function startServiceRepair(car, now) {
+  car.serviceStartedAt = now;
+  car.serviceWorkDuration = SERVICE_REPAIR_DURATION_MS;
+  car.serviceCompleteAt = now + SERVICE_REPAIR_DURATION_MS;
+  car.serviceWaitingForBudget = false;
+  delete car.repairBudgetWarningAt;
+}
+
 function readServiceSlot(value, limit) {
   if (value === null || value === undefined || value === '') return null;
   const slot = Number(value);
@@ -556,6 +566,8 @@ function normalizeServiceAssignments(save, now = Date.now()) {
     if (activeStatuses.has(car.businessStatus)) continue;
     if (car.serviceBaySlot !== undefined) { delete car.serviceBaySlot; changed = true; }
     if (car.serviceQueueSlot !== undefined) { delete car.serviceQueueSlot; changed = true; }
+    if (car.serviceStartedAt !== undefined) { delete car.serviceStartedAt; changed = true; }
+    if (car.serviceWaitingForBudget !== undefined) { delete car.serviceWaitingForBudget; changed = true; }
   }
 
   const liftCandidates = cars
@@ -575,6 +587,15 @@ function normalizeServiceAssignments(save, now = Date.now()) {
       usedLifts.add(lift);
       if (Number(car.serviceBaySlot) !== lift) { car.serviceBaySlot = lift; changed = true; }
       if (car.serviceQueueSlot !== undefined) { delete car.serviceQueueSlot; changed = true; }
+      if (car.businessStatus === 'in-service' && !Number(car.serviceStartedAt)) {
+        const oldDuration = Math.max(7000, Number(car.serviceWorkDuration) || 18000);
+        const oldCompleteAt = Number(car.serviceCompleteAt) || 0;
+        const inferredStartedAt = oldCompleteAt > 0 ? oldCompleteAt - oldDuration : now;
+        car.serviceStartedAt = inferredStartedAt > 0 ? inferredStartedAt : now;
+        car.serviceWorkDuration = SERVICE_REPAIR_DURATION_MS;
+        car.serviceCompleteAt = car.serviceStartedAt + SERVICE_REPAIR_DURATION_MS;
+        changed = true;
+      }
       continue;
     }
     if (car.serviceBaySlot !== undefined) { delete car.serviceBaySlot; changed = true; }
@@ -640,6 +661,8 @@ function normalizeServiceAssignments(save, now = Date.now()) {
       car.businessStatus = 'service-queue';
       car.serviceQueueEnteredAt = Number(car.serviceQueueEnteredAt) || now;
       car.serviceCompleteAt = 0;
+      if (car.serviceStartedAt !== undefined) delete car.serviceStartedAt;
+      if (car.serviceWaitingForBudget !== undefined) delete car.serviceWaitingForBudget;
       car.serviceArrivalAt = 0;
       car.serviceFallbackAt = 0;
       changed = true;
@@ -840,8 +863,7 @@ function processStaffOperationsForUser(user) {
         target.serviceArrivalAt=staffRouteArrivalAt(save,now);
         target.serviceFallbackAt=target.serviceArrivalAt+480000;
         target.serviceCompleteAt=0;
-        const tools=Number(save.serviceToolLevel)||1;
-        target.serviceWorkDuration=Math.max(7000,20000-(tools-1)*2200-teamCounts.service*800);
+        target.serviceWorkDuration=SERVICE_REPAIR_DURATION_MS;
         addStaffLog(save,'service-departure',target.model+(freeLift!==null
           ?' выехал к свободному подъёмнику №'+(freeLift+1)+'.'
           :' выехал в автосервис и занимает место №'+(queueSlot+1)+' в очереди.'),0,0);
@@ -857,7 +879,7 @@ function processStaffOperationsForUser(user) {
   const lifts=Math.max(1,Math.min(4,Number(save.serviceLiftCount)||1));
   const financeDiscount=enabled('finance')?Math.min(.16,staffPower(staffTeam(save,'finance'))*.018):0;
   const repairTargets=enabled('service')
-    ?save.ownedCars.filter(car=>car.staffManaged&&car.businessStatus==='in-service'&&Number(car.serviceCompleteAt)<=now).slice(0,lifts)
+    ?save.ownedCars.filter(car=>car.staffManaged&&car.businessStatus==='in-service'&&Number(car.serviceCompleteAt)>0&&Number(car.serviceCompleteAt)<=now).slice(0,lifts)
     :[];
   for(const repairTarget of repairTargets){
     const toolDiscount=Math.min(.24,Math.max(0,tools-1)*.06);
@@ -874,6 +896,8 @@ function processStaffOperationsForUser(user) {
       repairTarget.bodyCondition=Math.max(90,quality-1);
       repairTarget.businessStatus='returning-to-showroom';
       repairTarget.serviceCompleteAt=0;
+      delete repairTarget.serviceStartedAt;
+      delete repairTarget.serviceWaitingForBudget;
       repairTarget.returnAt=staffRouteArrivalAt(save,now);
       repairTarget.returnFallbackAt=repairTarget.returnAt+480000;
       delete repairTarget.serviceBaySlot;
@@ -885,6 +909,7 @@ function processStaffOperationsForUser(user) {
       addStaffLog(save,'repair','Механики завершили ремонт '+repairTarget.model+' за '+repairCost+' ₽. Машина возвращается в автосалон.',repairCost,0);
       changed=true;
     }else{
+      repairTarget.serviceWaitingForBudget=true;
       repairTarget.serviceCompleteAt=now+60000;
       if(!repairTarget.repairBudgetWarningAt||now-Number(repairTarget.repairBudgetWarningAt)>300000){
         repairTarget.repairBudgetWarningAt=now;
@@ -1493,8 +1518,8 @@ async function handleHttp(req, res) {
         car.serviceBaySlot=lift;
         delete car.serviceQueueSlot;
         car.businessStatus='in-service';
-        car.serviceCompleteAt=now+Math.max(7000,Number(car.serviceWorkDuration)||18000);
-        addStaffLog(user.save,'service-arrival',car.model+' заехал на подъёмник №'+(lift+1)+'. Ремонт начался.',0,0);
+        startServiceRepair(car,now);
+        addStaffLog(user.save,'service-arrival',car.model+' заехал на подъёмник №'+(lift+1)+'. Начался 30-секундный ремонт.',0,0);
       }else{
         delete car.serviceBaySlot;
         let queue=readServiceSlot(car.serviceQueueSlot,8);
@@ -1511,6 +1536,8 @@ async function handleHttp(req, res) {
           car.serviceQueueEnteredAt=now;
         }
         car.serviceCompleteAt=0;
+        delete car.serviceStartedAt;
+        car.serviceWaitingForBudget=false;
         addStaffLog(user.save,'service-queue',car.model+' прибыл в автосервис и ожидает отдельное свободное место в очереди.',0,0);
       }
       car.serviceArrivalAt=0;
@@ -1533,14 +1560,16 @@ async function handleHttp(req, res) {
           car.serviceQueueEnteredAt=now;
         }
         car.serviceCompleteAt=0;
+        delete car.serviceStartedAt;
+        car.serviceWaitingForBudget=false;
       }else{
         car.serviceBaySlot=lift;
         delete car.serviceQueueSlot;
         car.businessStatus='in-service';
         car.serviceArrivalAt=0;
         car.serviceFallbackAt=0;
-        car.serviceCompleteAt=now+Math.max(7000,Number(car.serviceWorkDuration)||18000);
-        addStaffLog(user.save,'service-arrival',car.model+' заехал на подъёмник №'+(lift+1)+'. Ремонт начался.',0,0);
+        startServiceRepair(car,now);
+        addStaffLog(user.save,'service-arrival',car.model+' заехал на подъёмник №'+(lift+1)+'. Начался 30-секундный ремонт.',0,0);
       }
     } else {
       car.businessStatus = 'ready-for-sale';
