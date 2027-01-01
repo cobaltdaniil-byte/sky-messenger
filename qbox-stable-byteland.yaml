@@ -1,7 +1,7 @@
 # Byteland RP Qbox base.
 # Based on the official Qbox Stable recipe, with essential Qbox RP resources added.
 # Optional Scully emote menu omitted after repeated upstream archive timeouts.
-# Release ZIPs use the verified panel.cobaltinc.ru GitHub relay.
+# Release ZIPs use direct, version-pinned release URLs through the verified VDS relay (avoids the GitHub /latest redirect).
 # qbx_properties is pinned; official upstream docs say no manual SQL import is needed.
 # Vehicle shop and vehicle sales SQL run after qbx_vehicles creates player_vehicles.
 $engine: 3
@@ -68,7 +68,7 @@ tasks:
 
   - action: download_file
     path: ./tmp/screencapture.zip
-    url: https://panel.cobaltinc.ru/_fivem_github/itschip/screencapture/releases/latest/download/screencapture.zip
+    url: https://panel.cobaltinc.ru/_fivem_github/itschip/screencapture/releases/download/v0.18.1/screencapture.zip
   - action: unzip
     dest: ./resources/[standalone]/
     src: ./tmp/screencapture.zip
@@ -86,21 +86,21 @@ tasks:
 
   - action: download_file
     path: ./tmp/Renewed-Banking.zip
-    url: https://panel.cobaltinc.ru/_fivem_github/Renewed-Scripts/Renewed-Banking/releases/latest/download/Renewed-Banking.zip
+    url: https://panel.cobaltinc.ru/_fivem_github/Renewed-Scripts/Renewed-Banking/releases/download/v2.1.4/Renewed-Banking.zip
   - action: unzip
     dest: ./resources/[standalone]
     src: ./tmp/Renewed-Banking.zip
 
   - action: download_file
     path: ./tmp/illenium-appearance.zip
-    url: https://panel.cobaltinc.ru/_fivem_github/iLLeniumStudios/illenium-appearance/releases/latest/download/illenium-appearance.zip
+    url: https://panel.cobaltinc.ru/_fivem_github/iLLeniumStudios/illenium-appearance/releases/download/v6.0.1/illenium-appearance.zip
   - action: unzip
     dest: ./resources/[standalone]
     src: ./tmp/illenium-appearance.zip
 
   - action: download_file
     path: ./tmp/loadscreen.zip
-    url: https://panel.cobaltinc.ru/_fivem_github/D4isDAVID/loadscreen/releases/latest/download/loadscreen.zip
+    url: https://panel.cobaltinc.ru/_fivem_github/D4isDAVID/loadscreen/releases/download/v2.2.1/loadscreen.zip
   - action: unzip
     dest: ./resources/[standalone]
     src: ./tmp/loadscreen.zip
@@ -111,7 +111,7 @@ tasks:
 
   - action: download_file
     path: ./tmp/mana_audio.zip
-    url: https://panel.cobaltinc.ru/_fivem_github/Manason/mana_audio/releases/latest/download/mana_audio.zip
+    url: https://panel.cobaltinc.ru/_fivem_github/Manason/mana_audio/releases/download/v1.1.1/mana_audio.zip
   - action: unzip
     dest: ./resources/[standalone]
     src: ./tmp/mana_audio.zip
@@ -124,7 +124,7 @@ tasks:
 
   - action: download_file
     path: ./tmp/mm_radio.zip
-    url: https://panel.cobaltinc.ru/_fivem_github/qbox-project/mm_radio/releases/latest/download/mm_radio.zip
+    url: https://panel.cobaltinc.ru/_fivem_github/qbox-project/mm_radio/releases/download/v0.3.0/mm_radio.zip
   - action: unzip
     dest: ./resources/[voice]
     src: ./tmp/mm_radio.zip
@@ -132,7 +132,7 @@ tasks:
   # Downloading Qbox resources
   - action: download_file
     path: ./tmp/qbx_core.zip
-    url: https://panel.cobaltinc.ru/_fivem_github/qbox-project/qbx_core/releases/latest/download/qbx_core.zip
+    url: https://panel.cobaltinc.ru/_fivem_github/qbox-project/qbx_core/releases/download/v1.25.0/qbx_core.zip
   - action: unzip
     dest: ./resources/[qbx]
     src: ./tmp/qbx_core.zip
@@ -145,7 +145,7 @@ tasks:
 
   - action: download_file
     path: ./tmp/qbx_vehicles.zip
-    url: https://panel.cobaltinc.ru/_fivem_github/qbox-project/qbx_vehicles/releases/latest/download/qbx_vehicles.zip
+    url: https://panel.cobaltinc.ru/_fivem_github/qbox-project/qbx_vehicles/releases/download/v1.5.0/qbx_vehicles.zip
   - action: unzip
     dest: ./resources/[qbx]
     src: ./tmp/qbx_vehicles.zip
@@ -173,21 +173,21 @@ tasks:
 
   - action: download_file
     path: ./tmp/qbx_management.zip
-    url: https://panel.cobaltinc.ru/_fivem_github/qbox-project/qbx_management/releases/latest/download/qbx_management.zip
+    url: https://panel.cobaltinc.ru/_fivem_github/qbox-project/qbx_management/releases/download/v1.5.0/qbx_management.zip
   - action: unzip
     dest: ./resources/[qbx]
     src: ./tmp/qbx_management.zip
 
   - action: download_file
     path: ./tmp/qbx_diving.zip
-    url: https://panel.cobaltinc.ru/_fivem_github/qbox-project/qbx_diving/releases/latest/download/qbx_diving.zip
+    url: https://panel.cobaltinc.ru/_fivem_github/qbox-project/qbx_diving/releases/download/v1.2.0/qbx_diving.zip
   - action: unzip
     dest: ./resources/[qbx]
     src: ./tmp/qbx_diving.zip
 
   - action: download_file
     path: ./tmp/qbx_divegear.zip
-    url: https://panel.cobaltinc.ru/_fivem_github/qbox-project/qbx_divegear/releases/latest/download/qbx_divegear.zip
+    url: https://panel.cobaltinc.ru/_fivem_github/qbox-project/qbx_divegear/releases/download/v1.1.0/qbx_divegear.zip
   - action: unzip
     dest: ./resources/[qbx]
     src: ./tmp/qbx_divegear.zip
@@ -197,77 +197,77 @@ tasks:
 
   - action: download_file
     path: ./tmp/qbx_binoculars.zip
-    url: https://panel.cobaltinc.ru/_fivem_github/qbox-project/qbx_binoculars/releases/latest/download/qbx_binoculars.zip
+    url: https://panel.cobaltinc.ru/_fivem_github/qbox-project/qbx_binoculars/releases/download/v1.1.2/qbx_binoculars.zip
   - action: unzip
     dest: ./resources/[qbx]
     src: ./tmp/qbx_binoculars.zip
 
   - action: download_file
     path: ./tmp/qbx_truckrobbery.zip
-    url: https://panel.cobaltinc.ru/_fivem_github/qbox-project/qbx_truckrobbery/releases/latest/download/qbx_truckrobbery.zip
+    url: https://panel.cobaltinc.ru/_fivem_github/qbox-project/qbx_truckrobbery/releases/download/v1.1.2/qbx_truckrobbery.zip
   - action: unzip
     dest: ./resources/[qbx]
     src: ./tmp/qbx_truckrobbery.zip
 
   - action: download_file
     path: ./tmp/Renewed-Weathersync.zip
-    url: https://panel.cobaltinc.ru/_fivem_github/Renewed-Scripts/Renewed-Weathersync/releases/latest/download/Renewed-Weathersync.zip
+    url: https://panel.cobaltinc.ru/_fivem_github/Renewed-Scripts/Renewed-Weathersync/releases/download/v1.1.8/Renewed-Weathersync.zip
   - action: unzip
     dest: ./resources/[standalone]
     src: ./tmp/Renewed-Weathersync.zip
 
   - action: download_file
     path: ./tmp/xt-prison.zip
-    url: https://panel.cobaltinc.ru/_fivem_github/xT-Development/xt-prison/releases/latest/download/xt-prison.zip
+    url: https://panel.cobaltinc.ru/_fivem_github/xT-Development/xt-prison/releases/download/v1.4.9/xt-prison.zip
   - action: unzip
     dest: ./resources/[standalone]
     src: ./tmp/xt-prison.zip
 
   - action: download_file
     path: ./tmp/vehiclehandler.zip
-    url: https://panel.cobaltinc.ru/_fivem_github/QuantumMalice/vehiclehandler/releases/latest/download/vehiclehandler.zip
+    url: https://panel.cobaltinc.ru/_fivem_github/QuantumMalice/vehiclehandler/releases/download/v1.4.7/vehiclehandler.zip
   - action: unzip
     dest: ./resources/[standalone]
     src: ./tmp/vehiclehandler.zip
 
   - action: download_file
     path: ./tmp/qbx_garages.zip
-    url: https://panel.cobaltinc.ru/_fivem_github/qbox-project/qbx_garages/releases/latest/download/qbx_garages.zip
+    url: https://panel.cobaltinc.ru/_fivem_github/qbox-project/qbx_garages/releases/download/v1.2.0/qbx_garages.zip
   - action: unzip
     dest: ./resources/[qbx]
     src: ./tmp/qbx_garages.zip
 
   - action: download_file
     path: ./tmp/qbx_vehiclekeys.zip
-    url: https://panel.cobaltinc.ru/_fivem_github/qbox-project/qbx_vehiclekeys/releases/latest/download/qbx_vehiclekeys.zip
+    url: https://panel.cobaltinc.ru/_fivem_github/qbox-project/qbx_vehiclekeys/releases/download/v1.1.0/qbx_vehiclekeys.zip
   - action: unzip
     dest: ./resources/[qbx]
     src: ./tmp/qbx_vehiclekeys.zip
 
   - action: download_file
     path: ./tmp/qbx_smallresources.zip
-    url: https://panel.cobaltinc.ru/_fivem_github/qbox-project/qbx_smallresources/releases/latest/download/qbx_smallresources.zip
+    url: https://panel.cobaltinc.ru/_fivem_github/qbox-project/qbx_smallresources/releases/download/v0.3.0/qbx_smallresources.zip
   - action: unzip
     dest: ./resources/[qbx]
     src: ./tmp/qbx_smallresources.zip
 
   - action: download_file
     path: ./tmp/qbx_density.zip
-    url: https://panel.cobaltinc.ru/_fivem_github/Qbox-project/qbx_density/releases/latest/download/qbx_density.zip
+    url: https://panel.cobaltinc.ru/_fivem_github/Qbox-project/qbx_density/releases/download/v1.1.0/qbx_density.zip
   - action: unzip
     dest: ./resources/[qbx]
     src: ./tmp/qbx_density.zip
 
   - action: download_file
     path: ./tmp/qbx_adminmenu.zip
-    url: https://panel.cobaltinc.ru/_fivem_github/qbox-project/qbx_adminmenu/releases/latest/download/qbx_adminmenu.zip
+    url: https://panel.cobaltinc.ru/_fivem_github/qbox-project/qbx_adminmenu/releases/download/v0.2.0/qbx_adminmenu.zip
   - action: unzip
     dest: ./resources/[qbx]
     src: ./tmp/qbx_adminmenu.zip
 
   - action: download_file
     path: ./tmp/qbx_hud.zip
-    url: https://panel.cobaltinc.ru/_fivem_github/qbox-project/qbx_hud/releases/latest/download/qbx_hud.zip
+    url: https://panel.cobaltinc.ru/_fivem_github/qbox-project/qbx_hud/releases/download/v0.2.0/qbx_hud.zip
   - action: unzip
     dest: ./resources/[qbx]
     src: ./tmp/qbx_hud.zip
@@ -294,7 +294,7 @@ tasks:
 
   - action: download_file
     path: ./tmp/qbx_spawn.zip
-    url: https://panel.cobaltinc.ru/_fivem_github/qbox-project/qbx_spawn/releases/latest/download/qbx_spawn.zip
+    url: https://panel.cobaltinc.ru/_fivem_github/qbox-project/qbx_spawn/releases/download/v0.2.0/qbx_spawn.zip
   - action: unzip
     dest: ./resources/[qbx]
     src: ./tmp/qbx_spawn.zip
@@ -311,7 +311,7 @@ tasks:
 
   - action: download_file
     path: ./tmp/qbx_customs.zip
-    url: https://panel.cobaltinc.ru/_fivem_github/qbox-project/qbx_customs/releases/latest/download/qbx_customs.zip
+    url: https://panel.cobaltinc.ru/_fivem_github/qbox-project/qbx_customs/releases/download/v0.2.0/qbx_customs.zip
   - action: unzip
     dest: ./resources/[qbx]
     src: ./tmp/qbx_customs.zip
@@ -319,28 +319,28 @@ tasks:
   # OX
   - action: download_file
     path: ./tmp/ox_lib.zip
-    url: https://panel.cobaltinc.ru/_fivem_github/overextended/ox_lib/releases/latest/download/ox_lib.zip
+    url: https://panel.cobaltinc.ru/_fivem_github/CommunityOx/ox_lib/releases/download/v3.32.3/ox_lib.zip
   - action: unzip
     dest: ./resources/[ox]
     src: ./tmp/ox_lib.zip
 
   - action: download_file
     path: ./tmp/ox_target.zip
-    url: https://panel.cobaltinc.ru/_fivem_github/overextended/ox_target/releases/latest/download/ox_target.zip
+    url: https://panel.cobaltinc.ru/_fivem_github/overextended/ox_target/releases/download/v1.18.1/ox_target.zip
   - action: unzip
     dest: ./resources/[ox]
     src: ./tmp/ox_target.zip
 
   - action: download_file
     path: ./tmp/oxmysql.zip
-    url: https://panel.cobaltinc.ru/_fivem_github/overextended/oxmysql/releases/latest/download/oxmysql.zip
+    url: https://panel.cobaltinc.ru/_fivem_github/overextended/oxmysql/releases/download/v2.15.0/oxmysql.zip
   - action: unzip
     dest: ./resources/[ox]
     src: ./tmp/oxmysql.zip
 
   - action: download_file
     path: ./tmp/ox_doorlock.zip
-    url: https://panel.cobaltinc.ru/_fivem_github/overextended/ox_doorlock/releases/latest/download/ox_doorlock.zip
+    url: https://panel.cobaltinc.ru/_fivem_github/overextended/ox_doorlock/releases/download/v1.23.0/ox_doorlock.zip
   - action: unzip
     dest: ./resources/[ox]
     src: ./tmp/ox_doorlock.zip
@@ -353,7 +353,7 @@ tasks:
 
   - action: download_file
     path: ./tmp/ox_inventory.zip
-    url: https://panel.cobaltinc.ru/_fivem_github/overextended/ox_inventory/releases/latest/download/ox_inventory.zip
+    url: https://panel.cobaltinc.ru/_fivem_github/overextended/ox_inventory/releases/download/v2.48.3/ox_inventory.zip
   - action: unzip
     dest: ./resources/[ox]
     src: ./tmp/ox_inventory.zip
@@ -410,14 +410,14 @@ tasks:
 
   - action: download_file
     path: ./tmp/npwd_qbx_garages.zip
-    url: https://panel.cobaltinc.ru/_fivem_github/Qbox-project/npwd_qbx_garages/releases/latest/download/npwd_qbx_garages.zip
+    url: https://panel.cobaltinc.ru/_fivem_github/Qbox-project/npwd_qbx_garages/releases/download/v1.2.0/npwd_qbx_garages.zip
   - action: unzip
     dest: ./resources/[npwd-apps]
     src: ./tmp/npwd_qbx_garages.zip
 
   - action: download_file
     path: ./tmp/npwd_qbx_mail.zip
-    url: https://panel.cobaltinc.ru/_fivem_github/Qbox-project/npwd_qbx_mail/releases/latest/download/npwd_qbx_mail.zip
+    url: https://panel.cobaltinc.ru/_fivem_github/Qbox-project/npwd_qbx_mail/releases/download/v1.0.1/npwd_qbx_mail.zip
   - action: unzip
     dest: ./resources/[npwd-apps]
     src: ./tmp/npwd_qbx_mail.zip
