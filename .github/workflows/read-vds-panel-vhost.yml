@@ -1,0 +1,52 @@
+name: Read VDS panel vhost for isolated FiveM mirror path
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/read-vds-panel-vhost.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    env:
+      VPS_HOST: "194.147.114.241"
+      VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT || '22' }}
+      VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+    steps:
+      - name: Install sshpass
+        run: |
+          set -Eeuo pipefail
+          test -n "${VPS_ROOT_PASSWORD:-}"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+      - name: Inspect exact panel vhost and current TLS response (read-only)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          for n in 1 2 3; do
+            ssh-keyscan -T 8 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$RUNNER_TEMP/known_hosts" || true
+            fp="$(ssh-keygen -lf "$RUNNER_TEMP/known_hosts" -E sha256 2>/dev/null | awk '{print $2}' | sort -u || true)"
+            [ "$fp" = "SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8" ] && break
+            sleep 2
+          done
+          test "$fp" = "SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8"
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e ssh -p "$VPS_SSH_PORT" -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" -o PreferredAuthentications=password -o PubkeyAuthentication=no -o ConnectTimeout=10 "root@$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          echo "===== PANEL HOST CONFIG SOURCE ====="
+          nginx -T 2>&1 | awk '/server_name panel\\.cobaltinc\\.ru;/{for(i=0;i<30;i++){print; if(getline<=0)exit}}'
+          echo "===== ENABLED CONFIG FILES ====="
+          ls -la /etc/nginx/sites-enabled/
+          echo "===== PANEL TLS CERT PATHS ====="
+          grep -R -n -B 4 -A 8 'server_name panel.cobaltinc.ru' /etc/nginx/sites-enabled /etc/nginx/conf.d 2>/dev/null || true
+          echo "===== PANEL HTTP TEST ====="
+          curl -k -sS -I --max-time 10 https://panel.cobaltinc.ru/ | head -n 10 || true
+          echo "===== CNAME / DNS ====="
+          getent ahostsv4 panel.cobaltinc.ru | head -n 3 || true
+          echo "READ_ONLY_PANEL_INSPECTION=COMPLETE"
+          REMOTE
