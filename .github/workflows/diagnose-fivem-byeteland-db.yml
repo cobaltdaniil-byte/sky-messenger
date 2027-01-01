@@ -1,0 +1,81 @@
+name: Diagnose Byteland to VDS MariaDB path
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/diagnose-fivem-byeteland-db.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: diagnose-fivem-byeteland-db
+  cancel-in-progress: false
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      VPS_HOST: "194.147.114.241"
+      VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT || '22' }}
+      VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+    steps:
+      - name: Validate existing VDS credential
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test -n "${VPS_ROOT_PASSWORD:-}" || {
+            echo "::error::VPS_ROOT_PASSWORD is unavailable."
+            exit 1
+          }
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+
+      - name: Verify the pinned VDS host fingerprint
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$RUNNER_TEMP/known_hosts"
+          ACTUAL_FP="$(ssh-keygen -lf "$RUNNER_TEMP/known_hosts" -E sha256 | awk '{print $2}' | sort -u)"
+          test "$ACTUAL_FP" = "SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8"
+
+      - name: Read-only MariaDB bind, interface, and firewall diagnostics
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e ssh -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            "root@$VPS_HOST" 'bash -s' <<'REMOTE'
+          set +e
+          echo "===== MARIADB STATUS / VERSION ====="
+          systemctl is-active mariadb || true
+          mariadb -Nse 'SELECT VERSION()' 2>/dev/null || true
+          mariadb -Nse "SHOW VARIABLES WHERE Variable_name IN ('bind_address','port','skip_networking')" 2>/dev/null || true
+          echo "===== INTERFACE ADDRESSES / ROUTES ====="
+          ip -br -4 addr show
+          ip -4 route
+          echo "===== PUBLIC EGRESS ADDRESS ====="
+          curl -4fsS --connect-timeout 5 --max-time 8 https://api.ipify.org 2>/dev/null || echo UNKNOWN
+          echo
+          echo "===== TCP 3306 LISTENER ====="
+          ss -lntp 2>/dev/null | grep ':3306' | sed -E 's/users:\(\(.*$/users:([redacted])/' || true
+          echo "===== UFW STATUS ====="
+          ufw status verbose 2>&1 || true
+          echo "===== IPTABLES INPUT POLICY / PORT RULES ====="
+          iptables -vnL INPUT --line-numbers 2>/dev/null | head -n 50 || true
+          echo "===== NFTABLES SERVICE / PORT RULES ====="
+          systemctl is-active nftables 2>/dev/null || true
+          nft -a list ruleset 2>/dev/null | grep -B 3 -A 4 -E 'hook input|tcp dport 3306|3306.*(accept|drop|reject)' | head -n 100 || true
+          echo "===== DB CREDENTIAL FILE PRESENCE (NO VALUES) ====="
+          for f in /etc/fivem-test/qbox-db.env /etc/fivem-test/txadmin-db-defaults.env; do
+            if test -s "$f"; then echo "$(basename "$f")=PRESENT"; else echo "$(basename "$f")=ABSENT"; fi
+          done
+          echo "READ_ONLY_DIAGNOSTICS=COMPLETE"
+          REMOTE
