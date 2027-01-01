@@ -32,9 +32,9 @@ jobs:
           assert descriptor["EngineAssociation"] == "5.8"
           assert any(m["Name"] == "AutoEmpire" for m in descriptor["Modules"])
           required = [
+              "Source/AutoEmpire.Target.cs",
+              "Source/AutoEmpireEditor.Target.cs",
               "Source/AutoEmpire/AutoEmpire.Build.cs",
-              "Source/AutoEmpire/AutoEmpire.Target.cs",
-              "Source/AutoEmpire/AutoEmpireEditor.Target.cs",
               "Source/AutoEmpire/Public/AEGameInstance.h",
               "Source/AutoEmpire/Private/AEGameInstance.cpp",
               "Config/DefaultEngine.ini",
@@ -48,3 +48,5 @@ jobs:
           PY
       - name: Check Python tooling syntax
         run: python3 -m py_compile Unreal/AutoEmpire/Tools/prepare_glb_sources.py Unreal/AutoEmpire/Tools/CreatePrototypeMap.py
+      - name: Reassemble and validate archived GLB assets
+        run: python3 Unreal/AutoEmpire/Tools/prepare_glb_sources.py --output "$RUNNER_TEMP/auto-empire-glb"
