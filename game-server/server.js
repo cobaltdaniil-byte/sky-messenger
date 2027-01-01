@@ -754,6 +754,7 @@ function normalizeServiceAssignments(save, now = Date.now()) {
 
   for (const car of cars.filter(item => item.businessStatus === 'service-queue')) {
     if (car.serviceBaySlot !== undefined) { delete car.serviceBaySlot; changed = true; }
+    if (car.serviceQueueOriginSlot !== undefined) { delete car.serviceQueueOriginSlot; changed = true; }
     waiting.push(car);
   }
 
@@ -791,6 +792,7 @@ function normalizeServiceAssignments(save, now = Date.now()) {
       car.businessStatus = 'service-queue';
       car.serviceQueueEnteredAt = Number(car.serviceQueueEnteredAt) || now;
       car.serviceCompleteAt = 0;
+      if (car.serviceQueueOriginSlot !== undefined) delete car.serviceQueueOriginSlot;
       if (car.serviceStartedAt !== undefined) delete car.serviceStartedAt;
       if (car.serviceWaitingForBudget !== undefined) delete car.serviceWaitingForBudget;
       car.serviceArrivalAt = 0;
