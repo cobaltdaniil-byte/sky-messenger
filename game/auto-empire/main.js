@@ -709,8 +709,6 @@ for(const [index,hall] of marketHalls.entries()){
   }
   marketBuildings.push(building);
 }
-const busStop=new THREE.Group();busStop.position.set(-23,0,-10.7);scene.add(busStop);
-mountAsset('bus-stop.glb',busStop,{width:6.4,depth:3.3,rotationY:Math.PI/2});
 const junk=new THREE.Group();junk.position.set(0,0,130);scene.add(junk);
 mountAsset('scrapyard.glb',junk,{width:30,depth:25,rotationY:0});
 sign(junk,'ПРИЁМКА АВТО · ТОРГИ',0,4.7,-8.4,12,.9,'#172326','#e5f1c8');
@@ -733,134 +731,6 @@ function streetlight(x,z){
 }
 for(let x=-142;x<=142;x+=24){streetlight(x,-12.1);streetlight(x,12.1);}
 
-function makeCityBus(color=0x3e7180,route='7'){
-  const bus=new THREE.Group();
-  const bodyMat=mat(color,.48,.12),lowerMat=mat(0x26343b,.72,.28),rubber=mat(0x171b1e,1),rim=mat(0x9ca8a7,.36,.72);
-  const windowMat=new THREE.MeshPhysicalMaterial({color:0x172b33,roughness:.16,metalness:.18,transparent:true,opacity:.94});
-  box(bus,0,1.88,0,12,2.95,2.5,bodyMat);
-  box(bus,0,.57,0,11.6,.48,2.42,lowerMat);
-  box(bus,0,3.36,0,11.45,.18,2.34,materials.dark);
-  for(const side of [-1,1]){
-    box(bus,0,2.42,side*1.263,10.75,1.23,.055,windowMat,{cast:false});
-    for(let x=-4.65;x<=4.2;x+=1.55){
-      box(bus,x,2.42,side*1.31,.075,1.28,.08,materials.white,{cast:false});
-    }
-    for(const x of [-2.7,1.05]){
-      box(bus,x,1.8,side*1.32,1.0,2.15,.09,materials.roof);
-      box(bus,x,2.38,side*1.385,.78,1.03,.055,windowMat,{cast:false});
-      box(bus,x,1.32,side*1.385,.78,.62,.055,windowMat,{cast:false});
-    }
-    box(bus,0,.92,side*1.27,11.3,.12,.08,materials.white,{cast:false});
-  }
-  box(bus,6.015,2.42,0,.06,1.36,2.08,windowMat,{cast:false});
-  box(bus,6.06,.94,-.83,.07,.35,.52,materials.white,{cast:false});
-  box(bus,6.06,.94,.83,.07,.35,.52,materials.white,{cast:false});
-  box(bus,6.065,2.95,0,.08,.32,1.35,materials.dark);
-  box(bus,6.12,2.96,0,.05,.18,1.08,labelTexture('МАРШРУТ '+route,'#152126','#f0d47a'),{cast:false});
-  box(bus,-6.02,1.75,0,.06,1.9,2.12,windowMat,{cast:false});
-  const wheelPivots=[];
-  for(const x of [-4.6,-1.65,3.9]){
-    for(const side of [-1,1]){
-      const pivot=new THREE.Group();
-      pivot.position.set(x,.55,side*1.19);
-      // The axle runs across the bus width (Z). Rotate the tyre's local Y axle onto Z.
-      pivot.rotation.x=Math.PI/2;
-      bus.add(pivot);
-      const wheel=new THREE.Mesh(new THREE.CylinderGeometry(.53,.53,.28,28),rubber);
-      wheel.castShadow=true;pivot.add(wheel);
-      const hub=new THREE.Mesh(new THREE.CylinderGeometry(.27,.27,.305,24),rim);
-      hub.position.y=side*.16;hub.castShadow=true;pivot.add(hub);
-      const cap=new THREE.Mesh(new THREE.CylinderGeometry(.11,.11,.32,16),materials.dark);
-      cap.position.y=side*.17;pivot.add(cap);
-      wheelPivots.push(pivot);
-    }
-  }
-  bus.userData.wheelPivots=wheelPivots;
-  for(const side of [-1,1]){
-    const mirror=box(bus,5.35,2.85,side*1.48,.48,.12,.12,materials.dark);
-    mirror.rotation.y=side*.16;
-    box(bus,5.23,2.62,side*1.34,.08,.46,.08,materials.dark);
-  }
-  for(const x of [-3.5,0,3.3])box(bus,x,3.52,0,1.1,.16,.72,materials.roof);
-  bus.userData.length=12;bus.userData.wheels=bus.userData.wheels||[];
-  return bus;
-}
-// The avenue is split into two one-way lanes: negative Z lane travels east,
-// positive Z lane travels west. Bus footprints are checked against moving cars.
-const CITY_LANES=[{z:-3.55,direction:1},{z:3.55,direction:-1}];
-const cityBuses=[
-  {mesh:makeCityBus(0x3d7181,'7'),direction:1,cruiseSpeed:5.2,speed:5.2,z:CITY_LANES[0].z,x:-150,yielding:false},
-  {mesh:makeCityBus(0x536e8b,'12'),direction:-1,cruiseSpeed:4.7,speed:4.7,z:CITY_LANES[1].z,x:150,yielding:false}
-];
-for(const item of cityBuses){
-  scene.add(item.mesh);
-  item.mesh.position.set(item.x,0,item.z);
-  if(item.direction<0)item.mesh.rotation.y=Math.PI;
-}
-function busStaffConflict(item,lookAhead=4.8){
-  const busVx=item.direction*item.speed;
-  for(const route of staffVehicleRoutes.values()){
-    const vehicle=route.vehicle;
-    const target=route.points[route.segment];
-    if(!target)continue;
-    const dx=target.x-vehicle.position.x,dz=target.z-vehicle.position.z;
-    const distance=Math.hypot(dx,dz);
-    if(distance<.05)continue;
-    const vx=dx/distance*route.speed,vz=dz/distance*route.speed;
-    const rx=vehicle.position.x-item.x,rz=vehicle.position.z-item.z;
-    const rvx=vx-busVx,rvz=vz;
-    const denom=rvx*rvx+rvz*rvz;
-    const time=denom>.01?clamp(-(rx*rvx+rz*rvz)/denom,0,lookAhead):0;
-    const futureX=rx+rvx*time,futureZ=rz+rvz*time;
-    if(Math.abs(futureX)<8.7&&Math.abs(futureZ)<2.9)return true;
-  }
-  return false;
-}
-
-function busPlayerConflict(item,car,lookAhead=4.2){
-  if(!car||!state.inVehicle||car!==state.currentVehicle)return false;
-  const speed=Number(car.userData.speed)||0;
-  if(Math.abs(speed)<.12)return false;
-  const busVx=item.direction*item.speed;
-  const carVx=-Math.sin(car.rotation.y)*speed;
-  const carVz=-Math.cos(car.rotation.y)*speed;
-  const rx=car.position.x-item.x;
-  const rz=car.position.z-item.z;
-  const rvx=carVx-busVx;
-  const rvz=carVz;
-  const denom=rvx*rvx+rvz*rvz;
-  const time=denom>.01?clamp(-(rx*rvx+rz*rvz)/denom,0,lookAhead):0;
-  const dx=rx+rvx*time;
-  const dz=rz+rvz*time;
-  const halfLength=6.2+(Number(car.userData.length)||5.6)*.5+.7;
-  const halfWidth=1.28+(Number(car.userData.width)||2.2)*.5+.55;
-  return Math.abs(dx)<halfLength&&Math.abs(dz)<halfWidth;
-}
-function updateCityTraffic(dt){
-  for(const item of cityBuses){
-    const playerCar=state.inVehicle?state.currentVehicle:null;
-    item.yielding=busPlayerConflict(item,playerCar,4.2)||busStaffConflict(item,4.8);
-    const targetSpeed=item.yielding?0:item.cruiseSpeed;
-    const braking=item.yielding?6.8:1.6;
-    item.speed=THREE.MathUtils.damp(item.speed,targetSpeed,braking,dt);
-    if(item.speed<.045)item.speed=0;
-    item.x+=item.direction*item.speed*dt;
-    if(item.direction>0&&item.x>158)item.x=-158;
-    if(item.direction<0&&item.x<-158)item.x=158;
-    item.mesh.position.x=item.x;
-    item.mesh.userData.wheelPivots.forEach(w=>w.rotateY(-item.speed*dt/(.53)));
-  }
-}
-function playerCarHitsCityBus(car,x,z){
-  if(!car)return false;
-  const halfLength=(Number(car.userData.length)||5.6)*.5+6.0;
-  const halfWidth=(Number(car.userData.width)||2.2)*.5+1.25;
-  return cityBuses.some(bus=>{
-    const dx=x-bus.x,dz=z-bus.z;
-    // Bus runs along the X axis, so its long and short collision dimensions differ.
-    return Math.abs(dx)<halfLength&&Math.abs(dz)<halfWidth;
-  });
-}
 function dealershipGrowth(level){
   const n=Math.max(1,Math.min(100,Math.floor(Number(level)||1)));
   return {x:1+(n-1)*.01,y:1+(n-1)*.0065,z:1+(n-1)*.012};
@@ -1465,20 +1335,7 @@ function anyVehicleBlocks(candidate,excludeId=null,excludeVehicle=null){
 }
 function staffVehiclePathBlocked(id,vehicle,x,z,yaw){
   const candidate=vehicleObb(vehicle,x,z,yaw);
-  if(anyVehicleBlocks(candidate,id,vehicle))return true;
-  for(const bus of cityBuses||[]){
-    if(!bus?.mesh)continue;
-    const busBox={
-      x:bus.mesh.position.x,z:bus.mesh.position.z,
-      yaw:Math.PI/2,
-      halfWidth:1.55,
-      halfLength:6.25,
-      rightX:0,rightZ:-1,
-      forwardX:-1,forwardZ:0
-    };
-    if(vehicleObbsOverlap(candidate,busBox))return true;
-  }
-  return false;
+  return anyVehicleBlocks(candidate,id,vehicle);
 }
 function nextStaffRouteId(){
   const first=staffVehicleRoutes.keys().next();
@@ -1933,7 +1790,6 @@ for(const [index,hall] of marketHalls.entries())marker('market',hall.x,87,'Ав�
 marker('auction',153,87,'Автомобильный аукцион',0x8bc4e0);
 for(const site of serviceSites)marker('workshop',site.bay.x,site.bay.z,'Автосервис · '+site.slot,0xf2a76e,site.slot);
 marker('junkyard',4.5,115,'Приёмщик Борис · торги за авто',0xf2a76e);
-marker('bus',-23,-6.5,'Автобусная остановка',0x8bc4e0);
 for(const layout of dealershipLayouts){
   marker('laptop',layout.x+2,layout.spawnZ,'Ноутбук · салон №'+layout.slot,0xc8ed78,layout.slot);
   marker('customer',layout.x+7,layout.spawnZ,'Покупатель',0xf2a76e,layout.slot);
@@ -2776,11 +2632,6 @@ function openGarage(){
     button.onclick=()=>activateOwnedCar(button.dataset.activateCar,m.close);
   });
 }
-function openBus(){
-  const m=modal('Автобусная остановка','Городской маршрут № 7 идёт по главному проспекту до авторынка. Автобусы курсируют по улице постоянно.', '<div class="game-card"><h3>Маршрут № 7 · Проспект — Авторынок</h3><div class="muted">Стоимость проезда: 250 ₽ · Автобусы движутся по выделенным полосам в обе стороны.</div><div class="price">250 ₽</div></div>');
-  const b=document.createElement('button');b.className='btn';b.textContent='Доехать до авторынка';m.panel.querySelector('.modal-actions').appendChild(b);
-  b.onclick=()=>{if(state.cash<250){showToast('Не хватает на проезд');return;}state.cash-=250;player.position.set(-108,.1,99);m.close();save();updateHud();showToast('Ты приехал к авторынку.');};
-}
 const customer=createHumanoidRig(4);scene.add(customer);customer.visible=!!state.customerReady;
 customer.position.set(dealershipLayouts[0].x+7,.1,dealershipLayouts[0].spawnZ);
 const scrapyardKeeper=createHumanoidRig(5,'Борис · приёмщик',true);scene.add(scrapyardKeeper);
@@ -2926,7 +2777,6 @@ function interact(type,markerData=null){
   if(type==='workshop')openWorkshop();
   if(type==='laptop')openLaptop();
   if(type==='junkyard')openJunkyard();
-  if(type==='bus')openBus();
   if(type==='customer')openCustomer();
 }
 
@@ -3057,7 +2907,6 @@ function moveCar(dt){
   const nx=car.position.x+vx,nz=car.position.z+vz;
   let blocked=Math.abs(nx)>310||Math.abs(nz)>270;
   for(const o of obstacles){if(nx>o.x-o.w/2-1.2&&nx<o.x+o.w/2+1.2&&nz>o.z-o.d/2-1.2&&nz<o.z+o.d/2+1.2)blocked=true;}
-  if(playerCarHitsCityBus(car,nx,nz)){blocked=true;}
   if(anyVehicleBlocks(vehicleObb(car,nx,nz,car.rotation.y),null,car))blocked=true;
   if(blocked){speed*=-.22;state.carCondition=Math.max(15,state.carCondition-.12);}
   else{car.position.x=nx;car.position.z=nz;}
@@ -3155,7 +3004,6 @@ function animate(){
     if(nearby){promptEl.classList.remove('hidden');promptText.textContent=nearby.label;}else promptEl.classList.add('hidden');
   }else{promptEl.classList.add('hidden');}
   updateCamera(dt);
-  updateCityTraffic(dt);
   updatePedestrianTraffic(dt);
   updateMarketVisibility(dt);
   updateStaffVehicleAnimations(dt);
