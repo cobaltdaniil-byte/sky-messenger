@@ -26,6 +26,39 @@ jobs:
           ACTUAL_FP="$(ssh-keygen -lf "$RUNNER_TEMP/vps_known_hosts" -E sha256 | awk '{print $2}' | sort -u)"
           test "$ACTUAL_FP" = "SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8"
           echo "Known VDS host verified; credential hidden."
+      - name: Identify the exact FiveM and txAdmin installation boundaries
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e ssh -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            "root@$VPS_HOST" 'bash -s' <<'REMOTE'
+          set +e
+          echo "===== FIVEM ROOT SIZE AND TOP-LEVEL ====="
+          du -sh /opt/fivem-test 2>/dev/null || true
+          find /opt/fivem-test -maxdepth 2 -mindepth 1 -printf '%y %p\n' 2>/dev/null | head -120
+          echo "===== SERVICE BOUNDARIES (NO EXEC ARGS OR TOKENS) ====="
+          systemctl show fivem-test-txadmin.service -p LoadState -p ActiveState -p UnitFileState -p FragmentPath -p User -p Group -p WorkingDirectory -p EnvironmentFiles --no-pager
+          echo "===== SERVICE FILE PATH ====="
+          systemctl show fivem-test-txadmin.service -p FragmentPath --value
+          echo "===== FIVEM SERVICE DATA FILES (NAMES/SIZES ONLY) ====="
+          find /opt/fivem-test -maxdepth 4 -type f -printf '%s %p\n' 2>/dev/null | sort -nr | head -100
+          echo "===== TXADMIN RELATED DATA DIRECTORIES ====="
+          for root in /root /home /var/lib /opt /srv; do
+            [ -d "$root" ] || continue
+            find "$root" -maxdepth 4 -type d \( -iname '*txadmin*' -o -iname '*xpanel*' -o -iname '*fivem*' \) -print 2>/dev/null | head -100
+          done
+          echo "===== NGINX ROUTING REFERENCES ONLY ====="
+          nginx -T 2>/dev/null | grep -Ein -B2 -A3 'xpanel|txadmin|fivem|gta.?5|40120' | sed -E 's/(token|password|secret)([^; ]*)[ ]+[^;]*/\1\2 [REDACTED]/Ig' | head -160 || true
+          echo "===== FIVEM RELATED UNIT FILES ====="
+          find /etc/systemd/system /lib/systemd/system -maxdepth 2 -type f -iname '*fivem*' -print 2>/dev/null
+          echo "===== END BOUNDARY CHECK ====="
+          REMOTE
       - name: Read-only hardware, service and old-game inventory
         shell: bash
         run: |
