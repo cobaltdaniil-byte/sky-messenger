@@ -1,0 +1,67 @@
+name: Test FiveM release download from VDS
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/test-fivem-release-download.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-fivem-release-download
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      VPS_HOST: "194.147.114.241"
+      VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT || '22' }}
+      VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+    steps:
+      - name: Validate credentials and install SSH client
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test -n "${VPS_ROOT_PASSWORD:-}"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+
+      - name: Verify pinned VDS host fingerprint
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$RUNNER_TEMP/known_hosts"
+          ACTUAL_FP="$(ssh-keygen -lf "$RUNNER_TEMP/known_hosts" -E sha256 | awk '{print $2}' | sort -u)"
+          test "$ACTUAL_FP" = "SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8"
+
+      - name: Test release download on VDS without modifying services
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e ssh -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            "root@$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          echo "===== DISK SPACE ====="
+          df -h /opt
+          echo "===== RELEASE ASSET DOWNLOAD ====="
+          TMP_FILE="$(mktemp /tmp/ox_inventory.XXXXXX.zip)"
+          trap 'rm -f "$TMP_FILE"' EXIT
+          curl -4 -fL --retry 4 --retry-all-errors --connect-timeout 20 --max-time 900 \
+            --output "$TMP_FILE" \
+            --write-out 'http=%{http_code} bytes=%{size_download} time=%{time_total}s remote=%{remote_ip}\n' \
+            'https://github.com/Samuels-Development/ox_inventory/releases/download/v2.45.0/ox_inventory.zip'
+          echo "===== INTEGRITY ====="
+          file "$TMP_FILE"
+          sha256sum "$TMP_FILE"
+          echo "VDS_RELEASE_FETCH=SUCCESS"
+          REMOTE
