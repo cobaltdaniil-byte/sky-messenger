@@ -1,0 +1,61 @@
+name: Fix FiveM release proxy header buffers
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/patch-fivem-nginx-buffer.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    env:
+      VPS_HOST: "194.147.114.241"
+      VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT || '22' }}
+      VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+    steps:
+      - name: Install SSH helper
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+      - name: Verify host, patch relay buffers, and validate proxy archive
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          for n in 1 2 3; do
+            ssh-keyscan -T 8 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$RUNNER_TEMP/known_hosts" || true
+            fp="$(ssh-keygen -lf "$RUNNER_TEMP/known_hosts" -E sha256 2>/dev/null | awk '{print $2}' | sort -u || true)"
+            [ "$fp" = "SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8" ] && break
+            sleep 2
+          done
+          test "$fp" = "SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8"
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e ssh -p "$VPS_SSH_PORT" -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" -o PreferredAuthentications=password -o PubkeyAuthentication=no -o ConnectTimeout=10 "root@$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("/etc/nginx/sites-available/fivem-txadmin-panel.conf")
+          text = p.read_text()
+          if "proxy_buffer_size 32k;" not in text:
+              needle = "proxy_set_header Host github.com;\n"
+              if text.count(needle) != 1:
+                  raise SystemExit("Expected one GitHub proxy host header; refusing unsafe buffer patch")
+              insert = needle + "                  proxy_buffer_size 32k;\n                  proxy_buffers 8 32k;\n                  proxy_busy_buffers_size 64k;\n"
+              p.write_text(text.replace(needle, insert, 1))
+          PY
+          nginx -t
+          systemctl reload nginx
+          echo "===== TEST RELEASE THROUGH HTTPS RELAY ====="
+          curl -4 -fL --retry 3 --retry-all-errors --connect-timeout 20 --max-time 180 \
+            -o /tmp/ox_inventory.relay-test.zip \
+            --write-out 'http=%{http_code} bytes=%{size_download} time=%{time_total}s remote=%{remote_ip}\n' \
+            "https://panel.cobaltinc.ru/_fivem_github/Samuels-Development/ox_inventory/releases/download/v2.45.0/ox_inventory.zip"
+          file /tmp/ox_inventory.relay-test.zip
+          sha256sum /tmp/ox_inventory.relay-test.zip
+          test "$(sha256sum /tmp/ox_inventory.relay-test.zip | awk '{print $1}')" = "c34ba4f1714659e0ddd606abc743ef884b5789c451fde8d25ec44d5f6b492c42"
+          rm -f /tmp/ox_inventory.relay-test.zip
+          echo "FIVEM_GITHUB_RELEASE_PROXY=SUCCESS"
+          REMOTE
