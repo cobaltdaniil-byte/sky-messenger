@@ -1,14 +1,15 @@
-# Byteland-safe Qbox Stable variant.
-# Based on the official Qbox Stable recipe.
+# Byteland RP Qbox base.
+# Based on the official Qbox Stable recipe, with essential Qbox RP resources added.
 # Optional Scully emote menu omitted after repeated upstream archive timeouts.
 # Release ZIPs use the verified panel.cobaltinc.ru GitHub relay.
-# qbx_properties is pinned to a specific upstream commit; its current docs say no manual SQL import is needed.
+# qbx_properties is pinned; official upstream docs say no manual SQL import is needed.
+# Vehicle shop and vehicle sales SQL run after qbx_vehicles creates player_vehicles.
 $engine: 3
 $onesync: on
 name: Qbox Stable
 version: 1.0.0
 author: The Community
-description: Uses the released version of most resources. Recommended for those who want a working server out of the box. However, some popular resources are missing, such as the vehicle shop, the police job and the city hall.
+description: Qbox Stable foundation with essential police, city hall, mechanic, vehicle dealership and vehicle sales resources. Release ZIPs are delivered through the verified VDS relay.
 
 tasks:
   #  Download Base Files
@@ -152,6 +153,20 @@ tasks:
     file: ./resources/[qbx]/qbx_vehicles/vehicles.sql
 
   - action: download_github
+    dest: ./resources/[qbx]/qbx_vehicleshop
+    ref: b2e4a9ce808800385150a59501ffe46795975cf7
+    src: https://github.com/Qbox-project/qbx_vehicleshop
+  - action: query_database
+    file: ./resources/[qbx]/qbx_vehicleshop/vehshop.sql
+
+  - action: download_github
+    dest: ./resources/[qbx]/qbx_vehiclesales
+    ref: 13b99587a6fd34eaa8c5c72681556d6410aff1e8
+    src: https://github.com/Qbox-project/qbx_vehiclesales
+  - action: query_database
+    file: ./resources/[qbx]/qbx_vehiclesales/qbx_vehiclesales.sql
+
+  - action: download_github
     dest: ./resources/[qbx]/qbx_idcard
     ref: main
     src: https://github.com/Qbox-project/qbx_idcard
@@ -272,12 +287,27 @@ tasks:
     ref: main
     src: https://github.com/qbox-project/qbx_medical
 
+  - action: download_github
+    dest: ./resources/[qbx]/qbx_police
+    ref: efe8c5a52c8e8ebce1ab77d6ee2518c06d5c79d5
+    src: https://github.com/Qbox-project/qbx_police
+
   - action: download_file
     path: ./tmp/qbx_spawn.zip
     url: https://panel.cobaltinc.ru/_fivem_github/qbox-project/qbx_spawn/releases/latest/download/qbx_spawn.zip
   - action: unzip
     dest: ./resources/[qbx]
     src: ./tmp/qbx_spawn.zip
+
+  - action: download_github
+    dest: ./resources/[qbx]/qbx_cityhall
+    ref: 069a5533d2cb34bd06cd0443186386da74e308d5
+    src: https://github.com/Qbox-project/qbx_cityhall
+
+  - action: download_github
+    dest: ./resources/[qbx]/qbx_mechanicjob
+    ref: 791cdbf2aa58648915647e35483b74a97984423d
+    src: https://github.com/Qbox-project/qbx_mechanicjob
 
   - action: download_file
     path: ./tmp/qbx_customs.zip
