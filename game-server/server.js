@@ -1675,10 +1675,10 @@ async function handleHttp(req, res) {
         addStaffLog(user.save,'service-arrival',car.model+' заехал на подъёмник №'+(lift+1)+'. Начался 30-секундный ремонт.',0,0);
       }else{
         delete car.serviceBaySlot;
-        let queue=readServiceSlot(car.serviceQueueSlot,8);
+        let queue=readServiceSlot(car.serviceQueueSlot,10);
         const queueTaken=queue!==null&&user.save.ownedCars.some(other=>other!==car&&other.staffManaged&&
           ['to-service','service-queue'].includes(other.businessStatus)&&
-          readServiceSlot(other.serviceQueueSlot,8)===queue);
+          readServiceSlot(other.serviceQueueSlot,10)===queue);
         if(queue===null||queueTaken)queue=nextServiceQueueSlot(user.save);
         if(queue===null){
           delete car.serviceQueueSlot;
