@@ -319,7 +319,7 @@ tasks:
   # OX
   - action: download_file
     path: ./tmp/ox_lib.zip
-    url: https://panel.cobaltinc.ru/_fivem_github/overextended/ox/releases/download/v3.43.2/ox_lib.zip
+    url: https://panel.cobaltinc.ru/_fivem_github/overextended/ox/releases/download/v3.36.4/ox_lib.zip
   - action: unzip
     dest: ./resources/[ox]
     src: ./tmp/ox_lib.zip
