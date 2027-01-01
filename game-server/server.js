@@ -659,7 +659,7 @@ function nextServiceQueueSlot(save) {
 function nextFreeServiceLift(save) {
   const count = Math.max(1,Math.min(10,Number(save.serviceLiftCount)||1));
   const used = new Set((Array.isArray(save.ownedCars) ? save.ownedCars : [])
-    .filter(car => car.staffManaged && ['to-service','moving-to-lift','in-service'].includes(car.businessStatus))
+    .filter(car => car.staffManaged && ['to-service','moving-to-lift','in-service','returning-to-showroom'].includes(car.businessStatus))
     .map(car => readServiceSlot(car.serviceBaySlot, count)).filter(slot => slot !== null));
   for (let slot=0;slot<count;slot++) if (!used.has(slot)) return slot;
   return null;
@@ -674,9 +674,10 @@ function promoteServiceQueue(save,now) {
       .sort((a,b)=>(Number(a.serviceQueueEnteredAt)||0)-(Number(b.serviceQueueEnteredAt)||0))[0];
     if(!queued)break;
     queued.businessStatus='moving-to-lift';
+    queued.serviceQueueOriginSlot=readServiceSlot(queued.serviceQueueSlot,10)??0;
     queued.serviceBaySlot=freeLift;
     delete queued.serviceQueueSlot;
-    queued.serviceArrivalAt=now+18000;
+    queued.serviceArrivalAt=now+2500;
     addStaffLog(save,'service-queue',queued.model+' дождался свободного подъёмника. Выезжает из очереди к подъёмнику №'+(freeLift+1)+'.',0,0);
     changed=true;
   }
@@ -685,7 +686,7 @@ function promoteServiceQueue(save,now) {
 function normalizeServiceAssignments(save, now = Date.now()) {
   const cars = (Array.isArray(save.ownedCars) ? save.ownedCars : [])
     .filter(car => car && car.staffManaged === true);
-  const activeStatuses = new Set(['to-service', 'service-queue', 'moving-to-lift', 'in-service']);
+  const activeStatuses = new Set(['to-service', 'service-queue', 'moving-to-lift', 'in-service', 'returning-to-showroom']);
   const liftCount = Math.max(1, Math.min(10, Number(save.serviceLiftCount) || 1));
   const usedLifts = new Set();
   const waiting = [];
@@ -980,7 +981,7 @@ function processStaffOperationsForUser(user) {
 
   // Assign a service lift if one is free; otherwise send the car to a
   // numbered physical waiting bay. A full queue leaves it at the dealership.
-  if(enabled('service')&&due('service',Math.max(12000,35000-teamCounts.service*5500))){
+  if(enabled('service')&&due('service',Math.max(2500,17000-teamCounts.service*1450))){
     const target=save.ownedCars.find(car=>car.staffManaged&&car.businessStatus==='needs-repair');
     if(target){
       const freeLift=nextFreeServiceLift(save);
@@ -990,7 +991,7 @@ function processStaffOperationsForUser(user) {
         target.serviceSlot=Number(user.dealershipSlot)||1;
         if(freeLift!==null){target.serviceBaySlot=freeLift;delete target.serviceQueueSlot;}
         else{delete target.serviceBaySlot;target.serviceQueueSlot=queueSlot;}
-        target.serviceArrivalAt=staffRouteArrivalAt(save,now);
+        target.serviceArrivalAt=now+2500;
         target.serviceFallbackAt=target.serviceArrivalAt+480000;
         target.serviceCompleteAt=0;
         target.serviceWorkDuration=SERVICE_REPAIR_DURATION_MS;
@@ -1025,13 +1026,14 @@ function processStaffOperationsForUser(user) {
       repairTarget.engineCondition=Math.min(100,quality+2);
       repairTarget.bodyCondition=Math.max(90,quality-1);
       repairTarget.businessStatus='returning-to-showroom';
+      repairTarget.returnFromServiceBaySlot=repairTarget.serviceBaySlot;
       repairTarget.serviceCompleteAt=0;
       delete repairTarget.serviceStartedAt;
       delete repairTarget.serviceWaitingForBudget;
       repairTarget.returnAt=staffRouteArrivalAt(save,now);
       repairTarget.returnFallbackAt=repairTarget.returnAt+480000;
-      delete repairTarget.serviceBaySlot;
       delete repairTarget.serviceQueueSlot;
+      delete repairTarget.serviceQueueOriginSlot;
       repairTarget.repairedAt=new Date(now).toISOString();
       grantStaffXp(save,'service',24);
       grantStaffXp(save,'finance',10);
@@ -1670,6 +1672,7 @@ async function handleHttp(req, res) {
       if(lift!==null&&!liftTaken){
         car.serviceBaySlot=lift;
         delete car.serviceQueueSlot;
+        delete car.serviceQueueOriginSlot;
         car.businessStatus='in-service';
         startServiceRepair(car,now);
         addStaffLog(user.save,'service-arrival',car.model+' заехал на подъёмник №'+(lift+1)+'. Начался 30-секундный ремонт.',0,0);
@@ -1703,6 +1706,7 @@ async function handleHttp(req, res) {
         readServiceSlot(other.serviceBaySlot,liftCount)===lift);
       if(liftTaken){
         delete car.serviceBaySlot;
+        delete car.serviceQueueOriginSlot;
         const queue=nextServiceQueueSlot(user.save);
         if(queue===null){
           delete car.serviceQueueSlot;
@@ -1718,6 +1722,7 @@ async function handleHttp(req, res) {
       }else{
         car.serviceBaySlot=lift;
         delete car.serviceQueueSlot;
+        delete car.serviceQueueOriginSlot;
         car.businessStatus='in-service';
         car.serviceArrivalAt=0;
         car.serviceFallbackAt=0;
@@ -1728,6 +1733,8 @@ async function handleHttp(req, res) {
       car.businessStatus = 'ready-for-sale';
       delete car.serviceBaySlot;
       delete car.serviceQueueSlot;
+      delete car.serviceQueueOriginSlot;
+      delete car.returnFromServiceBaySlot;
       car.returnAt = 0;
       car.returnFallbackAt = 0;
       car.readyAt = now;

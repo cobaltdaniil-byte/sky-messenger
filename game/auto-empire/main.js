@@ -1217,7 +1217,7 @@ function staffServiceBay(car,layout){
   return serviceLiftWorld(site,slot);
 }
 function staffServiceQueuePosition(car,layout){
-  const slot=serviceSlotIndex(car.serviceQueueSlot,10)??0;
+  const slot=serviceSlotIndex(car.serviceQueueSlot,10)??serviceSlotIndex(car.serviceQueueOriginSlot,10)??0;
   return serviceQueueWorld(staffServiceSite(layout),slot);
 }
 function refreshServiceFacilityVisuals(){
@@ -1285,21 +1285,39 @@ function startStaffServiceRoute(id,vehicle,car,layout){
 function startStaffLiftRoute(id,vehicle,car,layout){
   const from={x:vehicle.position.x,z:vehicle.position.z};
   const target=staffServiceBay(car,layout);
-  const site=staffServiceSite(layout),laneZ=site.bay.z-site.side*7;
-  startStaffVehicleRoute(id,vehicle,[from,{x:from.x,z:laneZ},{x:target.x,z:laneZ},target],
+  const site=staffServiceSite(layout);
+  const queueSlot=serviceSlotIndex(car.serviceQueueOriginSlot,10)??serviceSlotIndex(car.serviceQueueSlot,10)??0;
+  const queueRow=Math.floor(queueSlot/5);
+  const targetRow=Math.floor((serviceSlotIndex(car.serviceBaySlot,10)??0)/5);
+  const outside=site.x<0?-1:1;
+  const serviceBypassX=site.x+outside*52;
+  const queueLaneZ=queueRow===0?site.bay.z-site.side*3.5:site.z+site.side*19;
+  const liftLaneZ=targetRow===0?site.bay.z-site.side*3.5:site.z+site.side*19;
+  startStaffVehicleRoute(id,vehicle,[from,{x:from.x,z:queueLaneZ},{x:serviceBypassX,z:queueLaneZ},
+    {x:serviceBypassX,z:liftLaneZ},{x:target.x,z:liftLaneZ},target],
     Number(car.serviceArrivalAt)||0,'moving-to-lift',{finalYaw:layout.side==='north'?Math.PI:0});
 }
 function startStaffReturnRoute(id,vehicle,car,layout){
   const target=staffVehicleParking(car,layout);
-  const service=staffServiceBay(car,layout);
+  const site=staffServiceSite(layout);
+  const liftSlot=serviceSlotIndex(car.returnFromServiceBaySlot,10)??serviceSlotIndex(car.serviceBaySlot,10)??0;
+  const row=Math.floor(liftSlot/5);
+  const service=serviceLiftWorld(site,liftSlot);
   const approach=staffRoadApproach(layout);
   const aisleZ=staffParkingAisleZ(car,layout);
   const bypassX=staffBypassX(layout);
-  startStaffVehicleRoute(id,vehicle,[service,approach,{x:bypassX,z:approach.z},{x:bypassX,z:aisleZ},{x:target.x,z:aisleZ},target],
+  const outside=site.x<0?-1:1;
+  const serviceBypassX=site.x+outside*52;
+  const serviceLaneZ=row===0?site.bay.z-site.side*3.5:site.z+site.side*19;
+  startStaffVehicleRoute(id,vehicle,[service,{x:service.x,z:serviceLaneZ},{x:serviceBypassX,z:serviceLaneZ},
+    {x:serviceBypassX,z:approach.z},approach,{x:bypassX,z:approach.z},{x:bypassX,z:aisleZ},
+    {x:target.x,z:aisleZ},target],
     Number(car.returnAt)||0,'returning-to-showroom',{finalYaw:layout.side==='north'?Math.PI:0});
 }
 function positionStaffVehicleAtService(vehicle,car,layout){
-  const bay=staffServiceBay(car,layout);
+  const site=staffServiceSite(layout);
+  const slot=serviceSlotIndex(car.serviceBaySlot,10)??serviceSlotIndex(car.returnFromServiceBaySlot,10)??0;
+  const bay=serviceLiftWorld(site,slot);
   vehicle.position.set(bay.x,.16,bay.z);
   vehicle.rotation.y=layout.side==='north'?Math.PI:0;
 }
@@ -1368,8 +1386,9 @@ function updateStaffVehicleAnimations(dt){
     route.started=true;
   }
   if(!route.speed){
+    const fastServiceRoute=route.expectedStatus==='to-service'||route.expectedStatus==='moving-to-lift';
     const remaining=route.arrivalAt>0?route.arrivalAt-Date.now():0;
-    const durationMs=clamp(remaining>0?remaining:18000,9000,45000);
+    const durationMs=clamp(remaining>0?remaining:(fastServiceRoute?2500:18000),fastServiceRoute?2200:9000,fastServiceRoute?6500:45000);
     route.speed=route.length/(durationMs/1000);
   }
   let distanceToMove=route.speed*dt;
@@ -1489,7 +1508,7 @@ function refreshStaffFleetDisplay(){
         if(previous===undefined)vehicle.position.set(parking.x,.16,parking.z);
         startStaffServiceRoute(id,vehicle,car,layout);
       }else if(status==='service-queue'){
-        if(previous===undefined)positionStaffVehicleInQueue(vehicle,car,layout);
+        positionStaffVehicleInQueue(vehicle,car,layout);
       }else if(status==='moving-to-lift'){
         if(previous===undefined)positionStaffVehicleInQueue(vehicle,car,layout);
         startStaffLiftRoute(id,vehicle,car,layout);
