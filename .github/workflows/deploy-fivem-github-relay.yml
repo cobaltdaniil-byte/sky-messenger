@@ -180,7 +180,7 @@ jobs:
           echo "===== REWRITE GITHUB URL HOSTS TO VDS RELAY ====="
           python3 - <<'PY'
           from pathlib import Path
-          import re, json
+          import json
           root = Path("/opt/fivem-asset-mirror")
           src = root / "qbox-starter-pack-0.1.19.original.yaml"
           dst = root / "qbox-starter-pack-0.1.19.yaml"
@@ -190,7 +190,11 @@ jobs:
           patched = patched.replace("https://raw.githubusercontent.com/", "https://panel.cobaltinc.ru/_fivem_raw/")
           if patched == original:
               raise SystemExit("No GitHub download URLs found; refusing to publish an unchanged recipe")
-          urls = re.findall(r'https://panel\\.cobaltinc\\.ru/_fivem_[^\\s"\\']+', patched)
+          urls = []
+          for token in patched.split():
+              token = token.strip("\"',")
+              if token.startswith("https://panel.cobaltinc.ru/_fivem_"):
+                  urls.append(token)
           manifest = {
               "source": "GLDNRMZ/qbox-starter-pack@0.1.19",
               "recipe": dst.name,
