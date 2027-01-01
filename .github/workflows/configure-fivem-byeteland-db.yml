@@ -1,0 +1,147 @@
+name: Configure isolated Qbox DB for Byteland FiveM
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/configure-fivem-byeteland-db.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: configure-fivem-byeteland-db
+  cancel-in-progress: false
+
+jobs:
+  configure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      VPS_HOST: "194.147.114.241"
+      VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT || '22' }}
+      VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+      QBOX_REMOTE_DB_PASSWORD: ${{ secrets.QBOX_REMOTE_DB_PASSWORD }}
+    steps:
+      - name: Validate credentials
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test -n "${VPS_ROOT_PASSWORD:-}" || {
+            echo "::error::VPS_ROOT_PASSWORD is unavailable."
+            exit 1
+          }
+          test -n "${QBOX_REMOTE_DB_PASSWORD:-}" || {
+            echo "::error::QBOX_REMOTE_DB_PASSWORD is unavailable."
+            exit 1
+          }
+          [[ "$QBOX_REMOTE_DB_PASSWORD" =~ ^[a-f0-9]{64}$ ]] || {
+            echo "::error::QBOX_REMOTE_DB_PASSWORD must be a 64-character lowercase hex value."
+            exit 1
+          }
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+
+      - name: Verify pinned VDS host fingerprint
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          ssh-keyscan -T 5 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$RUNNER_TEMP/known_hosts"
+          ACTUAL_FP="$(ssh-keygen -lf "$RUNNER_TEMP/known_hosts" -E sha256 | awk '{print $2}' | sort -u)"
+          test "$ACTUAL_FP" = "SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8"
+
+      - name: Configure remote-only MariaDB access from Byteland
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          {
+            printf '%s\n' "$QBOX_REMOTE_DB_PASSWORD"
+            cat <<'REMOTE'
+          set -Eeuo pipefail
+          DB_PASSWORD="${DB_PASSWORD:-}"
+          test -n "$DB_PASSWORD"
+          [[ "$DB_PASSWORD" =~ ^[a-f0-9]{64}$ ]]
+
+          VPS_PUBLIC_IP=194.147.114.241
+          BYTELAND_IP=92.118.11.70
+          DB_NAME=rppr_fivem
+          DB_USER=rppr_fivem
+          CRED_DIR=/etc/fivem-test
+          CRED_FILE=$CRED_DIR/rppr-fivem-db.env
+          DB_CONF=/etc/mysql/mariadb.conf.d/99-fivem-qbox-remote.cnf
+
+          echo "===== SAFETY / VERSION CHECKS ====="
+          systemctl is-active --quiet mariadb
+          DB_VERSION="$(mariadb -Nse 'SELECT VERSION()')"
+          printf '%s\n' "$DB_VERSION" | grep -qi 'MariaDB'
+          DB_NUM="$(printf '%s' "$DB_VERSION" | sed -E 's/^[^0-9]*([0-9]+\.[0-9]+).*/\1/')"
+          dpkg --compare-versions "$DB_NUM" ge 10.9
+          ip -o -4 addr show scope global | grep -q "inet $VPS_PUBLIC_IP/"
+          EGRESS_IP="$(curl -4fsS --connect-timeout 5 --max-time 8 https://api.ipify.org)"
+          test "$EGRESS_IP" = "$VPS_PUBLIC_IP"
+          ufw status verbose | grep -q '^Status: active'
+          ufw status verbose | grep -q '^Default: deny (incoming)'
+          echo "MARIADB_VERSION=$DB_VERSION"
+          echo "VDS_PUBLIC_IP_CHECK=OK"
+          echo "UFW_DEFAULT_DENY=OK"
+
+          echo "===== CREATE DATABASE AND RESTRICTED USERS ====="
+          install -d -o root -g root -m 0700 "$CRED_DIR"
+          mariadb <<SQL
+          CREATE DATABASE IF NOT EXISTS `rppr_fivem` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+          CREATE USER IF NOT EXISTS 'rppr_fivem'@'92.118.11.70' IDENTIFIED BY '$DB_PASSWORD';
+          ALTER USER 'rppr_fivem'@'92.118.11.70' IDENTIFIED BY '$DB_PASSWORD';
+          GRANT ALL PRIVILEGES ON `rppr_fivem`.* TO 'rppr_fivem'@'92.118.11.70';
+          CREATE USER IF NOT EXISTS 'rppr_fivem'@'127.0.0.1' IDENTIFIED BY '$DB_PASSWORD';
+          ALTER USER 'rppr_fivem'@'127.0.0.1' IDENTIFIED BY '$DB_PASSWORD';
+          GRANT ALL PRIVILEGES ON `rppr_fivem`.* TO 'rppr_fivem'@'127.0.0.1';
+          FLUSH PRIVILEGES;
+          SQL
+
+          CRED_TMP="$(mktemp "$CRED_DIR/.rppr-fivem-db.XXXXXX")"
+          printf 'DB_HOST=194.147.114.241\nDB_PORT=3306\nDB_NAME=rppr_fivem\nDB_USER=rppr_fivem\nDB_PASSWORD=%s\n' "$DB_PASSWORD" > "$CRED_TMP"
+          chown root:root "$CRED_TMP"
+          chmod 0600 "$CRED_TMP"
+          mv -f "$CRED_TMP" "$CRED_FILE"
+
+          echo "===== CONFIGURE IPV4 LISTENER ====="
+          cat > "$DB_CONF" <<'DBCONF'
+          [mysqld]
+          bind-address = 0.0.0.0
+          port = 3306
+          DBCONF
+          chmod 0644 "$DB_CONF"
+
+          echo "===== ALLOW ONLY BYTELAND GAME NODE THROUGH UFW ====="
+          if ! ufw status | grep -Eq '3306/tcp[[:space:]]+ALLOW IN[[:space:]]+92\.118\.11\.70'; then
+            ufw allow from "$BYTELAND_IP" to "$VPS_PUBLIC_IP" port 3306 proto tcp comment 'Byteland FiveM Qbox RPPR'
+          fi
+          ufw status | grep -Eq '3306/tcp[[:space:]]+ALLOW IN[[:space:]]+92\.118\.11\.70'
+
+          echo "===== RESTART / VERIFY MARIADB ====="
+          systemctl restart mariadb
+          systemctl is-active --quiet mariadb
+          ss -lntH | grep -Eq '0\.0\.0\.0:3306|194\.147\.114\.241:3306'
+          MYSQL_PWD="$DB_PASSWORD" mariadb --protocol=TCP -h 127.0.0.1 -P 3306 -u "$DB_USER" "$DB_NAME" -Nse 'SELECT DATABASE(), CURRENT_USER()' | grep -q 'rppr_fivem'
+          mariadb -Nse "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='rppr_fivem'" | grep -qx 'rppr_fivem'
+          test "$(stat -c '%a' "$CRED_FILE")" = "600"
+
+          echo "===== FINAL FIREWALL RULE ====="
+          ufw status numbered | grep '3306/tcp' || true
+          echo "QBOX_DATABASE=rppr_fivem"
+          echo "QBOX_DB_USER=rppr_fivem"
+          echo "QBOX_DB_HOST=194.147.114.241"
+          echo "QBOX_DB_PORT=3306"
+          echo "QBOX_DB_ALLOWED_SOURCE=92.118.11.70"
+          echo "QBOX_DB_CREDENTIALS=/etc/fivem-test/rppr-fivem-db.env (root-only 0600)"
+          echo "QBOX_REMOTE_DATABASE=READY"
+          unset DB_PASSWORD MYSQL_PWD
+          REMOTE
+          } | sshpass -e ssh -p "$VPS_SSH_PORT" \
+              -o StrictHostKeyChecking=yes \
+              -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" \
+              -o PreferredAuthentications=password \
+              -o PubkeyAuthentication=no \
+              -o ConnectTimeout=10 -o LogLevel=ERROR \
+              "root@$VPS_HOST" "bash -c 'IFS= read -r DB_PASSWORD; export DB_PASSWORD; exec bash -s'"
