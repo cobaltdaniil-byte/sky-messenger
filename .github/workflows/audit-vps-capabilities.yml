@@ -59,6 +59,39 @@ jobs:
           find /etc/systemd/system /lib/systemd/system -maxdepth 2 -type f -iname '*fivem*' -print 2>/dev/null
           echo "===== END BOUNDARY CHECK ====="
           REMOTE
+      - name: Inspect panel routing and database objects before removal
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e ssh -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps_known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            "root@$VPS_HOST" 'bash -s' <<'REMOTE'
+          set +e
+          echo "===== MANAGED NGINX PANEL CONFIG (SAFE DIRECTIVES ONLY) ====="
+          CONF=/etc/nginx/sites-enabled/fivem-txadmin-panel.conf
+          if [ -f "$CONF" ]; then
+            echo "CONFIG_EXISTS=yes"
+            readlink -f "$CONF"
+            grep -E '^# FIVEM_TXADMIN_MANAGED|^[[:space:]]*(listen|server_name|location|proxy_pass|ssl_certificate)[[:space:]]' "$CONF" || true
+          else echo "CONFIG_EXISTS=no"; fi
+          echo "===== FIVEM ENV FILE PATHS AND SIZE ONLY ====="
+          find /etc/fivem-test -maxdepth 2 -type f -printf '%s %p\n' 2>/dev/null || true
+          echo "===== FIVEM MARIADB DROP-IN CONTENT ====="
+          sed -n '1,80p' /etc/systemd/system/mariadb.service.d/fivem-test-memory.conf 2>/dev/null || true
+          echo "===== MARIADB SCHEMAS (NAMES ONLY) ====="
+          mariadb --batch --skip-column-names -e "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA ORDER BY SCHEMA_NAME" 2>/dev/null || true
+          echo "===== MARIADB GRANTS MAP (NO PASSWORDS) ====="
+          mariadb --batch --skip-column-names -e "SELECT Db, User, Host FROM mysql.db WHERE LOWER(User) LIKE '%five%' OR LOWER(Db) LIKE '%five%' OR LOWER(Db) LIKE '%qbox%' OR LOWER(Db) LIKE '%txadmin%' ORDER BY Db,User" 2>/dev/null || true
+          echo "===== DEDICATED FIVEM SYSTEM ACCOUNT ====="
+          getent passwd fivemtest || true
+          getent group fivemtest || true
+          echo "===== END PANEL / DATABASE CHECK ====="
+          REMOTE
       - name: Read-only hardware, service and old-game inventory
         shell: bash
         run: |
