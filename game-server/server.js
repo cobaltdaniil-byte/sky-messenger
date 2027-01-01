@@ -165,6 +165,8 @@ function initialSave() {
     serviceEmployeeSlots: 4,
     serviceToolLevel: 1,
     serviceLiftCount: 1,
+    staffVehicleHistory: [],
+    staffVehicleHistoryMigrated: false,
     staffAutomation: { procurement: true, service: true, sales: true, logistics: true, finance: true },
     staffAutomationNextAt: {},
     staffAutoAssignedProcurement: false,
@@ -198,7 +200,7 @@ function normalizeSave(input, previous) {
   const serviceLiftCount = Number(input.serviceLiftCount ?? previous.serviceLiftCount ?? 1);
   next.serviceEmployeeSlots = Number.isFinite(serviceEmployeeSlots) ? Math.round(Math.max(4, Math.min(10, serviceEmployeeSlots)) / 2) * 2 : 4;
   next.serviceToolLevel = Number.isFinite(serviceToolLevel) ? Math.round(Math.max(1, Math.min(5, serviceToolLevel))) : 1;
-  next.serviceLiftCount = Number.isFinite(serviceLiftCount) ? Math.round(Math.max(1, Math.min(4, serviceLiftCount))) : 1;
+  next.serviceLiftCount = Number.isFinite(serviceLiftCount) ? Math.round(Math.max(1, Math.min(10, serviceLiftCount))) : 1;
   const numeric = [
     'cash', 'reputation', 'sales', 'totalProfit', 'dealCost', 'companyXp',
     'companyLevel', 'dealershipLevel', 'carPrice', 'carCondition',
@@ -454,10 +456,137 @@ function staffMarginPercent(revenue, cost) {
   const base = Math.max(0, Number(cost) || 0);
   return base > 0 ? ((Number(revenue) - base) / base) * 100 : 100;
 }
+function ensureStaffVehicleHistory(save) {
+  let changed = false;
+  save.staffVehicleHistory = Array.isArray(save.staffVehicleHistory) ? save.staffVehicleHistory : [];
+  if (!save.staffVehicleHistoryMigrated) {
+    const logs = (Array.isArray(save.staffLog) ? save.staffLog : []).slice().reverse();
+    for (const log of logs) {
+      const text = String(log?.text || '');
+      if (log?.type === 'purchase') {
+        const match = text.match(/^Закупки приобрели (.+?) за ([\d\s]+) ₽/);
+        if (!match) continue;
+        const amount = Number(match[2].replace(/\D/g, '')) || 0;
+        save.staffVehicleHistory.push({
+          id: 'legacy-' + String(log.id || randomUUID()),
+          carId: null,
+          model: match[1],
+          purchasedAt: Number(log.at) ? new Date(Number(log.at)).toISOString() : null,
+          purchasePrice: amount,
+          repairSpent: 0,
+          soldAt: null,
+          salePrice: null,
+          profit: null,
+          status: 'В автопарке',
+          legacy: true
+        });
+        changed = true;
+      } else if (log?.type === 'sale') {
+        const match = text.match(/^Продажи реализовали (.+?) за ([\d\s]+) ₽/);
+        if (!match) continue;
+        const amount = Number(match[2].replace(/\D/g, '')) || 0;
+        let record = save.staffVehicleHistory.find(item => item.model === match[1] && !item.soldAt);
+        if (!record) {
+          record = {
+            id: 'legacy-sale-' + String(log.id || randomUUID()),
+            carId: null,
+            model: match[1],
+            purchasedAt: null,
+            purchasePrice: null,
+            repairSpent: null,
+            legacy: true
+          };
+          save.staffVehicleHistory.push(record);
+        }
+        record.soldAt = Number(log.at) ? new Date(Number(log.at)).toISOString() : null;
+        record.salePrice = amount;
+        record.profit = Number.isFinite(Number(log.profit)) ? Number(log.profit) : null;
+        record.status = 'Продан';
+        changed = true;
+      }
+    }
+    save.staffVehicleHistoryMigrated = true;
+    changed = true;
+  }
+  for (const car of (Array.isArray(save.ownedCars) ? save.ownedCars : [])) {
+    if (!car?.staffManaged) continue;
+    let record = save.staffVehicleHistory.find(item => item.carId === car.id || item.id === car.id);
+    if (!record) {
+      record = save.staffVehicleHistory.find(item => !item.carId && !item.soldAt && item.model === car.model);
+      if (record) {
+        record.carId = car.id;
+        record.purchasedAt = record.purchasedAt || car.purchasedAt || null;
+        record.purchasePrice = Number(car.purchasePrice) || Number(record.purchasePrice) || 0;
+        record.status = 'В автопарке';
+      }
+    }
+    if (!record) {
+      record = {
+        id: car.id,
+        carId: car.id,
+        model: car.model || 'Автомобиль',
+        category: car.category || '',
+        purchasedAt: car.purchasedAt || null,
+        purchasePrice: Number(car.purchasePrice) || 0,
+        repairSpent: Number(car.repairSpent) || 0,
+        soldAt: null,
+        salePrice: null,
+        profit: null,
+        status: car.businessStatus === 'ready-for-sale' ? 'Готов к продаже' : 'В автопарке'
+      };
+      save.staffVehicleHistory.push(record);
+      changed = true;
+    } else {
+      record.category = record.category || car.category || '';
+      record.repairSpent = Number(car.repairSpent) || Number(record.repairSpent) || 0;
+      if (!record.purchasedAt && car.purchasedAt) record.purchasedAt = car.purchasedAt;
+      if (record.purchasePrice == null) record.purchasePrice = Number(car.purchasePrice) || 0;
+    }
+  }
+  if (save.staffVehicleHistory.length > 500) {
+    save.staffVehicleHistory = save.staffVehicleHistory.slice(-500);
+    changed = true;
+  }
+  return changed;
+}
+function recordStaffVehiclePurchase(save, car, now) {
+  ensureStaffVehicleHistory(save);
+  const existing = save.staffVehicleHistory.find(item => item.carId === car.id || item.id === car.id);
+  if (existing) return existing;
+  const record = {
+    id: car.id,
+    carId: car.id,
+    model: car.model || 'Автомобиль',
+    category: car.category || '',
+    purchasedAt: car.purchasedAt || new Date(now).toISOString(),
+    purchasePrice: Number(car.purchasePrice) || 0,
+    repairSpent: 0,
+    soldAt: null,
+    salePrice: null,
+    profit: null,
+    status: 'В автопарке'
+  };
+  save.staffVehicleHistory.unshift(record);
+  save.staffVehicleHistory = save.staffVehicleHistory.slice(0, 500);
+  return record;
+}
 function completeStaffSale(save, car, salePrice, now) {
   const amount = roundMoney(salePrice);
   const totalCost = Number(car.purchasePrice || 0) + Number(car.repairSpent || 0);
   const profit = amount - totalCost;
+  ensureStaffVehicleHistory(save);
+  let historyRecord = save.staffVehicleHistory.find(item => item.carId === car.id || item.id === car.id);
+  if (!historyRecord) historyRecord = recordStaffVehiclePurchase(save, car, now);
+  historyRecord.model = car.model || historyRecord.model;
+  historyRecord.category = car.category || historyRecord.category || '';
+  historyRecord.purchasedAt = historyRecord.purchasedAt || car.purchasedAt || null;
+  historyRecord.purchasePrice = Number(car.purchasePrice) || Number(historyRecord.purchasePrice) || 0;
+  historyRecord.repairSpent = Number(car.repairSpent) || 0;
+  historyRecord.soldAt = new Date(now).toISOString();
+  historyRecord.salePrice = amount;
+  historyRecord.profit = profit;
+  historyRecord.totalCost = totalCost;
+  historyRecord.status = 'Продан';
   save.cash = (Number(save.cash) || 0) + amount;
   save.totalProfit = (Number(save.totalProfit) || 0) + profit;
   save.sales = (Number(save.sales) || 0) + 1;
@@ -523,12 +652,12 @@ function readServiceSlot(value, limit) {
 function nextServiceQueueSlot(save) {
   const used = new Set((Array.isArray(save.ownedCars) ? save.ownedCars : [])
     .filter(car => car.staffManaged && ['to-service','service-queue'].includes(car.businessStatus))
-    .map(car => readServiceSlot(car.serviceQueueSlot, 8)).filter(slot => slot !== null));
-  for (let slot = 0; slot < 8; slot++) if (!used.has(slot)) return slot;
+    .map(car => readServiceSlot(car.serviceQueueSlot, 10)).filter(slot => slot !== null));
+  for (let slot = 0; slot < 10; slot++) if (!used.has(slot)) return slot;
   return null;
 }
 function nextFreeServiceLift(save) {
-  const count = Math.max(1,Math.min(4,Number(save.serviceLiftCount)||1));
+  const count = Math.max(1,Math.min(10,Number(save.serviceLiftCount)||1));
   const used = new Set((Array.isArray(save.ownedCars) ? save.ownedCars : [])
     .filter(car => car.staffManaged && ['to-service','moving-to-lift','in-service'].includes(car.businessStatus))
     .map(car => readServiceSlot(car.serviceBaySlot, count)).filter(slot => slot !== null));
@@ -557,7 +686,7 @@ function normalizeServiceAssignments(save, now = Date.now()) {
   const cars = (Array.isArray(save.ownedCars) ? save.ownedCars : [])
     .filter(car => car && car.staffManaged === true);
   const activeStatuses = new Set(['to-service', 'service-queue', 'moving-to-lift', 'in-service']);
-  const liftCount = Math.max(1, Math.min(4, Number(save.serviceLiftCount) || 1));
+  const liftCount = Math.max(1, Math.min(10, Number(save.serviceLiftCount) || 1));
   const usedLifts = new Set();
   const waiting = [];
   let changed = false;
@@ -582,7 +711,7 @@ function normalizeServiceAssignments(save, now = Date.now()) {
 
   for (const car of liftCandidates) {
     const lift = readServiceSlot(car.serviceBaySlot, liftCount);
-    const queue = readServiceSlot(car.serviceQueueSlot, 8);
+    const queue = readServiceSlot(car.serviceQueueSlot, 10);
     if (lift !== null && !usedLifts.has(lift)) {
       usedLifts.add(lift);
       if (Number(car.serviceBaySlot) !== lift) { car.serviceBaySlot = lift; changed = true; }
@@ -633,10 +762,10 @@ function normalizeServiceAssignments(save, now = Date.now()) {
 
   const usedQueueSlots = new Set();
   for (const car of waiting) {
-    let queue = readServiceSlot(car.serviceQueueSlot, 8);
+    let queue = readServiceSlot(car.serviceQueueSlot, 10);
     if (queue === null || usedQueueSlots.has(queue)) {
       queue = null;
-      for (let slot = 0; slot < 8; slot++) {
+      for (let slot = 0; slot < 10; slot++) {
         if (!usedQueueSlots.has(slot)) { queue = slot; break; }
       }
     }
@@ -723,6 +852,7 @@ function completeStaffPurchase(save, offer, purchasePrice, now) {
   };
   save.cash -= amount;
   save.ownedCars.push(car);
+  recordStaffVehiclePurchase(save, car, now);
   const recent=Array.isArray(save.staffProcurementRecentModels)?save.staffProcurementRecentModels:[];
   save.staffProcurementRecentModels=[...recent.filter(id=>id!==offer.vehicleId),offer.vehicleId].slice(-5);
   grantStaffXp(save,'procurement',18);
@@ -876,7 +1006,7 @@ function processStaffOperationsForUser(user) {
   // Repair every car whose reserved lift has completed its work.
   const servicePower=staffPower(staffTeam(save,'service'));
   const tools=Number(save.serviceToolLevel)||1;
-  const lifts=Math.max(1,Math.min(4,Number(save.serviceLiftCount)||1));
+  const lifts=Math.max(1,Math.min(10,Number(save.serviceLiftCount)||1));
   const financeDiscount=enabled('finance')?Math.min(.16,staffPower(staffTeam(save,'finance'))*.018):0;
   const repairTargets=enabled('service')
     ?save.ownedCars.filter(car=>car.staffManaged&&car.businessStatus==='in-service'&&Number(car.serviceCompleteAt)>0&&Number(car.serviceCompleteAt)<=now).slice(0,lifts)
@@ -930,7 +1060,7 @@ function processStaffOperationsForUser(user) {
       const totalCost = Number(target.purchasePrice || 0) + Number(target.repairSpent || 0);
       const profit = salePrice - totalCost;
       const marginPct = staffMarginPercent(salePrice, totalCost);
-      if (marginPct < targetMarginPct) {
+      if (profit <= 0) {
         const buyerMaxPrice = roundMoney(Number(target.marketPrice) * Math.min(.995, offerFactor + .06));
         const contactName = ['Илья · покупатель', 'Максим · клиент', 'Андрей · покупатель'][Math.floor(Math.random() * 3)];
         const thread = createStaffSmsDeal(save, {
@@ -1277,8 +1407,31 @@ async function handleHttp(req, res) {
   if (req.method === 'GET' && url.pathname === '/staff/status') {
     const user = authUser(req);
     if (!user) return sendJson(res, 401, { error: 'Требуется вход в аккаунт.' });
-    if (processStaffOperationsForUser(user)) persist();
+    user.save = user.save || initialSave();
+    const historyChanged = ensureStaffVehicleHistory(user.save);
+    if (processStaffOperationsForUser(user) || historyChanged) persist();
     return sendJson(res, 200, { save: user.save || initialSave(), revision: Number(user.staffRevision) || 0 });
+  }
+
+  if (req.method === 'GET' && url.pathname === '/staff/history') {
+    const user = authUser(req);
+    if (!user) return sendJson(res, 401, { error: 'Требуется вход в аккаунт.' });
+    user.save = user.save || initialSave();
+    const changed = ensureStaffVehicleHistory(user.save);
+    if (changed) persist();
+    const history = user.save.staffVehicleHistory || [];
+    const sold = history.filter(item => item.soldAt);
+    const active = history.filter(item => !item.soldAt);
+    const knownProfits = sold.filter(item => Number.isFinite(Number(item.profit)));
+    return sendJson(res, 200, {
+      history,
+      stats: {
+        bought: history.length,
+        sold: sold.length,
+        active: active.length,
+        profit: knownProfits.reduce((sum, item) => sum + Number(item.profit || 0), 0)
+      }
+    });
   }
 
   if (req.method === 'POST' && url.pathname === '/staff/hire') {
@@ -1464,7 +1617,7 @@ async function handleHttp(req, res) {
     const upgrades={
       staff:{key:'serviceEmployeeSlots',start:4,max:10,step:2,baseCost:85000,title:'Места для механиков'},
       tools:{key:'serviceToolLevel',start:1,max:5,step:1,baseCost:65000,title:'Профессиональный инструмент'},
-      lifts:{key:'serviceLiftCount',start:1,max:4,step:1,baseCost:125000,title:'Автоподъёмники'}
+      lifts:{key:'serviceLiftCount',start:1,max:10,step:1,baseCost:125000,title:'Автоподъёмники'}
     };
     const upgrade=upgrades[type];
     if(!upgrade)return sendJson(res,400,{error:'Неизвестный тип улучшения.'});
@@ -1509,7 +1662,7 @@ async function handleHttp(req, res) {
     } else if (expectedStatus === 'to-service') {
       car.serviceArrivalAt=0;
       car.serviceFallbackAt=0;
-      const liftCount=Math.max(1,Math.min(4,Number(user.save.serviceLiftCount)||1));
+      const liftCount=Math.max(1,Math.min(10,Number(user.save.serviceLiftCount)||1));
       let lift=readServiceSlot(car.serviceBaySlot,liftCount);
       const liftTaken=lift!==null&&user.save.ownedCars.some(other=>other!==car&&other.staffManaged&&
         ['to-service','moving-to-lift','in-service'].includes(other.businessStatus)&&
@@ -1543,7 +1696,7 @@ async function handleHttp(req, res) {
       car.serviceArrivalAt=0;
       car.serviceFallbackAt=0;
     } else if(expectedStatus==='moving-to-lift'){
-      const liftCount=Math.max(1,Math.min(4,Number(user.save.serviceLiftCount)||1));
+      const liftCount=Math.max(1,Math.min(10,Number(user.save.serviceLiftCount)||1));
       const lift=readServiceSlot(car.serviceBaySlot,liftCount);
       const liftTaken=lift===null||user.save.ownedCars.some(other=>other!==car&&other.staffManaged&&
         ['to-service','moving-to-lift','in-service'].includes(other.businessStatus)&&

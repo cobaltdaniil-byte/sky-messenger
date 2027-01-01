@@ -130,6 +130,7 @@ const state = {
   staffAutomationNextAt: {},
   staffLog: [],
   staffInbox: [],
+  staffVehicleHistory: [],
   staffRevision: 0,
   scrapyardRevision: 0,
   ownedCarId: 'vw-golf-r-mk6',
@@ -175,7 +176,7 @@ function savedState(){
     serviceToolLevel:state.serviceToolLevel||1,
     serviceLiftCount:state.serviceLiftCount||1,
     staffAutomation:state.staffAutomation,staffAutomationNextAt:state.staffAutomationNextAt,
-    staffLog:state.staffLog,staffInbox:state.staffInbox||[],staffRevision:state.staffRevision||0,
+    staffLog:state.staffLog,staffInbox:state.staffInbox||[],staffVehicleHistory:state.staffVehicleHistory||[],staffRevision:state.staffRevision||0,
     scrapyardRevision:state.scrapyardRevision||0,
     activeInventoryId:state.activeInventoryId,
     activeVehicleData:state.activeVehicleData
@@ -218,7 +219,7 @@ async function syncStaffOperations(){
     if(revision<=Number(state.staffRevision||0))return false;
     const remote=response.save||{};
     state.staffRevision=revision;
-    for(const key of ['cash','ownedCars','totalProfit','sales','companyXp','companyLevel','dealershipLevel','staff','staffLog','staffInbox','staffAutomation','staffAutomationNextAt','staffProcurementBudgetPct','staffTargetMarginPct','staffProcurementRecentModels','serviceEmployeeSlots','serviceToolLevel','serviceLiftCount']){
+    for(const key of ['cash','ownedCars','totalProfit','sales','companyXp','companyLevel','dealershipLevel','staff','staffLog','staffInbox','staffVehicleHistory','staffAutomation','staffAutomationNextAt','staffProcurementBudgetPct','staffTargetMarginPct','staffProcurementRecentModels','serviceEmployeeSlots','serviceToolLevel','serviceLiftCount']){
       if(remote[key]!==undefined)state[key]=remote[key];
     }
     refreshCompanyLevel(false);
@@ -634,12 +635,18 @@ function serviceSlotIndex(value,limit){
   const slot=Number(value);
   return Number.isInteger(slot)&&slot>=0&&slot<limit?slot:null;
 }
-function serviceLiftOffset(slot){
-  return [-6.6,-2.2,2.2,6.6][clamp(Number(slot)||0,0,3)];
+function serviceLiftWorld(site,slot){
+  const index=clamp(Number(slot)||0,0,9);
+  const column=index%5;
+  const row=Math.floor(index/5);
+  return {x:site.x+(column-2)*5.7,z:site.bay.z+site.side*row*6.4};
 }
 function serviceQueueWorld(site,slot){
   const outside=site.x<0?-1:1;
-  return {x:site.x+outside*(11+clamp(Number(slot)||0,0,7)*5.2),z:site.bay.z};
+  const index=clamp(Number(slot)||0,0,9);
+  const column=index%5;
+  const row=Math.floor(index/5);
+  return {x:site.x+outside*(22+column*5.6),z:site.bay.z+site.side*row*6.3};
 }
 const serviceBuildings=[];
 const serviceSites=[];
@@ -647,27 +654,32 @@ for(const layout of dealershipLayouts){
   // Each company gets a service centre directly opposite its showroom, across the boulevard.
   const side=layout.side==='north'?1:-1;
   const site={slot:layout.slot,x:layout.x,z:side*21.2,side,bay:{x:layout.x,z:side*12.4}};
-  const building=makeBuilding(site.x,site.z,17,9,5.4,0x89958d,0x46545b,'АВТОСЕРВИС','workshop.glb',side>0?Math.PI:0);
+  const building=makeBuilding(site.x,site.z,34,18,6.2,0x89958d,0x46545b,'АВТОСЕРВИС','workshop.glb',side>0?Math.PI:0);
   addFacilitySign(building,'АВТОСЕРВИС · '+layout.slot);
   const bayPads=[];
-  for(let bayIndex=0;bayIndex<4;bayIndex++){
+  for(let bayIndex=0;bayIndex<10;bayIndex++){
     const pad=new THREE.Group();
-    pad.position.set(site.x+serviceLiftOffset(bayIndex),0,site.bay.z);
-    box(pad,0,.08,0,2.8,.16,6.1,materials.dark,{cast:false});
-    box(pad,-1.05,.18,0,.18,.2,5.4,materials.white,{cast:false});
-    box(pad,1.05,.18,0,.18,.2,5.4,materials.white,{cast:false});
+    const bayPos=serviceLiftWorld(site,bayIndex);
+    pad.position.set(bayPos.x,0,bayPos.z);
+    box(pad,0,.08,0,4.9,.16,6.0,materials.dark,{cast:false});
+    box(pad,-2.25,.18,0,.18,.2,5.4,materials.white,{cast:false});
+    box(pad,2.25,.18,0,.18,.2,5.4,materials.white,{cast:false});
     for(const z of [-1.9,1.9]){
-      box(pad,-.92,.72,z,.16,1.15,.16,materials.roof);
-      box(pad,.92,.72,z,.16,1.15,.16,materials.roof);
+      box(pad,-2.05,.72,z,.16,1.15,.16,materials.roof);
+      box(pad,2.05,.72,z,.16,1.15,.16,materials.roof);
     }
+    const label=sign(pad,'ПОДЪЁМНИК '+(bayIndex+1),0,.38,-2.7,2.6,.38,'#172326','#c8ed78');
+    label.material.depthWrite=false;
     pad.visible=bayIndex<(Number(state.serviceLiftCount)||1);
     scene.add(pad);
     bayPads.push(pad);
   }
   site.bayPads=bayPads;
-  for(let queueIndex=0;queueIndex<8;queueIndex++){
+  for(let queueIndex=0;queueIndex<10;queueIndex++){
     const queuePos=serviceQueueWorld(site,queueIndex);
-    box(scene,queuePos.x,.025,queuePos.z,3.15,.07,6.0,materials.concrete,{cast:false});
+    box(scene,queuePos.x,.025,queuePos.z,5.2,.07,5.8,materials.concrete,{cast:false});
+    box(scene,queuePos.x-2.55,.09,queuePos.z,.07,.035,5.4,materials.white,{cast:false});
+    box(scene,queuePos.x+2.55,.09,queuePos.z,.07,.035,5.4,materials.white,{cast:false});
   }
   serviceBuildings.push(building);serviceSites.push(site);
 }
@@ -1201,11 +1213,11 @@ function staffParkingAisleZ(car,layout){
 }
 function staffServiceBay(car,layout){
   const site=staffServiceSite(layout);
-  const slot=serviceSlotIndex(car.serviceBaySlot,4)??0;
-  return {x:site.x+serviceLiftOffset(slot),z:site.bay.z};
+  const slot=serviceSlotIndex(car.serviceBaySlot,10)??0;
+  return serviceLiftWorld(site,slot);
 }
 function staffServiceQueuePosition(car,layout){
-  const slot=serviceSlotIndex(car.serviceQueueSlot,8)??0;
+  const slot=serviceSlotIndex(car.serviceQueueSlot,10)??0;
   return serviceQueueWorld(staffServiceSite(layout),slot);
 }
 function refreshServiceFacilityVisuals(){
@@ -1260,7 +1272,7 @@ function startStaffInboundRoute(id,vehicle,car,layout){
 }
 function startStaffServiceRoute(id,vehicle,car,layout){
   const from={x:vehicle.position.x,z:vehicle.position.z};
-  const target=serviceSlotIndex(car.serviceQueueSlot,8)!==null?staffServiceQueuePosition(car,layout):staffServiceBay(car,layout);
+  const target=serviceSlotIndex(car.serviceQueueSlot,10)!==null?staffServiceQueuePosition(car,layout):staffServiceBay(car,layout);
   const approach=staffRoadApproach(layout);
   const aisleZ=staffParkingAisleZ(car,layout);
   const bypassX=staffBypassX(layout);
@@ -1413,7 +1425,7 @@ async function notifyStaffVehicleRouteArrived(carId,expectedStatus){
       method:'POST',body:JSON.stringify({carId,expectedStatus})
     });
     const remote=result.save||{};
-    for(const key of ['cash','ownedCars','totalProfit','sales','companyXp','companyLevel','dealershipLevel','staff','staffLog','staffInbox','staffAutomation','staffAutomationNextAt','staffProcurementBudgetPct','staffTargetMarginPct','staffProcurementRecentModels','serviceEmployeeSlots','serviceToolLevel','serviceLiftCount']){
+    for(const key of ['cash','ownedCars','totalProfit','sales','companyXp','companyLevel','dealershipLevel','staff','staffLog','staffInbox','staffVehicleHistory','staffAutomation','staffAutomationNextAt','staffProcurementBudgetPct','staffTargetMarginPct','staffProcurementRecentModels','serviceEmployeeSlots','serviceToolLevel','serviceLiftCount']){
       if(remote[key]!==undefined)state[key]=remote[key];
     }
     state.staffRevision=Math.max(0,Number(result.revision)||state.staffRevision);
@@ -1903,6 +1915,28 @@ const staffDepartments=[
   {id:'logistics',name:'Логистика',desc:'Ускоряют доставку автомобилей и обновление авторынков.'}
 ];
 const staffLevelThresholds=[0,100,260,480,760,1100];
+function historyDate(value){
+  if(!value)return '—';
+  const date=new Date(value);
+  return Number.isNaN(date.getTime())?'—':date.toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'});
+}
+function renderVehicleHistoryView(history,stats){
+  const rows=(Array.isArray(history)?history:[]).slice().sort((a,b)=>
+    (Date.parse(b.purchasedAt)||0)-(Date.parse(a.purchasedAt)||0));
+  const bought=Number(stats?.bought)||rows.length;
+  const sold=Number(stats?.sold)||rows.filter(item=>item.soldAt).length;
+  const active=Number(stats?.active)||rows.filter(item=>!item.soldAt).length;
+  const profit=Number(stats?.profit)||rows.reduce((sum,item)=>sum+(item.soldAt?Number(item.profit)||0:0),0);
+  const body=rows.length?rows.map(item=>{
+    const repair=Number(item.repairSpent);
+    const purchase=item.purchasePrice==null?'—':money(item.purchasePrice);
+    const sale=item.salePrice==null?'—':money(item.salePrice);
+    const profitText=item.profit==null?'—':(Number(item.profit)>=0?'+':'−')+money(Math.abs(Number(item.profit)));
+    const status=item.soldAt?'ПРОДАН':'В АВТОПАРКЕ';
+    return '<article class="staff-history-row"><div class="staff-history-title"><strong>'+escapeStaffText(item.model||'Автомобиль')+'</strong><span class="'+(item.soldAt?'sold':'active')+'">'+status+'</span></div><div class="staff-history-grid"><div><small>КУПИЛИ</small><strong>'+purchase+'</strong><time>'+historyDate(item.purchasedAt)+'</time></div><div><small>РЕМОНТ</small><strong>'+(item.repairSpent==null?'—':money(repair))+'</strong></div><div><small>ПРОДАЛИ</small><strong>'+sale+'</strong><time>'+historyDate(item.soldAt)+'</time></div><div><small>ПРИБЫЛЬ</small><strong class="'+(Number(item.profit)>=0?'profit-positive':'profit-negative')+'">'+profitText+'</strong></div></div></article>';
+  }).join(''):'<div class="staff-empty">История пока пустая. После первой покупки компании здесь появятся цена и дата покупки, ремонт и результат продажи.</div>';
+  return '<div class="staff-history-screen"><div class="staff-history-toolbar"><button type="button" class="btn secondary" data-history-back>← НАЗАД К ПЕРСОНАЛУ</button><span>АРХИВ ПОКУПОК И ПРОДАЖ КОМПАНИИ</span></div><div class="staff-history-summary"><div><small>КУПЛЕНО</small><strong>'+bought+'</strong></div><div><small>ПРОДАНО</small><strong>'+sold+'</strong></div><div><small>В АВТОПАРКЕ</small><strong>'+active+'</strong></div><div><small>ЧИСТАЯ ПРИБЫЛЬ</small><strong class="'+(profit>=0?'profit-positive':'profit-negative')+'">'+money(profit)+'</strong></div></div><div class="staff-history-list">'+body+'</div></div>';
+}
 function renderStaffActivity(){
   const entries=Array.isArray(state.staffLog)?state.staffLog.slice(0,8):[];
   if(!entries.length)return '<div class="staff-empty">Пока нет операций. Когда отдел закупок найдёт выгодный автомобиль, здесь появится отчёт.</div>';
@@ -1990,14 +2024,33 @@ function openPersonnel(){
   const body='<div id="personnel-content"></div>';
   const m=modal('Управление персоналом','Нанимай специалистов, назначай руководителей отделов и обучай команду. Сотрудники получают опыт за реальные действия компании.',body);
   const root=m.panel.querySelector('#personnel-content');
+  let showingVehicleHistory=false;
+  function showVehicleHistory(){
+    showingVehicleHistory=true;
+    root.innerHTML=renderVehicleHistoryView(state.staffVehicleHistory||[],{});
+    const back=root.querySelector('[data-history-back]');
+    if(back)back.onclick=()=>{showingVehicleHistory=false;render();};
+    apiRequest('/staff/history').then(result=>{
+      state.staffVehicleHistory=Array.isArray(result.history)?result.history:[];
+      try{localStorage.setItem(SAVE_KEY,JSON.stringify(savedState()));}catch{}
+      if(!showingVehicleHistory||!m.panel.isConnected)return;
+      root.innerHTML=renderVehicleHistoryView(state.staffVehicleHistory,result.stats||{});
+      const backButton=root.querySelector('[data-history-back]');
+      if(backButton)backButton.onclick=()=>{showingVehicleHistory=false;render();};
+    }).catch(error=>{
+      const note=document.createElement('div');note.className='notice';note.textContent='Не удалось загрузить историю: '+error.message;
+      root.querySelector('.staff-history-screen')?.appendChild(note);
+    });
+  }
   function render(){
+    if(showingVehicleHistory)return;
     const leaders=state.staff.filter(e=>e.isHead).length;
     const totalEfficiency=staffDepartments.reduce((sum,dep)=>sum+departmentEfficiency(dep.id),0);
     const serviceStaff=Number(state.serviceEmployeeSlots)||4;
     const serviceTools=Number(state.serviceToolLevel)||1;
     const serviceLifts=Number(state.serviceLiftCount)||1;
     const totalStaffCapacity=16+serviceStaff;
-    const header='<div class="personnel-summary"><div><small>СОТРУДНИКИ</small><strong>'+state.staff.length+' / '+totalStaffCapacity+'</strong></div><div><small>РУКОВОДИТЕЛИ</small><strong>'+leaders+' / 5</strong></div><div><small>ЭФФЕКТИВНОСТЬ</small><strong>'+totalEfficiency.toFixed(1)+' ед.</strong></div></div>';
+    const header='<div class="personnel-summary"><div><small>СОТРУДНИКИ</small><strong>'+state.staff.length+' / '+totalStaffCapacity+'</strong></div><div><small>РУКОВОДИТЕЛИ</small><strong>'+leaders+' / 5</strong></div><div><small>ЭФФЕКТИВНОСТЬ</small><strong>'+totalEfficiency.toFixed(1)+' ед.</strong></div></div><div class="personnel-history-action"><div><strong>ИСТОРИЯ АВТОМОБИЛЕЙ</strong><small>Покупки, стоимость ремонта, продажи и прибыль</small></div><button class="btn secondary" type="button" data-open-vehicle-history>ОТКРЫТЬ ИСТОРИЮ · '+(Array.isArray(state.staffVehicleHistory)?state.staffVehicleHistory.length:0)+'</button></div>';
     const automationPanel='<div class="personnel-section-title"><h3>АВТОНОМНАЯ РАБОТА</h3><span>Сервер выполняет поручения постоянно</span></div><div class="staff-automation-grid">'+staffDepartments.map(dep=>{
       const enabled=state.staffAutomation?.[dep.id]!==false;
       const count=state.staff.filter(e=>e.department===dep.id).length;
@@ -2008,20 +2061,20 @@ function openPersonnel(){
     const marginPct=clamp(Number(state.staffTargetMarginPct)||30,5,150);
     const policyPanel='<section class="personnel-policy"><div class="personnel-section-title"><h3>ПРАВИЛА ЗАКУПОК И ПРИБЫЛИ</h3><span>Лимиты компании устанавливаешь ты</span></div><div class="staff-policy-grid">'+
       '<label>Лимит закупок от общего банка, %<input class="field" type="number" min="5" max="100" step="1" value="'+budgetPct+'" data-staff-budget></label>'+
-      '<label>Минимальная маржа для автоматической сделки, %<input class="field" type="number" min="5" max="150" step="0.5" value="'+marginPct+'" data-staff-margin></label></div>'+
-      '<div class="staff-policy-note">Сейчас в банке '+money(state.cash)+' · лимит закупок около '+money(Number(state.cash||0)*budgetPct/100)+'. Сотрудники сохраняют резерв компании; сделки ниже минимальной маржи отправляются тебе в SMS на согласование.</div>'+
+      '<label>Целевая маржа закупки, %<input class="field" type="number" min="5" max="150" step="0.5" value="'+marginPct+'" data-staff-margin></label></div>'+
+      '<div class="staff-policy-note">Сейчас в банке '+money(state.cash)+' · лимит закупок около '+money(Number(state.cash||0)*budgetPct/100)+'. Целевая маржа применяется к закупкам; отдел продаж автоматически закрывает любую прибыльную продажу. Убыточные предложения выносятся на согласование.</div>'+
       '<button class="btn" type="button" data-save-staff-policy>СОХРАНИТЬ ПРАВИЛА</button></section>';
     const serviceUpgradePanel='<section class="service-upgrade-panel"><div class="personnel-section-title"><h3>ПРОКАЧКА АВТОСЕРВИСА</h3><span>Штат, инструмент, подъёмники и очередь</span></div>'+
       '<div class="service-upgrade-grid">'+
       '<article class="service-upgrade-card"><small>МЕХАНИКИ</small><strong>'+state.staff.filter(e=>e.department==="service").length+' / '+serviceStaff+'</strong><p>Открой больше мест для механиков. Дополнительные специалисты чаще отправляют машины к подъёмникам и помогают обслуживать очередь.</p><button class="btn" data-service-upgrade="staff" '+(serviceStaff>=10||state.cash<85000*(1+(serviceStaff-4)/2)?'disabled':'')+'>Расширить штат · '+money(85000*(1+(serviceStaff-4)/2))+'</button></article>'+
       '<article class="service-upgrade-card"><small>ИНСТРУМЕНТ</small><strong>УРОВЕНЬ '+serviceTools+' / 5</strong><p>Снижает расходы и повышает качество восстановления. Каждая машина ремонтируется 30 секунд после заезда на подъёмник.</p><button class="btn" data-service-upgrade="tools" '+(serviceTools>=5||state.cash<65000*serviceTools?'disabled':'')+'>Улучшить инструмент · '+money(65000*serviceTools)+'</button></article>'+
-      '<article class="service-upgrade-card"><small>ПОДЪЁМНИКИ</small><strong>'+serviceLifts+' / 4</strong><p>Больше машин ремонтируются одновременно. Остальные стоят на размеченных местах очереди у сервиса.</p><button class="btn" data-service-upgrade="lifts" '+(serviceLifts>=4||state.cash<125000*serviceLifts?'disabled':'')+'>Установить подъёмник · '+money(125000*serviceLifts)+'</button></article>'+
-      '</div><div class="service-upgrade-note">У сервиса восемь отдельных мест ожидания. Машина занимает подъёмник только после фактического въезда; с этого момента запускается таймер 30 секунд.</div></section>';
+      '<article class="service-upgrade-card"><small>ПОДЪЁМНИКИ</small><strong>'+serviceLifts+' / 10</strong><p>Больше машин ремонтируются одновременно. Остальные стоят на десяти отдельных размеченных местах очереди у сервиса.</p><button class="btn" data-service-upgrade="lifts" '+(serviceLifts>=4||state.cash<125000*serviceLifts?'disabled':'')+'>Установить подъёмник · '+money(125000*serviceLifts)+'</button></article>'+
+      '</div><div class="service-upgrade-note">У сервиса десять отдельных мест ожидания и десять подъёмников. Каждая машина получает свой номер поста; таймер 30 секунд начинается только после фактического въезда.</div></section>';
     const operatingGuide='<section class="staff-operating-guide"><div class="personnel-section-title"><h3>ИГРОВОЙ ГАЙД · АВТОБИЗНЕС</h3><span>Порядок работы команды</span></div><div class="staff-guide-steps">'+
       '<div><b>01 · ЗАКУПКИ</b><span>Команда выбирает из 35 моделей: серийные Volkswagen, BMW, Mercedes-Benz, Audi, Nissan, Toyota, Ford, Dodge, Bugatti и Koenigsegg, а также оригинальные седаны, внедорожники, электрокары и супер-кары. Учитываются лимит банка и маржа; последние пять покупок не повторяются, пока есть другие выгодные варианты.</span></div>'+
       '<div><b>02 · ДОСТАВКА</b><span>Купленная машина появляется за пределами площадки, едет по дороге и занимает закреплённое свободное место. Слоты не сдвигаются, когда соседняя машина уезжает.</span></div>'+
       '<div><b>03 · ОЧЕРЕДЬ СЕРВИСА</b><span>Механики отправляют автомобиль по дороге в автосервис. Если подъёмники заняты, он паркуется в отдельной очереди и ждёт освобождения места.</span></div>'+
-      '<div><b>04 · ПРОКАЧКА</b><span>Новые подъёмники увеличивают число одновременных ремонтов. На каждом подъёмнике машина проходит фиксированный 30-секундный цикл после фактического заезда. Механики ускоряют обработку очереди, инструмент снижает расходы.</span></div>'+
+      '<div><b>04 · ПРОКАЧКА</b><span>До десяти подъёмников позволяют одновременно ремонтировать десять машин. Каждой машине назначается отдельный пост; таймер 30 секунд начинается после полного заезда. Десять механиков обслуживают все десять постов.</span></div>'+
       '<div><b>05 · ВОЗВРАТ И ПРОДАЖА</b><span>После ремонта машина выезжает с подъёмника, возвращается по маршруту и доезжает до своего парковочного места. Затем отдел продаж ищет покупателя.</span></div>'+
       '</div><div class="service-upgrade-note">Авторы и лицензии новых моделей: <a href="./ASSET-CREDITS.md" target="_blank" rel="noopener">список атрибуций 3D-моделей</a>.</div></section>';
     const departments=staffDepartments.map(dep=>{
@@ -2046,6 +2099,7 @@ function openPersonnel(){
     }).join('');
     const requirement=(state.companyLevel||1)<3?'<div class="notice">Найм персонала открывается с 3-го уровня компании. Текущий уровень: '+(state.companyLevel||1)+'.</div>':'';
     root.innerHTML=header+requirement+automationPanel+activityPanel+policyPanel+serviceUpgradePanel+operatingGuide+'<div class="personnel-section-title"><h3>ОТДЕЛЫ КОМПАНИИ</h3><span>Назначай по одному руководителю на отдел</span></div>'+departments+'<div class="personnel-section-title"><h3>КАНДИДАТЫ НА НАЙМ</h3><span>Стоимость указана за найм</span></div><div class="staff-candidates">'+candidateCards+'</div><div class="notice">Закупки самостоятельно приобретают машины из бюджета компании. Логистика доставляет их, механики ремонтируют, отдел продаж реализует и зачисляет прибыль. Если отдел пустой или автономия выключена, эта часть работы остановится.</div>';
+    root.querySelector('[data-open-vehicle-history]').onclick=showVehicleHistory;
     root.querySelectorAll('[data-toggle-staff]').forEach(button=>button.onclick=async()=>{
       const department=button.dataset.toggleStaff;
       const next=state.staffAutomation?.[department]===false;
@@ -2096,7 +2150,7 @@ function openPersonnel(){
           })
         });
         const remote=result.save||{};
-        for(const key of ['cash','staff','staffLog','staffInbox','staffAutomation','staffAutomationNextAt','staffAutoAssignedProcurement','serviceEmployeeSlots','serviceToolLevel','serviceLiftCount','companyXp','companyLevel','dealershipLevel']){
+        for(const key of ['cash','staff','staffLog','staffInbox','staffVehicleHistory','staffAutomation','staffAutomationNextAt','staffAutoAssignedProcurement','serviceEmployeeSlots','serviceToolLevel','serviceLiftCount','companyXp','companyLevel','dealershipLevel']){
           if(remote[key]!==undefined)state[key]=remote[key];
         }
         state.staffRevision=Math.max(0,Number(result.revision)||state.staffRevision);
@@ -2181,7 +2235,16 @@ function openPersonnel(){
   let refreshTimer=setInterval(async()=>{
     const changed=await syncStaffOperations();
     if(changed&&m.panel.isConnected){
-      render();
+      if(showingVehicleHistory){
+        apiRequest('/staff/history').then(result=>{
+          state.staffVehicleHistory=Array.isArray(result.history)?result.history:[];
+          if(showingVehicleHistory&&m.panel.isConnected){
+            root.innerHTML=renderVehicleHistoryView(state.staffVehicleHistory,result.stats||{});
+            const backButton=root.querySelector('[data-history-back]');
+            if(backButton)backButton.onclick=()=>{showingVehicleHistory=false;render();};
+          }
+        }).catch(()=>{});
+      }else render();
     }else{
       const log=m.panel.querySelector('#staff-activity-log');
       if(log)log.innerHTML=renderStaffActivity();
@@ -2229,7 +2292,7 @@ async function respondToStaffDeal(dealId,action,amount){
     if(Number.isFinite(Number(amount)))payload.amount=Number(amount);
     const result=await apiRequest('/staff/deal/respond',{method:'POST',body:JSON.stringify(payload)});
     const remote=result.save||{};
-    for(const key of ['cash','ownedCars','totalProfit','sales','companyXp','companyLevel','dealershipLevel','staff','staffLog','staffInbox','staffAutomation','staffAutomationNextAt','staffProcurementBudgetPct','staffTargetMarginPct','staffProcurementRecentModels','serviceEmployeeSlots','serviceToolLevel','serviceLiftCount']){
+    for(const key of ['cash','ownedCars','totalProfit','sales','companyXp','companyLevel','dealershipLevel','staff','staffLog','staffInbox','staffVehicleHistory','staffAutomation','staffAutomationNextAt','staffProcurementBudgetPct','staffTargetMarginPct','staffProcurementRecentModels','serviceEmployeeSlots','serviceToolLevel','serviceLiftCount']){
       if(remote[key]!==undefined)state[key]=remote[key];
     }
     state.staffRevision=Math.max(0,Number(result.revision)||state.staffRevision);
