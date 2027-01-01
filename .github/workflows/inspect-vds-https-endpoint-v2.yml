@@ -1,0 +1,80 @@
+name: Inspect VDS HTTPS endpoint (retry-safe)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/inspect-vds-https-endpoint-v2.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: inspect-vds-https-endpoint-v2
+  cancel-in-progress: false
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      VPS_HOST: "194.147.114.241"
+      VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT || '22' }}
+      VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+    steps:
+      - name: Validate credentials and install SSH client
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test -n "${VPS_ROOT_PASSWORD:-}"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+
+      - name: Verify pinned SSH host key with retries
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          VERIFIED=0
+          for attempt in 1 2 3 4; do
+            : > "$RUNNER_TEMP/known_hosts"
+            ssh-keyscan -T 8 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$RUNNER_TEMP/known_hosts" || true
+            ACTUAL_FP="$(ssh-keygen -lf "$RUNNER_TEMP/known_hosts" -E sha256 2>/dev/null | awk '{print $2}' | sort -u || true)"
+            echo "SSH host-key probe $attempt fingerprint: ${ACTUAL_FP:-NO_KEY}"
+            if [ "$ACTUAL_FP" = "SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8" ]; then
+              VERIFIED=1
+              break
+            fi
+            sleep 2
+          done
+          test "$VERIFIED" -eq 1
+          test -s "$RUNNER_TEMP/known_hosts"
+
+      - name: Inspect web server configuration read-only
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e ssh -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            "root@$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          echo "===== NGINX SERVICE ====="
+          systemctl is-active nginx || true
+          echo "===== NGINX SERVER NAMES AND ROOTS ====="
+          nginx -T 2>/dev/null | grep -E 'server_name|root |alias |listen ' | head -n 160 || true
+          echo "===== CERTBOT DOMAIN NAMES ====="
+          if command -v certbot >/dev/null 2>&1; then certbot certificates 2>/dev/null | grep -E 'Certificate Name:|Domains:' || true; fi
+          echo "===== WEB ROOTS ====="
+          for d in /var/www /srv/www /opt/www; do
+            if test -d "$d"; then echo "$d"; du -sh "$d" 2>/dev/null || true; fi
+          done
+          echo "===== LISTENERS ====="
+          ss -lntp | grep -E ':80 |:443 ' || true
+          echo "===== DISK ====="
+          df -h /opt
+          echo "READ_ONLY_INSPECTION=COMPLETE"
+          REMOTE
