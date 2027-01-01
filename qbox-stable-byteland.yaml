@@ -2,7 +2,7 @@
 # Based on the official Qbox Stable recipe, with essential Qbox RP resources added.
 # Optional Scully emote menu omitted after repeated upstream archive timeouts.
 # Release ZIPs use direct, version-pinned release URLs through the verified VDS relay (avoids the GitHub /latest redirect).
-# qbx_properties is pinned; official upstream docs say no manual SQL import is needed.
+# qbx_properties is pinned and its required properties table is imported from property.sql.
 # Vehicle shop and vehicle sales SQL run after qbx_vehicles creates player_vehicles.
 $engine: 3
 $onesync: on
@@ -319,7 +319,7 @@ tasks:
   # OX
   - action: download_file
     path: ./tmp/ox_lib.zip
-    url: https://panel.cobaltinc.ru/_fivem_github/CommunityOx/ox_lib/releases/download/v3.32.3/ox_lib.zip
+    url: https://panel.cobaltinc.ru/_fivem_github/overextended/ox/releases/download/v3.43.2/ox_lib.zip
   - action: unzip
     dest: ./resources/[ox]
     src: ./tmp/ox_lib.zip
@@ -350,6 +350,8 @@ tasks:
     dest: ./resources/[qbx]/qbx_properties
     ref: 7df4539992efb49d17154fe5a27262ab7a3fca31
     src: https://github.com/Qbox-project/qbx_properties
+  - action: query_database
+    file: ./resources/[qbx]/qbx_properties/property.sql
 
   - action: download_file
     path: ./tmp/ox_inventory.zip
