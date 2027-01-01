@@ -1053,8 +1053,9 @@ function makeCar(def){
   g.userData={
     id:def.id,name:def.name,type:def.body,width:def.width*1.2,length:def.length*1.2,
     wheels:[],wheelRadius:def.wheelRadius||.36,wheelAxis:['x','y','z'].includes(def.wheelAxis)?def.wheelAxis:'x',
-    // GLB local orientation correction; world driving direction combines it with the parent yaw.
-    modelYawOffset:Number(def.rotationY)||0,speed:0,asset:def.asset
+    // The GLB is already normalized by its local rotation inside mountAsset().
+    // Physics and steering therefore use the parent group's world yaw directly.
+    speed:0,asset:def.asset
   };
   mountAsset(def.asset,g,{width:def.width*1.2,depth:def.length*1.2,rotationY:def.rotationY,castShadow:true}).then(model=>{
     if(!model)return;
@@ -1088,15 +1089,12 @@ function makeCar(def){
   });
   return g;
 }
-function vehicleModelYawOffset(vehicle){
-  return Number(vehicle?.userData?.modelYawOffset)||0;
-}
 function vehicleWorldYaw(vehicle){
-  return (Number(vehicle?.rotation?.y)||0)+vehicleModelYawOffset(vehicle);
+  return Number(vehicle?.rotation?.y)||0;
 }
 function setVehicleWorldYaw(vehicle,yaw){
   if(!vehicle?.rotation)return;
-  vehicle.rotation.y=Number(yaw||0)-vehicleModelYawOffset(vehicle);
+  vehicle.rotation.y=Number(yaw)||0;
 }
 function vehicleRecord(def){
   return {
