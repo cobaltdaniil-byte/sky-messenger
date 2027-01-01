@@ -1,0 +1,235 @@
+name: Deploy isolated FiveM GitHub relay and Qbox recipe
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/deploy-fivem-github-relay.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-fivem-github-relay
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      VPS_HOST: "194.147.114.241"
+      VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT || '22' }}
+      VPS_ROOT_PASSWORD: ${{ secrets.VPS_ROOT_PASSWORD }}
+    steps:
+      - name: Validate credentials and install SSH client
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test -n "${VPS_ROOT_PASSWORD:-}"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+
+      - name: Verify pinned SSH host key
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          VERIFIED=0
+          for attempt in 1 2 3 4; do
+            : > "$RUNNER_TEMP/known_hosts"
+            ssh-keyscan -T 8 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$RUNNER_TEMP/known_hosts" || true
+            fp="$(ssh-keygen -lf "$RUNNER_TEMP/known_hosts" -E sha256 2>/dev/null | awk '{print $2}' | sort -u || true)"
+            echo "SSH fingerprint attempt $attempt: ${fp:-NO_KEY}"
+            if [ "$fp" = "SHA256:sG4dfliscD4wYsKKOiLoxX+yXFb3tFgM7xTFPRtC9X8" ]; then VERIFIED=1; break; fi
+            sleep 2
+          done
+          test "$VERIFIED" -eq 1
+
+      - name: Install isolated relay routes and prepare modified Qbox recipe
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export SSHPASS="$VPS_ROOT_PASSWORD"
+          sshpass -e ssh -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            -o ConnectTimeout=10 -o LogLevel=ERROR \
+            "root@$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          MIRROR_DIR="/opt/fivem-asset-mirror"
+          NGINX_FILE="/etc/nginx/sites-available/fivem-txadmin-panel.conf"
+          mkdir -p "$MIRROR_DIR"
+          chmod 755 "$MIRROR_DIR"
+          test -f "$NGINX_FILE"
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("/etc/nginx/sites-available/fivem-txadmin-panel.conf")
+          text = p.read_text()
+          marker = "# BEGIN ISOLATED FIVEM GITHUB RELAY"
+          if marker not in text:
+              anchor = "    location / {\n        proxy_pass http://127.0.0.1:40120;"
+              if text.count(anchor) != 1:
+                  raise SystemExit("Expected exactly one txAdmin HTTPS proxy anchor; refusing to edit nginx config")
+              block = """    # BEGIN ISOLATED FIVEM GITHUB RELAY
+              location ^~ /_fivem_github/ {
+                  proxy_pass https://github.com/;
+                  proxy_ssl_server_name on;
+                  proxy_ssl_name github.com;
+                  proxy_set_header Host github.com;
+                  proxy_set_header Accept-Encoding "";
+                  proxy_http_version 1.1;
+                  proxy_set_header Connection "";
+                  proxy_connect_timeout 25s;
+                  proxy_send_timeout 900s;
+                  proxy_read_timeout 900s;
+                  proxy_buffering on;
+                  proxy_request_buffering off;
+                  proxy_redirect https://release-assets.githubusercontent.com/ https://panel.cobaltinc.ru/_fivem_release_assets/;
+                  proxy_redirect https://objects.githubusercontent.com/ https://panel.cobaltinc.ru/_fivem_objects/;
+                  proxy_redirect https://github-releases.githubusercontent.com/ https://panel.cobaltinc.ru/_fivem_github_releases/;
+              }
+
+              location ^~ /_fivem_codeload/ {
+                  proxy_pass https://codeload.github.com/;
+                  proxy_ssl_server_name on;
+                  proxy_ssl_name codeload.github.com;
+                  proxy_set_header Host codeload.github.com;
+                  proxy_set_header Accept-Encoding "";
+                  proxy_http_version 1.1;
+                  proxy_set_header Connection "";
+                  proxy_connect_timeout 25s;
+                  proxy_send_timeout 900s;
+                  proxy_read_timeout 900s;
+                  proxy_buffering on;
+                  proxy_request_buffering off;
+              }
+
+              location ^~ /_fivem_raw/ {
+                  proxy_pass https://raw.githubusercontent.com/;
+                  proxy_ssl_server_name on;
+                  proxy_ssl_name raw.githubusercontent.com;
+                  proxy_set_header Host raw.githubusercontent.com;
+                  proxy_set_header Accept-Encoding "";
+                  proxy_connect_timeout 25s;
+                  proxy_send_timeout 900s;
+                  proxy_read_timeout 900s;
+                  proxy_buffering on;
+              }
+
+              location ^~ /_fivem_release_assets/ {
+                  proxy_pass https://release-assets.githubusercontent.com/;
+                  proxy_ssl_server_name on;
+                  proxy_ssl_name release-assets.githubusercontent.com;
+                  proxy_set_header Host release-assets.githubusercontent.com;
+                  proxy_connect_timeout 25s;
+                  proxy_send_timeout 900s;
+                  proxy_read_timeout 900s;
+                  proxy_buffering on;
+              }
+
+              location ^~ /_fivem_objects/ {
+                  proxy_pass https://objects.githubusercontent.com/;
+                  proxy_ssl_server_name on;
+                  proxy_ssl_name objects.githubusercontent.com;
+                  proxy_set_header Host objects.githubusercontent.com;
+                  proxy_connect_timeout 25s;
+                  proxy_send_timeout 900s;
+                  proxy_read_timeout 900s;
+                  proxy_buffering on;
+              }
+
+              location ^~ /_fivem_github_releases/ {
+                  proxy_pass https://github-releases.githubusercontent.com/;
+                  proxy_ssl_server_name on;
+                  proxy_ssl_name github-releases.githubusercontent.com;
+                  proxy_set_header Host github-releases.githubusercontent.com;
+                  proxy_connect_timeout 25s;
+                  proxy_send_timeout 900s;
+                  proxy_read_timeout 900s;
+                  proxy_buffering on;
+              }
+
+              location ^~ /_fivem_recipe/ {
+                  alias /opt/fivem-asset-mirror/;
+                  default_type text/plain;
+                  autoindex off;
+                  add_header Cache-Control "no-store" always;
+                  add_header X-FiveM-Relay "ready" always;
+              }
+              # END ISOLATED FIVEM GITHUB RELAY
+
+              """
+              text = text.replace(anchor, block + anchor, 1)
+              backup = p.with_suffix(p.suffix + ".pre-fivem-relay.bak")
+              if not backup.exists():
+                  backup.write_text(p.read_text())
+              p.write_text(text)
+          else:
+              print("Relay block already present; leaving it unchanged")
+          PY
+          nginx -t
+          systemctl reload nginx
+
+          echo "===== FETCH ORIGINAL PINNED QBOX RECIPE ====="
+          curl -4 -fL --retry 4 --retry-all-errors --connect-timeout 20 --max-time 120 \
+            "https://raw.githubusercontent.com/GLDNRMZ/qbox-starter-pack/0.1.19/recipe.yaml" \
+            -o "$MIRROR_DIR/qbox-starter-pack-0.1.19.original.yaml"
+
+          echo "===== REWRITE GITHUB URL HOSTS TO VDS RELAY ====="
+          python3 - <<'PY'
+          from pathlib import Path
+          import re, json
+          root = Path("/opt/fivem-asset-mirror")
+          src = root / "qbox-starter-pack-0.1.19.original.yaml"
+          dst = root / "qbox-starter-pack-0.1.19.yaml"
+          original = src.read_text()
+          patched = original.replace("https://codeload.github.com/", "https://panel.cobaltinc.ru/_fivem_codeload/")
+          patched = patched.replace("https://github.com/", "https://panel.cobaltinc.ru/_fivem_github/")
+          patched = patched.replace("https://raw.githubusercontent.com/", "https://panel.cobaltinc.ru/_fivem_raw/")
+          if patched == original:
+              raise SystemExit("No GitHub download URLs found; refusing to publish an unchanged recipe")
+          urls = re.findall(r'https://panel\\.cobaltinc\\.ru/_fivem_[^\\s"\\']+', patched)
+          manifest = {
+              "source": "GLDNRMZ/qbox-starter-pack@0.1.19",
+              "recipe": dst.name,
+              "modified_url_count": len(urls),
+              "codeload_count": patched.count("https://panel.cobaltinc.ru/_fivem_codeload/"),
+              "github_count": patched.count("https://panel.cobaltinc.ru/_fivem_github/"),
+              "raw_count": patched.count("https://panel.cobaltinc.ru/_fivem_raw/"),
+              "urls": urls
+          }
+          dst.write_text(patched)
+          (root / "qbox-starter-pack-0.1.19.manifest.json").write_text(json.dumps(manifest, indent=2))
+          print(json.dumps({k:v for k,v in manifest.items() if k != "urls"}, indent=2))
+          PY
+          chmod 644 "$MIRROR_DIR"/qbox-starter-pack-0.1.19*
+          
+          echo "===== CHECK MIRRORED RECIPE ROUTE ====="
+          curl -4 -fLsS --max-time 20 \
+            "https://panel.cobaltinc.ru/_fivem_recipe/qbox-starter-pack-0.1.19.yaml" \
+            -o /tmp/qbox-relay-check.yaml
+          grep -q 'https://panel.cobaltinc.ru/_fivem_github/' /tmp/qbox-relay-check.yaml
+          grep -q 'https://panel.cobaltinc.ru/_fivem_codeload/' /tmp/qbox-relay-check.yaml
+          echo "recipe_url=https://panel.cobaltinc.ru/_fivem_recipe/qbox-starter-pack-0.1.19.yaml"
+
+          echo "===== TEST GITHUB RELEASE PROXY AND CHECKSUM ====="
+          curl -4 -fL --retry 3 --retry-all-errors --connect-timeout 20 --max-time 180 \
+            --output /tmp/ox_inventory.relay-test.zip \
+            --write-out 'http=%{http_code} bytes=%{size_download} time=%{time_total}s remote=%{remote_ip}\n' \
+            "https://panel.cobaltinc.ru/_fivem_github/Samuels-Development/ox_inventory/releases/download/v2.45.0/ox_inventory.zip"
+          file /tmp/ox_inventory.relay-test.zip
+          sha256sum /tmp/ox_inventory.relay-test.zip
+          EXPECTED="c34ba4f1714659e0ddd606abc743ef884b5789c451fde8d25ec44d5f6b492c42"
+          ACTUAL="$(sha256sum /tmp/ox_inventory.relay-test.zip | awk '{print $1}')"
+          test "$ACTUAL" = "$EXPECTED"
+          rm -f /tmp/ox_inventory.relay-test.zip /tmp/qbox-relay-check.yaml
+          
+          echo "===== RELAY ENDPOINT RESPONSE ====="
+          curl -4 -sSI --max-time 15 "https://panel.cobaltinc.ru/_fivem_recipe/qbox-starter-pack-0.1.19.yaml" | head -n 8
+          echo "===== DISK ====="
+          df -h /opt
+          echo "FIVEM_GITHUB_RELAY_DEPLOYED=SUCCESS"
+          REMOTE
+
