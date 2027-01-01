@@ -1,0 +1,28 @@
+name: Probe VDS SSH host key
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/probe-vds-ssh-hostkey.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      VPS_HOST: "194.147.114.241"
+      VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT || '22' }}
+    steps:
+      - name: Read and display SSH host-key fingerprints (no login)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          ssh-keyscan -T 8 -p "$VPS_SSH_PORT" -t ed25519 "$VPS_HOST" 2>/dev/null > "$RUNNER_TEMP/known_hosts"
+          echo "Scanned host: $VPS_HOST"
+          echo "Port: $VPS_SSH_PORT"
+          ssh-keygen -lf "$RUNNER_TEMP/known_hosts" -E sha256
+          echo "PROBE_COMPLETE_NO_SSH_LOGIN=YES"
