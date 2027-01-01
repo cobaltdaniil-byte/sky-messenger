@@ -1283,7 +1283,7 @@ function startStaffServiceRoute(id,vehicle,car,layout){
   const bypassX=staffBypassX(layout);
   const outside=site.x<0?-1:1;
   const serviceBypassX=site.x+outside*52;
-  const serviceLaneZ=targetRow===0?site.bay.z-site.side*3.5:site.z+site.side*19;
+  const serviceLaneZ=targetRow===0?site.bay.z-site.side*6.5:site.z+site.side*19;
   const finalYaw=layout.side==='north'?Math.PI:0;
   startStaffVehicleRoute(id,vehicle,[
     from,{x:from.x,z:aisleZ},{x:bypassX,z:aisleZ},{x:bypassX,z:approach.z},approach,
@@ -1300,8 +1300,8 @@ function startStaffLiftRoute(id,vehicle,car,layout){
   const targetRow=Math.floor((serviceSlotIndex(car.serviceBaySlot,10)??0)/5);
   const outside=site.x<0?-1:1;
   const serviceBypassX=site.x+outside*52;
-  const queueLaneZ=queueRow===0?site.bay.z-site.side*3.5:site.z+site.side*19;
-  const liftLaneZ=targetRow===0?site.bay.z-site.side*3.5:site.z+site.side*19;
+  const queueLaneZ=queueRow===0?site.bay.z-site.side*6.5:site.z+site.side*19;
+  const liftLaneZ=targetRow===0?site.bay.z-site.side*6.5:site.z+site.side*19;
   startStaffVehicleRoute(id,vehicle,[from,{x:from.x,z:queueLaneZ},{x:serviceBypassX,z:queueLaneZ},
     {x:serviceBypassX,z:liftLaneZ},{x:target.x,z:liftLaneZ},target],
     Number(car.serviceArrivalAt)||0,'moving-to-lift',{finalYaw:layout.side==='north'?Math.PI:0});
@@ -1317,7 +1317,7 @@ function startStaffReturnRoute(id,vehicle,car,layout){
   const bypassX=staffBypassX(layout);
   const outside=site.x<0?-1:1;
   const serviceBypassX=site.x+outside*52;
-  const serviceLaneZ=row===0?site.bay.z-site.side*3.5:site.z+site.side*19;
+  const serviceLaneZ=row===0?site.bay.z-site.side*6.5:site.z+site.side*19;
   startStaffVehicleRoute(id,vehicle,[service,{x:service.x,z:serviceLaneZ},{x:serviceBypassX,z:serviceLaneZ},
     {x:serviceBypassX,z:approach.z},approach,{x:bypassX,z:approach.z},{x:bypassX,z:aisleZ},
     {x:target.x,z:aisleZ},target],
@@ -1395,7 +1395,7 @@ function updateStaffVehicleAnimations(dt){
     route.started=true;
   }
   if(!route.speed){
-    const fastServiceRoute=route.expectedStatus==='to-service'||route.expectedStatus==='moving-to-lift';
+    const fastServiceRoute=route.expectedStatus==='to-service'||route.expectedStatus==='moving-to-lift'||route.expectedStatus==='returning-to-showroom';
     const remaining=route.arrivalAt>0?route.arrivalAt-Date.now():0;
     const durationMs=clamp(remaining>0?remaining:(fastServiceRoute?2500:18000),fastServiceRoute?2200:9000,fastServiceRoute?6500:45000);
     route.speed=route.length/(durationMs/1000);
