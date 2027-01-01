@@ -1,0 +1,50 @@
+name: Auto Empire Unreal project checks
+
+on:
+  push:
+    branches:
+      - "unreal/**"
+    paths:
+      - "Unreal/AutoEmpire/**"
+      - ".github/workflows/auto-empire-unreal-check.yml"
+  pull_request:
+    paths:
+      - "Unreal/AutoEmpire/**"
+      - ".github/workflows/auto-empire-unreal-check.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  project-structure:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Unreal project descriptor and source layout
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          root = Path("Unreal/AutoEmpire")
+          descriptor = json.loads((root / "AutoEmpire.uproject").read_text())
+          assert descriptor["EngineAssociation"] == "5.8"
+          assert any(m["Name"] == "AutoEmpire" for m in descriptor["Modules"])
+          required = [
+              "Source/AutoEmpire/AutoEmpire.Build.cs",
+              "Source/AutoEmpire/AutoEmpire.Target.cs",
+              "Source/AutoEmpire/AutoEmpireEditor.Target.cs",
+              "Source/AutoEmpire/Public/AEGameInstance.h",
+              "Source/AutoEmpire/Private/AEGameInstance.cpp",
+              "Config/DefaultEngine.ini",
+              "Tools/prepare_glb_sources.py",
+              "Tools/CreatePrototypeMap.py",
+          ]
+          missing = [item for item in required if not (root / item).is_file()]
+          if missing:
+              raise SystemExit("Missing project files: " + ", ".join(missing))
+          print("Unreal 5.8 descriptor and core file layout are valid.")
+          PY
+      - name: Check Python tooling syntax
+        run: python3 -m py_compile Unreal/AutoEmpire/Tools/prepare_glb_sources.py Unreal/AutoEmpire/Tools/CreatePrototypeMap.py
